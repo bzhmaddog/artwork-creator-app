@@ -202,8 +202,9 @@ does not fit on the page is flagged.
 - **Tools > Templates > Export template...** writes the project's template into a zip file:
   its `template.json`, its drawings and its reference, in a folder named like the
   template's.
-- **Tools > Templates > Import template...** installs the template of such a zip file into
-  your templates (its files in a folder, or at the top of the zip). It is checked first, as
+- **Tools > Templates > Import template...**, or dropping zip files on the window (not while
+  a template is edited; several are imported one after the other), installs the template
+  of such a zip file into your templates (its files in a folder, or at the top of the zip). It is checked first, as
   the template list checks templates (see [Template check](#template-check)): one with
   errors, or a zip that holds no template, is refused with what is wrong; files it doesn't
   use are left out. It keeps its folder name unless an installed template has it, then
@@ -211,9 +212,12 @@ does not fit on the page is flagged.
 - When a template of the same folder name, or the same vendor and name, is installed
   (provided or yours), a popup shows both versions and asks first: **Replace** (only for one
   of yours: the imported template overwrites it; projects that use it are told it
-  changed), **Keep both** (installed beside it), or **Cancel** (Esc). **Compare** shows both on the canvas,
-  the installed one left of a divider, the imported one right of it, with the same choices
-  in a bar at the bottom of the canvas; Esc goes back to the popup.
+  changed), **Keep both** (installed beside it, named as a copy: "Copy of T16", or "Copy
+  (2) of T16" and so on), or **Cancel** (Esc). **Compare** shows both on the canvas, the
+  installed one left of a divider, the imported one right of it, every element of both
+  (whatever the View panel hides), with the same choices in a bar at the bottom of the
+  canvas; Esc goes back to the popup. When the installed template has the very same files,
+  nothing is asked: a message says there is nothing to import.
 
 ### Template kept in the project
 

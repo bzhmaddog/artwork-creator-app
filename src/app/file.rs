@@ -82,7 +82,7 @@ impl ArtworkApp {
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),
             Purpose::Export => chosen.clone(),
-            Purpose::ImportTemplate => return self.import_template(&chosen),
+            Purpose::ImportTemplate => return self.import_templates(vec![chosen]),
             Purpose::ExportTemplate => template_archive_path(chosen.clone()),
         };
         let existing: Vec<PathBuf> = self

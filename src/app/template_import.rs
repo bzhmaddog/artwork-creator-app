@@ -12,6 +12,8 @@ pub(super) struct PendingImport {
     installed: TemplateEntry,
     /// While comparing them on the canvas: the installed one, loaded.
     comparing: Option<Template>,
+    /// The name it takes when kept beside the installed one ("Copy of T16").
+    copy_name: String,
 }
 
 /// What the user chose about a pending import.
@@ -56,11 +58,22 @@ impl PendingImport {
         match same {
             Some(t) => Ok(Self {
                 installed: t.clone(),
+                copy_name: super::template_edit::copy_name(
+                    templates,
+                    &imported.name,
+                    imported.vendor.as_deref(),
+                ),
                 imported,
                 comparing: None,
             }),
             None => Err(Box::new(imported)),
         }
+    }
+
+    /// The installed template has the very same files: there is nothing to import.
+    fn same_files(&self) -> bool {
+        template::archive::files(&self.installed)
+            .is_ok_and(|f| f.fingerprint() == self.imported.files.fingerprint())
     }
 
     /// Only one of the user's templates can be replaced: a provided one stays.
@@ -82,7 +95,11 @@ impl PendingImport {
             return (Step::Canceled, None);
         }
         if choice.keep_both {
-            return (Step::Install(self.imported, None), None);
+            // Named as a copy, not to be listed like the installed one.
+            return match self.imported.rename(&self.copy_name) {
+                Ok(()) => (Step::Install(self.imported, None), None),
+                Err(e) => (Step::Ask(self), Some(e)),
+            };
         }
         if choice.replace && self.can_replace() {
             return (Step::Install(self.imported, Some(self.installed)), None);
@@ -280,14 +297,43 @@ impl ArtworkApp {
         self.request_file(ctx, archive_request(None));
     }
 
+    /// Imports the template archives `paths` one after the other: the next once the user
+    /// has chosen what to do with one already installed.
+    pub(super) fn import_templates(&mut self, paths: Vec<PathBuf>) {
+        self.import_queue.extend(paths);
+        self.next_import();
+    }
+
+    /// Tells why a template was not imported, in an error toast.
+    fn import_failed(&mut self, e: &str) {
+        let title = tr!("TEMPLATE_NOT_IMPORTED_TITLE");
+        (self.toasts).push(Toast::new("template_not_imported", Intent::Error, title, e));
+    }
+
+    /// Imports the archives waiting, until one waits for the user's choice.
+    fn next_import(&mut self) {
+        while self.pending_import.is_none() && !self.import_queue.is_empty() {
+            let path = self.import_queue.remove(0);
+            self.import_template(&path);
+        }
+    }
+
     /// Reads and checks the template of the archive at `path` (see
     /// `template::archive::import`). One already installed waits for the user's choice
     /// (`import_modal`); any other is installed into the user's templates.
-    pub(super) fn import_template(&mut self, path: &Path) {
+    fn import_template(&mut self, path: &Path) {
         match template::archive::import(path).map(|i| PendingImport::new(i, &self.templates)) {
+            Ok(Ok(pending)) if pending.same_files() => {
+                let text = tr!(
+                    "TEMPLATE_SAME_FILES_TEXT",
+                    name = pending.installed.full_name()
+                );
+                let title = tr!("TEMPLATE_ALREADY_INSTALLED_TITLE");
+                (self.toasts).push(Toast::new("template_same", Intent::Error, title, &text));
+            }
             Ok(Ok(pending)) => self.pending_import = Some(pending),
             Ok(Err(imported)) => self.install_import(&imported, None),
-            Err(e) => self.messages.push(e),
+            Err(e) => self.import_failed(&e),
         }
     }
 
@@ -305,7 +351,7 @@ impl ArtworkApp {
                     &text,
                 ));
             }
-            Err(e) => self.messages.push(e),
+            Err(e) => self.import_failed(&e),
         }
     }
 
@@ -318,12 +364,15 @@ impl ArtworkApp {
             return;
         };
         let (step, error) = pending.choose(choice);
-        self.messages.extend(error);
+        if let Some(e) = error {
+            self.import_failed(&e);
+        }
         match step {
             Step::Ask(pending) => self.pending_import = Some(pending),
             Step::Install(imported, replace) => self.install_import(&imported, replace.as_ref()),
             Step::Canceled => {}
         }
+        self.next_import();
     }
 
     /// The popup asking what to do with an import of a template already installed.
@@ -464,18 +513,41 @@ mod tests {
         assert_eq!(replaced.id, "cosmox - T16");
         let p = pending(&templates, imported);
         let (step, _) = p.choose(ImportChoice {
-            keep_both: true,
-            ..Default::default()
-        });
-        let Step::Install(imported, None) = step else {
-            panic!("not kept beside")
-        };
-        let p = pending(&templates, imported);
-        let (step, _) = p.choose(ImportChoice {
             cancel: true,
             ..Default::default()
         });
         assert!(matches!(step, Step::Canceled));
+    }
+
+    #[test]
+    fn a_template_kept_beside_is_named_as_a_copy() {
+        let (mut templates, imported) = setup("import-copy");
+        // "Copy of T16" is taken already: the next number.
+        let mut taken = templates[0].clone();
+        (taken.name, taken.vendor) = ("Copy of T16".into(), Some("Cosmox".into()));
+        templates.push(taken);
+        let p = pending(&templates, imported);
+        assert!(p.same_files());
+        let (step, error) = p.choose(ImportChoice {
+            keep_both: true,
+            ..Default::default()
+        });
+        assert!(error.is_none());
+        let Step::Install(imported, None) = step else {
+            panic!("not kept beside")
+        };
+        assert_eq!(imported.name, "Copy (2) of T16");
+        assert_eq!(imported.id, "Cosmox - Copy (2) of T16");
+        let (_, json) = (imported.files.0.iter())
+            .find(|(n, _)| n == template::CONFIG_FILE)
+            .unwrap();
+        let config: template::TemplateConfig = serde_json::from_slice(json).unwrap();
+        assert_eq!(config.name.as_deref(), Some("Copy (2) of T16"));
+        assert_eq!(config.vendor.as_deref(), Some("Cosmox"));
+        // Other files than the installed template's.
+        let mut imported = imported;
+        imported.id = "cosmox - T16".into();
+        assert!(!pending(&templates, imported).same_files());
     }
 
     #[test]

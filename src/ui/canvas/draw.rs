@@ -24,10 +24,11 @@ pub(super) fn paint_template(
     state: &mut CanvasState,
     rect: Rect,
     width_mm: Option<f32>,
+    all: bool,
 ) {
     let cam = state.camera;
     for (i, e) in elements.iter().enumerate().filter(|_| state.show_template) {
-        if !state.element_show.get(i).copied().unwrap_or(true) {
+        if !all && !state.element_show.get(i).copied().unwrap_or(true) {
             continue;
         }
         let color = colors.get(i).copied().unwrap_or_else(|| {
@@ -773,7 +774,18 @@ pub(super) fn paint(
         StrokeKind::Outside,
     );
 
-    paint_template(&painter_own, own_elements, &own_colors, state, rect, None);
+    // The elements hidden in the View panel are the project template's: another template
+    // shows all of its own, and so does the one compared with it.
+    let all = compare.as_ref().is_some_and(|c| c.own.is_some());
+    paint_template(
+        &painter_own,
+        own_elements,
+        &own_colors,
+        state,
+        rect,
+        None,
+        all,
+    );
     if let (Some(theirs), Some(other)) = (theirs, &compare) {
         swap_compare_caches(state);
         // In the template editor, as wide as the shapes it is compared with.
@@ -788,6 +800,7 @@ pub(super) fn paint(
             state,
             rect,
             width,
+            all,
         );
         swap_compare_caches(state);
     }

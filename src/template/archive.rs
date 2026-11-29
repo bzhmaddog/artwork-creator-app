@@ -69,6 +69,27 @@ pub struct Imported {
 }
 
 impl Imported {
+    /// Names it `name` in its `template.json` (written when it has none), and installs
+    /// it under its vendor and that name.
+    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+        let config_file = |(n, _): &&(String, Arc<Vec<u8>>)| n == template::CONFIG_FILE;
+        let mut config: template::TemplateConfig = match self.files.0.iter().find(config_file) {
+            Some((_, data)) => serde_json::from_slice(data).map_err(|e| e.to_string())?,
+            None => template::TemplateConfig::default(),
+        };
+        config.name = Some(name.to_owned());
+        let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())? + "\n";
+        self.files.0.retain(|(n, _)| n != template::CONFIG_FILE);
+        self.files.0.push((
+            template::CONFIG_FILE.to_owned(),
+            Arc::new(json.into_bytes()),
+        ));
+        self.files.0.sort_by(|a, b| a.0.cmp(&b.0));
+        self.name = name.to_owned();
+        self.id = self.full_name();
+        Ok(())
+    }
+
     /// Its vendor and name ("Cosmox - T16"), or its name alone.
     pub fn full_name(&self) -> String {
         match &self.vendor {

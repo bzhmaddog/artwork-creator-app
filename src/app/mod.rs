@@ -116,6 +116,8 @@ pub struct ArtworkApp {
     comparing: Option<(TemplateEntry, Template)>,
     /// An import of a template already installed, until the user chooses what to do.
     pending_import: Option<template_import::PendingImport>,
+    /// Template archives dropped together, imported after the pending one.
+    import_queue: Vec<PathBuf>,
     canvas: CanvasState,
     layers_panel: LayersPanel,
     selected: Option<u64>,
@@ -350,6 +352,7 @@ impl ArtworkApp {
             install_toast: None,
             comparing: None,
             pending_import: None,
+            import_queue: Vec::new(),
             canvas: CanvasState::load(cc.storage),
             layers_panel: LayersPanel::default(),
             selected: None,
