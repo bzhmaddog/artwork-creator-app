@@ -177,7 +177,8 @@ and uses them, and how to install plugins from a repository with the plugin mana
 
 ### Writing a plugin
 
-In Rust, use the [`artwork-plugin-sdk`](plugin-sdk) crate: implement its `Effect` trait,
+In Rust, use the [`artwork-plugin-sdk`](plugin-sdk) crate, from this repository at an
+`sdk-vX.Y.Z` tag (see [Releasing the plugin SDK alone](docs/releasing.md#releasing-the-plugin-sdk-alone)): implement its `Effect` trait,
 which works on straight RGBA pixels, or its `Generator` trait, which draws a shape's
 fill given its pixels per mm; both describe their parameters so the app builds their
 controls. A parameter's optional role says what it is for, which picks its control:

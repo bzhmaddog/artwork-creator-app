@@ -54,8 +54,9 @@
 #                     show the commits since the last release and suggest the next version
 #   make version-bump-patch, version-bump-minor, version-bump-major
 #                     set the version and commit "Bump version to X.Y.Z"; make version-bump
-#                     APP=X.Y.Z sets an exact one (SDK=... sets the plugin SDK's too). A
-#                     release is a vX.Y.Z tag pushed by hand: see doc/releasing.md
+#                     APP=X.Y.Z sets an exact one (SDK=... sets the plugin SDK's too, or
+#                     alone only the SDK's). A release is a vX.Y.Z tag pushed by hand, an
+#                     SDK release an sdk-vX.Y.Z tag: see docs/releasing.md
 #   make check-dependencies
 #                     scan Cargo.lock for known vulnerable or malicious crates with
 #                     Trivy, run in a Docker or Podman container
