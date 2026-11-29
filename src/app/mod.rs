@@ -6,6 +6,7 @@ mod output;
 mod panels;
 mod project_template;
 mod template_edit;
+mod template_import;
 mod version_check;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{at_left_edge, danger_button, dialog, dialog_button_row, dialog_buttons};
@@ -66,6 +67,11 @@ const REFERENCE_FILTERS: &[Filter] = &[Filter::new(
     crate::template::reference::EXTENSIONS,
 )];
 const EXPORT_FILTERS: &[Filter] = &[Filter::new("PNG / PDF / SVG", &["png", "pdf", "svg"])];
+/// Template archives, to import and export.
+const TEMPLATE_ARCHIVE_FILTERS: &[Filter] = &[Filter::new(
+    tr_noop!("FILTER_TEMPLATE_ARCHIVE"),
+    &[crate::template::archive::EXTENSION],
+)];
 /// Project files, to open and save.
 const PROJECT_FILTERS: &[Filter] = &[Filter::new(
     tr_noop!("FILTER_ARTWORK_PROJECT"),
@@ -108,6 +114,10 @@ pub struct ArtworkApp {
     install_toast: Option<String>,
     /// The installed template, loaded to compare it with the project's copy on the canvas.
     comparing: Option<(TemplateEntry, Template)>,
+    /// An import of a template already installed, until the user chooses what to do.
+    pending_import: Option<template_import::PendingImport>,
+    /// Template archives dropped together, imported after the pending one.
+    import_queue: Vec<PathBuf>,
     canvas: CanvasState,
     layers_panel: LayersPanel,
     selected: Option<u64>,
@@ -341,6 +351,8 @@ impl ArtworkApp {
             offer_install: None,
             install_toast: None,
             comparing: None,
+            pending_import: None,
+            import_queue: Vec::new(),
             canvas: CanvasState::load(cc.storage),
             layers_panel: LayersPanel::default(),
             selected: None,
@@ -737,6 +749,10 @@ impl eframe::App for ArtworkApp {
         // copy, usually older, left of it; in the template editor, the source of the
         // template being edited left of it: before, then after.
         self.canvas.compare = match self.editing.as_ref().map(|e| &e.comparing) {
+            None if self.pending_import.is_some() => self
+                .pending_import
+                .as_ref()
+                .and_then(|p| p.compare(&self.doc)),
             Some(Some((name, t))) => Some(canvas::Compare {
                 elements: render::placed_elements(&self.doc, t),
                 colors: canvas::element_colors(t),
@@ -745,6 +761,7 @@ impl eframe::App for ArtworkApp {
                     tr!("COMPARE_EDITED_LABEL").to_owned(),
                 ],
                 on_left: true,
+                own: None,
             }),
             Some(None) => None,
             None => self.compared_elements().map(|(elements, colors)| {
@@ -757,6 +774,7 @@ impl eframe::App for ArtworkApp {
                         tr!("COMPARE_INSTALLED_LABEL", version = installed),
                     ],
                     on_left: false,
+                    own: None,
                 }
             }),
         };
@@ -792,10 +810,12 @@ impl eframe::App for ArtworkApp {
         self.message_modal(&ctx);
         self.about_modal(&ctx);
         self.template_differs_modal(&ctx);
+        self.import_modal(&ctx);
         self.template_install_offer();
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
         self.compare_bar(&ctx);
+        self.import_compare_bar(&ctx);
         self.source_compare_bar(&ctx);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);

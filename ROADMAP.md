@@ -8,6 +8,11 @@ work goes on.
 ### Template creator
 
 - Publish template to a repository
+- **Manage templates** window (Tools > Templates), like the plugin manager: every template
+  listed by vendor with its origin, version and problems, a search box, and for each one
+  Use in project, Edit..., Export..., Open folder and Delete... (yours only), with New
+  template... and Import template... at the top; no need to edit a template to delete or
+  export it.
 
 ## Further features
 

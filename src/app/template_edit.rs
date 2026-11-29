@@ -15,6 +15,25 @@ pub(super) fn edited_name(doc: &Document) -> String {
     }
 }
 
+/// The name of a copy of the template `name` of `vendor`: "Copy of name", or "Copy (2)
+/// of name" and so on, so that it is listed unlike any of `templates` of the vendor.
+pub(super) fn copy_name(templates: &[TemplateEntry], name: &str, vendor: Option<&str>) -> String {
+    let key = |v: Option<&str>| v.map(|v| v.trim().to_lowercase());
+    let taken = |n: &str| {
+        templates
+            .iter()
+            .any(|t| key(t.vendor.as_deref()) == key(vendor) && t.name.eq_ignore_ascii_case(n))
+    };
+    let first = tr!("TEMPLATE_COPY_NAME", name = name).to_owned();
+    if !taken(&first) {
+        return first;
+    }
+    (2..)
+        .map(|n| tr!("TEMPLATE_COPY_NAME_NUMBERED", name = name, n = n).to_owned())
+        .find(|c| !taken(c))
+        .expect("some number is free")
+}
+
 impl ArtworkApp {
     /// The Template properties panel: the settings of the template being edited, taken
     /// at once (Undo goes back; written when it is saved). A new page moves the shapes
@@ -253,20 +272,7 @@ impl ArtworkApp {
     /// The name of a copy of the template `name` of `vendor`: "Copy of name", or "Copy
     /// (2) of name" and so on, so that no two templates of the vendor are listed alike.
     pub(super) fn copy_name(&self, name: &str, vendor: Option<&str>) -> String {
-        let key = |v: Option<&str>| v.map(|v| v.trim().to_lowercase());
-        let taken = |n: &str| {
-            self.templates
-                .iter()
-                .any(|t| key(t.vendor.as_deref()) == key(vendor) && t.name.eq_ignore_ascii_case(n))
-        };
-        let first = tr!("TEMPLATE_COPY_NAME", name = name).to_owned();
-        if !taken(&first) {
-            return first;
-        }
-        (2..)
-            .map(|n| tr!("TEMPLATE_COPY_NAME_NUMBERED", name = name, n = n).to_owned())
-            .find(|c| !taken(c))
-            .expect("some number is free")
+        copy_name(&self.templates, name, vendor)
     }
 
     /// Edits the project's template in the window. A provided template, or one the

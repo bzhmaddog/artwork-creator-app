@@ -767,6 +767,7 @@ fn compare_preview() {
             colors: Vec::new(),
             labels: ["Project (1.0)".into(), "Installed (1.1)".into()],
             on_left: false,
+            own: None,
         });
         let mut sel = None;
         show(
@@ -829,6 +830,7 @@ fn source_compare_preview() {
             colors: Vec::new(),
             labels: ["Source (Cosmox - T16 - v1.1)".into(), "Being edited".into()],
             on_left: true,
+            own: None,
         });
         let mut sel = None;
         show(ui, &mut doc, &[], &mut sel, &mut state);
@@ -2579,6 +2581,7 @@ fn trace_run(seed: u64, frames: usize, out: &mut String) {
             colors: Vec::new(),
             labels: ["a".into(), "b".into()],
             on_left: seed % 12 == 1,
+            own: None,
         });
     }
     // One frame first, so the canvas has its size.

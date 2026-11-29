@@ -193,6 +193,26 @@ impl ArtworkApp {
     /// Adds files dropped on the window: SVG files as shapes (see `add_svg`), others as
     /// images.
     pub(super) fn add_dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let is =
+            |p: &PathBuf, ext: &str| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        // Template archives are imported (not while a template is edited).
+        let (zips, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .into_iter()
+            .partition(|p| is(p, crate::template::archive::EXTENSION));
+        if !zips.is_empty() {
+            if self.editing.is_none() {
+                self.import_templates(zips);
+            } else {
+                let title = tr!("TEMPLATE_NOT_IMPORTED_TITLE");
+                let text = tr!("TEMPLATE_IMPORT_WHILE_EDITING");
+                (self.toasts).push(Toast::new(
+                    "template_not_imported",
+                    Intent::Warning,
+                    title,
+                    text,
+                ));
+            }
+        }
         let (svgs, images): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
             p.extension()
                 .and_then(|e| e.to_str())

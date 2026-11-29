@@ -554,6 +554,7 @@ impl ArtworkApp {
             || !self.messages.is_empty()
             || !self.orphans.is_empty()
             || self.confirm_leave.is_some()
+            || self.pending_import.is_some()
         {
             return;
         }
@@ -621,10 +622,9 @@ impl ArtworkApp {
     /// While comparing the templates: a bar at the bottom of the canvas with the popup's
     /// choices (the labels at the top of the canvas say which side is which).
     pub(super) fn compare_bar(&mut self, ctx: &egui::Context) {
-        let Some(fp) = self
-            .installed_differs()
-            .filter(|_| self.comparing.is_some() && self.editing.is_none())
-        else {
+        let Some(fp) = self.installed_differs().filter(|_| {
+            self.comparing.is_some() && self.editing.is_none() && self.pending_import.is_none()
+        }) else {
             return;
         };
         let rect = self.canvas.rect;

@@ -1,8 +1,9 @@
 use super::dialogs::DIALOG_MARGIN;
-use super::file::project_save_path;
+use super::file::{project_save_path, template_archive_path};
 use super::project_template::{
     compare_bar_body, problem_color, problems_tooltip, template_differs_body,
 };
+use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
 
 /// Draws the template selector with its list open, to look at it:
@@ -123,6 +124,34 @@ fn template_differs_preview() {
     });
 }
 
+/// Draws the popup about importing a template already installed, and the bar shown
+/// while comparing them, to look at them:
+/// `TEMPLATE_IMPORT_PREVIEW=out.png cargo test template_import_preview -- --ignored`.
+#[test]
+#[ignore]
+fn template_import_preview() {
+    let Ok(path) = std::env::var("TEMPLATE_IMPORT_PREVIEW") else {
+        return;
+    };
+    crate::ui::preview::render(&path, egui::vec2(540.0, 620.0), |ui| {
+        egui::Frame::window(ui.style())
+            .inner_margin(egui::Margin::same(DIALOG_MARGIN))
+            .show(ui, |ui| {
+                import_exists_body(ui, "Cosmox - T16", "1.0", "1.1", true)
+            });
+        ui.push_id("provided", |ui| {
+            egui::Frame::window(ui.style())
+                .inner_margin(egui::Margin::same(DIALOG_MARGIN))
+                .show(ui, |ui| {
+                    import_exists_body(ui, "Cosmox - T16", "1.0", "1.1", false)
+                });
+        });
+        ui.add_space(20.0);
+        import_compare_bar_body(ui, true);
+        import_compare_bar_body(ui, false);
+    });
+}
+
 #[test]
 fn dialog_buttons_sit_right_without_widening_the_window() {
     let ctx = egui::Context::default();
@@ -214,6 +243,18 @@ fn a_dialog_with_three_buttons_keeps_the_main_one_right_and_one_apart_left() {
     assert!(
         (at("Close without saving").1 - label_left).abs() < 12.0,
         "Close without saving at the left"
+    );
+}
+
+#[test]
+fn template_archive_path_adds_zip_extension() {
+    assert_eq!(
+        template_archive_path(PathBuf::from("/a/T16.ZIP")),
+        PathBuf::from("/a/T16.ZIP")
+    );
+    assert_eq!(
+        template_archive_path(PathBuf::from("/a/T16")),
+        PathBuf::from("/a/T16.zip")
     );
 }
 

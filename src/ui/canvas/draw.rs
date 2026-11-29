@@ -24,10 +24,15 @@ pub(super) fn paint_template(
     state: &mut CanvasState,
     rect: Rect,
     width_mm: Option<f32>,
+    all: bool,
 ) {
     let cam = state.camera;
-    for (i, e) in elements.iter().enumerate().filter(|_| state.show_template) {
-        if !state.element_show.get(i).copied().unwrap_or(true) {
+    for (i, e) in elements
+        .iter()
+        .enumerate()
+        .filter(|_| all || state.show_template)
+    {
+        if !all && !state.element_show.get(i).copied().unwrap_or(true) {
             continue;
         }
         let color = colors.get(i).copied().unwrap_or_else(|| {
@@ -726,8 +731,19 @@ pub(super) fn paint(
     state.group_previews = painting.used;
 
     let painter_own = painter.with_clip_rect(own);
-    paint_cuts(ui.ctx(), &painter_own, doc.page_mm(), elements, state, rect);
     let compare = state.compare.take();
+    let (own_elements, own_colors) = match compare.as_ref().and_then(|c| c.own.as_ref()) {
+        Some((e, c)) => (e.as_slice(), c.clone()),
+        None => (elements, state.element_color.clone()),
+    };
+    paint_cuts(
+        ui.ctx(),
+        &painter_own,
+        doc.page_mm(),
+        own_elements,
+        state,
+        rect,
+    );
     // In the template editor, both sides are plain lines: no cut preview on the source.
     if let (Some(theirs), Some(other), None) = (theirs, &compare, &doc.edited_template) {
         swap_compare_caches(state);
@@ -762,8 +778,18 @@ pub(super) fn paint(
         StrokeKind::Outside,
     );
 
-    let colors = state.element_color.clone();
-    paint_template(&painter_own, elements, &colors, state, rect, None);
+    // The elements hidden in the View panel are the project template's: another template
+    // shows all of its own, and so does the one compared with it.
+    let all = compare.as_ref().is_some_and(|c| c.own.is_some());
+    paint_template(
+        &painter_own,
+        own_elements,
+        &own_colors,
+        state,
+        rect,
+        None,
+        all,
+    );
     if let (Some(theirs), Some(other)) = (theirs, &compare) {
         swap_compare_caches(state);
         // In the template editor, as wide as the shapes it is compared with.
@@ -778,6 +804,7 @@ pub(super) fn paint(
             state,
             rect,
             width,
+            all,
         );
         swap_compare_caches(state);
     }

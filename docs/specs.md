@@ -54,8 +54,8 @@ artwork is clipped to the panel outline and left blank in the holes.
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete.
 - **View**: Panels (show or hide each panel, reset the layout), Theme (System, Light,
   Dark), Language, Keyboard shortcuts….
-- **Tools**: Eyedropper; **Templates** submenu: New template…, Edit template…, Delete
-  template…, Open template folder, Check template, Reference…, Compare with source, and
+- **Tools**: Eyedropper; **Templates** submenu: New template…, Import template…, Edit
+  template…, Export template…, Delete template…, Open template folder, Check template, Reference…, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
 - **Help**: About Artwork Creator (version and build date); Update channel, which new
@@ -196,6 +196,28 @@ does not fit on the page is flagged.
   provided one (the same folder name) is used instead of it.
 - Editing a provided template edits a copy, saved into your templates under a new name;
   the project uses the copy from then on.
+
+### Importing and exporting templates
+
+- **Tools > Templates > Export template...** writes the project's template into a zip file:
+  its `template.json`, its drawings and its reference, in a folder named like the
+  template's.
+- **Tools > Templates > Import template...**, or dropping zip files on the window (not while
+  a template is edited: a message says so; several are imported one after the other), installs the template
+  of such a zip file into your templates (its files in a folder, or at the top of the zip). It is checked first, as
+  the template list checks templates (see [Template check](#template-check)): one with
+  errors, or a zip that holds no template, is refused with what is wrong; files it doesn't
+  use are left out. It keeps its folder name unless an installed template has it, then
+  " (2)" and so on is added.
+- When a template of the same folder name, or the same vendor and name, is installed
+  (provided or yours), a popup shows both versions and asks first: **Replace** (only for one
+  of yours: the imported template overwrites it; projects that use it are told it
+  changed), **Keep both** (installed beside it, named as a copy: "Copy of T16", or "Copy
+  (2) of T16" and so on), or **Cancel** (Esc). **Compare** shows both on the canvas, the
+  installed one left of a divider, the imported one right of it, every element of both
+  (whatever the View panel hides), with the same choices in a bar at the bottom of the
+  canvas; Esc goes back to the popup. When the installed template has the very same files,
+  nothing is asked: a message says there is nothing to import.
 
 ### Template kept in the project
 
@@ -1264,8 +1286,8 @@ The keys of the commands can be changed in **View > Keyboard shortcuts**:
   the search); remove it there first.
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
-- Save As, Quit, Real size, the View panel's options, the template commands (New, Edit,
-  Delete, Open folder, Check) and the window itself have no key by default; you can give
+- Save As, Quit, Real size, the View panel's options, the template commands (New, Import,
+  Edit, Export, Delete, Open folder, Check) and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
 - While you type in a text field, only the File commands work, and only with Ctrl or Alt
