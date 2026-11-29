@@ -377,6 +377,9 @@ pub struct Compare {
     /// It is shown left of the divider (else right): the older version left, the newer
     /// right.
     pub on_left: bool,
+    /// What the other side shows instead of the project's template, with its colors:
+    /// an installed template compared with one being imported.
+    pub own: Option<(Vec<PlacedElement>, Vec<Color32>)>,
 }
 
 /// The guide whose position is being typed: its index in `Document::guides`, and the

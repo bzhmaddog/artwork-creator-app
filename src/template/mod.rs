@@ -10,6 +10,7 @@
 //! element in its own DXF file; the files share one coordinate system, as when exported
 //! from the same drawing. Both are read; the template editor writes the SVG.
 
+pub mod archive;
 pub mod check;
 pub mod edit;
 pub mod geom;
@@ -487,7 +488,7 @@ impl TemplateEntry {
 }
 
 /// Writes `config` as the `template.json` of `folder`.
-fn write_config(folder: &Path, config: &TemplateConfig) -> Result<(), String> {
+pub(crate) fn write_config(folder: &Path, config: &TemplateConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     let path = folder.join(CONFIG_FILE);
     std::fs::write(&path, json + "\n")

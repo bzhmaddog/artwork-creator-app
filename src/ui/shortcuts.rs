@@ -69,7 +69,9 @@ pub enum Command {
     ClearGuides,
     KeyboardShortcuts,
     NewTemplate,
+    ImportTemplate,
     EditTemplate,
+    ExportTemplate,
     DeleteTemplate,
     OpenTemplateFolder,
     CheckTemplate,
@@ -139,7 +141,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 54] = [
+    pub const ALL: [Command; 56] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -180,7 +182,9 @@ impl Command {
         Command::ClearGuides,
         Command::KeyboardShortcuts,
         Command::NewTemplate,
+        Command::ImportTemplate,
         Command::EditTemplate,
+        Command::ExportTemplate,
         Command::DeleteTemplate,
         Command::OpenTemplateFolder,
         Command::CheckTemplate,
@@ -239,7 +243,9 @@ impl Command {
             Command::ClearGuides => tr_noop!("CLEAR_GUIDES"),
             Command::KeyboardShortcuts => tr_noop!("MENU_KEYBOARD_SHORTCUTS"),
             Command::NewTemplate => tr_noop!("NEW_TEMPLATE"),
+            Command::ImportTemplate => tr_noop!("IMPORT_TEMPLATE"),
             Command::EditTemplate => tr_noop!("EDIT_TEMPLATE"),
+            Command::ExportTemplate => tr_noop!("EXPORT_TEMPLATE"),
             Command::DeleteTemplate => tr_noop!("DELETE_TEMPLATE"),
             Command::OpenTemplateFolder => tr_noop!("OPEN_TEMPLATE_FOLDER"),
             Command::CheckTemplate => tr_noop!("CHECK_TEMPLATE"),
@@ -298,7 +304,9 @@ impl Command {
             | Command::ClearGuides
             | Command::KeyboardShortcuts => Group::View,
             Command::NewTemplate
+            | Command::ImportTemplate
             | Command::EditTemplate
+            | Command::ExportTemplate
             | Command::DeleteTemplate
             | Command::OpenTemplateFolder
             | Command::CheckTemplate
@@ -405,7 +413,9 @@ impl Command {
             Command::ClearGuides => "clear_guides",
             Command::KeyboardShortcuts => "keyboard_shortcuts",
             Command::NewTemplate => "new_template",
+            Command::ImportTemplate => "import_template",
             Command::EditTemplate => "edit_template",
+            Command::ExportTemplate => "export_template",
             Command::DeleteTemplate => "delete_template",
             Command::OpenTemplateFolder => "open_template_folder",
             Command::CheckTemplate => "check_template",

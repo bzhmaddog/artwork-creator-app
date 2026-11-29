@@ -726,8 +726,19 @@ pub(super) fn paint(
     state.group_previews = painting.used;
 
     let painter_own = painter.with_clip_rect(own);
-    paint_cuts(ui.ctx(), &painter_own, doc.page_mm(), elements, state, rect);
     let compare = state.compare.take();
+    let (own_elements, own_colors) = match compare.as_ref().and_then(|c| c.own.as_ref()) {
+        Some((e, c)) => (e.as_slice(), c.clone()),
+        None => (elements, state.element_color.clone()),
+    };
+    paint_cuts(
+        ui.ctx(),
+        &painter_own,
+        doc.page_mm(),
+        own_elements,
+        state,
+        rect,
+    );
     // In the template editor, both sides are plain lines: no cut preview on the source.
     if let (Some(theirs), Some(other), None) = (theirs, &compare, &doc.edited_template) {
         swap_compare_caches(state);
@@ -762,8 +773,7 @@ pub(super) fn paint(
         StrokeKind::Outside,
     );
 
-    let colors = state.element_color.clone();
-    paint_template(&painter_own, elements, &colors, state, rect, None);
+    paint_template(&painter_own, own_elements, &own_colors, state, rect, None);
     if let (Some(theirs), Some(other)) = (theirs, &compare) {
         swap_compare_caches(state);
         // In the template editor, as wide as the shapes it is compared with.

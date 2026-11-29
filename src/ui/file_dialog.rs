@@ -21,6 +21,10 @@ pub enum Purpose {
     OpenProject,
     SaveProject,
     Export,
+    /// A template archive to install.
+    ImportTemplate,
+    /// Where to write the project's template as an archive.
+    ExportTemplate,
 }
 
 /// A file type offered by a dialog.

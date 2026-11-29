@@ -19,6 +19,21 @@ pub(super) fn project_save_path(path: PathBuf) -> PathBuf {
     name.into()
 }
 
+/// `path` with the template archive extension, added when it has none.
+pub(super) fn template_archive_path(path: PathBuf) -> PathBuf {
+    let ext = crate::template::archive::EXTENSION;
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+    {
+        return path;
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(ext);
+    name.into()
+}
+
 impl ArtworkApp {
     /// Asks for files with a native dialog, or with the built-in browser where there is
     /// none.
@@ -67,6 +82,8 @@ impl ArtworkApp {
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),
             Purpose::Export => chosen.clone(),
+            Purpose::ImportTemplate => return self.import_template(&chosen),
+            Purpose::ExportTemplate => template_archive_path(chosen.clone()),
         };
         let existing: Vec<PathBuf> = self
             .files_written(purpose, &path)
@@ -97,11 +114,13 @@ impl ArtworkApp {
         match purpose {
             Purpose::SaveProject => self.save_to(path),
             Purpose::Export => self.start_export(path),
+            Purpose::ExportTemplate => self.export_template(&path),
             Purpose::AddImages
             | Purpose::ImportSvg
             | Purpose::TemplateReference
             | Purpose::Pattern(_)
-            | Purpose::OpenProject => {}
+            | Purpose::OpenProject
+            | Purpose::ImportTemplate => {}
         }
     }
 

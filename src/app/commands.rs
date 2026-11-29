@@ -125,8 +125,13 @@ impl ArtworkApp {
                     // Properties and Delete are about the template being edited.
                     for (command, can) in [
                         (Command::NewTemplate, idle),
+                        (Command::ImportTemplate, idle),
                         (
                             Command::EditTemplate,
+                            idle && self.template_to_edit().is_some(),
+                        ),
+                        (
+                            Command::ExportTemplate,
                             idle && self.template_to_edit().is_some(),
                         ),
                         (
@@ -308,7 +313,9 @@ impl ArtworkApp {
                 | Command::PreviewSafeArea
                 | Command::SnapToCenters
                 | Command::NewTemplate
+                | Command::ImportTemplate
                 | Command::EditTemplate
+                | Command::ExportTemplate
                 | Command::PencilTool
                 | Command::BrushTool
                 | Command::EraserTool
@@ -389,7 +396,9 @@ impl ArtworkApp {
                     vendor: String::new(),
                 });
             }
+            Command::ImportTemplate => self.pick_template_archive(ctx),
             Command::EditTemplate => self.edit_template(None),
+            Command::ExportTemplate => self.ask_export_template(ctx),
             Command::DeleteTemplate => self.ask_delete_template(),
             Command::OpenTemplateFolder => self.open_template_folder(),
             Command::CheckTemplate => self.show_template_check(),
