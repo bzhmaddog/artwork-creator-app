@@ -30,7 +30,9 @@ Patch, minor and major count from the current version. `SDK=...` sets the plugin
 version too (its `Cargo.toml` and the Python SDK's `__version__`). A plugin SDK release that
 removes or changes something Python plugins use also raises `OLDEST_VERSION` in
 `plugin-sdk/src/lib.rs`: the app then stops offering and loading the plugins made for an
-older SDK. It asks before committing, and makes no tag and pushes nothing. See
+older SDK. `make version-bump SDK=minor` (no `APP`) sets only the plugin SDK's, to release
+it alone (see [Releasing the plugin SDK alone](#releasing-the-plugin-sdk-alone)). It asks
+before committing, and makes no tag and pushes nothing. See
 [`scripts/version.sh`](../scripts/version.sh) for the details.
 
 ## Releasing
@@ -56,6 +58,8 @@ older SDK. It asks before committing, and makes no tag and pushes nothing. See
    ```
 
    The workflow checks that the tag matches the version in `Cargo.toml` and stops if not.
+   If the release raises the plugin SDK's version, tag it too, for the plugins
+   (`git tag sdk-v0.8.0`, `git push origin sdk-v0.8.0`): the bump commit prints both.
 
 3. Wait for the **Release** workflow to finish (Actions tab). It builds the packages
    (`.zip`, `.tar.gz`) and installers (Windows setup `.exe`, `.deb`, AppImage) and
@@ -78,6 +82,31 @@ older SDK. It asks before committing, and makes no tag and pushes nothing. See
    (Product management > Product identity). The Store listing texts are in `installer/store/` (one `.md` file per
    language); after changing them, `make store-listing` writes the CSV to import in
    Partner Center (Store listings > Import), with the images next to it.
+
+## Releasing the plugin SDK alone
+
+A plugin SDK release is an `sdk-vX.Y.Z` tag, on a commit whose `plugin-sdk/Cargo.toml` has
+that version. Rust plugins take the SDK at such a tag
+(`artwork-plugin-sdk = { git = "https://github.com/bzhmaddog/artwork-creator-app", tag = "sdk-v0.8.0" }`),
+so a plugin that needs a new SDK can be committed, built by CI and released without an
+app release. No workflow runs for it, and the app doesn't change: an app release ships
+whatever SDK `main` has then.
+
+```sh
+git switch -c release/sdk-v0.8.0
+make version-bump SDK=minor   # commit "Bump plugin SDK to 0.8.0"
+git push -u origin release/sdk-v0.8.0
+gh pr create --fill
+# once merged:
+git switch main && git pull
+git tag sdk-v0.8.0
+git push origin sdk-v0.8.0
+```
+
+`make version-check` counts the SDK's commits from its last release: the later of the
+last `sdk-vX.Y.Z` and `vX.Y.Z` tags. Released apps still load only the plugin interface
+versions they know, and run Python plugins with the SDK built into them: a plugin that
+needs a new `ABI_VERSION` or a new Python API reaches users only with an app that has it.
 
 ## Building the packages without releasing
 

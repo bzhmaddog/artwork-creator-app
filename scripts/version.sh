@@ -1,16 +1,19 @@
 #!/bin/sh
 # Suggests the next version from the commits since the last release and bumps the
 # version. Run with `make version-check` and `make version-bump-*`. A release is a vX.Y.Z
-# tag, made by hand (see docs/releasing.md).
+# tag, made by hand (see docs/releasing.md); a plugin SDK release is an sdk-vX.Y.Z tag,
+# with an app release or on its own.
 #
 # Usage:
 #   version.sh [check]
 #       Show the current version, the plugin SDK's, the last release (its vX.Y.Z
-#       tag), the commits since and the suggested next version, with the reason.
-#   version.sh bump VERSION|major|minor|patch [--sdk VERSION|major|minor|patch]
+#       tag) and SDK release (sdk-vX.Y.Z), the commits since and the suggested next
+#       version, with the reason.
+#   version.sh bump [VERSION|major|minor|patch] [--sdk VERSION|major|minor|patch]
 #       Set the app version (major, minor and patch count from the current one), and the
-#       plugin SDK version with --sdk, and commit it as "Bump version to X.Y.Z". Asks
-#       before committing; no tag is made and nothing is pushed.
+#       plugin SDK version with --sdk, and commit it as "Bump version to X.Y.Z"; with
+#       --sdk alone, only the SDK's, as "Bump plugin SDK to X.Y.Z". Asks before
+#       committing; no tag is made and nothing is pushed.
 #
 # Only commits that change what is shipped count: the paths in APP_PATHS (the app code,
 # translations, templates, plugin SDK and dependencies). Commits that only touch tooling,
@@ -25,7 +28,8 @@
 #   - anything else -> patch.
 # A version Cargo.toml was already bumped to is suggested when it is that far. With no
 # release yet, the current version is suggested as the first release. The plugin SDK's
-# next version is suggested the same way from the commits that changed plugin-sdk.
+# next version is suggested the same way from the commits that changed plugin-sdk since
+# its last release (the later of the last vX.Y.Z and sdk-vX.Y.Z tags).
 set -e
 
 cd "$(git rev-parse --show-toplevel)"
@@ -167,21 +171,35 @@ suggested_version() {
     esac
 }
 
-# The plugin SDK version to release with the app, suggested like the app's from the
-# commits that changed plugin-sdk since the last release; empty when it did not change
-# or Cargo.toml was already bumped that far. Sets $sdk_next and $sdk_reason; keeps the
-# app's $level and $reason.
+# Sets $sdk_tag to the last release of the plugin SDK: the last sdk-vX.Y.Z tag reachable
+# from HEAD, or the app's $tag when it is later (an app release ships the SDK too); empty
+# without either.
+last_sdk_release() {
+    sdk_tag=$(git describe --tags --abbrev=0 --match 'sdk-v[0-9]*' 2>/dev/null || true)
+    if [ -z "$sdk_tag" ] || { [ -n "$tag" ] && git merge-base --is-ancestor "$sdk_tag" "$tag"; }; then
+        sdk_tag=$tag
+    fi
+}
+
+# The plugin SDK version to release, suggested like the app's from the commits that
+# changed plugin-sdk since its last release; empty when it did not change or Cargo.toml
+# was already bumped that far. Sets $sdk_next and $sdk_reason; keeps the app's $level,
+# $reason and $range.
 sdk_suggested() {
     sdk_next=
     sdk_reason=
-    [ "$range" = HEAD ] && return
-    [ -n "$(git rev-list "$range" -- plugin-sdk)" ] || return 0
+    last_sdk_release
+    [ -n "$sdk_tag" ] || return 0
+    [ -n "$(git rev-list "$sdk_tag..HEAD" -- plugin-sdk)" ] || return 0
     sdk=$(toml_version "$SDK_TOML")
-    sdk_released=$(git show "$tag:$SDK_TOML" 2>/dev/null | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)
+    sdk_released=$(git show "$sdk_tag:$SDK_TOML" 2>/dev/null | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)
     sdk_released=${sdk_released:-$sdk}
     app_level=$level
     app_reason=$reason
+    app_range=$range
+    range="$sdk_tag..HEAD"
     classify "$sdk_released" plugin-sdk
+    range=$app_range
     sdk_reason=$reason
     version_gt "$(bump "$sdk_released" "$level")" "$sdk" && sdk_next=$(bump "$sdk_released" "$level")
     level=$app_level
@@ -199,6 +217,8 @@ cmd_check() {
     echo "Current version: $current"
     echo "Plugin SDK:      $(toml_version "$SDK_TOML")"
     echo "Last release:    ${tag:-none}"
+    last_sdk_release
+    echo "SDK release:     ${sdk_tag:-none}"
     if [ -n "$released" ] && version_gt "$current" "$released"; then
         echo "                 (Cargo.toml was bumped since)"
     fi
@@ -234,6 +254,9 @@ cmd_check() {
         else
             echo "Set it with: make version-bump APP=$next${sdk_next:+ SDK=$sdk_next}"
         fi
+    else
+        sdk_suggested
+        [ -z "$sdk_next" ] || echo "Release the plugin SDK alone with: make version-bump SDK=$sdk_next"
     fi
 }
 
@@ -258,18 +281,20 @@ cmd_bump() {
     done
 
     [ -z "$(git status --porcelain)" ] || die "the working tree has changes; commit or stash them first"
-    [ -n "$want" ] || die "give the version: make version-bump-patch|minor|major, or make version-bump APP=X.Y.Z (make version-check suggests one)"
+    [ -n "$want" ] || [ -n "$sdk_want" ] || die "give the version: make version-bump-patch|minor|major, or make version-bump APP=X.Y.Z, or SDK=... alone for the plugin SDK only (make version-check suggests them)"
 
     analyze_bumped
-    new=$(resolve "$current" "$want")
-    git rev-parse -q --verify "refs/tags/v$new" >/dev/null && die "v$new was already released"
+    new=$(resolve "$current" "${want:-$current}")
+    [ -n "$want" ] && git rev-parse -q --verify "refs/tags/v$new" >/dev/null && die "v$new was already released"
 
     sdk_old=$(toml_version "$SDK_TOML")
     sdk_new=
     [ -n "$sdk_want" ] && sdk_new=$(resolve "$sdk_old" "$sdk_want")
+    [ -n "$sdk_new" ] && git rev-parse -q --verify "refs/tags/sdk-v$sdk_new" >/dev/null && die "sdk-v$sdk_new was already released"
     [ "$new" != "$current" ] || [ -n "$sdk_new" ] || die "the version is $current already"
     subject="Bump version to $new"
     [ -n "$sdk_new" ] && subject="$subject (plugin SDK $sdk_new)"
+    [ "$new" = "$current" ] && subject="Bump plugin SDK to $sdk_new"
 
     echo "Branch: $(git branch --show-current)"
     if [ "$new" = "$current" ]; then
@@ -297,11 +322,25 @@ cmd_bump() {
     git add -A "$APP_TOML" "$SDK_TOML" "$SDK_PY" Cargo.lock
     git commit -q -m "$subject"
 
+    if [ "$new" = "$current" ]; then
+        echo "Plugin SDK set to $sdk_new. Nothing is pushed. To release it, merge this commit into"
+        echo "main through a pull request, then tag the merged main and push the tag:"
+        echo "  git switch main && git pull"
+        echo "  git tag sdk-v$sdk_new"
+        echo "  git push origin sdk-v$sdk_new"
+        echo "Plugins can then take it at that tag (see docs/releasing.md)."
+        return
+    fi
     echo "Version set to $new. Nothing is pushed. To release it, merge this commit into main"
     echo "through a pull request, then tag the merged main and push the tag:"
     echo "  git switch main && git pull"
     echo "  git tag v$new"
     echo "  git push origin v$new"
+    if [ -n "$sdk_new" ]; then
+        echo "and the plugin SDK's, for the plugins:"
+        echo "  git tag sdk-v$sdk_new"
+        echo "  git push origin sdk-v$sdk_new"
+    fi
     echo "GitHub Actions then builds the packages into a draft release to publish by hand;"
     echo "don't create the release on GitHub (see docs/releasing.md)."
 }
