@@ -795,6 +795,7 @@
   "TEMPLATE_IMPORTED_TEXT": "{name} is now in your templates.",
   "TEMPLATE_IMPORTED_TITLE": "Template imported",
   "TEMPLATE_IMPORTED_VERSION": "Imported",
+  "TEMPLATE_IMPORT_WHILE_EDITING": "Templates can't be imported while a template is edited: end the edit first.",
   "TEMPLATE_INSTALLED_VERSION": "Installed",
   "TEMPLATE_INVALID_COLOR": "{path}: invalid color \"{c}\" (expected #rrggbb)",
   "TEMPLATE_NAME": "Name",

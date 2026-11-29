@@ -828,6 +828,11 @@ pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEnt
         read.flatten()
             .map(|e| e.path())
             .filter(|p| p.is_dir())
+            // Hidden folders, such as an import being installed, aren't templates.
+            .filter(|p| {
+                !p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+            })
             .filter_map(|p| read_entry(&p))
             .map(|e| TemplateEntry {
                 origin,

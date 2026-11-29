@@ -122,13 +122,15 @@ impl ArtworkApp {
                 ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
                     let keys = self.shortcuts.texts(ui.ctx());
                     let idle = self.editing.is_none();
+                    // Not while an import waits for the user's choice.
+                    let free = idle && self.pending_import.is_none();
                     // Properties and Delete are about the template being edited.
                     for (command, can) in [
-                        (Command::NewTemplate, idle),
+                        (Command::NewTemplate, free),
                         (Command::ImportTemplate, idle),
                         (
                             Command::EditTemplate,
-                            idle && self.template_to_edit().is_some(),
+                            free && self.template_to_edit().is_some(),
                         ),
                         (
                             Command::ExportTemplate,
@@ -336,6 +338,12 @@ impl ArtworkApp {
             if !Self::works_while_editing(command) {
                 return;
             }
+        }
+        // While an import waits for the user's choice, no template is made or edited.
+        if self.pending_import.is_some()
+            && matches!(command, Command::NewTemplate | Command::EditTemplate)
+        {
+            return;
         }
         match command {
             Command::NewProject => self.leave(ctx, Leave::New),

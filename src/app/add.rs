@@ -199,8 +199,19 @@ impl ArtworkApp {
         let (zips, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
             .into_iter()
             .partition(|p| is(p, crate::template::archive::EXTENSION));
-        if !zips.is_empty() && self.editing.is_none() {
-            self.import_templates(zips);
+        if !zips.is_empty() {
+            if self.editing.is_none() {
+                self.import_templates(zips);
+            } else {
+                let title = tr!("TEMPLATE_NOT_IMPORTED_TITLE");
+                let text = tr!("TEMPLATE_IMPORT_WHILE_EDITING");
+                (self.toasts).push(Toast::new(
+                    "template_not_imported",
+                    Intent::Warning,
+                    title,
+                    text,
+                ));
+            }
         }
         let (svgs, images): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
             p.extension()

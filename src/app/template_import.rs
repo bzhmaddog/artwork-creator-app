@@ -329,7 +329,7 @@ impl ArtworkApp {
                     name = pending.installed.full_name()
                 );
                 let title = tr!("TEMPLATE_ALREADY_INSTALLED_TITLE");
-                (self.toasts).push(Toast::new("template_same", Intent::Error, title, &text));
+                (self.toasts).push(Toast::new("template_same", Intent::Info, title, &text));
             }
             Ok(Ok(pending)) => self.pending_import = Some(pending),
             Ok(Err(imported)) => self.install_import(&imported, None),
@@ -379,7 +379,13 @@ impl ArtworkApp {
     /// Esc cancels the import.
     pub(super) fn import_modal(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.pending_import.as_ref().filter(|p| {
-            p.comparing.is_none() && self.editing.is_none() && self.messages.is_empty()
+            // After the popups already up.
+            p.comparing.is_none()
+                && self.editing.is_none()
+                && self.messages.is_empty()
+                && self.orphans.is_empty()
+                && self.confirm_leave.is_none()
+                && self.overwrite.is_none()
         }) else {
             return;
         };
@@ -399,7 +405,7 @@ impl ArtworkApp {
         let Some(pending) = self
             .pending_import
             .as_mut()
-            .filter(|p| p.comparing.is_some())
+            .filter(|p| p.comparing.is_some() && self.editing.is_none())
         else {
             return;
         };

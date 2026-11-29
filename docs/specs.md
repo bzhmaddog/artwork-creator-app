@@ -203,7 +203,7 @@ does not fit on the page is flagged.
   its `template.json`, its drawings and its reference, in a folder named like the
   template's.
 - **Tools > Templates > Import template...**, or dropping zip files on the window (not while
-  a template is edited; several are imported one after the other), installs the template
+  a template is edited: a message says so; several are imported one after the other), installs the template
   of such a zip file into your templates (its files in a folder, or at the top of the zip). It is checked first, as
   the template list checks templates (see [Template check](#template-check)): one with
   errors, or a zip that holds no template, is refused with what is wrong; files it doesn't

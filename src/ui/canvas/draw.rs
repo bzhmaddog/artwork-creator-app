@@ -27,7 +27,11 @@ pub(super) fn paint_template(
     all: bool,
 ) {
     let cam = state.camera;
-    for (i, e) in elements.iter().enumerate().filter(|_| state.show_template) {
+    for (i, e) in elements
+        .iter()
+        .enumerate()
+        .filter(|_| all || state.show_template)
+    {
         if !all && !state.element_show.get(i).copied().unwrap_or(true) {
             continue;
         }

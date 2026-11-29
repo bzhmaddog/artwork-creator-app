@@ -795,6 +795,7 @@
   "TEMPLATE_IMPORTED_TEXT": "{name} est maintenant dans vos gabarits.",
   "TEMPLATE_IMPORTED_TITLE": "Gabarit importé",
   "TEMPLATE_IMPORTED_VERSION": "Importé",
+  "TEMPLATE_IMPORT_WHILE_EDITING": "Les gabarits ne peuvent pas être importés pendant l'édition d'un gabarit : terminez-la d'abord.",
   "TEMPLATE_INSTALLED_VERSION": "Installé",
   "TEMPLATE_INVALID_COLOR": "{path} : couleur invalide \"{c}\" (attendu #rrggbb)",
   "TEMPLATE_NAME": "Nom",

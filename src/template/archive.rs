@@ -73,11 +73,14 @@ impl Imported {
     /// it under its vendor and that name.
     pub fn rename(&mut self, name: &str) -> Result<(), String> {
         let config_file = |(n, _): &&(String, Arc<Vec<u8>>)| n == template::CONFIG_FILE;
-        let mut config: template::TemplateConfig = match self.files.0.iter().find(config_file) {
+        // Only its name changes: what this version of the app doesn't read is kept.
+        let mut config: serde_json::Value = match self.files.0.iter().find(config_file) {
             Some((_, data)) => serde_json::from_slice(data).map_err(|e| e.to_string())?,
-            None => template::TemplateConfig::default(),
+            None => serde_json::Value::Object(serde_json::Map::new()),
         };
-        config.name = Some(name.to_owned());
+        if let Some(object) = config.as_object_mut() {
+            object.insert("name".to_owned(), name.into());
+        }
         let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())? + "\n";
         self.files.0.retain(|(n, _)| n != template::CONFIG_FILE);
         self.files.0.push((
@@ -119,7 +122,7 @@ pub fn import(path: &Path) -> Result<Imported, String> {
         let name = file.name().map_err(|_| not_template())?.replace('\\', "/");
         let parts: Vec<String> = name
             .split('/')
-            .filter(|p| !p.is_empty())
+            .filter(|p| !p.is_empty() && *p != ".")
             .map(str::to_owned)
             .collect();
         // What macOS adds when it zips a folder.
@@ -140,26 +143,38 @@ pub fn import(path: &Path) -> Result<Imported, String> {
         left -= data.len() as u64;
         files.push((parts, Arc::new(data)));
     }
-    // Its files in a folder of their own, as exported, or at the top of the archive.
-    let top = files.first().map(|(p, _)| p[0].clone());
-    let in_folder = !files.is_empty()
-        && files
-            .iter()
-            .all(|(p, _)| p.len() > 1 && Some(&p[0]) == top.as_ref());
-    let id = match (in_folder, top) {
-        (true, Some(top)) => top,
-        _ => path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    };
-    let skip = usize::from(in_folder);
-    let files = TemplateFiles(
+    // Its files at the top of the archive, or in a folder of their own, as exported: the
+    // one folder holding a template.json, whatever else the archive holds beside it.
+    let config_at = |depth: usize| {
         files
+            .iter()
+            .filter(move |(p, _)| p.len() == depth && p[depth - 1] == template::CONFIG_FILE)
+    };
+    let top = if config_at(1).next().is_some() {
+        None
+    } else {
+        let mut folders = config_at(2).map(|(p, _)| p[0].clone());
+        match (folders.next(), folders.next()) {
+            (Some(folder), None) => Some(folder),
+            _ => None,
+        }
+    };
+    let files = TemplateFiles(match &top {
+        Some(top) => files
             .into_iter()
-            .map(|(p, data)| (p[skip..].join("/"), data))
+            .filter(|(p, _)| p.len() > 1 && p[0] == *top)
+            .map(|(p, data)| (p[1..].join("/"), data))
             .collect(),
-    );
+        None => files
+            .into_iter()
+            .map(|(p, data)| (p.join("/"), data))
+            .collect(),
+    });
+    let id = top.unwrap_or_else(|| {
+        path.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     // Read and checked from a folder of its own, as installed templates are.
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let staging = std::env::temp_dir().join(format!(
@@ -174,10 +189,7 @@ pub fn import(path: &Path) -> Result<Imported, String> {
         let errors: Vec<String> = crate::template::check::check_entry(&entry)
             .into_iter()
             .filter(|p| p.severity == crate::template::check::Severity::Error)
-            .map(|p| {
-                p.text
-                    .replace(&folder.display().to_string(), &path.display().to_string())
-            })
+            .map(|p| p.text)
             .collect();
         if !errors.is_empty() {
             return Err(tr!(
@@ -194,7 +206,9 @@ pub fn import(path: &Path) -> Result<Imported, String> {
             template: template::load(&entry)?,
             files: self::files(&entry)?,
         })
-    })();
+    })()
+    // Its errors name the archive, not the folder it was read from.
+    .map_err(|e| e.replace(&folder.display().to_string(), &path.display().to_string()));
     let _ = std::fs::remove_dir_all(&staging);
     checked
 }
@@ -213,19 +227,37 @@ pub fn install(
         Some(e) => e.folder.clone(),
         None => dir.join(template::unique_folder_name(&imported.id, taken, dir)),
     };
-    // Written beside it first: a failed write leaves the installed template as it was.
-    let name = folder
+    // Written beside it first, in a hidden folder (not listed as a template), and the
+    // installed one moved aside until the new one is in its place: a failure leaves the
+    // installed template as it was.
+    let base = folder
         .file_name()
-        .map(|n| format!("{} (import)", n.to_string_lossy()))
+        .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let staging = dir.join(template::unique_folder_name(&name, &[], dir));
+    let hidden = |what: &str| {
+        dir.join(template::unique_folder_name(
+            &format!(".{base} ({what})"),
+            &[],
+            dir,
+        ))
+    };
+    let staging = hidden("import");
+    let cannot = |e: std::io::Error| tr!("CANNOT_WRITE_FILE", path = folder.display(), e = e);
     let written = imported.files.write_into(&staging).and_then(|()| {
-        if folder.exists() {
-            std::fs::remove_dir_all(&folder)
-                .map_err(|e| tr!("CANNOT_DELETE_FOLDER", path = folder.display(), e = e))?;
+        let aside = folder.exists().then(|| hidden("replaced"));
+        if let Some(aside) = &aside {
+            std::fs::rename(&folder, aside).map_err(cannot)?;
         }
-        std::fs::rename(&staging, &folder)
-            .map_err(|e| tr!("CANNOT_WRITE_FILE", path = folder.display(), e = e))
+        if let Err(e) = std::fs::rename(&staging, &folder) {
+            if let Some(aside) = &aside {
+                let _ = std::fs::rename(aside, &folder);
+            }
+            return Err(cannot(e));
+        }
+        if let Some(aside) = aside {
+            let _ = std::fs::remove_dir_all(aside);
+        }
+        Ok(())
     });
     if let Err(e) = written {
         let _ = std::fs::remove_dir_all(&staging);
@@ -326,6 +358,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(imported.id, "My stick");
         assert_eq!(imported.files.fingerprint(), files.fingerprint());
+    }
+
+    #[test]
+    fn the_folder_holding_template_json_is_read_whatever_is_beside_it() {
+        let dir = temp("template-import-stray");
+        let entry = provided();
+        let files = TemplateFiles::read(&entry).unwrap();
+        let in_folder: Vec<(String, &[u8])> = (files.0.iter())
+            .map(|(n, d)| (format!("t16/{n}"), d.as_slice()))
+            .chain([("README.txt".to_owned(), &b"read me"[..])])
+            .collect();
+        let stray = dir.join("stray.zip");
+        let list: Vec<(&str, &[u8])> = in_folder.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+        zip_of(&stray, &list);
+        let dotted: Vec<(String, &[u8])> = (files.0.iter())
+            .map(|(n, d)| (format!("./{n}"), d.as_slice()))
+            .collect();
+        let dot = dir.join("dot.zip");
+        let list: Vec<(&str, &[u8])> = dotted.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+        zip_of(&dot, &list);
+        let (stray, dot) = (import(&stray), import(&dot));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stray = stray.unwrap();
+        assert_eq!(stray.id, "t16");
+        assert_eq!(stray.files.fingerprint(), files.fingerprint());
+        let dot = dot.unwrap();
+        assert_eq!(dot.id, "dot");
+        assert_eq!(dot.files.fingerprint(), files.fingerprint());
+    }
+
+    #[test]
+    fn renaming_keeps_what_the_app_does_not_read() {
+        let dir = temp("template-import-rename");
+        let entry = provided();
+        let path = dir.join("t16.zip");
+        export(&entry, &path).unwrap();
+        let mut imported = import(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = |i: &Imported| -> serde_json::Value {
+            let (_, data) = (i.files.0.iter())
+                .find(|(n, _)| n == template::CONFIG_FILE)
+                .unwrap();
+            serde_json::from_slice(data).unwrap()
+        };
+        let mut json = config(&imported);
+        json["future"] = serde_json::json!({"kept": true});
+        let data = serde_json::to_vec(&json).unwrap();
+        for (n, d) in &mut imported.files.0 {
+            if n == template::CONFIG_FILE {
+                *d = Arc::new(data.clone());
+            }
+        }
+        imported.rename("Copy of T16").unwrap();
+        let renamed = config(&imported);
+        assert_eq!(renamed["name"], "Copy of T16");
+        assert_eq!(renamed["future"]["kept"], true);
+        assert_eq!(renamed["elements"], json["elements"]);
     }
 
     #[test]
