@@ -52,6 +52,18 @@ pub(crate) fn danger_button(text: &str) -> egui::Button<'static> {
         .fill(crate::ui::tokens::DANGER)
 }
 
+/// How wide `text` is on one line, to leave it room before it is drawn.
+pub(crate) fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle) -> f32 {
+    let wrap = Some(egui::TextWrapMode::Extend);
+    let galley = egui::WidgetText::from(text).into_galley(ui, wrap, f32::INFINITY, style);
+    galley.size().x
+}
+
+/// How wide a button with `text` is.
+pub(crate) fn button_width(ui: &egui::Ui, text: &str) -> f32 {
+    text_width(ui, text, egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.x
+}
+
 /// A menu entry with its command's shortcut, if it has one, at the right.
 pub(super) fn menu_entry<'a>(label: &'a str, shortcut: Option<&String>) -> egui::Button<'a> {
     let b = egui::Button::new(label);

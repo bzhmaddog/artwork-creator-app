@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 
 use egui::Ui;
 
-use crate::app::{danger_button, dialog};
+use crate::app::{button_width, danger_button, dialog, text_width};
 use crate::i18n::{tr, tr_n};
 use crate::render::effects::repository::Download;
 use crate::template::archive::Imported;
@@ -842,29 +842,51 @@ impl Manager {
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                const GAP: f32 = 12.0;
+                let right = ui.max_rect().right();
+                let height = ui.spacing().interact_size.y;
+                // The status column is as wide as its widest text, Remove sits at the right
+                // edge, and the address takes the width left.
+                let mut status = text_width(ui, tr!("REPOSITORY_TEMPLATES"), egui::TextStyle::Body);
+                for r in &self.repos {
+                    let text = match &r.index {
+                        Fetch::Loading(_) => continue,
+                        Fetch::Ready(index) => {
+                            tr_n!("REPOSITORY_TEMPLATE_COUNT", index.templates.len()).to_string()
+                        }
+                        Fetch::Failed(_) => tr!("REPOSITORY_STATUS_FAILED").to_owned(),
+                    };
+                    status = status.max(text_width(ui, &text, egui::TextStyle::Body));
+                }
+                let status = status.max(height);
+                let button = button_width(ui, tr!("REMOVE_REPOSITORY"));
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                let mut address = 0.0;
                 egui::Grid::new("template_repositories")
                     .num_columns(4)
-                    .spacing([12.0, 6.0])
+                    .spacing([GAP, 6.0])
                     .striped(true)
                     .show(ui, |ui| {
-                        for header in [
-                            tr!("REPOSITORY_NAME"),
-                            tr!("REPOSITORY_ADDRESS"),
-                            tr!("REPOSITORY_TEMPLATES"),
+                        ui.strong(tr!("REPOSITORY_NAME"));
+                        address =
+                            (right - ui.cursor().left() - status - button - 2.0 * GAP).max(0.0);
+                        for (width, header) in [
+                            (address, tr!("REPOSITORY_ADDRESS")),
+                            (status, tr!("REPOSITORY_TEMPLATES")),
                         ] {
-                            ui.strong(header);
+                            ui.allocate_ui_with_layout(egui::vec2(width, height), left, |ui| {
+                                ui.set_min_width(width);
+                                ui.strong(header);
+                            });
                         }
-                        // The last column takes the rest of the width, Remove at its right.
-                        ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                         ui.end_row();
                         for (i, r) in self.repos.iter().enumerate() {
                             match &r.index {
                                 Fetch::Ready(index) => ui.label(&index.name),
                                 _ => ui.label("?"),
                             };
-                            let size = egui::vec2(URL_WIDTH, ui.spacing().interact_size.y);
-                            let left = egui::Layout::left_to_right(egui::Align::Center);
-                            ui.allocate_ui_with_layout(size, left, |ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(address, height), left, |ui| {
+                                ui.set_min_width(address);
                                 let url = egui::RichText::new(&r.url).weak();
                                 ui.add(egui::Label::new(url).truncate())
                                     .on_hover_text(&r.url);
@@ -881,14 +903,9 @@ impl Manager {
                                     ui.weak(tr!("REPOSITORY_STATUS_FAILED")).on_hover_text(e);
                                 }
                             }
-                            let row =
-                                egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-                            let right = egui::Layout::right_to_left(egui::Align::Center);
-                            ui.allocate_ui_with_layout(row, right, |ui| {
-                                if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
-                                    remove = Some(i);
-                                }
-                            });
+                            if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
+                                remove = Some(i);
+                            }
                             ui.end_row();
                         }
                     });
@@ -1201,5 +1218,41 @@ mod tests {
         };
         assert_eq!(imported.id, "cosmox-t16");
         assert_eq!(imported.source.unwrap().repository, url);
+    }
+    #[test]
+    fn the_repositories_tab_lines_up_its_remove_buttons() {
+        let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
+        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let ok = format!("{base}templates.json");
+        let bad = "http://127.0.0.1:1/templates.json".to_owned();
+        let mut m = Manager::with(Repositories::read_from(None));
+        m.repos.clear();
+        m.tab = Tab::Repositories;
+        for url in [bad, ok] {
+            m.repos.push(Repo {
+                index: Fetch::start(&url),
+                url,
+            });
+        }
+        let ctx = egui::Context::default();
+        wait(&ctx, &mut m, |_, m| {
+            m.repos
+                .iter()
+                .all(|r| !matches!(r.index, Fetch::Loading(_)))
+        });
+        let mut first = None;
+        for _ in 0..4 {
+            let (_, texts) = frame(&ctx, &mut m, Vec::new());
+            let removes: Vec<_> = (texts.iter())
+                .filter(|(t, _)| t == tr!("REMOVE_REPOSITORY"))
+                .map(|(_, r)| r.left())
+                .collect();
+            assert_eq!(removes.len(), 2);
+            assert_eq!(removes[0], removes[1]);
+            let failed = find(&texts, tr!("REPOSITORY_STATUS_FAILED")).unwrap();
+            assert!(failed.right() < removes[0]);
+            // The same place from one frame to the next.
+            assert_eq!(*first.get_or_insert(removes[0]), removes[0]);
+        }
     }
 }

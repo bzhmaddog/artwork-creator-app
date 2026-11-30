@@ -9,7 +9,10 @@ mod template_edit;
 mod template_import;
 mod version_check;
 pub use dialogs::set_interaction;
-pub(crate) use dialogs::{at_left_edge, danger_button, dialog, dialog_button_row, dialog_buttons};
+pub(crate) use dialogs::{
+    at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
+    text_width,
+};
 use dialogs::{menu_entry, padded, panel_grid};
 use file::modified_time;
 use project_template::problem_list;
