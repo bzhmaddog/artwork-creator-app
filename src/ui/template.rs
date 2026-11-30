@@ -33,8 +33,9 @@ pub enum Dialog {
         name: String,
         /// The copy's, as the user may change it.
         copy: String,
-        /// Provided with the app (else only the project has it).
-        provided: bool,
+        /// Where it is: provided with the app, installed read-only, or only in the
+        /// project.
+        origin: crate::template::Origin,
     },
 }
 
@@ -66,11 +67,7 @@ impl Dialog {
                 others,
                 replacement,
             } => delete_dialog(ctx, name, others.as_deref(), replacement),
-            Dialog::EditCopy {
-                name,
-                copy,
-                provided,
-            } => edit_copy_dialog(ctx, name, copy, *provided),
+            Dialog::EditCopy { name, copy, origin } => edit_copy_dialog(ctx, name, copy, *origin),
         }
     }
 }
@@ -231,16 +228,23 @@ fn delete_dialog(
 
 /// Says that editing the template `name` edits a copy, saved into the user's templates,
 /// and asks the copy's name (`copy`, proposed); Edit a copy goes on.
-fn edit_copy_dialog(ctx: &egui::Context, name: &str, copy: &mut String, provided: bool) -> Outcome {
+fn edit_copy_dialog(
+    ctx: &egui::Context,
+    name: &str,
+    copy: &mut String,
+    origin: crate::template::Origin,
+) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = dialog(ctx, "edit_template_copy").show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("EDIT_TEMPLATE_COPY_TITLE", name = name));
         ui.add_space(4.0);
-        let why = if provided {
-            tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name)
-        } else {
-            tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name)
+        let why = match origin {
+            crate::template::Origin::Provided => tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name),
+            crate::template::Origin::Installed => {
+                tr!("EDIT_TEMPLATE_COPY_INSTALLED", name = name)
+            }
+            _ => tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name),
         };
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
         ui.add_space(4.0);
@@ -577,7 +581,7 @@ mod previews {
             Dialog::EditCopy {
                 name: "Cosmox - T16".into(),
                 copy: "Copy of T16".into(),
-                provided: true,
+                origin: crate::template::Origin::Provided,
             },
         )]);
         for (name, dialog) in dialogs {

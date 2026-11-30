@@ -34,6 +34,17 @@ pub fn data_dir() -> Option<std::path::PathBuf> {
     eframe::storage_dir(APP_ID)
 }
 
+/// Where the app keeps what it can download again (template thumbnails and zips): the
+/// `cache` folder of its data folder; it may not exist yet.
+pub fn cache_dir() -> Option<std::path::PathBuf> {
+    // The tests keep theirs apart from the user's.
+    if cfg!(test) {
+        let dir = format!("artwork-creator-test-cache-{}", std::process::id());
+        return Some(std::env::temp_dir().join(dir));
+    }
+    data_dir().map(|d| d.join("cache"))
+}
+
 /// Finds a folder the app ships with (`templates`, `plugins`): next to the executable
 /// first, then in `../share/artwork-creator/` from it (where the Linux packages install
 /// it), then in the working directory.

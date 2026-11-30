@@ -1,4 +1,4 @@
-//! The template editor's reference: a DXF, SVG, PNG or PDF file the template's shapes are
+//! The template editor's reference: a DXF, SVG, PNG, JPEG or PDF file the template's shapes are
 //! drawn over, shown at its true size as an image layer below every element. Only the
 //! editor shows it (see `template::edit`).
 
@@ -9,7 +9,7 @@ use crate::document::{Layer, P2};
 use crate::i18n::tr;
 
 /// The files a reference can be.
-pub const EXTENSIONS: &[&str] = &["dxf", "svg", "png", "pdf"];
+pub const EXTENSIONS: &[&str] = &["dxf", "svg", "png", "jpg", "jpeg", "pdf"];
 /// Pixels per mm the drawings (DXF, SVG, PDF) are rendered at, unless that makes them
 /// larger than `MAX_SIDE`.
 const PX_PER_MM: f64 = 10.0;
@@ -57,6 +57,7 @@ fn render(path: &Path) -> Result<Rendered, String> {
         .unwrap_or_default();
     match ext.as_str() {
         "png" => png(data).map_err(|e| fail(&e)),
+        "jpg" | "jpeg" => jpeg(&data).map_err(|e| fail(&e)),
         "svg" => svg(&data).map_err(|e| fail(&e)),
         "pdf" => pdf(data).map_err(|e| fail(&e)),
         "dxf" => dxf(path).map_err(|e| fail(&e)),
@@ -89,6 +90,120 @@ fn png(data: Vec<u8>) -> Result<Rendered, String> {
         size_px,
         png: data,
     })
+}
+
+/// Decoded, turned as its EXIF orientation says (a phone's photo comes upright), and
+/// made a PNG (no larger than `MAX_SIDE`); its size from its resolution, the JFIF header's
+/// or else the EXIF's, 96 DPI when neither says.
+fn jpeg(data: &[u8]) -> Result<Rendered, String> {
+    use image::ImageDecoder;
+    use image::metadata::Orientation;
+    let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(data))
+        .map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let exif = decoder.exif_metadata().ok().flatten();
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    img.apply_orientation(orientation);
+    let dpi = jfif_dpi(data)
+        .or_else(|| exif.as_deref().and_then(exif_dpi))
+        .unwrap_or([96.0; 2]);
+    // Turned a quarter, its columns are its rows.
+    let turned = matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    let [dx, dy] = if turned { [dpi[1], dpi[0]] } else { dpi };
+    let size_mm = [
+        img.width() as f32 * 25.4 / dx,
+        img.height() as f32 * 25.4 / dy,
+    ];
+    if img.width().max(img.height()) as f64 > MAX_SIDE {
+        let side = MAX_SIDE as u32;
+        img = img.resize(side, side, image::imageops::FilterType::Triangle);
+    }
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(Rendered {
+        png,
+        size_px: [img.width(), img.height()],
+        size_mm,
+    })
+}
+
+/// The resolution a JPEG's JFIF header gives, in dots per inch (x, y); `None` when it
+/// has none, or gives only the pixels' proportions.
+fn jfif_dpi(data: &[u8]) -> Option<[f32; 2]> {
+    let mut i = 2;
+    // Its segments, up to the image data.
+    while i + 4 <= data.len() && data[i] == 0xFF {
+        let marker = data[i + 1];
+        if marker == 0xDA || marker == 0xD9 {
+            return None;
+        }
+        let len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
+        let segment = data.get(i + 4..i + 2 + len)?;
+        if marker == 0xE0 && segment.len() >= 12 && segment.starts_with(b"JFIF\0") {
+            let per_inch = match segment[7] {
+                1 => 1.0,
+                2 => 2.54,
+                _ => return None,
+            };
+            let x = u16::from_be_bytes([segment[8], segment[9]]) as f32;
+            let y = u16::from_be_bytes([segment[10], segment[11]]) as f32;
+            return (x > 0.0 && y > 0.0).then_some([x * per_inch, y * per_inch]);
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// The resolution an EXIF block (its TIFF data) gives, in dots per inch (x, y): its
+/// first directory's XResolution and YResolution, in inches or centimeters as its
+/// ResolutionUnit says (inches when it doesn't).
+fn exif_dpi(tiff: &[u8]) -> Option<[f32; 2]> {
+    let little = match tiff.get(0..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| -> Option<u16> {
+        let b = [*tiff.get(at)?, *tiff.get(at + 1)?];
+        Some(if little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let u32_at = |at: usize| -> Option<u32> {
+        let b: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
+        Some(if little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
+    };
+    let ifd = u32_at(4)? as usize;
+    let (mut x, mut y, mut per_inch) = (None, None, 1.0);
+    for k in 0..u16_at(ifd)? as usize {
+        let entry = ifd + 2 + 12 * k;
+        let rational = || -> Option<f32> {
+            let at = u32_at(entry + 8)? as usize;
+            let (num, den) = (u32_at(at)?, u32_at(at + 4)?);
+            (num > 0 && den > 0).then(|| num as f32 / den as f32)
+        };
+        match u16_at(entry)? {
+            0x011A => x = rational(),
+            0x011B => y = rational(),
+            // ResolutionUnit: 2 inches, 3 centimeters.
+            0x0128 if u16_at(entry + 8)? == 3 => per_inch = 2.54,
+            _ => {}
+        }
+    }
+    Some([x? * per_inch, y? * per_inch])
 }
 
 /// Rendered with resvg; its size as the SVG says (CSS pixels, 96 to the inch, without
@@ -242,6 +357,82 @@ mod tests {
         let l = layer(2, &dxf).unwrap();
         assert!(l.size_mm()[0] > 10.0);
         assert!(image::load_from_memory(l.data.as_ref().unwrap()).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A JPEG of `w` x `h` pixels, at `dpi` in its JFIF header if given, with `exif` (TIFF
+    /// data) if given.
+    fn small_jpeg(w: u32, h: u32, dpi: Option<u16>, exif: Option<Vec<u8>>) -> Vec<u8> {
+        use image::ImageEncoder;
+        use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
+        let img = image::RgbImage::from_fn(w, h, |x, _| image::Rgb([(x % 256) as u8, 0, 0]));
+        let mut out = Vec::new();
+        let mut encoder = JpegEncoder::new(&mut out);
+        encoder.set_pixel_density(match dpi {
+            Some(d) => PixelDensity::dpi(d),
+            None => PixelDensity {
+                density: (1, 1),
+                unit: PixelDensityUnit::PixelAspectRatio,
+            },
+        });
+        if let Some(exif) = exif {
+            encoder.set_exif_metadata(exif).unwrap();
+        }
+        encoder
+            .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        out
+    }
+
+    /// Little-endian EXIF data with one directory: an orientation, and a resolution of
+    /// `res` per centimeter.
+    fn exif(orientation: u16, res: u32) -> Vec<u8> {
+        let mut t = b"II*\0".to_vec();
+        t.extend(8u32.to_le_bytes());
+        t.extend(4u16.to_le_bytes());
+        // Entries (12 bytes each) from 10, then 4 for the next directory: values at 62.
+        let entry = |t: &mut Vec<u8>, tag: u16, kind: u16, value: u32| {
+            t.extend(tag.to_le_bytes());
+            t.extend(kind.to_le_bytes());
+            t.extend(1u32.to_le_bytes());
+            t.extend(value.to_le_bytes());
+        };
+        entry(&mut t, 0x0112, 3, orientation as u32);
+        entry(&mut t, 0x011A, 5, 62);
+        entry(&mut t, 0x011B, 5, 70);
+        entry(&mut t, 0x0128, 3, 3);
+        t.extend(0u32.to_le_bytes());
+        for _ in 0..2 {
+            t.extend(res.to_le_bytes());
+            t.extend(1u32.to_le_bytes());
+        }
+        t
+    }
+
+    #[test]
+    fn a_jpeg_comes_at_its_resolution_and_upright() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-reference-jpg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let size = |data: Vec<u8>, name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, data).unwrap();
+            let l = layer(1, &path).unwrap();
+            assert!(image::load_from_memory(l.data.as_ref().unwrap()).is_ok());
+            (l.size_mm(), l.size_px)
+        };
+        let near = |[w, h]: P2, [ew, eh]: P2| (w - ew).abs() < 0.1 && (h - eh).abs() < 0.1;
+        // 200 DPI in its JFIF header: 400 x 200 px are 50.8 x 25.4 mm.
+        let (mm, px) = size(small_jpeg(400, 200, Some(200), None), "a.jpg");
+        assert!(near(mm, [50.8, 25.4]), "{mm:?}");
+        assert_eq!(px, [400, 200]);
+        // No resolution: 96 DPI.
+        let (mm, _) = size(small_jpeg(96, 48, None, None), "b.jpeg");
+        assert!(near(mm, [25.4, 12.7]), "{mm:?}");
+        // Its EXIF's, 40 per cm (101.6 DPI), turned a quarter (6: 90° clockwise).
+        let (mm, px) = size(small_jpeg(400, 200, None, Some(exif(6, 40))), "c.JPG");
+        assert_eq!(px, [200, 400]);
+        assert!(near(mm, [50.0, 100.0]), "{mm:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

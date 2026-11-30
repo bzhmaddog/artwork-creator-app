@@ -155,6 +155,9 @@ pub struct LayersOutput {
     pub add_element: Option<ElementKind>,
     /// The Reference button was clicked: choose the template's reference file.
     pub choose_reference: bool,
+    /// Set scale... was clicked in the reference's Properties: measure a known length on
+    /// it.
+    pub scale_reference: bool,
     /// The height the layer list and its toolbar would take without a limit.
     pub natural_height: f32,
 }

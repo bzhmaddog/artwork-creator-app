@@ -288,14 +288,19 @@ impl ArtworkApp {
                 .installed(&entry.id)
                 .is_some_and(|e| e.folder == entry.folder);
         if !user && copy_name.is_none() {
-            let provided = entry.origin == template::Origin::Provided
-                && self
-                    .installed(&entry.id)
-                    .is_some_and(|e| e.folder == entry.folder);
+            // Provided or installed read-only, else only in the project.
+            let installed = self
+                .installed(&entry.id)
+                .is_some_and(|e| e.folder == entry.folder);
+            let origin = if installed {
+                entry.origin
+            } else {
+                template::Origin::Project
+            };
             self.template_dialog = Some(crate::ui::template::Dialog::EditCopy {
                 name: entry.full_name(),
                 copy: self.copy_name(&entry.name, entry.vendor.as_deref()),
-                provided,
+                origin,
             });
             return;
         }
@@ -391,6 +396,7 @@ impl ArtworkApp {
             history,
             selected: self.selected.take(),
             confirm_end: false,
+            confirm_export: false,
             then_quit: false,
             check: None,
             comparing: None,
@@ -469,10 +475,7 @@ impl ArtworkApp {
                 }
                 // Listed at once, a new folder too: Delete and Open folder find it. The
                 // project's template is checked again when editing ends.
-                self.templates = template::scan_all(
-                    self.templates_dir.as_deref(),
-                    self.user_templates_dir.as_deref(),
-                );
+                self.templates = self.scan_templates();
                 self.dirty = self.is_modified();
             }
             Err(e) => {
@@ -643,13 +646,43 @@ impl ArtworkApp {
         }
     }
 
-    /// Deletes the user template being edited, and ends editing it. Projects that use it
-    /// keep their own copy of it.
+    /// The template Delete acts on: the user template being edited (a provided or
+    /// read-only one is edited as a copy, which isn't installed until saved), else the
+    /// project's template, installed in any folder.
+    pub(super) fn template_to_delete(&self) -> Option<&TemplateEntry> {
+        if let Some(id) = &self.delete_target {
+            return self
+                .installed(id)
+                .filter(|e| e.origin != template::Origin::Project);
+        }
+        if self.editing.is_some() {
+            return self.edited_user_template();
+        }
+        self.installed(self.doc.template.as_deref()?)
+    }
+
+    /// Deletes the template being edited, and ends editing it, or the project's template.
+    /// Projects that use it keep their own copy of it.
     pub(super) fn delete_template(&mut self, replacement: Option<String>) -> Result<(), String> {
         let entry = self
-            .edited_user_template()
+            .template_to_delete()
             .ok_or_else(|| tr!("NO_TEMPLATE_TO_DELETE").to_owned())?;
+        let project_uses = self.doc.template.as_deref() == Some(entry.id.as_str());
         entry.delete()?;
+        if self.editing.is_none() {
+            self.rescan_templates();
+            // One picked in the template manager that the project doesn't use: done.
+            if self.delete_target.is_some() && !project_uses {
+                return Ok(());
+            }
+            // The project's: it takes the one chosen in the dialog (Undo goes back).
+            let page = replacement.is_some();
+            self.select_template(replacement);
+            if page {
+                self.use_template_page();
+            }
+            return Ok(());
+        }
         let in_use = self.project_uses_edited_template();
         if let Some(editing) = &mut self.editing {
             // Nothing left for the project to take.
@@ -675,10 +708,37 @@ impl ArtworkApp {
             .is_some_and(|e| e.id.is_some() && e.project.template == e.id)
     }
 
+    /// The question asked before deleting the installed template `id`, picked in the
+    /// template manager; with the template the project uses instead, when it uses it.
+    pub(super) fn ask_delete_installed(&mut self, id: String) {
+        if self.editing.is_some() {
+            return;
+        }
+        let Some(entry) = self
+            .installed(&id)
+            .filter(|e| e.origin != template::Origin::Project)
+        else {
+            return;
+        };
+        let in_use = self.doc.template.as_deref() == Some(id.as_str());
+        let others = in_use.then(|| {
+            (self.templates.iter())
+                .filter(|t| t.id != id)
+                .cloned()
+                .collect()
+        });
+        self.template_dialog = Some(crate::ui::template::Dialog::Delete {
+            name: entry.full_name(),
+            others,
+            replacement: None,
+        });
+        self.delete_target = Some(id);
+    }
+
     /// The question asked before deleting the template being edited.
     pub(super) fn ask_delete_template(&mut self) {
-        let in_use = self.project_uses_edited_template();
-        let Some(entry) = self.edited_user_template() else {
+        let in_use = self.editing.is_none() || self.project_uses_edited_template();
+        let Some(entry) = self.template_to_delete() else {
             return;
         };
         // What the project may use instead: any other template.
@@ -694,6 +754,16 @@ impl ArtworkApp {
             others,
             replacement: None,
         });
+    }
+
+    /// Starts setting the scale of the template's reference by a known length on the
+    /// canvas (see `canvas::Measure`), the reference selected.
+    pub(super) fn scale_template_reference(&mut self) {
+        let Some(id) = crate::template::edit::reference(&self.doc).map(|l| l.id) else {
+            return;
+        };
+        self.selected = Some(id);
+        self.canvas.measure = Some(crate::ui::canvas::Measure::new(id));
     }
 
     /// Opens the dialog to choose the reference of the template being edited.
@@ -738,12 +808,11 @@ impl ArtworkApp {
         let Some(entry) = self.template_to_edit() else {
             return;
         };
-        let user = entry.origin == template::Origin::User;
         let keys = self.shortcuts.texts(ui.ctx());
-        let hint = if user {
-            tr!("EDIT_TEMPLATE_HINT")
-        } else {
-            tr!("EDIT_PROVIDED_TEMPLATE_HINT")
+        let hint = match entry.origin {
+            template::Origin::User => tr!("EDIT_TEMPLATE_HINT"),
+            template::Origin::Installed => tr!("EDIT_INSTALLED_TEMPLATE_HINT"),
+            _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
         };
         if ui
             .button(tr!("EDIT_TEMPLATE_BUTTON"))

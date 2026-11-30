@@ -290,6 +290,9 @@ impl ArtworkApp {
         if out.choose_reference {
             self.pick_template_reference(ctx);
         }
+        if out.scale_reference {
+            self.scale_template_reference();
+        }
     }
 
     /// Bottom bar: zoom, page size, cursor position and warnings.

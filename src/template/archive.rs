@@ -66,6 +66,12 @@ pub struct Imported {
     pub template: template::Template,
     /// The files it uses; anything else the archive held is left out.
     pub files: TemplateFiles,
+    /// The repository it was downloaded from, written into its folder once installed
+    /// (`source.json`); `None` for a zip the user imported.
+    pub source: Option<template::repository::Source>,
+    /// Installed read-only, into the installed templates folder (editing it makes a
+    /// copy), rather than as one of the user's.
+    pub read_only: bool,
 }
 
 impl Imported {
@@ -90,6 +96,8 @@ impl Imported {
         self.files.0.sort_by(|a, b| a.0.cmp(&b.0));
         self.name = name.to_owned();
         self.id = self.full_name();
+        // Renamed, it is no longer the repository's template.
+        self.source = None;
         Ok(())
     }
 
@@ -205,6 +213,8 @@ pub fn import(path: &Path) -> Result<Imported, String> {
             version: entry.version.clone(),
             template: template::load(&entry)?,
             files: self::files(&entry)?,
+            source: None,
+            read_only: false,
         })
     })()
     // Its errors name the archive, not the folder it was read from.
@@ -263,6 +273,21 @@ pub fn install(
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
+    // Where it comes from, with its files as installed; a template replaced loses what
+    // it said.
+    match &imported.source {
+        Some(source) => {
+            let fingerprint = imported.files.fingerprint();
+            template::repository::Source {
+                fingerprint,
+                ..source.clone()
+            }
+            .write(&folder)?;
+        }
+        None => {
+            let _ = std::fs::remove_file(folder.join(template::repository::SOURCE_FILE));
+        }
+    }
     Ok(folder)
 }
 
@@ -279,11 +304,7 @@ mod tests {
     }
 
     fn provided() -> TemplateEntry {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        template::scan(&dir)
-            .into_iter()
-            .find(|t| t.id == "cosmox - T16")
-            .expect("provided T16 template")
+        template::tests::t16()
     }
 
     fn zip_of(path: &Path, files: &[(&str, &[u8])]) {

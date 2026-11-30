@@ -147,8 +147,8 @@ fn template_import_preview() {
                 });
         });
         ui.add_space(20.0);
-        import_compare_bar_body(ui, true);
-        import_compare_bar_body(ui, false);
+        import_compare_bar_body(ui, "Cosmox - T16 is already installed.", true);
+        import_compare_bar_body(ui, "Cosmox - T16 is already installed.", false);
     });
 }
 

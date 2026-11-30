@@ -1,9 +1,26 @@
 //! Importing and exporting templates as zip files (see `template::archive`). An import
-//! of a template already installed, by folder or by name, asks first whether it goes
-//! beside it or, for one of the user's, replaces it, and can compare them on the canvas.
+//! asks first how the template is installed: read-only (in the installed templates
+//! folder; editing it makes a copy) or as an editable copy (in the user's templates).
+//! One of a template already installed, by folder or by name, then asks whether it goes
+//! beside it or, for one installed the same way, replaces it, and can compare them on the
+//! canvas.
 
 use super::*;
 use crate::template::archive::Imported;
+
+/// A template to import: a zip the user picked, or one downloaded from a repository
+/// (already read and checked).
+pub(super) enum Import {
+    Archive(PathBuf),
+    Downloaded(Box<Imported>),
+}
+
+/// A checked import waiting for the user to choose how it is installed.
+pub(super) struct ImportMode {
+    imported: Imported,
+    /// Read-only, else an editable copy (the default).
+    read_only: bool,
+}
 
 /// A checked import of a template already installed, waiting for the user's choice.
 pub(super) struct PendingImport {
@@ -14,6 +31,8 @@ pub(super) struct PendingImport {
     comparing: Option<Template>,
     /// The name it takes when kept beside the installed one ("Copy of T16").
     copy_name: String,
+    /// The installed template has the very same files: there is nothing to import.
+    same_files: bool,
 }
 
 /// What the user chose about a pending import.
@@ -57,6 +76,7 @@ impl PendingImport {
             });
         match same {
             Some(t) => Ok(Self {
+                same_files: files_match(t, &imported),
                 installed: t.clone(),
                 copy_name: super::template_edit::copy_name(
                     templates,
@@ -70,15 +90,23 @@ impl PendingImport {
         }
     }
 
-    /// The installed template has the very same files: there is nothing to import.
-    fn same_files(&self) -> bool {
-        template::archive::files(&self.installed)
-            .is_ok_and(|f| f.fingerprint() == self.imported.files.fingerprint())
+    /// Only a template installed as the import will be can be replaced: one of the
+    /// user's by an editable copy, one installed read-only by a read-only import. A
+    /// provided one stays.
+    fn can_replace(&self) -> bool {
+        self.installed.origin == target_origin(&self.imported)
     }
 
-    /// Only one of the user's templates can be replaced: a provided one stays.
-    fn can_replace(&self) -> bool {
-        self.installed.origin == template::Origin::User
+    /// What the popup and the comparison bar say about the installed template.
+    fn text(&self) -> String {
+        let name = self.installed.full_name();
+        let text = match self.installed.origin {
+            _ if self.can_replace() => tr!("TEMPLATE_ALREADY_INSTALLED_TEXT", name = name),
+            template::Origin::User => tr!("TEMPLATE_ALREADY_EDITABLE_TEXT", name = name),
+            template::Origin::Installed => tr!("TEMPLATE_ALREADY_READ_ONLY_TEXT", name = name),
+            _ => tr!("TEMPLATE_ALREADY_PROVIDED_TEXT", name = name),
+        };
+        text.to_owned()
     }
 
     /// The installed and the imported versions, as shown.
@@ -152,14 +180,94 @@ pub(super) fn install(
         .map(|t| t.id.clone())
         .collect();
     template::archive::install(imported, dir, replace, &taken)?;
-    Ok(tr!("TEMPLATE_IMPORTED_TEXT", name = imported.full_name()))
+    Ok(if imported.read_only {
+        tr!(
+            "TEMPLATE_IMPORTED_READ_ONLY_TEXT",
+            name = imported.full_name()
+        )
+    } else {
+        tr!("TEMPLATE_IMPORTED_TEXT", name = imported.full_name())
+    })
+}
+
+/// The name of an editable copy of the template `name`: "T16 - imported". One named so
+/// already (a copy exported, then imported again) keeps its name.
+fn imported_name(name: &str) -> String {
+    let named = tr!("TEMPLATE_IMPORTED_NAME", name = name).to_owned();
+    let suffix = tr!("TEMPLATE_IMPORTED_NAME", name = "").to_owned();
+    if name.trim().ends_with(suffix.trim()) {
+        name.to_owned()
+    } else {
+        named
+    }
+}
+
+/// `installed` has the very same files as `imported`.
+fn files_match(installed: &TemplateEntry, imported: &Imported) -> bool {
+    template::archive::files(installed)
+        .is_ok_and(|f| f.fingerprint() == imported.files.fingerprint())
+}
+
+/// Where `imported` goes: among the templates installed read-only, or the user's.
+fn target_origin(imported: &Imported) -> template::Origin {
+    if imported.read_only {
+        template::Origin::Installed
+    } else {
+        template::Origin::User
+    }
+}
+
+/// The popup asking how a template is imported: read-only or as an editable copy, each
+/// with what it means; Cancel and Import at the right. Returns (import, cancel).
+pub(super) fn import_mode_body(
+    ui: &mut egui::Ui,
+    name: &str,
+    version: &str,
+    read_only: &mut bool,
+) -> (bool, bool) {
+    ui.set_width(420.0);
+    ui.strong(tr!(
+        "IMPORT_TEMPLATE_MODE_TITLE",
+        name = name,
+        version = version
+    ));
+    ui.add_space(6.0);
+    for (value, label, hint) in [
+        (
+            true,
+            tr!("IMPORT_TEMPLATE_READ_ONLY"),
+            tr!("IMPORT_TEMPLATE_READ_ONLY_HINT"),
+        ),
+        (
+            false,
+            tr!("IMPORT_TEMPLATE_EDITABLE"),
+            tr!("IMPORT_TEMPLATE_EDITABLE_HINT"),
+        ),
+    ] {
+        ui.radio_value(read_only, value, label);
+        ui.indent(label, |ui| ui.weak(hint));
+        ui.add_space(4.0);
+    }
+    ui.add_space(4.0);
+    crate::app::dialog_buttons(ui, tr!("IMPORT_TEMPLATE_BUTTON"), true)
+}
+
+/// The popup asking to save the template `name` before exporting it: Cancel and Save and
+/// export at the right. Returns (save, cancel).
+pub(super) fn save_before_export_body(ui: &mut egui::Ui, name: &str) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.strong(tr!("CONFIRM_SAVE_BEFORE_EXPORT", name = name));
+    ui.add_space(4.0);
+    ui.label(tr!("TEMPLATE_EXPORT_SAVED_ONLY"));
+    ui.add_space(8.0);
+    crate::app::dialog_buttons(ui, tr!("SAVE_AND_EXPORT"), true)
 }
 
 /// The popup about an import of a template already installed: both versions, Compare at
 /// the left edge, then Keep both, Cancel and Replace at the right.
 pub(super) fn import_exists_body(
     ui: &mut egui::Ui,
-    name: &str,
+    text: &str,
     installed: &str,
     imported: &str,
     can_replace: bool,
@@ -168,11 +276,7 @@ pub(super) fn import_exists_body(
     ui.set_width(420.0);
     ui.strong(tr!("TEMPLATE_ALREADY_INSTALLED_TITLE"));
     ui.add_space(4.0);
-    ui.label(if can_replace {
-        tr!("TEMPLATE_ALREADY_INSTALLED_TEXT", name = name)
-    } else {
-        tr!("TEMPLATE_ALREADY_PROVIDED_TEXT", name = name)
-    });
+    ui.label(text);
     ui.add_space(4.0);
     egui::Grid::new("import_versions").show(ui, |ui| {
         ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
@@ -211,16 +315,23 @@ pub(super) fn import_exists_body(
     choice
 }
 
-/// The bar under the canvas while comparing an import with the installed template: the
-/// popup's choices as large buttons, Replace (the main one, in the accent color) at the
-/// right, in a frame outlined in the accent color.
-pub(super) fn import_compare_bar_body(ui: &mut egui::Ui, can_replace: bool) -> ImportChoice {
+/// The bar under the canvas while comparing an import with the installed template: what
+/// the popup says about it, then its choices as large buttons, Replace (the main one, in
+/// the accent color) at the right, in a frame outlined in the accent color.
+pub(super) fn import_compare_bar_body(
+    ui: &mut egui::Ui,
+    text: &str,
+    can_replace: bool,
+) -> ImportChoice {
     let mut choice = ImportChoice::default();
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(10))
         .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
         .show(ui, |ui| {
+            ui.set_max_width(560.0);
+            ui.label(text);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.spacing_mut().button_padding = egui::vec2(16.0, 8.0);
@@ -300,7 +411,16 @@ impl ArtworkApp {
     /// Imports the template archives `paths` one after the other: the next once the user
     /// has chosen what to do with one already installed.
     pub(super) fn import_templates(&mut self, paths: Vec<PathBuf>) {
-        self.import_queue.extend(paths);
+        self.import_queue
+            .extend(paths.into_iter().map(Import::Archive));
+        self.next_import();
+    }
+
+    /// Imports `imported`, downloaded from a repository, once the imports before it are
+    /// done.
+    pub(super) fn import_downloaded(&mut self, imported: Imported) {
+        self.import_queue
+            .push(Import::Downloaded(Box::new(imported)));
         self.next_import();
     }
 
@@ -312,9 +432,14 @@ impl ArtworkApp {
 
     /// Imports the archives waiting, until one waits for the user's choice.
     fn next_import(&mut self) {
-        while self.pending_import.is_none() && !self.import_queue.is_empty() {
-            let path = self.import_queue.remove(0);
-            self.import_template(&path);
+        while self.pending_import.is_none()
+            && self.import_mode.is_none()
+            && !self.import_queue.is_empty()
+        {
+            match self.import_queue.remove(0) {
+                Import::Archive(path) => self.import_template(&path),
+                Import::Downloaded(imported) => self.import_checked(*imported),
+            }
         }
     }
 
@@ -322,8 +447,31 @@ impl ArtworkApp {
     /// `template::archive::import`). One already installed waits for the user's choice
     /// (`import_modal`); any other is installed into the user's templates.
     fn import_template(&mut self, path: &Path) {
-        match template::archive::import(path).map(|i| PendingImport::new(i, &self.templates)) {
-            Ok(Ok(pending)) if pending.same_files() => {
+        match template::archive::import(path) {
+            Ok(imported) => self.import_checked(imported),
+            Err(e) => self.import_failed(&e),
+        }
+    }
+
+    /// `imported`, read and checked: the user is asked how to install it first, which
+    /// gives the name it is installed under (see `import_as`).
+    fn import_checked(&mut self, imported: Imported) {
+        self.ask_import_mode(imported);
+    }
+
+    fn ask_import_mode(&mut self, imported: Imported) {
+        self.import_mode = Some(ImportMode {
+            imported,
+            read_only: false,
+        });
+    }
+
+    /// `imported`, its mode chosen, checked against the installed templates under the name it is installed under
+    /// ("T16 - imported" for an editable copy): nothing to do when one of the same folder
+    /// or name has the very same files, compared with it when its files differ.
+    fn import_as(&mut self, imported: Imported) {
+        match PendingImport::new(imported, &self.templates) {
+            Ok(pending) if pending.same_files => {
                 let text = tr!(
                     "TEMPLATE_SAME_FILES_TEXT",
                     name = pending.installed.full_name()
@@ -331,15 +479,71 @@ impl ArtworkApp {
                 let title = tr!("TEMPLATE_ALREADY_INSTALLED_TITLE");
                 (self.toasts).push(Toast::new("template_same", Intent::Info, title, &text));
             }
-            Ok(Ok(pending)) => self.pending_import = Some(pending),
-            Ok(Err(imported)) => self.install_import(&imported, None),
-            Err(e) => self.import_failed(&e),
+            Ok(pending) => self.compare_import(pending),
+            Err(imported) => self.install_import(&imported, None),
         }
+    }
+
+    /// Shows `pending` compared with the installed template on the canvas at once, its
+    /// choices in the bar under it; the popup instead if the installed one can't be read.
+    fn compare_import(&mut self, pending: PendingImport) {
+        let (step, error) = pending.choose(ImportChoice {
+            compare: true,
+            ..Default::default()
+        });
+        if let Some(e) = error {
+            self.import_failed(&e);
+        }
+        if let Step::Ask(pending) = step {
+            self.pending_import = Some(pending);
+        }
+    }
+
+    /// The popup asking how a template is imported. Esc cancels the import.
+    pub(super) fn import_mode_modal(&mut self, ctx: &egui::Context) {
+        let blocked = self.editing.is_some()
+            || !self.messages.is_empty()
+            || !self.orphans.is_empty()
+            || self.confirm_leave.is_some()
+            || self.overwrite.is_some();
+        let Some(mode) = self.import_mode.as_mut().filter(|_| !blocked) else {
+            return;
+        };
+        let name = mode.imported.full_name();
+        let version = shown_version(mode.imported.version.as_ref());
+        let response = dialog(ctx, "template_import_mode").show(ctx, |ui| {
+            import_mode_body(ui, &name, &version, &mut mode.read_only)
+        });
+        let (import, cancel) = response.inner;
+        if import {
+            let ImportMode {
+                mut imported,
+                read_only,
+            } = self.import_mode.take().unwrap();
+            imported.read_only = read_only;
+            // An editable copy is the user's, no longer the template it was imported from:
+            // named so, and without its source, it is not taken for that one installed.
+            let renamed = match read_only {
+                true => Ok(()),
+                false => imported.rename(&imported_name(&imported.name)),
+            };
+            match renamed {
+                Ok(()) => self.import_as(imported),
+                Err(e) => self.import_failed(&e),
+            }
+        } else if cancel || response.should_close() {
+            self.import_mode = None;
+        }
+        self.next_import();
     }
 
     /// Installs `imported` (see `install`), then lists it.
     fn install_import(&mut self, imported: &Imported, replace: Option<&TemplateEntry>) {
-        let dir = self.user_templates_dir.clone();
+        let dir = if imported.read_only {
+            self.installed_templates_dir.clone()
+        } else {
+            self.user_templates_dir.clone()
+        };
         match install(dir.as_deref(), &self.templates, imported, replace) {
             Ok(text) => {
                 self.rescan_templates();
@@ -389,10 +593,10 @@ impl ArtworkApp {
         }) else {
             return;
         };
-        let (can_replace, name) = (pending.can_replace(), pending.installed.full_name());
+        let (can_replace, text) = (pending.can_replace(), pending.text());
         let (installed, imported) = pending.versions();
         let response = dialog(ctx, "template_import").show(ctx, |ui| {
-            import_exists_body(ui, &name, &installed, &imported, can_replace)
+            import_exists_body(ui, &text, &installed, &imported, can_replace)
         });
         let mut choice = response.inner;
         choice.cancel |= response.should_close() && choice == ImportChoice::default();
@@ -409,7 +613,7 @@ impl ArtworkApp {
         else {
             return;
         };
-        let can_replace = pending.can_replace();
+        let (can_replace, text) = (pending.can_replace(), pending.text());
         // Not while typing in a field, which Esc leaves.
         if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             pending.comparing = None;
@@ -419,21 +623,88 @@ impl ArtworkApp {
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(self.canvas.rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| choice = import_compare_bar_body(ui, can_replace));
+            .show(ctx, |ui| {
+                choice = import_compare_bar_body(ui, &text, can_replace)
+            });
         self.import_choice(choice);
     }
 
-    /// Opens the dialog to choose where to export the project's template.
+    /// The template Export writes: the one picked in the template manager, else the one
+    /// being edited, as saved (`None` until it is saved once), else the project's.
+    pub(super) fn template_to_export(&self) -> Option<&TemplateEntry> {
+        if let Some(id) = &self.export_target {
+            return self.installed(id);
+        }
+        match &self.editing {
+            Some(editing) => self.installed(editing.id.as_deref()?),
+            None => self.template_to_edit(),
+        }
+    }
+
+    /// Exports the template being edited: at once when it is saved, else after asking to
+    /// save it first (the zip holds the files as saved).
+    pub(super) fn export_edited_template(&mut self, ctx: &egui::Context) {
+        if !self.dirty && self.template_to_export().is_some() {
+            self.ask_export_template(ctx);
+        } else if let Some(editing) = &mut self.editing {
+            editing.confirm_export = true;
+        }
+    }
+
+    /// The question asked before exporting the template being edited with unsaved
+    /// changes, or never saved: save and export, or cancel.
+    pub(super) fn template_export_modal(&mut self, ctx: &egui::Context) {
+        if !self.editing.as_ref().is_some_and(|e| e.confirm_export) {
+            return;
+        }
+        let name = super::template_edit::edited_name(&self.doc);
+        let response = dialog(ctx, "confirm_export_template")
+            .show(ctx, |ui| save_before_export_body(ui, &name));
+        let (save, cancel) = response.inner;
+        if !(save || cancel || response.should_close()) {
+            return;
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.confirm_export = false;
+        }
+        if save {
+            self.save_template_edit();
+            // Saved: exported; failed: still editing, the message says why.
+            if !self.dirty {
+                self.ask_export_template(ctx);
+            }
+        }
+    }
+
+    /// Opens the dialog to choose where to export the installed template `id`, picked in
+    /// the template manager.
+    pub(super) fn ask_export_installed(&mut self, ctx: &egui::Context, id: String) {
+        if self.installed(&id).is_none() {
+            return;
+        }
+        self.export_target = Some(id);
+        self.open_export_dialog(ctx);
+    }
+
+    /// Opens the dialog to choose where to export the template being edited, or the
+    /// project's (see `template_to_export`).
     pub(super) fn ask_export_template(&mut self, ctx: &egui::Context) {
-        if let Some(entry) = self.template_to_edit() {
+        self.export_target = None;
+        self.open_export_dialog(ctx);
+    }
+
+    fn open_export_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(entry) = self.template_to_export() {
             let request = archive_request(Some(entry));
             self.request_file(ctx, request);
         }
     }
 
-    /// Writes the project's template into the archive `path`.
+    /// Writes the template to export (see `template_to_export`) into the archive `path`.
     pub(super) fn export_template(&mut self, path: &Path) {
-        match self.template_to_edit().map(|entry| export(entry, path)) {
+        let exported = self.template_to_export().map(|entry| export(entry, path));
+        self.export_target = None;
+        match exported {
             Some(Ok(text)) => {
                 let title = tr!("TEMPLATE_EXPORTED_TITLE");
                 (self.toasts).push(Toast::new(
@@ -455,8 +726,8 @@ mod tests {
 
     /// The provided templates, and T16 exported then imported (its folder "cosmox - T16").
     fn setup(name: &str) -> (Vec<TemplateEntry>, Imported) {
-        let provided = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let templates = template::scan(&provided);
+        // The T16 is no longer shipped: its test fixture stands for a provided template.
+        let templates = template::tests::real_templates();
         let t16 = templates.iter().find(|t| t.id == "cosmox - T16").unwrap();
         let dir = std::env::temp_dir().join(format!("artwork-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -533,7 +804,7 @@ mod tests {
         (taken.name, taken.vendor) = ("Copy of T16".into(), Some("Cosmox".into()));
         templates.push(taken);
         let p = pending(&templates, imported);
-        assert!(p.same_files());
+        assert!(p.same_files);
         let (step, error) = p.choose(ImportChoice {
             keep_both: true,
             ..Default::default()
@@ -553,7 +824,7 @@ mod tests {
         // Other files than the installed template's.
         let mut imported = imported;
         imported.id = "cosmox - T16".into();
-        assert!(!pending(&templates, imported).same_files());
+        assert!(!pending(&templates, imported).same_files);
     }
 
     #[test]
@@ -633,7 +904,10 @@ mod tests {
         for can_replace in [true, false] {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let popup = import_exists_body(ui, "Cosmox - T16", "1.0", "1.1", can_replace);
-                let bar = import_compare_bar_body(ui, can_replace);
+                let mut read_only = true;
+                let mode = import_mode_body(ui, "Cosmox - T16", "1.1", &mut read_only);
+                assert_eq!(mode, (false, false));
+                let bar = import_compare_bar_body(ui, "Cosmox - T16", can_replace);
                 assert_eq!(popup, ImportChoice::default());
                 assert_eq!(bar, ImportChoice::default());
             });
@@ -647,5 +921,96 @@ mod tests {
             // In the popup and in the bar, or in neither.
             assert_eq!(shown, if can_replace { 2 } else { 0 });
         }
+    }
+
+    #[test]
+    fn saving_before_an_export_is_asked_with_save_and_export() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(save_before_export_body(ui, "T16"), (false, false));
+        });
+        out.textures_delta.clear();
+        let texts: Vec<String> = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == tr!("SAVE_AND_EXPORT")));
+        assert!(texts.iter().any(|t| t.contains("T16")));
+    }
+
+    #[test]
+    fn an_editable_copy_is_checked_under_its_imported_name() {
+        let (templates, mut imported) = setup("import-editable-match");
+        imported
+            .rename(&imported_name(&imported.name.clone()))
+            .unwrap();
+        // "T16 - imported" isn't the T16 installed.
+        let Err(imported) = PendingImport::new(imported, &templates) else {
+            panic!("matched the T16")
+        };
+        // Once installed, the same import has its very same files.
+        let dir = std::env::temp_dir().join(format!("artwork-import-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        template::archive::install(&imported, &dir, None, &[]).unwrap();
+        let installed = template::scan(&dir);
+        let again = PendingImport::new(*imported, &installed).map(|p| p.same_files);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(again, Ok(true)));
+    }
+
+    #[test]
+    fn an_editable_copy_is_named_as_imported_once() {
+        let named = imported_name("T16");
+        assert_eq!(named, tr!("TEMPLATE_IMPORTED_NAME", name = "T16"));
+        assert_ne!(named, "T16");
+        assert_eq!(imported_name(&named), named);
+        // Renamed, a template from a repository loses its source.
+        let (_, mut imported) = setup("import-editable-name");
+        imported.source = Some(crate::template::repository::Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "cosmox-t16".into(),
+            version: "1.0".into(),
+            fingerprint: String::new(),
+        });
+        imported.rename(&imported_name("T16")).unwrap();
+        assert_eq!(imported.name, named);
+        assert_eq!(imported.id, format!("Cosmox - {named}"));
+        assert!(imported.source.is_none());
+    }
+
+    #[test]
+    fn only_a_template_installed_the_same_way_can_be_replaced() {
+        let (templates, imported) = setup("import-mode");
+        let mut p = pending(&templates, imported);
+        for (installed, read_only, can) in [
+            (template::Origin::User, false, true),
+            (template::Origin::User, true, false),
+            (template::Origin::Installed, true, true),
+            (template::Origin::Installed, false, false),
+            (template::Origin::Provided, true, false),
+            (template::Origin::Provided, false, false),
+        ] {
+            p.installed.origin = installed;
+            p.imported.read_only = read_only;
+            assert_eq!(p.can_replace(), can, "{installed:?} read-only {read_only}");
+            assert!(p.text().contains(&p.installed.full_name()));
+        }
+        // Read-only, it is told so once installed.
+        p.imported.read_only = true;
+        let dir = std::env::temp_dir().join(format!("artwork-import-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = install(Some(&dir), &[], &p.imported, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            text.unwrap(),
+            tr!(
+                "TEMPLATE_IMPORTED_READ_ONLY_TEXT",
+                name = p.imported.full_name()
+            )
+        );
     }
 }

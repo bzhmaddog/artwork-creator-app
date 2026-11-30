@@ -14,6 +14,7 @@ pub mod plugins;
 pub mod preview;
 pub mod shortcuts;
 pub mod template;
+pub mod template_manager;
 pub mod text_links;
 pub mod theme;
 pub mod toast;

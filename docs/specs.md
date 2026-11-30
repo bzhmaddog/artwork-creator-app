@@ -49,13 +49,15 @@ artwork is clipped to the panel outline and left blank in the holes.
 ### Menus
 
 - **File**: New, Open…, Open Recent (with **Clear list**), Save, Save As…, Autosave,
-  Export…, Print…, Quit. While a template is edited, only Save (the template) and Quit
-  work.
+  Export…, Print…, Quit. While a template is edited, only Save (the template), Export
+  template… (it, as a zip: see [Importing and exporting
+  templates](#importing-and-exporting-templates)) and Quit work.
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete.
 - **View**: Panels (show or hide each panel, reset the layout), Theme (System, Light,
   Dark), Language, Keyboard shortcuts….
-- **Tools**: Eyedropper; **Templates** submenu: New template…, Import template…, Edit
-  template…, Export template…, Delete template…, Open template folder, Check template, Reference…, Compare with source, and
+- **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
+  [Template repositories](#template-repositories)), New template…, Edit
+  template…, Delete template…, Open template folder, Check template, Reference…, Set scale…, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
 - **Help**: About Artwork Creator (version and build date); Update channel, which new
@@ -194,30 +196,105 @@ does not fit on the page is flagged.
   (`~/.local/share/artwork-creator/templates` on Linux,
   `%APPDATA%\Artwork Creator\data\templates` on Windows). One of yours named like a
   provided one (the same folder name) is used instead of it.
-- Editing a provided template edits a copy, saved into your templates under a new name;
-  the project uses the copy from then on.
+- The templates imported **read-only** (from a zip or a template repository): the
+  `installed-templates` folder of the app's data folder. Only the app writes there. One
+  of yours of the same folder name is used instead of it; it is used instead of a
+  provided one.
+- Editing a provided or read-only template edits a copy, saved into your templates under a
+  new name; the project uses the copy from then on.
 
 ### Importing and exporting templates
 
-- **Tools > Templates > Export template...** writes the project's template into a zip file:
-  its `template.json`, its drawings and its reference, in a folder named like the
-  template's.
-- **Tools > Templates > Import template...**, or dropping zip files on the window (not while
+- **Export template...** writes a template into a zip file: its `template.json`, its
+  drawings and its reference, in a folder named like the template's. In the template
+  editor, **File > Export template...** (the shortcut of Export…) exports the template being
+  edited, as saved: with unsaved changes, or before its first save (a new template, or the
+  copy of a provided or read-only one), a popup asks first: **Save and export** or
+  **Cancel**. Otherwise, **Export...** on a card of the template manager's Installed tab
+  exports that template, whatever its folder (provided, read-only or yours), and the
+  Export template shortcut exports the project's template.
+- **Import template...** in the template manager (see
+  [Template repositories](#template-repositories)), its keyboard shortcut, or dropping zip
+  files on the window (not while
   a template is edited: a message says so; several are imported one after the other), installs the template
-  of such a zip file into your templates (its files in a folder, or at the top of the zip). It is checked first, as
+  of such a zip file (its files in a folder, or at the top of the zip). It is checked first, as
   the template list checks templates (see [Template check](#template-check)): one with
   errors, or a zip that holds no template, is refused with what is wrong; files it doesn't
   use are left out. It keeps its folder name unless an installed template has it, then
   " (2)" and so on is added.
+- A popup then asks how to import it: **Editable copy** (the default) puts it into your
+  templates, to change as you like, named with " - imported" added ("T16 - imported"; one
+  named so already keeps its name) and without its `source.json`: it is yours, not the
+  template it came from, so it can't replace a read-only one and the template manager
+  doesn't count it as installed. **Read-only** installs it into the
+  installed templates folder (`installed-templates` in the app's data folder), marked
+  with a padlock in the template list: like a provided template, it can't be changed, and
+  editing it makes a copy in your templates; a template from a repository can be updated
+  from it. Cancel (Esc) imports nothing.
+- Once the popup is answered, the template is checked against the installed ones under
+  the name it is installed under: its own for a read-only import, "T16 - imported" for an
+  editable copy (so an editable copy is compared with an earlier editable copy, not with
+  the read-only T16).
 - When a template of the same folder name, or the same vendor and name, is installed
-  (provided or yours), a popup shows both versions and asks first: **Replace** (only for one
-  of yours: the imported template overwrites it; projects that use it are told it
-  changed), **Keep both** (installed beside it, named as a copy: "Copy of T16", or "Copy
-  (2) of T16" and so on), or **Cancel** (Esc). **Compare** shows both on the canvas, the
-  installed one left of a divider, the imported one right of it, every element of both
-  (whatever the View panel hides), with the same choices in a bar at the bottom of the
-  canvas; Esc goes back to the popup. When the installed template has the very same files,
-  nothing is asked: a message says there is nothing to import.
+  (provided, read-only or yours), both are compared on the canvas at once: the installed
+  one left of a divider, the imported one right of it, each labeled with its version, every
+  element of both (whatever the View panel hides). A bar at the bottom of the canvas says
+  which template is installed and how, and asks: **Replace** (only for one installed the
+  same way: a read-only one by a read-only import, one of yours by an editable copy; the
+  imported template overwrites it; projects that use it are told it changed), **Keep
+  both** (installed beside it, named as a copy: "Copy of T16", or "Copy (2) of T16" and so
+  on), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
+  choices, Cancel (Esc) there too, and **Compare** to go back to the canvas. The popup is
+  shown at once when the installed template can't be read. When the installed template
+  has the very same files, nothing is asked: a message says there is nothing to import.
+
+### Template repositories
+
+**Tools > Templates > Manage templates...** opens the template manager, to install templates
+shared in a template repository (an index, `templates.json`, and a zip and a thumbnail per
+version; see [docs/template-repository.md](template-repository.md)).
+**Import template...**, at the top right of the window, imports a zip (see
+[Importing and exporting templates](#importing-and-exporting-templates)); the window stays
+open, hidden while the import asks about the template or compares it, and while the
+built-in file browser, a message or a dialog is shown.
+
+- **Installed** (the tab it opens on) shows every installed template (provided, read-only
+  and yours; not a project's own copy), as cards grouped by vendor (those without one
+  first), with a search box matching the folder name, name and vendor. A card shows a
+  preview drawn from the template itself (its page in white, its elements in their colors
+  centered on it as a project places them, the outline on top), its name after the mark of
+  its origin as the template list shows it (the app's icon for a provided template, a
+  padlock for a read-only one, a person for yours; told in full on hover), its version, **Export...**
+  (writes it into a zip file, see [Importing and exporting
+  templates](#importing-and-exporting-templates)) and **Delete...**: it asks first, as **Delete template...** does, and when the open project uses the template,
+  which template it uses instead (projects keep their own copy). The previews are
+  read in the background, a spinner in their place meanwhile, and again when the templates
+  are listed again.
+- **Available** shows the templates of one repository at a time, picked in its drop-down
+  (the official one by default), as cards grouped by vendor (those without one first):
+  thumbnail, name, description, latest version, and "Installed" when a template of the same
+  vendor and name, or this one, is installed read-only or provided (not one of yours, such
+  as an editable copy). The search box matches the id, name, vendor
+  and description. A card opens the template's page: its thumbnail large, the version to
+  install (the latest by default; a drop-down lists those that work in this version of the
+  app), the installed version, what changed in each version, and **Install**.
+- **Install** downloads the zip, checks its size and SHA-256 against the index, and imports
+  it as **Import template...** does (see above), into a folder named by its id in the
+  repository (`cosmox-t16`): checked first, read-only or as an editable copy as chosen in
+  the popup, and asked about first when a template of the same folder, or vendor and name,
+  is installed. The window stays open; it is hidden while
+  **Compare** shows both on the canvas. The template's folder gets a `source.json`: the
+  repository's address, its id and version, and a fingerprint of its files as installed
+  (one kept beside another under a copy's name gets none).
+- **Repositories** lists the repositories (name, address, number of templates); type a
+  template list's address and **Add repository** (it must be readable), or **Remove** one,
+  the official one too; its templates stay installed. The list is kept in
+  `template-repositories.json` in the app's data folder. Thumbnails and zips downloaded
+  are kept in its `cache` folder, by their SHA-256.
+- An index is read as plugin lists are: a template or a version that can't be read is left
+  out, the rest kept. Its files' addresses may be relative to the index's. Only https://
+  addresses are read, and http:// in development builds (to try a repository's local
+  preview, `make serve`).
 
 ### Template kept in the project
 
@@ -286,9 +363,13 @@ Shown only while a template is edited:
 - **Open folder**: the template's folder in the file manager (also in **Tools >
   Templates**; a new template has one once saved, the copy of a provided one shows the
   provided folder until then).
-- **Delete...**, in red: your templates only, after confirming; editing ends. When the open
-  project uses it, the dialog asks which template it uses instead (None by default), and
-  Undo goes back.
+- **Delete...**, in red: once saved in your templates, after confirming; editing ends. When
+  the open project uses it, the dialog asks which template it uses instead (None by
+  default), and Undo goes back.
+- Outside the template editor, **Tools > Templates > Delete template...** deletes the
+  project's template, whatever its folder (yours, read-only, or provided: a provided one
+  comes back when the app is installed again, and one in a folder the app can't write to
+  can't be deleted), after the same question.
 
 ### Elements panel
 
@@ -320,14 +401,21 @@ Shown only while a template is edited:
 ### Reference
 
 A drawing to draw the template over: the Reference button (beside Element) or **Tools >
-Templates > Reference...** takes a DXF, SVG, PNG or PDF file (a PDF's first page), shown at
-its true size (a PNG from its resolution, 96 DPI when it says none), centered on the
-template.
+Templates > Reference...** takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page),
+shown at its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
+JPEG's from its JFIF header, else its EXIF, and turned upright as its EXIF says), centered
+on the template.
 
 - It is the last row of the Elements panel, below a line, always under every element; it
   can't be dragged among them.
 - Selected, it is moved, resized and turned on the canvas or in Properties, which also set
   its opacity; its eye hides it. Choosing another file replaces it, Delete removes it.
+- **Set scale...** (in its Properties, or **Tools > Templates > Set scale...**) scales it
+  by a length known on it, for a photo or a scan whose resolution is wrong: click two
+  points on it (Shift keeps the line level or plumb; its length shows as it is drawn),
+  then type the real distance between them, in mm, in the box beside the second point, and
+  **Scale** (or Enter). It is scaled evenly about the first point, which stays where it
+  is; Undo goes back. Esc or Cancel stops at any time.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.
@@ -395,14 +483,16 @@ copy of a template without a version gets none). `variables` lists the template'
 variables, as a project saves them, and `bindings` the formulas of each linked shape, by
 the `id` the editor gives that shape in `template.svg`; `bindings_origin` is where the
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
-(they are moved along when the template opens elsewhere on its page). Projects only use
-the shapes as drawn:
+(they are moved along when the template opens elsewhere on its page). `guides` are the
+editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the
+template whatever its page. Projects only use the shapes as drawn:
 
 ```json
 {
   "variables": [ { "name": "pitch", "kind": "length", "value": 24 } ],
   "bindings": { "action-buttons-1": { "x": "pitch * 2", "width": "pitch - 6" } },
-  "bindings_origin": [20, 20]
+  "bindings_origin": [20, 20],
+  "guides": [ { "vertical": true, "at": 32.5 } ]
 }
 ```
 
@@ -1181,7 +1271,9 @@ off with **Snap to page and outline** in the View panel.
 - Drag from a ruler to add a guide: a horizontal one from the top ruler, a vertical one
   from the left ruler. Drag a guide to move it, off the canvas (onto a ruler) to delete it,
   or double-click it to type its position (or delete it).
-- Guides are saved with the project and never printed.
+- Guides are saved with the project and never printed. In the template editor, they are
+  saved with the template (in its `template.json`), where they stay on the template
+  when its page changes; a project using the template doesn't show them.
 - While moved or resized, layer edges and centers snap to them as they do to the page; a
   dragged guide snaps to the edges and centers of the layers, the page and the outline.
   Hold Alt to drag freely.
@@ -1286,7 +1378,7 @@ The keys of the commands can be changed in **View > Keyboard shortcuts**:
   the search); remove it there first.
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
-- Save As, Quit, Real size, the View panel's options, the template commands (New, Import,
+- Save As, Quit, Real size, the View panel's options, the template commands (Manage, New, Import,
   Edit, Export, Delete, Open folder, Check) and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
@@ -1311,6 +1403,7 @@ The default keys:
 | Finish drawing a polyline or polygon | Double-click, Enter, Esc or right-click; a click on the first point closes it |
 | Edit the points of a line, polyline, polygon or path | Double-click it; Esc or selecting something else to stop |
 | End comparing the edited template with its source | Esc, or End comparison |
+| Stop setting the reference's scale | Esc, or Cancel |
 | Add a point while editing points | Double-click a segment |
 | Make a point smooth or sharp | Double-click it while editing points |
 | Place a smooth point while drawing | Press and drag |

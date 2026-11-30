@@ -77,12 +77,14 @@ pub enum Command {
     CheckTemplate,
     CompareTemplateSource,
     ChooseReference,
+    ScaleReference,
     SelectTool,
     PencilTool,
     BrushTool,
     EraserTool,
     EyedropperTool,
     ClearPaint,
+    ManageTemplates,
     ManagePlugins,
     About,
 }
@@ -141,7 +143,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 56] = [
+    pub const ALL: [Command; 58] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -190,12 +192,14 @@ impl Command {
         Command::CheckTemplate,
         Command::CompareTemplateSource,
         Command::ChooseReference,
+        Command::ScaleReference,
         Command::SelectTool,
         Command::PencilTool,
         Command::BrushTool,
         Command::EraserTool,
         Command::EyedropperTool,
         Command::ClearPaint,
+        Command::ManageTemplates,
         Command::ManagePlugins,
         Command::About,
     ];
@@ -251,12 +255,14 @@ impl Command {
             Command::CheckTemplate => tr_noop!("CHECK_TEMPLATE"),
             Command::CompareTemplateSource => tr_noop!("COMPARE_TEMPLATE_SOURCE"),
             Command::ChooseReference => tr_noop!("CHOOSE_TEMPLATE_REFERENCE"),
+            Command::ScaleReference => tr_noop!("SCALE_TEMPLATE_REFERENCE"),
             Command::SelectTool => tr_noop!("TOOL_SELECT"),
             Command::PencilTool => tr_noop!("TOOL_PENCIL"),
             Command::BrushTool => tr_noop!("TOOL_BRUSH"),
             Command::EraserTool => tr_noop!("TOOL_ERASER"),
             Command::EyedropperTool => tr_noop!("TOOL_EYEDROPPER"),
             Command::ClearPaint => tr_noop!("CLEAR_PAINT"),
+            Command::ManageTemplates => tr_noop!("MANAGE_TEMPLATES"),
             Command::ManagePlugins => tr_noop!("MANAGE_PLUGINS"),
             Command::About => tr_noop!("MENU_ABOUT"),
         })
@@ -311,7 +317,9 @@ impl Command {
             | Command::OpenTemplateFolder
             | Command::CheckTemplate
             | Command::CompareTemplateSource
-            | Command::ChooseReference => Group::Templates,
+            | Command::ChooseReference
+            | Command::ScaleReference
+            | Command::ManageTemplates => Group::Templates,
             Command::SelectTool
             | Command::PencilTool
             | Command::BrushTool
@@ -421,12 +429,14 @@ impl Command {
             Command::CheckTemplate => "check_template",
             Command::CompareTemplateSource => "compare_template_source",
             Command::ChooseReference => "choose_template_reference",
+            Command::ScaleReference => "scale_template_reference",
             Command::SelectTool => "select_tool",
             Command::PencilTool => "pencil_tool",
             Command::BrushTool => "brush_tool",
             Command::EraserTool => "eraser_tool",
             Command::EyedropperTool => "eyedropper_tool",
             Command::ClearPaint => "clear_paint",
+            Command::ManageTemplates => "manage_templates",
             Command::ManagePlugins => "manage_plugins",
             Command::About => "about",
         }

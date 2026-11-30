@@ -15,6 +15,7 @@ pub mod check;
 pub mod edit;
 pub mod geom;
 pub mod reference;
+pub mod repository;
 pub mod svg;
 
 use std::path::{Path, PathBuf};
@@ -173,6 +174,10 @@ pub struct TemplateConfig {
     /// shown anywhere else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<ReferenceConfig>,
+    /// The template editor's guides, in mm from the top-left corner of `template.svg`:
+    /// kept from one editing to the next, never shown anywhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<crate::document::Guide>,
 }
 
 /// The template editor's reference, in `template.json`: its file, in the template's
@@ -367,6 +372,9 @@ pub enum Origin {
     Provided,
     /// In the user's templates folder: can be changed and deleted.
     User,
+    /// Imported read-only (from a zip or a repository), in the installed templates
+    /// folder: as a provided one, editing it makes a copy into the user's templates.
+    Installed,
     /// Not installed: only the copy the open project keeps (listed with the others while
     /// the project is open).
     Project,
@@ -423,10 +431,11 @@ impl TemplateEntry {
             .collect()
     }
 
-    /// Deletes its folder. Only a user template can be deleted.
+    /// Deletes its folder: any installed template can be deleted (a provided one comes
+    /// back when the app is installed again), not the project's own copy.
     pub fn delete(&self) -> Result<(), String> {
-        if self.origin != Origin::User {
-            return Err(tr!("PROVIDED_TEMPLATE_READ_ONLY", name = self.full_name()));
+        if self.origin == Origin::Project {
+            return Err(tr!("NO_TEMPLATE_TO_DELETE").to_owned());
         }
         std::fs::remove_dir_all(&self.folder)
             .map_err(|e| tr!("CANNOT_DELETE_FOLDER", path = self.folder.display(), e = e))
@@ -811,16 +820,26 @@ pub fn user_templates_dir() -> Option<PathBuf> {
     crate::data_dir().map(|d| d.join("templates"))
 }
 
+/// The folder of the templates imported read-only, in the app's data folder; it may not
+/// exist yet. The app alone writes there.
+pub fn installed_templates_dir() -> Option<PathBuf> {
+    crate::data_dir().map(|d| d.join("installed-templates"))
+}
+
 /// Lists every subfolder that is a template, sorted by display name.
 #[cfg_attr(not(test), allow(dead_code))] // Tests read one folder of templates.
 pub fn scan(dir: &Path) -> Vec<TemplateEntry> {
-    scan_all(Some(dir), None)
+    scan_all(Some(dir), None, None)
 }
 
-/// Lists the templates of both folders, sorted by display name, each checked
-/// (`TemplateEntry::problems`). A user template hides a provided one of the same folder
-/// name.
-pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEntry> {
+/// Lists the templates of the three folders, sorted by display name, each checked
+/// (`TemplateEntry::problems`). A user template hides an installed or a provided one of
+/// the same folder name, an installed one a provided one.
+pub fn scan_all(
+    provided: Option<&Path>,
+    installed: Option<&Path>,
+    user: Option<&Path>,
+) -> Vec<TemplateEntry> {
     let read = |dir: &Path, origin: Origin| -> Vec<TemplateEntry> {
         let Ok(read) = std::fs::read_dir(dir) else {
             return Vec::new();
@@ -841,14 +860,13 @@ pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEnt
             })
             .collect()
     };
-    let users = user.map(|d| read(d, Origin::User)).unwrap_or_default();
-    let mut out: Vec<TemplateEntry> = provided
-        .map(|d| read(d, Origin::Provided))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| !users.iter().any(|u| u.id == p.id))
-        .collect();
-    out.extend(users);
+    let mut out = user.map(|d| read(d, Origin::User)).unwrap_or_default();
+    for (dir, origin) in [(installed, Origin::Installed), (provided, Origin::Provided)] {
+        let found = dir.map(|d| read(d, origin)).unwrap_or_default();
+        let hidden = |t: &TemplateEntry| out.iter().any(|o| o.id == t.id);
+        let shown: Vec<TemplateEntry> = found.into_iter().filter(|t| !hidden(t)).collect();
+        out.extend(shown);
+    }
     sort_entries(&mut out);
     out
 }
@@ -1321,6 +1339,28 @@ pub(crate) mod tests {
             .expect("test-stick fixture folder")
     }
 
+    /// Folder of the Cosmox T16, kept as a test fixture: the app no longer ships it (it is
+    /// in the templates repository), but it is a real template, drawn in Inkscape.
+    pub(crate) fn t16_dir() -> PathBuf {
+        fixtures_dir().join("cosmox - T16")
+    }
+
+    /// The Cosmox T16 fixture.
+    pub(crate) fn t16() -> TemplateEntry {
+        scan(&fixtures_dir())
+            .into_iter()
+            .find(|t| t.id == "cosmox - T16")
+            .expect("Cosmox T16 fixture folder")
+    }
+
+    /// The templates the app ships, and the T16: real templates, which every check must
+    /// accept.
+    pub(crate) fn real_templates() -> Vec<TemplateEntry> {
+        let mut out = scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"));
+        out.push(t16());
+        out
+    }
+
     #[test]
     fn fixture_loads_at_true_size() {
         let t = load(&fixture()).unwrap();
@@ -1393,7 +1433,8 @@ pub(crate) mod tests {
         let mut e = read_entry(&dir).unwrap();
         assert!(e.config_error.is_none(), "{:?}", e.config_error);
         assert_eq!(e.name, "My stick");
-        // A provided template is read only.
+        // Only the project's own copy can't be deleted.
+        e.origin = Origin::Project;
         assert!(e.delete().is_err());
         e.origin = Origin::User;
         // Without "elements", the folder's DXF is the outline.
@@ -1421,7 +1462,7 @@ pub(crate) mod tests {
             .unwrap();
         // "Me - Stick" is taken (by a provided template, say): the copy is numbered.
         assert_eq!(folder, user.join("Me - Stick (2)"));
-        let all = scan_all(None, Some(&user));
+        let all = scan_all(None, None, Some(&user));
         assert_eq!(all.len(), 1);
         let copy = &all[0];
         assert_eq!(copy.origin, Origin::User);
@@ -1429,7 +1470,14 @@ pub(crate) mod tests {
         assert_eq!(copy.sources.len(), source.sources.len());
         let (a, b) = (load(&source).unwrap(), load(copy).unwrap());
         assert_eq!(a.size_mm, b.size_mm);
-        copy.delete().unwrap();
+        // The project's own copy is not installed: nothing to delete.
+        let mut own = copy.clone();
+        own.origin = Origin::Project;
+        assert!(own.delete().is_err());
+        // Any installed one can be deleted, read-only too.
+        let mut read_only = copy.clone();
+        read_only.origin = Origin::Installed;
+        read_only.delete().unwrap();
         assert!(!folder.exists());
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1438,7 +1486,11 @@ pub(crate) mod tests {
     fn user_template_hides_the_provided_one_of_the_same_folder() {
         let root = std::env::temp_dir().join(format!("artwork-hide-{}", std::process::id()));
         let dxf = &fixture().sources[0].path;
-        for (dir, name) in [("provided", "Shipped"), ("user", "Mine")] {
+        for (dir, name) in [
+            ("provided", "Shipped"),
+            ("installed", "Locked"),
+            ("user", "Mine"),
+        ] {
             let folder = root.join(dir).join("stick");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::copy(dxf, folder.join("a.dxf")).unwrap();
@@ -1448,11 +1500,19 @@ pub(crate) mod tests {
             )
             .unwrap();
         }
-        let all = scan_all(Some(&root.join("provided")), Some(&root.join("user")));
+        let (provided, installed) = (root.join("provided"), root.join("installed"));
+        let all = scan_all(Some(&provided), Some(&installed), Some(&root.join("user")));
         assert_eq!(all.len(), 1);
         assert_eq!(
             (all[0].name.as_str(), all[0].origin),
             ("Mine", Origin::User)
+        );
+        // A template installed read-only hides a provided one.
+        let all = scan_all(Some(&provided), Some(&installed), None);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].name.as_str(), all[0].origin),
+            ("Locked", Origin::Installed)
         );
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1542,8 +1602,9 @@ pub(crate) mod tests {
     #[test]
     fn bundled_templates_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for folder in std::fs::read_dir(&dir).unwrap().flatten() {
-            let entry = read_entry(&folder.path()).expect("a template");
+        let folders = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path());
+        for folder in folders.chain([t16_dir()]) {
+            let entry = read_entry(&folder).expect("a template");
             assert!(entry.config_error.is_none(), "{:?}", entry.config_error);
             let t = load(&entry).unwrap();
             assert!(t.elements.iter().any(|e| e.kind == ElementKind::Outline));
@@ -1593,11 +1654,7 @@ pub(crate) mod tests {
 
     #[test]
     fn shapes_with_an_id_are_named_points() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let entry = scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let entry = crate::template::tests::t16();
         let t = load(&entry).unwrap();
         let points: Vec<&(String, P2)> = t.elements.iter().flat_map(|e| &e.points).collect();
         assert_eq!(points.len(), 31);
@@ -1670,8 +1727,7 @@ pub(crate) mod tests {
 
     #[test]
     fn outlines_have_no_point_twice_in_a_row() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for entry in scan(&dir) {
+        for entry in crate::template::tests::real_templates() {
             let t = load(&entry).unwrap();
             for e in &t.elements {
                 for p in &e.polylines {

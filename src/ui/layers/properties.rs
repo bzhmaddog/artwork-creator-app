@@ -467,6 +467,10 @@ pub(super) fn properties(
     let reference = crate::template::edit::is_reference(doc, id);
     let can_clip = can_clip(doc, id);
     let clip_hint = state.hint(tr!("CLIP_TO_LAYER_BELOW_HINT"), Command::Clip);
+    let scale_hint = state.hint(
+        tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
+        Command::ScaleReference,
+    );
     // How the layer or group mixes with what lies below.
     let blend_row = |ui: &mut Ui, blend: &mut BlendMode| {
         ui.label(tr!("BLEND_MODE"));
@@ -838,6 +842,11 @@ pub(super) fn properties(
                                 out.changed = true;
                             }
                             if reference {
+                                // Scaled by a length measured on it.
+                                out.scale_reference |= ui
+                                    .button(tr!("SCALE_TEMPLATE_REFERENCE"))
+                                    .on_hover_text(&scale_hint)
+                                    .clicked();
                                 return;
                             }
                             if ui

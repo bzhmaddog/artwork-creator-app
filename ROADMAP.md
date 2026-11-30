@@ -7,7 +7,7 @@ work goes on.
 
 ### Template creator
 
-- Publish template to a repository
+- Publish template to a repository (see [design](docs/template-repository.md))
 - **Manage templates** window (Tools > Templates), like the plugin manager: every template
   listed by vendor with its origin, version and problems, a search box, and for each one
   Use in project, Edit..., Export..., Open folder and Delete... (yours only), with New
@@ -26,7 +26,8 @@ work goes on.
 
 ### Files and safety
 
-- **Template library**: browse and download templates shared by others.
+- **Template library**: browse and download templates shared by others (see
+  [design](docs/template-repository.md)).
 
 ### Plugins
 

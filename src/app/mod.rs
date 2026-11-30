@@ -13,7 +13,7 @@ pub(crate) use dialogs::{at_left_edge, danger_button, dialog, dialog_button_row,
 use dialogs::{menu_entry, padded, panel_grid};
 use file::modified_time;
 use project_template::problem_list;
-pub(crate) use project_template::template_selector;
+pub(crate) use project_template::{origin_mark, template_selector};
 use template_edit::edited_name;
 
 use std::hash::{Hash, Hasher};
@@ -89,8 +89,16 @@ pub struct ArtworkApp {
     templates_dir: Option<PathBuf>,
     /// The user's templates folder, in the app's data folder.
     user_templates_dir: Option<PathBuf>,
+    /// The folder of the templates imported read-only.
+    installed_templates_dir: Option<PathBuf>,
     /// Duplicating, changing or deleting a template.
     template_dialog: Option<crate::ui::template::Dialog>,
+    /// The installed template the Delete dialog is about, picked in the template manager;
+    /// `None` for the template being edited, or the project's.
+    delete_target: Option<String>,
+    /// The installed template being exported, picked in the template manager; `None` for
+    /// the template being edited, or the project's.
+    export_target: Option<String>,
     /// A template being edited instead of the project.
     editing: Option<TemplateEditing>,
     /// Template editing was ended to close the window: close it, asking about the
@@ -116,8 +124,10 @@ pub struct ArtworkApp {
     comparing: Option<(TemplateEntry, Template)>,
     /// An import of a template already installed, until the user chooses what to do.
     pending_import: Option<template_import::PendingImport>,
+    /// A checked import waiting for the user to choose how it is installed.
+    import_mode: Option<template_import::ImportMode>,
     /// Template archives dropped together, imported after the pending one.
-    import_queue: Vec<PathBuf>,
+    import_queue: Vec<template_import::Import>,
     canvas: CanvasState,
     layers_panel: LayersPanel,
     selected: Option<u64>,
@@ -188,6 +198,8 @@ pub struct ArtworkApp {
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
     /// Tools > Plugins > Manage plugins, while open.
     plugin_manager: Option<crate::ui::plugins::Manager>,
+    /// Tools > Templates > Manage templates, while open.
+    template_manager: Option<crate::ui::template_manager::Manager>,
     /// The plugin manager was opened at the start for Python plugins waiting to be
     /// allowed (once).
     plugins_offered: bool,
@@ -275,6 +287,9 @@ struct TemplateEditing {
     selected: Option<u64>,
     /// Ending was asked with unsaved changes: ask whether to save them first.
     confirm_end: bool,
+    /// Export was asked with unsaved changes, or before it was ever saved: ask to save
+    /// it first.
+    confirm_export: bool,
     /// The window closes once editing has ended.
     then_quit: bool,
     /// What the template diagnostic found, with the history key of the document it
@@ -325,7 +340,12 @@ impl ArtworkApp {
         i18n::set(language.language());
         let templates_dir = template::templates_dir();
         let user_templates_dir = template::user_templates_dir();
-        let templates = template::scan_all(templates_dir.as_deref(), user_templates_dir.as_deref());
+        let installed_templates_dir = template::installed_templates_dir();
+        let templates = template::scan_all(
+            templates_dir.as_deref(),
+            installed_templates_dir.as_deref(),
+            user_templates_dir.as_deref(),
+        );
         let mut toasts = crate::ui::toast::Toasts::default();
         if templates.is_empty() {
             toasts.push(Toast::new(
@@ -340,7 +360,10 @@ impl ArtworkApp {
             templates,
             templates_dir,
             user_templates_dir,
+            installed_templates_dir,
             template_dialog: None,
+            delete_target: None,
+            export_target: None,
             editing: None,
             quit_after_editing: false,
             template: None,
@@ -352,6 +375,7 @@ impl ArtworkApp {
             install_toast: None,
             comparing: None,
             pending_import: None,
+            import_mode: None,
             import_queue: Vec::new(),
             canvas: CanvasState::load(cc.storage),
             layers_panel: LayersPanel::default(),
@@ -396,6 +420,7 @@ impl ArtworkApp {
             shortcuts: Shortcuts::load(cc.storage),
             shortcuts_editor: None,
             plugin_manager: None,
+            template_manager: None,
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
@@ -810,6 +835,9 @@ impl eframe::App for ArtworkApp {
         self.message_modal(&ctx);
         self.about_modal(&ctx);
         self.template_differs_modal(&ctx);
+        // Under the popup asking about a template it installs.
+        self.templates_window(&ctx);
+        self.import_mode_modal(&ctx);
         self.import_modal(&ctx);
         self.template_install_offer();
         self.template_dialog_modal(&ctx);
@@ -819,6 +847,7 @@ impl eframe::App for ArtworkApp {
         self.source_compare_bar(&ctx);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
+        self.template_export_modal(&ctx);
         self.recovery_modal(&ctx);
         self.offer_plugins();
         self.plugin_updates(&ctx);

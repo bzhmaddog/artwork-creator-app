@@ -6,6 +6,7 @@ pub mod text;
 mod drag;
 mod draw;
 mod handles;
+mod measure;
 mod navigate;
 mod rulers;
 mod snap;
@@ -43,6 +44,7 @@ use crate::render::{Cuts, PlacedElement};
 use crate::template::ElementKind;
 pub use crate::ui::canvas::points::{Drawing, PointEdit};
 use crate::ui::layers;
+pub use measure::Measure;
 
 /// Screen points per mm when the page is shown at real size on a 96 DPI screen.
 pub const REAL_SIZE_ZOOM: f32 = 96.0 / 25.4;
@@ -271,6 +273,8 @@ pub struct CanvasState {
     /// A line, polyline or polygon being drawn point by point, after picking it in the
     /// Shape menu.
     pub drawing: Option<Drawing>,
+    /// The template reference's scale being set by a known length (see `measure`).
+    pub measure: Option<Measure>,
     /// The paint tool picked last and its settings; painting in the selected closed
     /// shape replaces selecting and moving. The tool is kept while no such shape is
     /// selected, and in hand again once one is (see [`active_tool`]).
@@ -341,6 +345,7 @@ impl Default for CanvasState {
             typing: None,
             points: None,
             drawing: None,
+            measure: None,
             group_previews: HashMap::new(),
             background: None,
             brushes: Default::default(),
@@ -580,6 +585,15 @@ pub fn show(
         state.dropper_sample = None;
     }
 
+    // Setting the reference's scale takes the left clicks, and Esc.
+    let measuring =
+        !space && measure::input(ui, doc, &mut state.measure, cam, rect, &response, hover);
+    if measuring {
+        state.typing = None;
+        state.drawing = None;
+        state.points = None;
+    }
+
     // Typing on the canvas takes the clicks and drags on its text.
     let on_handle = hover.is_some_and(|p| f.handle_at(doc, *selected, p).is_some());
     let typing = text::input(
@@ -629,7 +643,7 @@ pub fn show(
     changed |= points.changed;
     snapped.anchor = points.snapped;
 
-    if !space && !typing.took && !points.took && paint_tool.is_none() && !dropper {
+    if !space && !typing.took && !points.took && paint_tool.is_none() && !dropper && !measuring {
         drag::press_input(ui, doc, selected, state, &response, &f);
     }
     changed |= text::field(ui, doc, &mut state.typing, cam, rect);
@@ -658,6 +672,7 @@ pub fn show(
         && !typing.over_text
         && !points.took
         && !points.over_handle
+        && !measuring
     {
         drag::hover_cursor(ui, doc, *selected, state.guide_hover, &f, p);
         state.hot = f.hot_at(doc, *selected, p);
@@ -687,6 +702,7 @@ pub fn show(
     };
     points::paint(&painter, doc, &state.points, cam, rect, &look);
     points::paint_drawing(&painter, doc, &state.drawing, cam, rect, hover, keys, &look);
+    measure::paint(ui, &state.measure, cam, rect, hover);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.
     if !ui.rect_contains_pointer(rect) {
@@ -702,6 +718,7 @@ pub fn show(
         paint_rulers(ui, state, doc.page_mm(), full, rect);
     }
     changed |= guide_dialog(ui.ctx(), doc, state);
+    changed |= measure::dialog(ui.ctx(), doc, &mut state.measure, cam, rect);
     changed
 }
 

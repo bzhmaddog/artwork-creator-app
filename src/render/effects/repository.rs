@@ -77,12 +77,15 @@ pub struct Repository {
     pub plugins: Vec<Entry>,
 }
 
-/// The items of a list that read as `T`, the others left out (logged).
-fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+/// The items of a list that read as `T`, the others left out (logged). Template indexes
+/// read their lists with it too.
+pub(crate) fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
     let items = Vec::<serde_json::Value>::deserialize(d)?;
     let read = |v: serde_json::Value| {
         serde_json::from_value(v)
-            .map_err(|e| log::warn!("plugin list: left out, unreadable: {e}"))
+            .map_err(|e| log::warn!("repository list: left out, unreadable: {e}"))
             .ok()
     };
     Ok(items.into_iter().filter_map(read).collect())
@@ -570,7 +573,7 @@ fn check_version(v: &Version, kind: Kind) -> Result<(), String> {
 
 /// Whether `url` may be read: https:// only, plus http:// in debug builds (to test
 /// with a local repository).
-fn allowed_scheme(url: &str) -> Result<(), String> {
+pub(crate) fn allowed_scheme(url: &str) -> Result<(), String> {
     if url.starts_with("https://") || (cfg!(debug_assertions) && url.starts_with("http://")) {
         Ok(())
     } else {
@@ -578,16 +581,23 @@ fn allowed_scheme(url: &str) -> Result<(), String> {
     }
 }
 
-fn check_download(d: &Download, kind: Kind) -> Result<(), String> {
+/// What is wrong with the address and the SHA-256 of `d`, if anything; and whether its
+/// file name is safe to save under (no folder, nothing hidden).
+pub(crate) fn check_file(d: &Download) -> Result<bool, String> {
     allowed_scheme(&d.url)?;
     if d.sha256.len() != 64 || !d.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{}: no valid sha256", d.url));
     }
     let name = d.file_name();
-    let safe = !name.starts_with('.')
+    Ok(!name.starts_with('.')
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+}
+
+fn check_download(d: &Download, kind: Kind) -> Result<(), String> {
+    let safe = check_file(d)?;
+    let name = d.file_name();
     let ext = Path::new(name).extension().and_then(|e| e.to_str());
     let ext_ok = match kind {
         Kind::Python => ext.is_some_and(|e| e.eq_ignore_ascii_case("py")),
@@ -606,23 +616,26 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Downloads and checks the repository's list at `url`.
-pub fn fetch(url: &str) -> Result<Repository, String> {
-    let url = url.trim();
+/// The text at `url`, at most `limit` bytes long: a repository's list.
+pub(crate) fn get_text(url: &str, limit: u64) -> Result<String, String> {
     allowed_scheme(url)?;
     let mut response = agent().get(url).call().map_err(|e| e.to_string())?;
-    let json = response
+    (response
         .body_mut()
         .with_config()
-        .limit(MAX_LIST)
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
-    parse(&json)
+        .limit(limit)
+        .read_to_string())
+    .map_err(|e| e.to_string())
 }
 
-/// Downloads `d` into `dir` (created if need be): the file saved, once its size and
-/// SHA-256 are those of the list.
-pub fn download(d: &Download, dir: &Path) -> Result<PathBuf, String> {
+/// Downloads and checks the repository's list at `url`.
+pub fn fetch(url: &str) -> Result<Repository, String> {
+    parse(&get_text(url.trim(), MAX_LIST)?)
+}
+
+/// The file of `d`, once its size and SHA-256 are those of the list.
+pub(crate) fn get_file(d: &Download) -> Result<Vec<u8>, String> {
+    allowed_scheme(&d.url)?;
     let mut response = agent().get(&d.url).call().map_err(|e| e.to_string())?;
     let data = response
         .body_mut()
@@ -630,12 +643,19 @@ pub fn download(d: &Download, dir: &Path) -> Result<PathBuf, String> {
         .limit(d.size.saturating_add(1))
         .read_to_vec()
         .map_err(|e| e.to_string())?;
-    save(&data, d, dir)
+    check_data(&data, d)?;
+    Ok(data)
 }
 
-/// Saves `data`, the file of `d`, into `dir`, once checked.
-pub fn save(data: &[u8], d: &Download, dir: &Path) -> Result<PathBuf, String> {
-    use sha2::{Digest, Sha256};
+/// Downloads `d` into `dir` (created if need be): the file saved, once its size and
+/// SHA-256 are those of the list.
+pub fn download(d: &Download, dir: &Path) -> Result<PathBuf, String> {
+    save(&get_file(d)?, d, dir)
+}
+
+/// What is wrong with `data` as the file of `d`: its size or SHA-256 differ from the
+/// list's.
+pub(crate) fn check_data(data: &[u8], d: &Download) -> Result<(), String> {
     if data.len() as u64 != d.size {
         return Err(format!(
             "{} bytes downloaded, {} expected",
@@ -643,13 +663,24 @@ pub fn save(data: &[u8], d: &Download, dir: &Path) -> Result<PathBuf, String> {
             d.size
         ));
     }
-    let hash: String = Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if !hash.eq_ignore_ascii_case(&d.sha256) {
+    if !sha256(data).eq_ignore_ascii_case(&d.sha256) {
         return Err("the file downloaded is not the one listed (SHA-256 differs)".into());
     }
+    Ok(())
+}
+
+/// The SHA-256 of `data`, in hex.
+pub(crate) fn sha256(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Saves `data`, the file of `d`, into `dir`, once checked.
+pub fn save(data: &[u8], d: &Download, dir: &Path) -> Result<PathBuf, String> {
+    check_data(data, d)?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // The path as the loader makes it, which the user's choices are kept by.
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
@@ -742,14 +773,9 @@ pub(crate) fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
 /// The download of `data`, served at `url`, as a repository lists it.
 #[cfg(test)]
 pub(crate) fn listed(url: String, data: &[u8]) -> Download {
-    use sha2::{Digest, Sha256};
-    let sha256 = Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     Download {
         url,
-        sha256,
+        sha256: sha256(data),
         size: data.len() as u64,
     }
 }
