@@ -333,6 +333,29 @@ mod tests {
     }
 
     #[test]
+    fn fields_the_app_doesnt_know_are_exported_and_imported() {
+        use template::tests::{t16_with_unknown_fields, unknown_fields, written_fields};
+        let dir = temp("template-export-unknown");
+        let entry = t16_with_unknown_fields(&dir.join("t16"));
+        let path = dir.join("t16.zip");
+        export(&entry, &path).unwrap();
+        // Installed as it is, and as an editable copy (renamed).
+        let user = dir.join("user");
+        let imported = import(&path).unwrap();
+        let as_is = install(&imported, &user, None, &[]).unwrap();
+        let mut copy = import(&path).unwrap();
+        copy.rename("T16 - imported").unwrap();
+        let renamed = install(&copy, &user, None, &[]).unwrap();
+        let (as_is, renamed) = (written_fields(&as_is), written_fields(&renamed));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(renamed["name"], "T16 - imported");
+        for (key, value) in unknown_fields() {
+            assert_eq!(as_is.get(&key), Some(&value), "{key}");
+            assert_eq!(renamed.get(&key), Some(&value), "{key}");
+        }
+    }
+
+    #[test]
     fn the_reference_is_exported_with_the_template() {
         let dir = temp("template-export-reference");
         let entry = provided();

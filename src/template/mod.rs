@@ -178,6 +178,11 @@ pub struct TemplateConfig {
     /// kept from one editing to the next, never shown anywhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<crate::document::Guide>,
+    /// Fields this app doesn't know (`engines`, `description`, `texts`, or fields added
+    /// by later apps), kept as they are so that saving a template never removes them.
+    /// Written last, in the order read; nothing is written for a template without any.
+    #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The template editor's reference, in `template.json`: its file, in the template's
@@ -488,6 +493,10 @@ impl TemplateEntry {
                 }
                 std::fs::write(&path, data.as_slice()).map_err(|e| cannot(&path, e))?;
             }
+            // Everything else is kept, the fields this app doesn't know too (see
+            // `TemplateConfig::extra`): its description and translations, and its
+            // `engines`, since the copy, though the user's own, is drawn for the same
+            // app versions as the template it was made from.
             let mut config = self.config.clone();
             config.name = Some(name.to_owned());
             config.vendor = vendor.map(str::to_owned);
@@ -1379,6 +1388,40 @@ pub(crate) mod tests {
         fixtures_dir().join("cosmox - T16")
     }
 
+    /// Fields of `template.json` this app doesn't read: a template repository's, and one
+    /// a later app might add.
+    pub(crate) fn unknown_fields() -> serde_json::Map<String, serde_json::Value> {
+        let fields = serde_json::json!({
+            "engines": {"app": ">=0.25.0"},
+            "description": "16-button arcade controller",
+            "texts": {"fr-FR": {"16-button arcade controller": "Manette d'arcade à 16 boutons"}},
+            "future": 1
+        });
+        fields.as_object().unwrap().clone()
+    }
+
+    /// The T16 fixture copied into `folder`, its `template.json` given `unknown_fields`.
+    pub(crate) fn t16_with_unknown_fields(folder: &Path) -> TemplateEntry {
+        let t16 = t16();
+        TemplateFiles::read(&t16)
+            .unwrap()
+            .write_into(folder)
+            .unwrap();
+        let path = folder.join(CONFIG_FILE);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json.as_object_mut().unwrap().extend(unknown_fields());
+        std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+        read_entry(folder).unwrap()
+    }
+
+    /// The fields of the `template.json` in `folder`.
+    pub(crate) fn written_fields(folder: &Path) -> serde_json::Map<String, serde_json::Value> {
+        let data = std::fs::read(folder.join(CONFIG_FILE)).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        json.as_object().unwrap().clone()
+    }
+
     /// The Cosmox T16 fixture.
     pub(crate) fn t16() -> TemplateEntry {
         scan(&fixtures_dir())
@@ -1857,6 +1900,38 @@ pub(crate) mod tests {
         // Read and written again: the same text.
         let again: TemplateConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&again).unwrap(), json);
+        // Without fields it doesn't know, nothing more is written for them.
+        assert!(config.extra.is_empty());
+        assert!(!json.contains("extra"));
+    }
+
+    #[test]
+    fn fields_the_app_doesnt_know_are_read_and_written_again() {
+        let mut json = serde_json::json!({"name": "T16", "version": "1.0"});
+        json.as_object_mut().unwrap().extend(unknown_fields());
+        let config: TemplateConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(config.name.as_deref(), Some("T16"));
+        assert_eq!(config.extra, unknown_fields());
+        // Written again: the same fields, the same values; the known ones first.
+        assert_eq!(serde_json::to_value(&config).unwrap(), json);
+        let text = serde_json::to_string(&config).unwrap();
+        assert!(
+            text.find("\"version\"") < text.find("\"engines\""),
+            "{text}"
+        );
+        // The template list reads them from the folder.
+        let dir = std::env::temp_dir().join(format!("artwork-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let entry = t16_with_unknown_fields(&dir.join("t16"));
+        assert_eq!(entry.config.extra, unknown_fields());
+        // A copy keeps them, `engines` too: it needs the same app.
+        let copy = entry.duplicate(&dir, "My T16", None, &[]).unwrap();
+        let written = written_fields(&copy);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(written["name"], "My T16");
+        for (key, value) in unknown_fields() {
+            assert_eq!(written.get(&key), Some(&value), "{key}");
+        }
     }
 
     #[test]

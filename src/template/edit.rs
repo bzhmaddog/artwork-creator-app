@@ -955,6 +955,57 @@ mod tests {
     }
 
     #[test]
+    fn saving_keeps_the_fields_the_app_doesnt_know() {
+        use crate::template::tests::{
+            t16, t16_with_unknown_fields, unknown_fields, written_fields,
+        };
+        let dir = std::env::temp_dir().join(format!("artwork-save-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Saved where it was read, as the editor saves: all of them, the same values.
+        let folder = dir.join("t16");
+        let entry = t16_with_unknown_fields(&folder);
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        let saved = save(&doc, &folder).unwrap();
+        let written = written_fields(&folder);
+        // Without them: nothing more written, and saved again, the very same file.
+        let plain = dir.join("plain");
+        (template::TemplateFiles::read(&t16()).unwrap())
+            .write_into(&plain)
+            .unwrap();
+        let save_plain = || {
+            let entry = template::read_entry(&plain).unwrap();
+            save(&open(&entry, entry.config.clone()).unwrap(), &plain).unwrap();
+            std::fs::read(plain.join(CONFIG_FILE)).unwrap()
+        };
+        let (first, second) = (save_plain(), save_plain());
+        let plain_fields = written_fields(&plain);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved.config.extra, unknown_fields());
+        for (key, value) in unknown_fields() {
+            assert_eq!(written.get(&key), Some(&value), "{key}");
+        }
+        assert_eq!(first, second);
+        let known = [
+            "name",
+            "vendor",
+            "version",
+            "source",
+            "page",
+            "units",
+            "dxf",
+            "elements",
+            "variables",
+            "bindings",
+            "bindings_origin",
+            "reference",
+            "guides",
+        ];
+        for key in plain_fields.keys() {
+            assert!(known.contains(&key.as_str()), "{key}");
+        }
+    }
+
+    #[test]
     fn a_template_opened_is_not_changed_by_the_first_frames() {
         // What the app does to the document each frame: it must find nothing to change
         // in a template just opened, or it would count as an unsaved change.

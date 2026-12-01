@@ -483,6 +483,18 @@ group's `id` (the app always writes its fields in the order shown below):
   `orientation` is `landscape` or `portrait`.
 - `version` (such as `"1.2"`) tells versions of a template apart for people; the app tells
   them apart by their files' contents in any case.
+- `description`, `texts` and `engines` are optional, for template repositories (see
+  [docs/template-repository.md](template-repository.md)). `description` is one line in
+  English (`"16-button arcade controller"`). `texts` gives, for each language code, a
+  catalog from the template's English texts (its name, description and element names) to
+  that language's: `{ "fr-FR": { "Action buttons": "Boutons d'action" } }`. `engines` says
+  which versions of the app the template needs, as a Cargo version requirement:
+  `{ "app": ">=0.25.0" }`; a repository copies it into the template's index, and the
+  template manager offers a version only to the apps it names. The app doesn't show or
+  edit them yet.
+- Fields the app doesn't know (those three, or fields of later apps) are kept as they are:
+  saving a template in the template editor, copying it, exporting and importing it never
+  remove them. The app writes them after its own fields.
 - Without `elements`, the whole `template.svg` (or else the folder's single DXF file) is
   used as the outline.
 - An older template draws each element in its own DXF file, named by `"dxf":

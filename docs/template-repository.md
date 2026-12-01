@@ -65,6 +65,13 @@ repository's index:
   per language the app has). A missing one falls back to English.
 - Both go in "Template file format" in `specs.md`. Older apps ignore them.
 
+**App versions.** A template that needs a later app says so in its `template.json`:
+`"engines": { "app": ">=0.25.0" }` (a Cargo version requirement). The repository's
+release scripts copy it from `template.json` into the version's entry in the index, where
+the app reads it (see "Manage templates" below). The app keeps `engines`, `description`,
+`texts` and any field it doesn't know when the template editor saves a template, when a
+template is copied, exported or imported.
+
 **Thumbnails.** The app draws every template's thumbnail; users can't supply one. It
 writes `thumbnail.jpg` (512 px wide, a white page with the outline and holes in their
 elements' colors, as the canvas draws them) into the template's folder:
