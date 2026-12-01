@@ -505,6 +505,15 @@ mod tests {
         assert!(a.versions[1].thumbnail.is_none());
         let other = serde_json::json!({"format": 2, "name": "Test", "templates": []});
         assert!(parse(&other.to_string(), "https://x.org/t.json").is_err());
+        // An index without a name is refused; a template whose latest is no version is
+        // left out.
+        let unnamed = serde_json::json!({"format": 1, "name": " ", "templates": []});
+        assert!(parse(&unnamed.to_string(), "https://x.org/t.json").is_err());
+        let bad_latest = serde_json::json!({"format": 1, "name": "Test", "templates": [
+            {"id": "d", "name": "D", "latest": "x", "versions": [version("1.0", "d.zip")]}
+        ]});
+        let index = parse(&bad_latest.to_string(), "https://x.org/t.json").unwrap();
+        assert!(index.templates.is_empty());
     }
 
     #[test]

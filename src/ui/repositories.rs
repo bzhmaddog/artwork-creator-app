@@ -305,3 +305,69 @@ pub fn source_picker<'a, T: Listing>(
         .on_hover_text(current);
     picked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts `add_contents` draws.
+    fn drawn(add_contents: impl FnMut(&mut Ui)) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut add_contents = add_contents;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| add_contents(ui));
+        out.textures_delta.clear();
+        (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_saved_copy_is_told_with_why_and_how_old_it_is() {
+        let url = "https://example.com/plugins.json";
+        let mut list = plugins::parse(r#"{"format": 1, "name": "Saved", "plugins": []}"#).unwrap();
+        list.saved = Some(Saved {
+            at: std::time::SystemTime::now(),
+            error: "timed out".into(),
+        });
+        let fetch = Fetch::Ready(list);
+        // The Repositories tab: its count, marked as the saved copy, why on hover.
+        let (status, hint) = fetch.status().unwrap();
+        let count = tr_n!("REPOSITORY_PLUGIN_COUNT", 0);
+        assert_eq!(status, tr!("REPOSITORY_STATUS_SAVED", count = count));
+        assert!(hint.unwrap().contains("timed out"));
+        let texts = Texts {
+            hint: "",
+            empty: "",
+            name: "Name",
+            status: "Plugins",
+        };
+        let Fetch::Ready(list) = &fetch else {
+            unreachable!()
+        };
+        let saved = list.saved.as_ref().unwrap();
+        let shown = drawn(|ui| {
+            let action = tab(
+                ui,
+                "repos",
+                &mut String::new(),
+                false,
+                None,
+                &[(url, &fetch)],
+                &texts,
+            );
+            assert_eq!(action, Action::None);
+            // The note above the list: the manager's text, filled.
+            saved_note(ui, saved, "{url}: {error} ({age})", url);
+        });
+        assert!(shown.contains(&status));
+        let note = format!("{url}: timed out ({})", tr!("TIME_AGO_JUST_NOW"));
+        assert!(shown.contains(&note), "{shown:?}");
+        // Read from the repository: its count alone, nothing on hover.
+        let mut list = list.clone();
+        list.saved = None;
+        assert_eq!(Fetch::Ready(list).status(), Some((count, None)));
+    }
+}
