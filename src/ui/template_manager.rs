@@ -81,10 +81,23 @@ struct Installed {
     source: Option<Source>,
 }
 
-/// A template being downloaded, with its name.
-struct Job {
+/// A template being downloaded, with its name. The app keeps it while the window is
+/// closed, so that the template is still installed (see `Manager::take_download`).
+pub struct Job {
     name: String,
     handle: JoinHandle<Result<Imported, String>>,
+}
+
+impl Job {
+    pub fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    /// The template downloaded and checked, or why it couldn't be: the text to show.
+    pub fn join(self) -> Result<Imported, String> {
+        let result = (self.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
+        result.map_err(|e| tr!("TEMPLATE_INSTALL_FAILED", template = self.name, error = e))
+    }
 }
 
 /// The open window.
@@ -110,8 +123,8 @@ pub struct Manager {
     /// The thumbnails, by SHA-256.
     thumbs: HashMap<String, Thumb>,
     download: Option<Job>,
-    /// Why installing this template failed.
-    download_error: Option<(String, String)>,
+    /// Why installing a template failed, as shown.
+    download_error: Option<String>,
     installed: Vec<Installed>,
     /// The templates installed (provided, read-only and yours), for the Installed tab.
     templates: Vec<TemplateEntry>,
@@ -258,10 +271,9 @@ impl Manager {
                     Tab::Repositories => self.repositories(ui),
                 }
             });
-            if let Some((name, e)) = &self.download_error {
+            if let Some(text) = &self.download_error {
                 ui.add_space(4.0);
-                let text = tr!("TEMPLATE_INSTALL_FAILED", template = name, error = e);
-                callout(ui, Tone::Warning, &text);
+                callout(ui, Tone::Warning, text);
             }
         });
         if import && matches!(outcome, Outcome::Open) {
@@ -359,12 +371,21 @@ impl Manager {
         {
             return Outcome::Open;
         }
-        let job = self.download.take().unwrap();
-        match job.handle.join().unwrap_or_else(|_| Err("stopped".into())) {
+        match self.download.take().unwrap().join() {
             Ok(imported) => return Outcome::Install(Box::new(imported)),
-            Err(e) => self.download_error = Some((job.name, e)),
+            Err(e) => self.download_error = Some(e),
         }
         Outcome::Open
+    }
+
+    /// The download going on, for the app to finish once the window is closed.
+    pub fn take_download(&mut self) -> Option<Job> {
+        self.download.take()
+    }
+
+    /// A download started before the window was closed, still going on: shown again.
+    pub fn resume_download(&mut self, job: Job) {
+        self.download = Some(job);
     }
 
     /// The thumbnail `d`, downloaded in the background the first time it is asked for.
@@ -1130,6 +1151,10 @@ mod tests {
         assert!(find(&texts, "First release").is_some());
         let install = find(&texts, tr!("INSTALL_TEMPLATE")).unwrap();
         click(&ctx, &mut m, install.center());
+        // Closing the window hands the download to the app; opening it again gives it back.
+        let job = m.take_download().expect("not downloading");
+        assert!(m.take_download().is_none());
+        m.resume_download(job);
         let outcome = wait(&ctx, &mut m, |o, m| {
             !matches!(o, Outcome::Open) || m.download_error.is_some()
         });

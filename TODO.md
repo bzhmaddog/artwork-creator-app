@@ -11,6 +11,3 @@ From the review of pull request #49, to handle one by one.
   `import_mode_modal`), so a zip of one of the user's own templates is installed beside it,
   and "Read-only" can't replace a User template either. Proposal: before renaming, match
   the zip's name or id against the user's templates and offer Replace.
-- **3.** **Closing the template manager during a download drops the install.** The download job
-  lives in the manager (`src/ui/template_manager.rs`), which is dropped on close. Proposal:
-  keep the job in the app so the install still happens.

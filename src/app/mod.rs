@@ -203,6 +203,9 @@ pub struct ArtworkApp {
     plugin_manager: Option<crate::ui::plugins::Manager>,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
+    /// A template being downloaded to install, its manager closed: installed once
+    /// downloaded, or the manager takes it back when opened again.
+    template_download: Option<crate::ui::template_manager::Job>,
     /// The plugin manager was opened at the start for Python plugins waiting to be
     /// allowed (once).
     plugins_offered: bool,
@@ -431,6 +434,7 @@ impl ArtworkApp {
             shortcuts_editor: None,
             plugin_manager: None,
             template_manager: None,
+            template_download: None,
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
@@ -845,6 +849,7 @@ impl eframe::App for ArtworkApp {
         self.message_modal(&ctx);
         self.about_modal(&ctx);
         self.template_differs_modal(&ctx);
+        self.template_download_done(&ctx);
         // Under the popup asking about a template it installs.
         self.templates_window(&ctx);
         self.import_mode_modal(&ctx);

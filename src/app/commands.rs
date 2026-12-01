@@ -430,7 +430,11 @@ impl ArtworkApp {
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),
             Command::ManageTemplates => {
-                let manager = crate::ui::template_manager::Manager::new(&self.templates);
+                let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
+                // A download started before it was closed is shown again.
+                if let Some(job) = self.template_download.take() {
+                    manager.resume_download(job);
+                }
                 self.template_manager = Some(manager);
             }
             Command::ManagePlugins => {
@@ -599,7 +603,11 @@ impl ArtworkApp {
         manager.import_key = keys.remove(&Command::ImportTemplate);
         match manager.show(ctx) {
             crate::ui::template_manager::Outcome::Open => {}
-            crate::ui::template_manager::Outcome::Closed => self.template_manager = None,
+            crate::ui::template_manager::Outcome::Closed => {
+                // A download going on is finished by the app (`template_download_done`).
+                let manager = self.template_manager.take();
+                self.template_download = manager.and_then(|mut m| m.take_download());
+            }
             crate::ui::template_manager::Outcome::Install(imported) => {
                 self.import_downloaded(*imported);
             }

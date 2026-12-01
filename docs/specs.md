@@ -283,7 +283,8 @@ built-in file browser, a message or a dialog is shown.
   it as **Import template...** does (see above), into a folder named by its id in the
   repository (`cosmox-t16`): checked first, read-only or as an editable copy as chosen in
   the popup, and asked about first when a template of the same folder, or vendor and name,
-  is installed. The window stays open; it is hidden while
+  is installed. The window stays open; closing it during the download doesn't stop the
+  install (opened again, it shows the download going on). It is hidden while
   **Compare** shows both on the canvas. The template's folder gets a `source.json`: the
   repository's address, its id and version, and a fingerprint of its files as installed
   (one kept beside another under a copy's name gets none).

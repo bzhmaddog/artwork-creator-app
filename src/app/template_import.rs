@@ -424,6 +424,22 @@ impl ArtworkApp {
         self.next_import();
     }
 
+    /// Installs the template downloaded after its manager was closed, once its download is
+    /// over, or tells why it couldn't be.
+    pub(super) fn template_download_done(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.template_download else {
+            return;
+        };
+        if !job.is_finished() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        match self.template_download.take().unwrap().join() {
+            Ok(imported) => self.import_downloaded(imported),
+            Err(e) => self.import_failed(&e),
+        }
+    }
+
     /// Tells why a template was not imported, in an error toast.
     fn import_failed(&mut self, e: &str) {
         let title = tr!("TEMPLATE_NOT_IMPORTED_TITLE");
