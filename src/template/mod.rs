@@ -12,6 +12,7 @@
 
 pub mod archive;
 pub mod check;
+pub mod detect;
 pub mod edit;
 pub mod geom;
 pub mod reference;

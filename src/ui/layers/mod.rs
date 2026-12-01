@@ -158,6 +158,8 @@ pub struct LayersOutput {
     /// Set scale... was clicked in the reference's Properties: measure a known length on
     /// it.
     pub scale_reference: bool,
+    /// Detect shapes was clicked in the reference's Properties: add the shapes found on it.
+    pub detect_shapes: bool,
     /// The height the layer list and its toolbar would take without a limit.
     pub natural_height: f32,
 }

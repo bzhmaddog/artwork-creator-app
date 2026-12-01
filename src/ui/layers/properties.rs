@@ -471,6 +471,11 @@ pub(super) fn properties(
         tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
         Command::ScaleReference,
     );
+    let detect_hint = state.hint(tr!("DETECT_TEMPLATE_SHAPES_HINT"), Command::DetectShapes);
+    let can_detect = reference
+        && doc
+            .layer(id)
+            .is_some_and(crate::template::detect::can_detect);
     // How the layer or group mixes with what lies below.
     let blend_row = |ui: &mut Ui, blend: &mut BlendMode| {
         ui.label(tr!("BLEND_MODE"));
@@ -846,6 +851,15 @@ pub(super) fn properties(
                                 out.scale_reference |= ui
                                     .button(tr!("SCALE_TEMPLATE_REFERENCE"))
                                     .on_hover_text(&scale_hint)
+                                    .clicked();
+                                // Shapes found on an image (PNG or JPEG) only.
+                                out.detect_shapes |= ui
+                                    .add_enabled(
+                                        can_detect,
+                                        Button::new(tr!("DETECT_TEMPLATE_SHAPES")),
+                                    )
+                                    .on_hover_text(&detect_hint)
+                                    .on_disabled_hover_text(tr!("DETECT_SHAPES_NOT_IMAGE"))
                                     .clicked();
                                 return;
                             }

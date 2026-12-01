@@ -151,6 +151,11 @@ impl ArtworkApp {
                             crate::template::edit::reference(&self.doc).is_some(),
                         ),
                         (
+                            Command::DetectShapes,
+                            crate::template::edit::reference(&self.doc)
+                                .is_some_and(crate::template::detect::can_detect),
+                        ),
+                        (
                             Command::CompareTemplateSource,
                             self.template_source_entry().is_some(),
                         ),
@@ -422,6 +427,7 @@ impl ArtworkApp {
             Command::CompareTemplateSource => self.toggle_source_compare(),
             Command::ChooseReference => self.pick_template_reference(ctx),
             Command::ScaleReference => self.scale_template_reference(),
+            Command::DetectShapes => self.detect_template_shapes(ctx),
             Command::About => self.about = true,
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;

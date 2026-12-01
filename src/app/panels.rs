@@ -293,6 +293,9 @@ impl ArtworkApp {
         if out.scale_reference {
             self.scale_template_reference();
         }
+        if out.detect_shapes {
+            self.detect_template_shapes(ctx);
+        }
     }
 
     /// Bottom bar: zoom, page size, cursor position and warnings.

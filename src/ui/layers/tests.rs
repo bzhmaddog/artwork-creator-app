@@ -41,6 +41,8 @@ struct Harness {
     cursor: egui::CursorIcon,
     /// A shape kind picked from the Shape button's menu.
     added_shape: Option<ShapeKind>,
+    /// Detect shapes was clicked in the reference's Properties.
+    detect_shapes: bool,
 }
 
 impl Harness {
@@ -57,6 +59,7 @@ impl Harness {
             fills: Vec::new(),
             cursor: egui::CursorIcon::Default,
             added_shape: None,
+            detect_shapes: false,
         };
         h.frame(vec![]);
         h.frame(vec![]);
@@ -73,20 +76,23 @@ impl Harness {
             ..Default::default()
         };
         let mut added = None;
+        let mut detect = false;
         let mut out = self.ctx.run_ui(input, |ui| {
             // The Layers panel above the Properties panel, as docked by default.
             added = show(ui, &mut self.doc, &mut self.selected, &mut self.state).add_shape;
             ui.separator();
-            properties_panel(
+            detect = properties_panel(
                 ui,
                 &mut self.doc,
                 self.selected,
                 &mut self.state,
                 None,
                 &FontLibrary::builtin_only(),
-            );
+            )
+            .detect_shapes;
         });
         self.added_shape = self.added_shape.or(added);
+        self.detect_shapes |= detect;
         out.textures_delta.clear();
         self.cursor = out.platform_output.cursor_icon;
         self.dots = out
@@ -188,6 +194,22 @@ impl Harness {
         }
         self.pointer(to, Some(false));
         self.frame(vec![]);
+    }
+}
+
+#[test]
+fn detect_shapes_is_offered_for_an_image_reference_only() {
+    for (source, offered) in [("plate.png", true), ("plate.dxf", false)] {
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), source.into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(Vec::new()));
+        let id = crate::template::edit::set_reference(&mut doc, layer);
+        let mut h = Harness::new(doc);
+        h.selected = Some(id);
+        let at = h.label("Detect shapes");
+        h.click(at);
+        assert_eq!(h.detect_shapes, offered, "{source}");
     }
 }
 

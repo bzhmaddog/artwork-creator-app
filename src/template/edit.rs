@@ -753,6 +753,137 @@ pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
     id
 }
 
+/// Line colors of the hole elements made by **Detect shapes**, in turn.
+const DETECTED_COLORS: [[u8; 3]; 6] = [
+    [0, 170, 255],
+    [255, 140, 0],
+    [0, 150, 70],
+    [130, 80, 255],
+    [200, 160, 0],
+    [0, 0, 0],
+];
+
+/// A shape layer for a shape found on the reference.
+fn placed_layer(doc: &mut Document, placed: &template::detect::Placed) -> Layer {
+    use template::detect::Placed;
+    match *placed {
+        Placed::Ellipse { center, size, .. } if placed.is_circle() => made_layer(
+            doc,
+            Made::Circle {
+                center,
+                diameter: size[0],
+            },
+        ),
+        Placed::Ellipse {
+            center,
+            size,
+            rotation,
+        } => {
+            let mut s = Shape::new(ShapeKind::Ellipse);
+            s.size = size;
+            let name = translate(ShapeKind::Ellipse.name_key()).to_owned();
+            let mut layer = shape::new_shape_layer(doc.alloc_id(), name, s, center);
+            layer.transform.rotation_deg = rotation;
+            layer
+        }
+        Placed::Rect {
+            center,
+            size,
+            rotation,
+            radius,
+        } => made_layer(
+            doc,
+            Made::Rect {
+                center,
+                size,
+                rotation,
+                radius,
+            },
+        ),
+    }
+}
+
+/// What [add_detected] added.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Added {
+    /// Shapes added, the outline's included.
+    pub shapes: usize,
+    /// Hole elements added.
+    pub elements: usize,
+    /// The outline found was left out: the outline element already has shapes.
+    pub outline_kept: bool,
+    /// Regions found that no shape fits closely, left out.
+    pub unrecognized: usize,
+}
+
+/// **Detect shapes**: adds the shapes found on the reference image (see
+/// [add_detected]); fails with what makes the reference unfit.
+pub fn detect_shapes(doc: &mut Document) -> Result<Added, template::detect::Problem> {
+    let reference = reference(doc).ok_or(template::detect::Problem::NotImage)?;
+    let found = template::detect::detect_layer(reference)?;
+    Ok(add_detected(doc, &found))
+}
+
+/// Adds the shapes **Detect shapes** found: the outline into the outline element (made if
+/// there is none) when it is empty, and each group of holes as a holes element of its
+/// own, named after its size, at the top of the list.
+pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Added {
+    let mut added = Added {
+        unrecognized: found.unrecognized,
+        ..Added::default()
+    };
+    if let Some(outline) = &found.outline {
+        let at = doc.layers.iter().position(|n| {
+            n.as_group()
+                .is_some_and(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
+        });
+        let at = match at {
+            Some(i) => i,
+            None => {
+                add_element(doc, ElementKind::Outline);
+                doc.layers.len() - 1
+            }
+        };
+        let empty = doc.layers[at]
+            .as_group()
+            .is_some_and(|g| g.children.is_empty());
+        if empty {
+            let layer = placed_layer(doc, outline);
+            if let Some(g) = doc.layers[at].as_group_mut() {
+                g.children.push(Node::Layer(Box::new(layer)));
+            }
+            added.shapes += 1;
+        } else {
+            added.outline_kept = true;
+        }
+    }
+    for (i, holes) in found.groups.iter().enumerate() {
+        let Some(first) = holes.first() else {
+            continue;
+        };
+        let size = |v: f32| format!("{v:.1}");
+        let name = match first {
+            template::detect::Placed::Ellipse { size: s, .. } if first.is_circle() => {
+                tr!("DETECTED_ROUND_HOLES", d = size(s[0]))
+            }
+            template::detect::Placed::Ellipse { size: s, .. }
+            | template::detect::Placed::Rect { size: s, .. } => {
+                tr!("DETECTED_HOLES", w = size(s[0]), h = size(s[1]))
+            }
+        };
+        let color = DETECTED_COLORS[i % DETECTED_COLORS.len()];
+        let mut g = element_group(doc, ElementKind::Holes, name, color);
+        for p in holes {
+            let layer = placed_layer(doc, p);
+            g.children.push(Node::Layer(Box::new(layer)));
+        }
+        added.shapes += holes.len();
+        added.elements += 1;
+        doc.layers.push(Node::Group(g));
+    }
+    added
+}
+
 /// The centers of a shape's closed outlines on the page, as a project's template gives
 /// them (images snap to them): crosses mark them in the editor.
 pub fn layer_centers(layer: &Layer) -> Vec<P2> {
@@ -1270,6 +1401,119 @@ mod tests {
         let [r, g, b] = doc.layers[0].as_group().unwrap().element.unwrap().color;
         assert_eq!(red(&doc, orphan), [r, g, b, 255]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn detected_shapes_fill_the_empty_outline_and_add_hole_elements() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.0, 28.0],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 10.0,
+            }),
+            groups: vec![vec![circle(50.0), circle(90.0)]],
+            unrecognized: 0,
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(
+            added,
+            Added {
+                shapes: 3,
+                elements: 1,
+                outline_kept: false,
+                unrecognized: 0,
+            }
+        );
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
+        assert_eq!(groups[0].children.len(), 1);
+        assert_eq!(groups[1].element.unwrap().kind, ElementKind::Holes);
+        assert_eq!(groups[1].children.len(), 2);
+        let l = groups[1].children[1].as_layer().unwrap();
+        let s = l.shape.as_deref().unwrap();
+        assert_eq!((s.kind, s.size), (ShapeKind::Ellipse, [28.0, 28.0]));
+        assert!((l.transform.center[0] - 90.0).abs() < 1e-3);
+        // Again: the outline element has its shape, so the outline found is left out.
+        let again = add_detected(&mut doc, &found);
+        assert!(again.outline_kept);
+        assert_eq!(again.shapes, 2);
+    }
+
+    #[test]
+    fn detected_shapes_make_an_outline_element_when_there_is_none() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        doc.layers.clear();
+        let found = Shapes {
+            outline: Some(Placed::Ellipse {
+                center: [100.0; 2],
+                size: [200.0, 100.0],
+                rotation: 0.0,
+            }),
+            groups: vec![
+                vec![Placed::Ellipse {
+                    center: [80.0, 100.0],
+                    size: [10.0, 5.0],
+                    rotation: 15.0,
+                }],
+                vec![Placed::Rect {
+                    center: [120.0, 100.0],
+                    size: [24.0, 13.0],
+                    rotation: 0.0,
+                    radius: 2.0,
+                }],
+            ],
+            unrecognized: 2,
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(
+            (added.shapes, added.elements, added.unrecognized),
+            (3, 2, 2)
+        );
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
+        assert_eq!(groups[1].name, "Holes 10.0 × 5.0 mm");
+        assert_eq!(groups[2].name, "Holes 24.0 × 13.0 mm");
+        assert_ne!(
+            groups[1].element.unwrap().color,
+            groups[2].element.unwrap().color
+        );
+        let ellipse = groups[1].children[0].as_layer().unwrap();
+        assert_eq!(ellipse.shape.as_deref().unwrap().size, [10.0, 5.0]);
+        assert_eq!(ellipse.transform.rotation_deg, 15.0);
+        let rect = groups[2].children[0]
+            .as_layer()
+            .unwrap()
+            .shape
+            .as_deref()
+            .unwrap();
+        assert_eq!((rect.kind, rect.corner_radius), (ShapeKind::Rectangle, 2.0));
+    }
+
+    #[test]
+    fn shapes_are_detected_on_the_reference_only_when_it_is_an_image() {
+        let mut doc = new_document(TemplateConfig::default());
+        assert_eq!(
+            detect_shapes(&mut doc),
+            Err(template::detect::Problem::NotImage)
+        );
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(template::detect::sample_plate_png()));
+        layer.transform.scale = [0.25; 2];
+        set_reference(&mut doc, layer);
+        let added = detect_shapes(&mut doc).unwrap();
+        assert_eq!((added.shapes, added.elements), (5, 3));
+        assert!(!added.outline_kept);
     }
 
     #[test]

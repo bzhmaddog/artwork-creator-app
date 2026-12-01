@@ -57,7 +57,7 @@ artwork is clipped to the panel outline and left blank in the holes.
   Dark), Language, Keyboard shortcuts….
 - **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
   [Template repositories](#template-repositories)), New template…, Edit
-  template…, Delete template…, Open template folder, Check template, Reference…, Set scale…, Compare with source, and
+  template…, Delete template…, Open template folder, Check template, Reference…, Set scale…, Detect shapes, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
 - **Help**: About Artwork Creator (version and build date); Update channel, which new
@@ -432,6 +432,20 @@ on the template.
   then type the real distance between them, in mm, in the box beside the second point, and
   **Scale** (or Enter). It is scaled evenly about the first point, which stays where it
   is; Undo goes back. Esc or Cancel stops at any time.
+- **Detect shapes** (in its Properties, or **Tools > Templates > Detect shapes**; a PNG or
+  JPEG reference only) finds the panel's outline and holes on the image and adds them as
+  shapes, at the reference's place and scale, so set its scale first. The image is checked
+  before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
+  on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit
+  photo), edges that aren't plain background (the panel running off the image), or no
+  region large enough to be the panel. It reads a solid panel (a scan of the plate, dark
+  on light or light on dark) and a line drawing (shapes then along the lines' middle).
+  Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
+  regions under 2.5 mm across (text, dust) are left out, and those no shape fits closely
+  are skipped and counted. The outline goes into the outline element when it is empty
+  (left out otherwise); the holes go into new holes elements, one per kind and size
+  ("Holes Ø28.7 mm"), each hole at the group's average size. A toast says what was
+  added; Undo removes it all.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.

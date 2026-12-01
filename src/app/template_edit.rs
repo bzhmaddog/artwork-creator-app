@@ -946,6 +946,21 @@ impl ArtworkApp {
         self.canvas.measure = Some(crate::ui::canvas::Measure::new(id));
     }
 
+    /// Adds the shapes found on the template's reference image (see `template::detect`):
+    /// its outline and its holes, one element per kind and size. A toast says what was
+    /// added, or why the image can't be read.
+    pub(super) fn detect_template_shapes(&mut self, ctx: &egui::Context) {
+        if crate::template::edit::reference(&self.doc).is_none() {
+            return;
+        }
+        let result = crate::template::edit::detect_shapes(&mut self.doc);
+        self.toasts.push(detect_toast(&result));
+        if result.is_ok_and(|added| added.shapes > 0) {
+            crate::document::shape::sync(ctx, &mut self.doc, true);
+            self.dirty = true;
+        }
+    }
+
     /// Opens the dialog to choose the reference of the template being edited.
     pub(super) fn pick_template_reference(&mut self, ctx: &egui::Context) {
         if self.editing.is_none() {
@@ -1018,9 +1033,70 @@ impl ArtworkApp {
     }
 }
 
+/// The toast saying what **Detect shapes** added, or why it couldn't.
+fn detect_toast(
+    result: &Result<crate::template::edit::Added, crate::template::detect::Problem>,
+) -> Toast {
+    let key = "detect_shapes";
+    let added = match result {
+        Ok(added) => added,
+        Err(problem) => {
+            let title = tr!("DETECT_SHAPES_FAILED_TITLE");
+            return Toast::new(key, Intent::Warning, title, &problem.text());
+        }
+    };
+    let mut lines = vec![tr_n!(
+        "SHAPES_DETECTED",
+        added.shapes,
+        elements = added.elements
+    )];
+    if added.outline_kept {
+        lines.push(tr!("DETECTED_OUTLINE_KEPT").to_owned());
+    }
+    if added.unrecognized > 0 {
+        lines.push(tr_n!("DETECTED_UNRECOGNIZED", added.unrecognized));
+    }
+    let intent = if added.shapes > 0 {
+        Intent::Success
+    } else {
+        Intent::Info
+    };
+    let title = tr!("DETECT_TEMPLATE_SHAPES_TITLE");
+    Toast::new(key, intent, title, &lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detect_toast_says_what_was_added_or_why_not() {
+        use crate::template::detect::Problem;
+        use crate::template::edit::Added;
+        let t = detect_toast(&Err(Problem::LowContrast));
+        assert_eq!(t.intent, Intent::Warning);
+        assert_eq!(t.title, "Shapes not detected");
+        assert!(t.text.contains("two clear tones"), "{}", t.text);
+        let t = detect_toast(&Ok(Added {
+            shapes: 31,
+            elements: 4,
+            outline_kept: false,
+            unrecognized: 0,
+        }));
+        assert_eq!(t.intent, Intent::Success);
+        assert_eq!(t.text, "Added 31 shapes. New hole elements: 4.");
+        let t = detect_toast(&Ok(Added {
+            shapes: 0,
+            elements: 0,
+            outline_kept: true,
+            unrecognized: 1,
+        }));
+        assert_eq!(t.intent, Intent::Info);
+        let lines: Vec<&str> = t.text.lines().collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[1].contains("already has shapes"));
+        assert!(lines[2].starts_with("1 region matched"));
+    }
 
     #[test]
     fn saving_asks_about_the_version_once_a_change_keeps_it() {
