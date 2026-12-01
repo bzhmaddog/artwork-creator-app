@@ -441,10 +441,15 @@ impl TemplateEntry {
             .collect()
     }
 
-    /// Deletes its folder: any installed template can be deleted (a provided one comes
-    /// back when the app is installed again), not the project's own copy.
+    /// Whether it can be deleted: one of the user's, or one imported read-only. Not one
+    /// provided with the app, which the app never changes, nor the project's own copy.
+    pub fn can_be_deleted(&self) -> bool {
+        matches!(self.origin, Origin::User | Origin::Installed)
+    }
+
+    /// Deletes its folder, when it can be deleted (see `can_be_deleted`).
     pub fn delete(&self) -> Result<(), String> {
-        if self.origin == Origin::Project {
+        if !self.can_be_deleted() {
             return Err(tr!("NO_TEMPLATE_TO_DELETE").to_owned());
         }
         std::fs::remove_dir_all(&self.folder)
@@ -1503,7 +1508,13 @@ pub(crate) mod tests {
         let mut own = copy.clone();
         own.origin = Origin::Project;
         assert!(own.delete().is_err());
-        // Any installed one can be deleted, read-only too.
+        // Nor one provided with the app: its folder stays.
+        let mut provided = copy.clone();
+        provided.origin = Origin::Provided;
+        assert!(!provided.can_be_deleted());
+        assert!(provided.delete().is_err());
+        assert!(provided.folder.is_dir());
+        // One imported read-only can, as the user's own.
         let mut read_only = copy.clone();
         read_only.origin = Origin::Installed;
         read_only.delete().unwrap();

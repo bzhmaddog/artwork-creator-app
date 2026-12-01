@@ -266,7 +266,8 @@ built-in file browser, a message or a dialog is shown.
   its origin as the template list shows it (the app's icon for a provided template, a
   padlock for a read-only one, a person for yours; told in full on hover), its version, **Export...**
   (writes it into a zip file, see [Importing and exporting
-  templates](#importing-and-exporting-templates)) and **Delete...**: it asks first, as **Delete template...** does, and when the open project uses the template,
+  templates](#importing-and-exporting-templates)) and **Delete...** (not for a provided
+  template, which the app never changes: grayed out, its tooltip says why): it asks first, as **Delete template...** does, and when the open project uses the template,
   which template it uses instead (projects keep their own copy). The previews are
   read in the background, a spinner in their place meanwhile, and again when the templates
   are listed again.
@@ -372,9 +373,8 @@ Shown only while a template is edited:
   the open project uses it, the dialog asks which template it uses instead (None by
   default), and Undo goes back.
 - Outside the template editor, **Tools > Templates > Delete template...** deletes the
-  project's template, whatever its folder (yours, read-only, or provided: a provided one
-  comes back when the app is installed again, and one in a folder the app can't write to
-  can't be deleted), after the same question.
+  project's template, yours or one imported read-only, after the same question. A
+  provided template can't be deleted (the entry is grayed out): the app never changes it.
 
 ### Elements panel
 

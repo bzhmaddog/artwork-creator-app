@@ -829,14 +829,13 @@ impl ArtworkApp {
     /// project's template, installed in any folder.
     pub(super) fn template_to_delete(&self) -> Option<&TemplateEntry> {
         if let Some(id) = &self.delete_target {
-            return self
-                .installed(id)
-                .filter(|e| e.origin != template::Origin::Project);
+            return self.installed(id).filter(|e| e.can_be_deleted());
         }
         if self.editing.is_some() {
             return self.edited_user_template();
         }
         self.installed(self.doc.template.as_deref()?)
+            .filter(|e| e.can_be_deleted())
     }
 
     /// Deletes the template being edited, and ends editing it, or the project's template.
@@ -892,10 +891,7 @@ impl ArtworkApp {
         if self.editing.is_some() {
             return;
         }
-        let Some(entry) = self
-            .installed(&id)
-            .filter(|e| e.origin != template::Origin::Project)
-        else {
+        let Some(entry) = self.installed(&id).filter(|e| e.can_be_deleted()) else {
             return;
         };
         let in_use = self.doc.template.as_deref() == Some(id.as_str());

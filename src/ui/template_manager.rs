@@ -494,9 +494,12 @@ impl Manager {
                         ui.weak(v);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Not one provided with the app: the app never changes those.
+                        let delete = egui::Button::new(tr!("DELETE_TEMPLATE_ELLIPSIS")).small();
                         if ui
-                            .small_button(tr!("DELETE_TEMPLATE_ELLIPSIS"))
+                            .add_enabled(t.can_be_deleted(), delete)
                             .on_hover_text(tr!("DELETE_TEMPLATE_HINT"))
+                            .on_disabled_hover_text(tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT"))
                             .clicked()
                         {
                             action = Some(CardAction::Delete);
@@ -1019,15 +1022,19 @@ mod tests {
         assert!(find(&texts, "My stick").is_some());
         // Not the project's own copy: it isn't installed.
         assert!(find(&texts, "Project's own").is_none());
-        // Delete... asks the app to delete it.
-        let delete = (texts.iter())
+        // Delete... asks the app to delete the user's; the provided one's does nothing.
+        let deletes: Vec<_> = (texts.iter())
             .filter(|(t, _)| t == tr!("DELETE_TEMPLATE_ELLIPSIS"))
             .map(|(_, r)| *r)
-            .next()
-            .unwrap();
-        assert!(
-            matches!(click(&ctx, &mut m, delete.center()), Outcome::Delete(id) if id == "cosmox - T16")
-        );
+            .collect();
+        assert_eq!(deletes.len(), 2, "one on each card");
+        let outcomes: Vec<_> = (deletes.iter())
+            .map(|r| click(&ctx, &mut m, r.center()))
+            .collect();
+        let asked = (outcomes.iter())
+            .filter(|o| matches!(o, Outcome::Delete(id) if id == "cosmox - T16"))
+            .count();
+        assert_eq!(asked, 1, "only the user's");
         // Export... asks the app to export it.
         let export = find(&texts, tr!("EXPORT_TEMPLATE_ELLIPSIS")).unwrap();
         assert!(
