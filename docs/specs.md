@@ -338,7 +338,8 @@ version, or one not of the form x.y, stops it). What is checked:
   template...**, opens the project's template; **Tools > Templates > New template...** a
   new one. The project is put aside and the template opens in the window, under a colored
   bar saying which one, with **Back to project** (ends editing, asking to save first).
-  **File > Save** (Ctrl+S) saves the template.
+  **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
+  nothing, while the template manager is open or an imported template waits for a choice.
 - A template provided with the app can't be changed: editing it first says so and asks
   (**Edit a copy** or Cancel), then edits a copy, named "Copy of name" unless you change the
   name there, that saving puts into your templates; the project uses the copy from then

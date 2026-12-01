@@ -976,6 +976,16 @@ impl ArtworkApp {
         self.dirty = true;
     }
 
+    /// Whether a template can be made or edited now: not while one is edited, an import
+    /// waits for the user's choice, or the template manager is open (editing would start
+    /// under it).
+    pub(super) fn can_start_template_editing(&self) -> bool {
+        self.editing.is_none()
+            && self.pending_import.is_none()
+            && self.import_mode.is_none()
+            && self.template_manager.is_none()
+    }
+
     /// The Template panel's Edit button, next to the template field. A provided template
     /// is copied into the user's templates when saved.
     pub(super) fn edit_template_button(&mut self, ui: &mut egui::Ui) {
@@ -988,8 +998,9 @@ impl ArtworkApp {
             template::Origin::Installed => tr!("EDIT_INSTALLED_TEMPLATE_HINT"),
             _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
         };
+        let can = self.can_start_template_editing();
         if ui
-            .button(tr!("EDIT_TEMPLATE_BUTTON"))
+            .add_enabled(can, egui::Button::new(tr!("EDIT_TEMPLATE_BUTTON")))
             .on_hover_text(crate::ui::shortcuts::with_key(
                 hint,
                 keys.get(&Command::EditTemplate),

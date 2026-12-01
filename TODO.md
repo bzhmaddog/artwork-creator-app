@@ -14,6 +14,3 @@ From the review of pull request #49, to handle one by one.
 - **3.** **Closing the template manager during a download drops the install.** The download job
   lives in the manager (`src/ui/template_manager.rs`), which is dropped on close. Proposal:
   keep the job in the app so the install still happens.
-- **5.** **Shortcuts run while the template manager is open.** A New or Edit template shortcut
-  starts editing under it (`src/app/commands.rs`, `shortcuts`). Proposal: block those
-  commands while the manager is open, as while an import is asked about.
