@@ -1255,4 +1255,65 @@ mod tests {
             assert_eq!(*first.get_or_insert(removes[0]), removes[0]);
         }
     }
+
+    #[test]
+    fn repositories_are_added_once_refused_when_unreadable_and_removed() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-template-repos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
+        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let ok = format!("{base}templates.json");
+        let file = dir.join("repos.json");
+        let mut settings = Repositories::read_from(Some(file.clone()));
+        settings.remove(repository::OFFICIAL);
+        let mut m = Manager::with(settings);
+        m.repos.clear();
+        m.tab = Tab::Repositories;
+        let ctx = egui::Context::default();
+        // The first frame only sizes the window.
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("NO_TEMPLATE_REPOSITORIES")).is_some());
+        // Add reads the index first, then keeps the repository, saved.
+        let add = find(&texts, tr!("ADD_REPOSITORY")).unwrap();
+        m.new_repo = format!(" {ok} ");
+        click(&ctx, &mut m, add.center());
+        wait(&ctx, &mut m, |_, m| m.adding.is_none());
+        assert_eq!(m.repos.len(), 1);
+        assert!(m.new_repo.is_empty() && m.add_error.is_none());
+        assert!(std::fs::read_to_string(&file).unwrap().contains(&ok));
+        // The same one again is refused at once.
+        m.new_repo = ok.clone();
+        click(&ctx, &mut m, add.center());
+        assert_eq!(
+            m.add_error.as_deref(),
+            Some(tr!("REPOSITORY_ALREADY_ADDED"))
+        );
+        assert!(m.adding.is_none());
+        // One whose index can't be read isn't kept.
+        m.new_repo = "http://127.0.0.1:1/templates.json".into();
+        click(&ctx, &mut m, add.center());
+        wait(&ctx, &mut m, |_, m| m.adding.is_none());
+        assert_eq!(m.repos.len(), 1);
+        assert!(m.add_error.is_some());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, m.add_error.as_deref().unwrap()).is_some());
+        // Remove forgets it, and the template shown from it.
+        m.source = ok.clone();
+        m.selected = Some("cosmox-t16".into());
+        let remove = find(&texts, tr!("REMOVE_REPOSITORY")).unwrap();
+        click(&ctx, &mut m, remove.center());
+        assert!(m.repos.is_empty() && m.selected.is_none());
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(&ok));
+        // The other tabs say what they lack.
+        m.tab = Tab::Available;
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("NO_TEMPLATE_REPOSITORIES")).is_some());
+        m.tab = Tab::Installed;
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("NO_INSTALLED_TEMPLATES")).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

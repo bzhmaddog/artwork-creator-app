@@ -1,0 +1,17 @@
+{
+  "name": "Blank A4 landscape",
+  "vendor": "Maddog",
+  "version": "1.0",
+  "page": {
+    "size": "A4",
+    "orientation": "landscape"
+  },
+  "elements": [
+    {
+      "kind": "outline",
+      "id": "outline",
+      "name": "Outline",
+      "color": "#ff00ff"
+    }
+  ]
+}
