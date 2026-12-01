@@ -347,7 +347,7 @@ impl ArtworkApp {
             }
         }
         // While an import waits for the user's choice, no template is made or edited.
-        if self.pending_import.is_some()
+        if (self.pending_import.is_some() || self.import_mode.is_some())
             && matches!(command, Command::NewTemplate | Command::EditTemplate)
         {
             return;

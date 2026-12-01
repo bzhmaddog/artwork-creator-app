@@ -56,6 +56,14 @@ struct Repo {
 }
 
 /// A thumbnail: being downloaded, shown, or not to be had.
+/// What a card's picture shows: a spinner while it is read, it once read, the frame
+/// alone when there is none or it can't be read.
+enum Shown<T> {
+    Loading,
+    Ready(T),
+    Missing,
+}
+
 enum Thumb {
     Loading(JoinHandle<Result<image::RgbaImage, String>>),
     Ready(egui::TextureHandle),
@@ -360,15 +368,16 @@ impl Manager {
     }
 
     /// The thumbnail `d`, downloaded in the background the first time it is asked for.
-    fn thumb(&mut self, d: &Download) -> Option<&egui::TextureHandle> {
+    fn thumb(&mut self, d: &Download) -> Shown<egui::TextureHandle> {
         let key = d.sha256.to_ascii_lowercase();
         let thumb = self.thumbs.entry(key).or_insert_with(|| {
             let d = d.clone();
             Thumb::Loading(std::thread::spawn(move || repository::thumbnail(&d)))
         });
         match thumb {
-            Thumb::Ready(t) => Some(t),
-            _ => None,
+            Thumb::Loading(_) => Shown::Loading,
+            Thumb::Ready(t) => Shown::Ready(t.clone()),
+            Thumb::Failed => Shown::Missing,
         }
     }
 
@@ -507,15 +516,16 @@ impl Manager {
     }
 
     /// The geometry of `t` for its preview, read in the background the first time it is
-    /// asked for; `None` while it is read, or if it can't be.
-    fn preview(&mut self, t: &TemplateEntry) -> Option<&Template> {
+    /// asked for.
+    fn preview(&mut self, t: &TemplateEntry) -> Shown<&Template> {
         let preview = self.previews.entry(t.folder.clone()).or_insert_with(|| {
             let entry = t.clone();
             Preview::Loading(std::thread::spawn(move || crate::template::load(&entry)))
         });
         match preview {
-            Preview::Ready(template) => Some(template),
-            _ => None,
+            Preview::Loading(_) => Shown::Loading,
+            Preview::Ready(template) => Shown::Ready(template),
+            Preview::Failed => Shown::Missing,
         }
     }
 
@@ -587,7 +597,9 @@ impl Manager {
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for group in shown.chunk_by(|a, b| a.vendor == b.vendor) {
+                for group in
+                    shown.chunk_by(|a, b| lower(a.vendor.as_deref()) == lower(b.vendor.as_deref()))
+                {
                     if let Some(vendor) = &group[0].vendor {
                         ui.add_space(4.0);
                         ui.strong(vendor);
@@ -613,12 +625,12 @@ impl Manager {
         let installed = self.installed_version(url, t);
         let thumb = (version.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
-            .and_then(|d| self.thumb(d).cloned());
+            .map_or(Shown::Missing, |d| self.thumb(d));
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
         let response = frame.show(ui, |ui| {
             ui.set_width(CARD_WIDTH);
             ui.vertical(|ui| {
-                picture(ui, thumb.as_ref(), CARD_WIDTH);
+                picture(ui, &thumb, CARD_WIDTH);
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(egui::RichText::new(&t.name).strong()).truncate());
                 let description = egui::RichText::new(&t.description).weak();
@@ -653,7 +665,7 @@ impl Manager {
         let installed = self.installed_version(url, t);
         let thumb = (picked.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
-            .and_then(|d| self.thumb(d).cloned());
+            .map_or(Shown::Missing, |d| self.thumb(d));
         let mut pick = None;
         let mut install = false;
         egui::ScrollArea::vertical()
@@ -661,7 +673,7 @@ impl Manager {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    picture(ui, thumb.as_ref(), LARGE_WIDTH);
+                    picture(ui, &thumb, LARGE_WIDTH);
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.heading(t.full_name());
@@ -802,40 +814,44 @@ impl Manager {
     }
 }
 
-/// A thumbnail `width` wide, fitted in a page-shaped frame; the frame alone (a spinner
-/// in it) while it is downloaded, or when there is none.
-fn picture(ui: &mut Ui, thumb: Option<&egui::TextureHandle>, width: f32) {
+/// A thumbnail `width` wide, fitted in a page-shaped frame; the frame alone, a spinner
+/// in it while it is downloaded, empty when there is none or it can't be had.
+fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let visuals = ui.visuals();
     ui.painter()
         .rect_filled(rect, 3.0, visuals.extreme_bg_color);
     match thumb {
-        Some(t) => {
+        Shown::Ready(t) => {
             let fitted = egui::Rect::from_center_size(rect.center(), fit(t.size_vec2(), size));
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(t.id(), fitted, uv, egui::Color32::WHITE);
         }
-        None => {
-            let spinner = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
-            ui.put(spinner, egui::Spinner::new());
-        }
+        Shown::Loading => spinner(ui, rect),
+        Shown::Missing => {}
     }
+}
+
+/// A spinner in the middle of `rect`.
+fn spinner(ui: &mut Ui, rect: egui::Rect) {
+    let spinner = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+    ui.put(spinner, egui::Spinner::new());
 }
 
 /// The preview of the installed template `t`, `width` wide in a page-shaped frame: its
 /// page in white, and its elements' shapes in their colors centered on it as a project
 /// places them, holes first, the outline on top (as the repository's thumbnails are
-/// drawn). A spinner in the frame while `template` is read.
-fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Option<&Template>, width: f32) {
+/// drawn). A spinner in the frame while `template` is read, the frame alone if it can't be.
+fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-    let Some(template) = template else {
-        let spinner = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
-        ui.put(spinner, egui::Spinner::new());
-        return;
+    let template = match template {
+        Shown::Ready(template) => template,
+        Shown::Loading => return spinner(ui, rect),
+        Shown::Missing => return,
     };
     let page = page_mm(t, template);
     let room = rect.shrink(6.0);
@@ -971,8 +987,8 @@ mod tests {
         let template = crate::template::load(&t16).unwrap();
         crate::ui::preview::render(&path, egui::vec2(440.0, 260.0), |ui| {
             ui.horizontal(|ui| {
-                template_preview(ui, &t16, Some(&template), CARD_WIDTH);
-                template_preview(ui, &t16, None, CARD_WIDTH);
+                template_preview(ui, &t16, Shown::Ready(&template), CARD_WIDTH);
+                template_preview(ui, &t16, Shown::Loading, CARD_WIDTH);
             });
             for origin in [Origin::Provided, Origin::Installed, Origin::User] {
                 let mark = crate::app::origin_mark(ui, Some(origin));

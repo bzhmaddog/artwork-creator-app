@@ -644,6 +644,8 @@ impl ArtworkApp {
     /// Exports the template being edited: at once when it is saved, else after asking to
     /// save it first (the zip holds the files as saved).
     pub(super) fn export_edited_template(&mut self, ctx: &egui::Context) {
+        // A pick in the template manager whose export was canceled is no longer wanted.
+        self.export_target = None;
         if !self.dirty && self.template_to_export().is_some() {
             self.ask_export_template(ctx);
         } else if let Some(editing) = &mut self.editing {

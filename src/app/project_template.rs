@@ -574,6 +574,7 @@ impl ArtworkApp {
             || !self.orphans.is_empty()
             || self.confirm_leave.is_some()
             || self.pending_import.is_some()
+            || self.import_mode.is_some()
         {
             return;
         }
