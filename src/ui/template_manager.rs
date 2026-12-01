@@ -11,23 +11,20 @@ use std::thread::JoinHandle;
 
 use egui::Ui;
 
-use crate::app::{button_width, danger_button, dialog, text_width};
-use crate::i18n::{tr, tr_n};
+use crate::app::dialog;
+use crate::i18n::tr;
 use crate::render::effects::repository::Download;
 use crate::template::archive::Imported;
 use crate::template::repository::{self, Entry, Index, Repositories, Source, Version};
 use crate::template::{ElementKind, Origin, Template, TemplateEntry};
 use crate::ui::callout::{Tone, callout};
+use crate::ui::repositories;
 
 /// Width of the window.
 const WINDOW_WIDTH: f32 = 860.0;
 /// Height of the tabs' contents, as a share of the app's window, within these bounds.
 const BODY_SHARE: f32 = 0.65;
 const BODY_HEIGHT: std::ops::RangeInclusive<f32> = 320.0..=720.0;
-/// Width of the field taking a repository's address.
-const URL_WIDTH: f32 = 420.0;
-/// Width of the drop-down of repositories.
-const SOURCE_WIDTH: f32 = 260.0;
 /// Width of the drop-down of versions.
 const VERSION_WIDTH: f32 = 130.0;
 /// Width of a card, and of the picture in a template's page.
@@ -50,34 +47,7 @@ enum Preview {
     Failed,
 }
 
-/// A repository's index: being downloaded, read, or why it could not be.
-enum Fetch {
-    Loading(JoinHandle<Result<Index, String>>),
-    Ready(Index),
-    Failed(String),
-}
-
-impl Fetch {
-    fn start(url: &str) -> Self {
-        let url = url.to_owned();
-        Fetch::Loading(std::thread::spawn(move || repository::fetch(&url)))
-    }
-
-    /// Takes the result of a finished download.
-    fn update(&mut self) {
-        if let Fetch::Loading(h) = self
-            && h.is_finished()
-        {
-            let Fetch::Loading(h) = std::mem::replace(self, Fetch::Failed(String::new())) else {
-                unreachable!()
-            };
-            *self = match h.join().unwrap_or_else(|_| Err("stopped".into())) {
-                Ok(r) => Fetch::Ready(r),
-                Err(e) => Fetch::Failed(e),
-            };
-        }
-    }
-}
+type Fetch = repositories::Fetch<Index>;
 
 /// A repository of the window.
 struct Repo {
@@ -246,12 +216,7 @@ impl Manager {
         let mut import = false;
         let response = dialog(ctx, "templates").show(ctx, |ui| {
             ui.set_width(WINDOW_WIDTH);
-            ui.horizontal(|ui| {
-                ui.heading(tr!("TEMPLATES_TITLE"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = crate::ui::panels::cross_button(ui, tr!("CLOSE")).clicked();
-                });
-            });
+            close = repositories::title_bar(ui, tr!("TEMPLATES_TITLE"));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let installed = tr!("TEMPLATES_INSTALLED_TAB");
@@ -560,30 +525,12 @@ impl Manager {
             callout(ui, Tone::Info, tr!("NO_TEMPLATE_REPOSITORIES"));
             return;
         };
-        let name = |r: &Repo| match &r.index {
-            Fetch::Ready(index) => index.name.clone(),
-            _ => r.url.clone(),
-        };
         ui.horizontal(|ui| {
-            let selected = self.repos.iter().find(|r| r.url == current).map(name);
-            egui::ComboBox::from_id_salt("template_source")
-                .width(SOURCE_WIDTH)
-                .selected_text(selected.unwrap_or_default())
-                .show_ui(ui, |ui| {
-                    for r in &self.repos {
-                        let on = r.url == current;
-                        if ui
-                            .selectable_label(on, name(r))
-                            .on_hover_text(&r.url)
-                            .clicked()
-                        {
-                            self.source = r.url.clone();
-                            self.selected = None;
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(&current);
+            let repos = self.repos.iter().map(|r| (r.url.as_str(), &r.index));
+            if let Some(url) = repositories::source_picker(ui, "template_source", repos, &current) {
+                self.source = url;
+                self.selected = None;
+            }
             if self.selected.is_none() {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filter)
@@ -815,101 +762,34 @@ impl Manager {
 
     /// The Repositories tab: the repositories, to add or remove.
     fn repositories(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let field = ui.add_enabled(
-                self.adding.is_none(),
-                egui::TextEdit::singleline(&mut self.new_repo)
-                    .hint_text(tr!("TEMPLATE_REPOSITORY_URL_HINT"))
-                    .desired_width(URL_WIDTH),
-            );
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if self.adding.is_some() {
-                ui.spinner();
-            } else if ui.button(tr!("ADD_REPOSITORY")).clicked() || enter {
+        let texts = repositories::Texts {
+            hint: tr!("TEMPLATE_REPOSITORY_URL_HINT"),
+            empty: tr!("NO_TEMPLATE_REPOSITORIES"),
+            name: tr!("REPOSITORY_NAME"),
+            status: tr!("REPOSITORY_TEMPLATES"),
+        };
+        let repos: Vec<_> = (self.repos.iter())
+            .map(|r| (r.url.as_str(), &r.index))
+            .collect();
+        let error = self.add_error.as_deref();
+        let adding = self.adding.is_some();
+        let action = repositories::tab(
+            ui,
+            "template_repositories",
+            &mut self.new_repo,
+            adding,
+            error,
+            &repos,
+            &texts,
+        );
+        let remove = match action {
+            repositories::Action::Add => {
                 self.add_repository();
+                None
             }
-        });
-        if let Some(e) = &self.add_error {
-            callout(ui, Tone::Warning, e);
-        }
-        ui.add_space(8.0);
-        if self.repos.is_empty() {
-            callout(ui, Tone::Info, tr!("NO_TEMPLATE_REPOSITORIES"));
-            return;
-        }
-        let mut remove = None;
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height())
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                const GAP: f32 = 12.0;
-                let right = ui.max_rect().right();
-                let height = ui.spacing().interact_size.y;
-                // The status column is as wide as its widest text, Remove sits at the right
-                // edge, and the address takes the width left.
-                let mut status = text_width(ui, tr!("REPOSITORY_TEMPLATES"), egui::TextStyle::Body);
-                for r in &self.repos {
-                    let text = match &r.index {
-                        Fetch::Loading(_) => continue,
-                        Fetch::Ready(index) => {
-                            tr_n!("REPOSITORY_TEMPLATE_COUNT", index.templates.len()).to_string()
-                        }
-                        Fetch::Failed(_) => tr!("REPOSITORY_STATUS_FAILED").to_owned(),
-                    };
-                    status = status.max(text_width(ui, &text, egui::TextStyle::Body));
-                }
-                let status = status.max(height);
-                let button = button_width(ui, tr!("REMOVE_REPOSITORY"));
-                let left = egui::Layout::left_to_right(egui::Align::Center);
-                let mut address = 0.0;
-                egui::Grid::new("template_repositories")
-                    .num_columns(4)
-                    .spacing([GAP, 6.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.strong(tr!("REPOSITORY_NAME"));
-                        address =
-                            (right - ui.cursor().left() - status - button - 2.0 * GAP).max(0.0);
-                        for (width, header) in [
-                            (address, tr!("REPOSITORY_ADDRESS")),
-                            (status, tr!("REPOSITORY_TEMPLATES")),
-                        ] {
-                            ui.allocate_ui_with_layout(egui::vec2(width, height), left, |ui| {
-                                ui.set_min_width(width);
-                                ui.strong(header);
-                            });
-                        }
-                        ui.end_row();
-                        for (i, r) in self.repos.iter().enumerate() {
-                            match &r.index {
-                                Fetch::Ready(index) => ui.label(&index.name),
-                                _ => ui.label("?"),
-                            };
-                            ui.allocate_ui_with_layout(egui::vec2(address, height), left, |ui| {
-                                ui.set_min_width(address);
-                                let url = egui::RichText::new(&r.url).weak();
-                                ui.add(egui::Label::new(url).truncate())
-                                    .on_hover_text(&r.url);
-                            });
-                            match &r.index {
-                                Fetch::Loading(_) => {
-                                    ui.spinner();
-                                }
-                                Fetch::Ready(index) => {
-                                    let n = index.templates.len();
-                                    ui.weak(tr_n!("REPOSITORY_TEMPLATE_COUNT", n));
-                                }
-                                Fetch::Failed(e) => {
-                                    ui.weak(tr!("REPOSITORY_STATUS_FAILED")).on_hover_text(e);
-                                }
-                            }
-                            if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
-                                remove = Some(i);
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
+            repositories::Action::Remove(i) => Some(i),
+            repositories::Action::None => None,
+        };
         if let Some(i) = remove {
             // Its templates stay installed.
             let r = self.repos.remove(i);
@@ -1224,7 +1104,7 @@ mod tests {
         let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
         let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
         let ok = format!("{base}templates.json");
-        let bad = "http://127.0.0.1:1/templates.json".to_owned();
+        let bad = format!("{base}gone.json");
         let mut m = Manager::with(Repositories::read_from(None));
         m.repos.clear();
         m.tab = Tab::Repositories;
@@ -1293,7 +1173,7 @@ mod tests {
         );
         assert!(m.adding.is_none());
         // One whose index can't be read isn't kept.
-        m.new_repo = "http://127.0.0.1:1/templates.json".into();
+        m.new_repo = format!("{base}gone.json");
         click(&ctx, &mut m, add.center());
         wait(&ctx, &mut m, |_, m| m.adding.is_none());
         assert_eq!(m.repos.len(), 1);

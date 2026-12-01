@@ -1,0 +1,262 @@
+//! What the plugin and template managers share: their title bar, the indexes of their
+//! repositories, downloaded in the background, the drop-down picking the repository shown,
+//! and the Repositories tab.
+
+use std::thread::JoinHandle;
+
+use egui::Ui;
+
+use crate::app::{button_width, danger_button, text_width};
+use crate::i18n::{tr, tr_n};
+use crate::render::effects::repository::{self as plugins, Repository};
+use crate::template::repository::{self as templates, Index};
+use crate::ui::callout::{Tone, callout};
+
+/// Width of the field taking a repository's address.
+const URL_WIDTH: f32 = 420.0;
+/// Width of the drop-down of repositories.
+const SOURCE_WIDTH: f32 = 260.0;
+
+/// A manager's title, with the cross closing it at the right; whether it was clicked.
+pub fn title_bar(ui: &mut Ui, title: &str) -> bool {
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.heading(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = crate::ui::panels::cross_button(ui, tr!("CLOSE")).clicked();
+        });
+    });
+    close
+}
+
+/// A repository's index, as a manager lists it.
+pub trait Listing: Send + Sized + 'static {
+    /// Downloads and reads the index at `url`.
+    fn fetch(url: &str) -> Result<Self, String>;
+    /// The repository's name.
+    fn name(&self) -> &str;
+    /// How many items it offers, as the Repositories tab says it.
+    fn count(&self) -> String;
+}
+
+impl Listing for Repository {
+    fn fetch(url: &str) -> Result<Self, String> {
+        plugins::fetch(url)
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn count(&self) -> String {
+        tr_n!("REPOSITORY_PLUGIN_COUNT", self.plugins.len()).to_string()
+    }
+}
+
+impl Listing for Index {
+    fn fetch(url: &str) -> Result<Self, String> {
+        templates::fetch(url)
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn count(&self) -> String {
+        tr_n!("REPOSITORY_TEMPLATE_COUNT", self.templates.len()).to_string()
+    }
+}
+
+/// A repository's index: being downloaded, read, or why it could not be.
+pub enum Fetch<T> {
+    Loading(JoinHandle<Result<T, String>>),
+    Ready(T),
+    Failed(String),
+}
+
+impl<T: Listing> Fetch<T> {
+    pub fn start(url: &str) -> Self {
+        let url = url.to_owned();
+        Fetch::Loading(std::thread::spawn(move || T::fetch(&url)))
+    }
+
+    /// Takes the result of a finished download.
+    pub fn update(&mut self) {
+        if let Fetch::Loading(h) = self
+            && h.is_finished()
+        {
+            let Fetch::Loading(h) = std::mem::replace(self, Fetch::Failed(String::new())) else {
+                unreachable!()
+            };
+            *self = match h.join().unwrap_or_else(|_| Err("stopped".into())) {
+                Ok(r) => Fetch::Ready(r),
+                Err(e) => Fetch::Failed(e),
+            };
+        }
+    }
+
+    /// The name of the repository at `url`: its index's, else its address.
+    fn name_or(&self, url: &str) -> String {
+        match self {
+            Fetch::Ready(index) => index.name().to_owned(),
+            _ => url.to_owned(),
+        }
+    }
+}
+
+/// The texts of a manager's Repositories tab, translated.
+pub struct Texts<'a> {
+    /// The hint of the field taking a repository's address.
+    pub hint: &'a str,
+    /// Said when there are no repositories.
+    pub empty: &'a str,
+    /// The headers of the name and status columns.
+    pub name: &'a str,
+    pub status: &'a str,
+}
+
+/// What the user asked in the Repositories tab.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    None,
+    /// To add the repository typed in.
+    Add,
+    /// To remove the repository at this index.
+    Remove(usize),
+}
+
+/// The Repositories tab: the field taking the address of a repository to add (`adding`:
+/// one is being downloaded; `error`: why the last one could not be added), then the
+/// repositories (`repos`: their addresses and indexes), to remove. `id` is the grid's.
+pub fn tab<T: Listing>(
+    ui: &mut Ui,
+    id: &str,
+    new_repo: &mut String,
+    adding: bool,
+    error: Option<&str>,
+    repos: &[(&str, &Fetch<T>)],
+    texts: &Texts,
+) -> Action {
+    let mut action = Action::None;
+    ui.horizontal(|ui| {
+        let field = ui.add_enabled(
+            !adding,
+            egui::TextEdit::singleline(new_repo)
+                .hint_text(texts.hint)
+                .desired_width(URL_WIDTH),
+        );
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if adding {
+            ui.spinner();
+        } else if ui.button(tr!("ADD_REPOSITORY")).clicked() || enter {
+            action = Action::Add;
+        }
+    });
+    if let Some(e) = error {
+        callout(ui, Tone::Warning, e);
+    }
+    ui.add_space(8.0);
+    if repos.is_empty() {
+        callout(ui, Tone::Info, texts.empty);
+        return action;
+    }
+    egui::ScrollArea::vertical()
+        .max_height(ui.available_height())
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            const GAP: f32 = 12.0;
+            let right = ui.max_rect().right();
+            let height = ui.spacing().interact_size.y;
+            // The status column is as wide as its widest text, Remove sits at the right
+            // edge, and the address takes the width left.
+            let mut status = text_width(ui, texts.status, egui::TextStyle::Body);
+            for (_, fetch) in repos {
+                let text = match fetch {
+                    Fetch::Loading(_) => continue,
+                    Fetch::Ready(index) => index.count(),
+                    Fetch::Failed(_) => tr!("REPOSITORY_STATUS_FAILED").to_owned(),
+                };
+                status = status.max(text_width(ui, &text, egui::TextStyle::Body));
+            }
+            let status = status.max(height);
+            let button = button_width(ui, tr!("REMOVE_REPOSITORY"));
+            let left = egui::Layout::left_to_right(egui::Align::Center);
+            let mut address = 0.0;
+            egui::Grid::new(id)
+                .num_columns(4)
+                .spacing([GAP, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.strong(texts.name);
+                    address = (right - ui.cursor().left() - status - button - 2.0 * GAP).max(0.0);
+                    for (width, header) in
+                        [(address, tr!("REPOSITORY_ADDRESS")), (status, texts.status)]
+                    {
+                        ui.allocate_ui_with_layout(egui::vec2(width, height), left, |ui| {
+                            ui.set_min_width(width);
+                            ui.strong(header);
+                        });
+                    }
+                    ui.end_row();
+                    for (i, (url, fetch)) in repos.iter().enumerate() {
+                        match fetch {
+                            Fetch::Ready(index) => ui.label(index.name()),
+                            _ => ui.label("?"),
+                        };
+                        ui.allocate_ui_with_layout(egui::vec2(address, height), left, |ui| {
+                            ui.set_min_width(address);
+                            let text = egui::RichText::new(*url).weak();
+                            ui.add(egui::Label::new(text).truncate())
+                                .on_hover_text(*url);
+                        });
+                        match fetch {
+                            Fetch::Loading(_) => {
+                                ui.spinner();
+                            }
+                            Fetch::Ready(index) => {
+                                ui.weak(index.count());
+                            }
+                            Fetch::Failed(e) => {
+                                ui.weak(tr!("REPOSITORY_STATUS_FAILED")).on_hover_text(e);
+                            }
+                        }
+                        if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
+                            action = Action::Remove(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    action
+}
+
+/// The drop-down of the repositories (`repos`: their addresses and indexes), `current`
+/// shown; the address of the one picked, if one is. `id` is the drop-down's.
+pub fn source_picker<'a, T: Listing>(
+    ui: &mut Ui,
+    id: &str,
+    repos: impl Iterator<Item = (&'a str, &'a Fetch<T>)> + Clone,
+    current: &str,
+) -> Option<String> {
+    let selected = (repos.clone())
+        .find(|(url, _)| *url == current)
+        .map(|(url, fetch)| fetch.name_or(url));
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(id)
+        .width(SOURCE_WIDTH)
+        .selected_text(selected.unwrap_or_default())
+        .show_ui(ui, |ui| {
+            for (url, fetch) in repos {
+                if ui
+                    .selectable_label(url == current, fetch.name_or(url))
+                    .on_hover_text(url)
+                    .clicked()
+                {
+                    picked = Some(url.to_owned());
+                }
+            }
+        })
+        .response
+        .on_hover_text(current);
+    picked
+}
