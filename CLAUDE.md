@@ -12,3 +12,6 @@
   or changes a rule updates that file in the same change.
 - **Translation keys** say what the text is for, in upper snake case (`ADD_TEXT_LAYER`,
   `EXPORT_CANCELED`), not a copy of its words. Plurals are `KEY_ONE` / `KEY_OTHER`.
+- **Secrets**: never read `.env` or `.envrc` files, in any folder: not with a file read,
+  `cat`, `grep`, `source` or any other command, not even in part. If a task needs a value
+  from one, ask the user.
