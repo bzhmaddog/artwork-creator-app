@@ -524,6 +524,9 @@ impl Manager {
             }
             Fetch::Ready(list) => list,
         };
+        if let Some(saved) = &list.saved {
+            repositories::saved_note(ui, saved, tr!("REPOSITORY_SAVED"), &r.url);
+        }
         let filter = self.filter.trim().to_lowercase();
         let (repo, url, origin) = (list.name.as_str(), r.url.as_str(), plugin::origin(&r.url));
         let shown: Vec<&Entry> = list

@@ -295,6 +295,13 @@ built-in file browser, a message or a dialog is shown.
   the official one too; its templates stay installed. The list is kept in
   `template-repositories.json` in the app's data folder. Thumbnails and zips downloaded
   are kept in its `cache` folder, by their SHA-256.
+- Each index read is saved too, in the `repositories` folder of the `cache` folder (by
+  the SHA-256 of its address). When an index can't be read (no network, the site down, an
+  index not valid) and a saved copy can, the copy is shown instead: a note above the
+  templates says why the index couldn't be read and how old the copy is, and the
+  Repositories tab gives the number of templates with "(saved copy)", why in its tooltip.
+  Templates whose zip is in the cache still install. Adding a repository always reads its
+  index.
 - An index is read as plugin lists are: a template or a version that can't be read is left
   out, the rest kept. Its files' addresses may be relative to the index's. Only https://
   addresses are read, and http:// in development builds (to try a repository's local
@@ -1043,7 +1050,10 @@ look there, so `make run` finds the `plugins` folder of the repository.
   the list is shown. **Remove** takes a repository out, the official one
   too (add its address again to get it back); the plugins installed from it stay
   installed. The repositories are kept in `plugins.json`; their lists are downloaded
-  each time the plugin manager opens.
+  each time the plugin manager opens. Each list read is saved in the `repositories`
+  folder of the app's `cache` folder; when a list can't be read and a saved copy can, the
+  copy is shown instead, with a note saying why and how old it is ("(saved copy)" on the
+  Repositories tab), as the template manager does.
   The search field filters the plugins of that repository by name, description, author
   or the name of one of their effects or generators. Each plugin shows the latest version that works with this version of the
   app on this system (what its `engines` asks of the app and, for a Python plugin, of the
@@ -1109,7 +1119,8 @@ look there, so `make run` finds the `plugins` folder of the repository.
   (https://bzhmaddog.github.io/artwork-creator-app/download.html). Nothing is said when the
   file can't be read. The Microsoft Store package doesn't look: the Store updates it.
 - **At startup**, if plugins are installed, the app downloads the repositories' lists in
-  the background (one that can't be read is skipped, without a message). If new versions
+  the background (the saved copy of one that can't be read stands in for it; one with no
+  copy is skipped, without a message). If new versions
   are found, a toast at the bottom right of the window says so (it goes away after a few
   seconds, unless the pointer is over it): its **Review** button opens the plugin manager
   on its Installed tab, the new versions highlighted; otherwise it tells again at the

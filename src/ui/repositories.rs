@@ -8,7 +8,7 @@ use egui::Ui;
 
 use crate::app::{button_width, danger_button, text_width};
 use crate::i18n::{tr, tr_n};
-use crate::render::effects::repository::{self as plugins, Repository};
+use crate::render::effects::repository::{self as plugins, Repository, Saved};
 use crate::template::repository::{self as templates, Index};
 use crate::ui::callout::{Tone, callout};
 
@@ -31,8 +31,10 @@ pub fn title_bar(ui: &mut Ui, title: &str) -> bool {
 
 /// A repository's index, as a manager lists it.
 pub trait Listing: Send + Sized + 'static {
-    /// Downloads and reads the index at `url`.
+    /// Downloads and reads the index at `url`, else the copy saved when it last loaded.
     fn fetch(url: &str) -> Result<Self, String>;
+    /// Why it is the copy saved when it last loaded, if it is.
+    fn saved(&self) -> Option<&Saved>;
     /// The repository's name.
     fn name(&self) -> &str;
     /// How many items it offers, as the Repositories tab says it.
@@ -41,7 +43,11 @@ pub trait Listing: Send + Sized + 'static {
 
 impl Listing for Repository {
     fn fetch(url: &str) -> Result<Self, String> {
-        plugins::fetch(url)
+        plugins::fetch_or_saved(url)
+    }
+
+    fn saved(&self) -> Option<&Saved> {
+        self.saved.as_ref()
     }
 
     fn name(&self) -> &str {
@@ -55,7 +61,11 @@ impl Listing for Repository {
 
 impl Listing for Index {
     fn fetch(url: &str) -> Result<Self, String> {
-        templates::fetch(url)
+        templates::fetch_or_saved(url)
+    }
+
+    fn saved(&self) -> Option<&Saved> {
+        self.saved.as_ref()
     }
 
     fn name(&self) -> &str {
@@ -93,6 +103,22 @@ impl<T: Listing> Fetch<T> {
                 Err(e) => Fetch::Failed(e),
             };
         }
+    }
+
+    /// What the Repositories tab says of it, once read: how many items it offers, and
+    /// whether that is the copy saved, with why (on hover); or that it can't be read.
+    fn status(&self) -> Option<(String, Option<String>)> {
+        Some(match self {
+            Fetch::Loading(_) => return None,
+            Fetch::Ready(index) => match index.saved() {
+                Some(saved) => (
+                    tr!("REPOSITORY_STATUS_SAVED", count = index.count()),
+                    Some(saved_hint(saved)),
+                ),
+                None => (index.count(), None),
+            },
+            Fetch::Failed(e) => (tr!("REPOSITORY_STATUS_FAILED").to_owned(), Some(e.clone())),
+        })
     }
 
     /// The name of the repository at `url`: its index's, else its address.
@@ -170,12 +196,7 @@ pub fn tab<T: Listing>(
             // The status column is as wide as its widest text, Remove sits at the right
             // edge, and the address takes the width left.
             let mut status = text_width(ui, texts.status, egui::TextStyle::Body);
-            for (_, fetch) in repos {
-                let text = match fetch {
-                    Fetch::Loading(_) => continue,
-                    Fetch::Ready(index) => index.count(),
-                    Fetch::Failed(_) => tr!("REPOSITORY_STATUS_FAILED").to_owned(),
-                };
+            for (text, _) in repos.iter().filter_map(|(_, fetch)| fetch.status()) {
                 status = status.max(text_width(ui, &text, egui::TextStyle::Body));
             }
             let status = status.max(height);
@@ -209,15 +230,15 @@ pub fn tab<T: Listing>(
                             ui.add(egui::Label::new(text).truncate())
                                 .on_hover_text(*url);
                         });
-                        match fetch {
-                            Fetch::Loading(_) => {
+                        match fetch.status() {
+                            None => {
                                 ui.spinner();
                             }
-                            Fetch::Ready(index) => {
-                                ui.weak(index.count());
+                            Some((text, None)) => {
+                                ui.weak(text);
                             }
-                            Fetch::Failed(e) => {
-                                ui.weak(tr!("REPOSITORY_STATUS_FAILED")).on_hover_text(e);
+                            Some((text, Some(hint))) => {
+                                ui.weak(text).on_hover_text(hint);
                             }
                         }
                         if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
@@ -228,6 +249,30 @@ pub fn tab<T: Listing>(
                 });
         });
     action
+}
+
+/// Why a list is the copy saved when it last loaded, and how old that copy is.
+fn saved_hint(saved: &Saved) -> String {
+    tr!(
+        "REPOSITORY_SAVED_HINT",
+        error = saved.error,
+        age = crate::i18n::time_ago(saved.at)
+    )
+}
+
+/// The note above a manager's list when it is the copy saved: `text`, the manager's
+/// own, filled with the address `url`, why it couldn't be read and how old the copy is.
+pub fn saved_note(ui: &mut Ui, saved: &Saved, text: &str, url: &str) {
+    let text = crate::i18n::fill(
+        text,
+        &[
+            ("url", &url as &dyn std::fmt::Display),
+            ("error", &saved.error),
+            ("age", &crate::i18n::time_ago(saved.at)),
+        ],
+    );
+    callout(ui, Tone::Warning, &text);
+    ui.add_space(4.0);
 }
 
 /// The drop-down of the repositories (`repos`: their addresses and indexes), `current`

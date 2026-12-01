@@ -589,6 +589,10 @@ impl Manager {
             }
             Fetch::Ready(index) => index.clone(),
         };
+        if let Some(saved) = &index.saved {
+            let text = tr!("TEMPLATE_REPOSITORY_SAVED");
+            repositories::saved_note(ui, saved, text, &r.url);
+        }
         let selected =
             (self.selected.as_ref()).and_then(|id| index.templates.iter().find(|t| t.id == *id));
         match selected {

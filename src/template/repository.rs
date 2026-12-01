@@ -52,6 +52,9 @@ pub struct Index {
     pub name: String,
     #[serde(deserialize_with = "readable")]
     pub templates: Vec<Entry>,
+    /// Read from the copy saved when it last loaded, the repository being out of reach.
+    #[serde(skip)]
+    pub saved: Option<crate::render::effects::repository::Saved>,
 }
 
 /// A template of an index.
@@ -254,6 +257,15 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
 pub fn fetch(url: &str) -> Result<Index, String> {
     let url = url.trim();
     parse(&get_text(url, MAX_INDEX)?, url)
+}
+
+/// The index at `url` as [`fetch`] reads it, else the copy saved when it last loaded
+/// (see [`plugins::get_list`]).
+pub fn fetch_or_saved(url: &str) -> Result<Index, String> {
+    let url = url.trim();
+    let (mut index, saved) = plugins::get_list(url, MAX_INDEX, |text| parse(text, url))?;
+    index.saved = saved;
+    Ok(index)
 }
 
 /// Where downloaded thumbnails and zips are kept, by their SHA-256.

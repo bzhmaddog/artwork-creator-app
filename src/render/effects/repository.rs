@@ -75,6 +75,18 @@ pub struct Repository {
     pub name: String,
     #[serde(deserialize_with = "readable")]
     pub plugins: Vec<Entry>,
+    /// Read from the copy saved when it last loaded, the repository being out of reach.
+    #[serde(skip)]
+    pub saved: Option<Saved>,
+}
+
+/// Why a repository's list (or a template index) is the copy saved when it last loaded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    /// When that copy was saved.
+    pub at: std::time::SystemTime,
+    /// Why the repository couldn't be read.
+    pub error: String,
 }
 
 /// The items of a list that read as `T`, the others left out (logged). Template indexes
@@ -381,10 +393,13 @@ impl Entry {
 /// read.
 pub type Catalog = Vec<(String, Result<Repository, String>)>;
 
-/// Downloads the lists at `urls`, all at once.
+/// Downloads the lists at `urls`, all at once; a saved copy stands in for one that can't
+/// be read (see [`fetch_or_saved`]).
 pub fn fetch_all(urls: &[String]) -> Catalog {
     std::thread::scope(|s| {
-        let handles: Vec<_> = urls.iter().map(|u| s.spawn(|| fetch(u))).collect();
+        let handles: Vec<_> = (urls.iter())
+            .map(|u| s.spawn(|| fetch_or_saved(u)))
+            .collect();
         let results = handles
             .into_iter()
             .map(|h| h.join().unwrap_or_else(|_| Err("stopped".into())));
@@ -609,9 +624,19 @@ fn check_download(d: &Download, kind: Kind) -> Result<(), String> {
     Ok(())
 }
 
-fn agent() -> ureq::Agent {
+/// How long a repository's list may take to come: a few kilobytes, so a host that
+/// doesn't answer is told soon rather than after the downloads' time.
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a download (a plugin or template file) may take.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long connecting to a host may take, for a list or a download.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An HTTP client whose requests take at most `timeout` in all.
+fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(timeout))
         .build()
         .into()
 }
@@ -619,7 +644,7 @@ fn agent() -> ureq::Agent {
 /// The text at `url`, at most `limit` bytes long: a repository's list.
 pub(crate) fn get_text(url: &str, limit: u64) -> Result<String, String> {
     allowed_scheme(url)?;
-    let mut response = agent().get(url).call().map_err(|e| e.to_string())?;
+    let mut response = (agent(LIST_TIMEOUT).get(url).call()).map_err(|e| e.to_string())?;
     (response
         .body_mut()
         .with_config()
@@ -633,10 +658,66 @@ pub fn fetch(url: &str) -> Result<Repository, String> {
     parse(&get_text(url.trim(), MAX_LIST)?)
 }
 
+/// The repository's list at `url` as [`fetch`] reads it, else the copy saved when it
+/// last loaded (see [`get_list`]).
+pub fn fetch_or_saved(url: &str) -> Result<Repository, String> {
+    let (mut list, saved) = get_list(url.trim(), MAX_LIST, parse)?;
+    list.saved = saved;
+    Ok(list)
+}
+
+/// Where the list at `url` is saved: the `repositories` folder of the cache, named by
+/// the SHA-256 of its address.
+fn saved_path(url: &str) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let hash: String = (Sha256::digest(url.as_bytes()).iter())
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    crate::cache_dir().map(|d| d.join("repositories").join(hash + ".json"))
+}
+
+/// The list at `url` (at most `limit` bytes long), read by `parse`: downloaded, and
+/// then saved, so that while the repository can't be read (no network, a host down, a
+/// list broken) the copy saved stands in for it, with when it was saved and why the
+/// repository couldn't be read. Without a saved copy that `parse` reads, the error.
+pub(crate) fn get_list<T>(
+    url: &str,
+    limit: u64,
+    parse: impl Fn(&str) -> Result<T, String>,
+) -> Result<(T, Option<Saved>), String> {
+    let path = saved_path(url);
+    let error = match get_text(url, limit).and_then(|text| Ok((parse(&text)?, text))) {
+        Ok((list, text)) => {
+            if let Some(path) = &path {
+                let written = (path.parent())
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::write(path, text));
+                if let Err(e) = written {
+                    log::warn!("{}: {e}", path.display());
+                }
+            }
+            return Ok((list, None));
+        }
+        Err(e) => e,
+    };
+    let saved = path.and_then(|path| {
+        let at = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+        let list = parse(&std::fs::read_to_string(&path).ok()?).ok()?;
+        Some((list, at))
+    });
+    match saved {
+        Some((list, at)) => {
+            log::warn!("{url}: {error}; the copy saved is used");
+            Ok((list, Some(Saved { at, error })))
+        }
+        None => Err(error),
+    }
+}
+
 /// The file of `d`, once its size and SHA-256 are those of the list.
 pub(crate) fn get_file(d: &Download) -> Result<Vec<u8>, String> {
     allowed_scheme(&d.url)?;
-    let mut response = agent().get(&d.url).call().map_err(|e| e.to_string())?;
+    let mut response = (agent(DOWNLOAD_TIMEOUT).get(&d.url).call()).map_err(|e| e.to_string())?;
     let data = response
         .body_mut()
         .with_config()
@@ -783,6 +864,46 @@ pub(crate) fn listed(url: String, data: &[u8]) -> Download {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_that_cant_be_read_is_the_copy_saved_when_it_last_loaded() {
+        let json = br#"{"format": 1, "name": "Saved", "plugins": []}"#.to_vec();
+        let base = serve(vec![
+            ("plugins.json", json.clone()),
+            ("broken.json", b"{".to_vec()),
+        ]);
+        let (good, broken, gone) = (
+            format!("{base}plugins.json"),
+            format!("{base}broken.json"),
+            format!("{base}gone.json"),
+        );
+        // Read: saved, not marked as the copy.
+        let list = fetch_or_saved(&good).unwrap();
+        assert!(list.saved.is_none());
+        let saved = saved_path(&good).unwrap();
+        assert_eq!(std::fs::read(&saved).unwrap(), json);
+        // Not found, or not valid: the copy saved, with why.
+        assert!(fetch_or_saved(&gone).is_err());
+        for url in [&gone, &broken] {
+            let path = saved_path(url).unwrap();
+            std::fs::copy(&saved, &path).unwrap();
+            let list = fetch_or_saved(url).unwrap();
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(list.name, "Saved");
+            assert!(!list.saved.unwrap().error.is_empty());
+        }
+        // A copy that doesn't read either: the repository's error.
+        let path = saved_path(&gone).unwrap();
+        std::fs::write(&path, "not a list").unwrap();
+        let error = fetch_or_saved(&gone).unwrap_err();
+        let _ = std::fs::remove_file(&path);
+        assert!(error.contains("404"), "{error}");
+        // Adding a repository reads it, never a copy.
+        std::fs::copy(&saved, saved_path(&gone).unwrap()).unwrap();
+        assert!(fetch(&gone).is_err());
+        let _ = std::fs::remove_file(saved_path(&gone).unwrap());
+        let _ = std::fs::remove_file(&saved);
+    }
 
     /// The official repository's list as first published.
     const SAMPLE: &str = r#"{
