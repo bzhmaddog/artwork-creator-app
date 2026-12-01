@@ -501,6 +501,36 @@ impl PropertiesForm {
 mod tests {
     use super::*;
 
+    #[test]
+    fn editing_a_template_that_cant_be_changed_asks_a_copy_s_name() {
+        let ctx = egui::Context::default();
+        for origin in [
+            crate::template::Origin::Provided,
+            crate::template::Origin::Installed,
+            crate::template::Origin::Project,
+        ] {
+            let mut copy = "Copy of T16".to_owned();
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut outcome = Outcome::Canceled;
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    outcome = edit_copy_dialog(ui.ctx(), "Cosmox - T16", &mut copy, origin);
+                });
+                out.textures_delta.clear();
+                assert!(matches!(outcome, Outcome::Open), "nothing clicked");
+                texts = (out.shapes.iter())
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let button = tr!("EDIT_TEMPLATE_COPY_BUTTON");
+            assert!(texts.iter().any(|t| t == button), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "Copy of T16"), "{texts:?}");
+        }
+    }
+
     fn config(json: &str) -> TemplateConfig {
         serde_json::from_str(json).unwrap()
     }

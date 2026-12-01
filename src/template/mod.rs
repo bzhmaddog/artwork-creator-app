@@ -269,6 +269,16 @@ pub fn is_valid_version(version: &str) -> bool {
     number(parts.next()) && number(parts.next()) && parts.next().is_none()
 }
 
+/// The version after `version` ("1.2" gives "1.3"), when it follows the x.y convention.
+pub fn next_version(version: &str) -> Option<String> {
+    if !is_valid_version(version) {
+        return None;
+    }
+    let (major, minor) = version.split_once('.')?;
+    let minor: u64 = minor.parse().ok()?;
+    Some(format!("{major}.{}", minor.checked_add(1)?))
+}
+
 /// The page a template is made for, in `template.json`: `{ "size": "A4", "orientation":
 /// "landscape" }`, or a size in mm, `{ "size": [250, 400] }`. Either may be left out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -530,6 +540,20 @@ pub fn unique_folder_name(name: &str, taken: &[String], dir: &Path) -> String {
         .expect("some number is free")
 }
 
+/// `template.json` without its `guides`, when it has some, written as the app writes it
+/// (see `write_config`): the same bytes as the app writes for the template without guides.
+/// `None` without guides, or when it can't be read: it then counts as it is, so a
+/// template without guides keeps the fingerprint it always had.
+fn without_guides(config: &[u8]) -> Option<Vec<u8>> {
+    let mut config: TemplateConfig = serde_json::from_slice(config).ok()?;
+    if config.guides.is_empty() {
+        return None;
+    }
+    config.guides.clear();
+    let json = serde_json::to_string_pretty(&config).ok()?;
+    Some((json + "\n").into_bytes())
+}
+
 /// A template's files, as a project keeps them: `template.json` and the SVG or DXF files
 /// it uses, each by its path in the template's folder ("/"-separated).
 #[derive(Clone, Debug, Default)]
@@ -569,7 +593,8 @@ impl TemplateFiles {
     }
 
     /// A fingerprint of the files' names and contents: the same for the same files, on
-    /// any computer and in any version of the app (64-bit FNV-1a, in hex).
+    /// any computer and in any version of the app (64-bit FNV-1a, in hex). The template
+    /// editor's guides in `template.json` don't count: projects don't use them.
     pub fn fingerprint(&self) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
@@ -581,6 +606,10 @@ impl TemplateFiles {
         let mut files: Vec<_> = self.0.iter().collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, data) in files {
+            let without_guides = (name == CONFIG_FILE)
+                .then(|| without_guides(data))
+                .flatten();
+            let data = without_guides.as_deref().unwrap_or(data);
             eat(name.as_bytes());
             eat(&[0]);
             eat(&(data.len() as u64).to_le_bytes());
@@ -1571,9 +1600,36 @@ pub(crate) mod tests {
         data.push(b' ');
         changed.0[0].1 = std::sync::Arc::new(data);
         assert_ne!(changed.fingerprint(), fp);
+        // The editor's guides don't count; the rest of template.json does.
+        let config = |version: &str, guides: &[f32]| {
+            let config = TemplateConfig {
+                name: Some("T16".into()),
+                version: Some(version.into()),
+                guides: (guides.iter())
+                    .map(|&at| crate::document::Guide { vertical: true, at })
+                    .collect(),
+                ..Default::default()
+            };
+            let json = serde_json::to_string_pretty(&config).unwrap() + "\n";
+            TemplateFiles(vec![(CONFIG_FILE.into(), std::sync::Arc::new(json.into()))])
+                .fingerprint()
+        };
+        let plain = config("1.0", &[]);
+        assert_eq!(config("1.0", &[32.5]), plain);
+        assert_eq!(config("1.0", &[40.0, 12.0]), plain);
+        assert_ne!(config("1.1", &[32.5]), plain);
+        assert_ne!(config("1.1", &[]), plain);
         // Names leading out of the folder are refused.
         let evil = TemplateFiles(vec![("../evil.dxf".into(), std::sync::Arc::new(vec![]))]);
         assert!(evil.unpack("x").is_err());
+    }
+
+    #[test]
+    fn versions_go_up_by_their_second_number() {
+        assert_eq!(next_version("1.2").as_deref(), Some("1.3"));
+        assert_eq!(next_version("2.9").as_deref(), Some("2.10"));
+        assert_eq!(next_version("1"), None);
+        assert_eq!(next_version("1.2.3"), None);
     }
 
     #[test]

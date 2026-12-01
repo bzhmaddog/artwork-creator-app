@@ -304,6 +304,13 @@ struct TemplateEditing {
     /// When it was last saved: its `template.json`'s time for one of the user's
     /// templates; `None` for a new template or a copy not saved yet.
     last_saved: Option<SystemTime>,
+    /// What saving it as it was opened gives (see `template_edit::saved_fingerprint`),
+    /// for one of the user's templates: the first save that changes it without a new
+    /// version asks whether to increase it. `None` for a new template or a copy, and
+    /// once asked.
+    opened_fingerprint: Option<String>,
+    /// Saving asks whether to increase the version: what follows the save once answered.
+    version_question: Option<template_edit::AfterSave>,
 }
 
 /// What ends the project in hand, once its unsaved changes are saved or let go.
@@ -851,6 +858,7 @@ impl eframe::App for ArtworkApp {
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_export_modal(&ctx);
+        self.template_version_modal(&ctx);
         self.recovery_modal(&ctx);
         self.offer_plugins();
         self.plugin_updates(&ctx);

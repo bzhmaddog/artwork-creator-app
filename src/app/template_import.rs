@@ -671,9 +671,12 @@ impl ArtworkApp {
         }
         if save {
             self.save_template_edit();
-            // Saved: exported; failed: still editing, the message says why.
+            // Saved: exported; failed: still editing, the message says why; asked about
+            // its version: exported once answered.
             if !self.dirty {
                 self.ask_export_template(ctx);
+            } else {
+                self.after_version_question(super::template_edit::AfterSave::Export);
             }
         }
     }

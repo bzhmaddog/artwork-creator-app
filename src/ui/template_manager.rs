@@ -1041,6 +1041,25 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_picture_leaves_its_frame_empty() {
+        let ctx = egui::Context::default();
+        let t16 = crate::template::tests::t16();
+        let count = |shown: bool, preview: bool| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| match (shown, preview) {
+                (true, true) => template_preview(ui, &t16, Shown::Loading, CARD_WIDTH),
+                (false, true) => template_preview(ui, &t16, Shown::Missing, CARD_WIDTH),
+                (true, false) => picture(ui, &Shown::Loading, CARD_WIDTH),
+                (false, false) => picture(ui, &Shown::Missing, CARD_WIDTH),
+            });
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        // The frame alone, without the spinner that says it is coming.
+        assert!(count(false, true) < count(true, true));
+        assert!(count(false, false) < count(true, false));
+    }
+
+    #[test]
     fn templates_are_shown_as_cards_opened_and_installed() {
         let dir =
             std::env::temp_dir().join(format!("artwork-template-manager-{}", std::process::id()));

@@ -3,6 +3,84 @@
 
 use super::*;
 
+/// What follows a save held by the question about the template's version.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum AfterSave {
+    Nothing,
+    End,
+    Export,
+}
+
+/// The fingerprint of the files that saving `doc` over the template `entry` leaves
+/// (see `TemplateFiles::fingerprint`): `entry`'s files copied into a scratch folder, and
+/// `doc` saved there. `None` when it can't be told.
+pub(super) fn saved_fingerprint(entry: &TemplateEntry, doc: &Document) -> Option<String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir()
+        .join("artwork-creator-version-check")
+        .join(format!("{}-{n}", std::process::id()))
+        .join(&entry.id);
+    let fingerprint = (|| {
+        template::TemplateFiles::read(entry)
+            .ok()?
+            .write_into(&dir)
+            .ok()?;
+        crate::template::edit::save(doc, &dir).ok()?;
+        let saved = template::read_entry(&dir)?;
+        Some(template::TemplateFiles::read(&saved).ok()?.fingerprint())
+    })();
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    fingerprint
+}
+
+/// Whether saving asks whether to increase the version: `opened`, what saving the template
+/// as it was opened gave (`None`: never asked), its version then (`before`) and now the
+/// same, one that can go up, and `saved`, what saving it now gives, different.
+fn asks_version(
+    opened: Option<&str>,
+    before: Option<&str>,
+    now: Option<&str>,
+    saved: impl FnOnce() -> Option<String>,
+) -> bool {
+    let Some(opened) = opened else {
+        return false;
+    };
+    let now = now.map(str::trim);
+    if now != before.map(str::trim) || now.and_then(template::next_version).is_none() {
+        return false;
+    }
+    saved().is_some_and(|fp| fp != opened)
+}
+
+/// The popup asking whether to increase the version of the template `name`, changed
+/// and saved: Increase to `next` (the main button), Keep `current`, or Cancel (not
+/// saved).
+pub(super) fn template_version_body(
+    ui: &mut egui::Ui,
+    name: &str,
+    current: &str,
+    next: &str,
+) -> (bool, bool, bool) {
+    ui.set_max_width(420.0);
+    ui.strong(tr!("TEMPLATE_CHANGED_NEW_VERSION", name = name));
+    ui.add_space(4.0);
+    ui.label(tr!("TEMPLATE_NEW_VERSION_HINT"));
+    ui.add_space(8.0);
+    dialog_button_row(ui, |ui| {
+        let increase = ui
+            .button(tr!("INCREASE_TEMPLATE_VERSION", version = next))
+            .clicked();
+        let keep = ui
+            .button(tr!("KEEP_TEMPLATE_VERSION", version = current))
+            .clicked();
+        let cancel = ui.button(tr!("CANCEL")).clicked();
+        (increase, keep, cancel)
+    })
+}
+
 /// The name of the template edited in `doc`, as shown: vendor and name.
 pub(super) fn edited_name(doc: &Document) -> String {
     let Some(config) = crate::template::edit::config(doc) else {
@@ -378,10 +456,9 @@ impl ArtworkApp {
         let config_before = crate::template::edit::config(&doc)
             .cloned()
             .unwrap_or_default();
-        let last_saved = id
-            .as_deref()
-            .and_then(|id| self.installed(id))
-            .and_then(|e| modified_time(&e.config_path()));
+        let installed = id.as_deref().and_then(|id| self.installed(id));
+        let last_saved = installed.and_then(|e| modified_time(&e.config_path()));
+        let opened_fingerprint = installed.and_then(|e| saved_fingerprint(e, &doc));
         let history = History::new(&doc);
         let project = std::mem::replace(&mut self.doc, doc);
         let history = std::mem::replace(&mut self.history, history);
@@ -401,6 +478,8 @@ impl ArtworkApp {
             check: None,
             comparing: None,
             last_saved,
+            opened_fingerprint,
+            version_question: None,
         });
         self.after_switching_documents();
     }
@@ -408,9 +487,19 @@ impl ArtworkApp {
     /// Writes the template being edited into its folder of the user's templates (a new
     /// one into a new folder, named after it).
     pub(super) fn save_template_edit(&mut self) {
+        // Changed without a new version: first asked whether to increase it.
+        if self.version_question_due() {
+            if let Some(editing) = &mut self.editing {
+                editing.version_question = Some(AfterSave::Nothing);
+            }
+            return;
+        }
         let Some(editing) = &self.editing else {
             return;
         };
+        if editing.version_question.is_some() {
+            return;
+        }
         let Some(dir) = self.user_templates_dir.clone() else {
             self.messages
                 .push(tr!("NO_USER_TEMPLATES_FOLDER").to_owned());
@@ -485,6 +574,92 @@ impl ArtworkApp {
                 }
                 self.messages.push(e)
             }
+        }
+    }
+
+    /// Whether saving asks first whether to increase the version: one of the user's
+    /// templates, not asked yet while it is edited, its version as when editing began,
+    /// and its files as saved changed (its guides don't count).
+    fn version_question_due(&self) -> bool {
+        let Some(editing) = self
+            .editing
+            .as_ref()
+            .filter(|e| e.version_question.is_none())
+        else {
+            return false;
+        };
+        let Some(config) = crate::template::edit::config(&self.doc) else {
+            return false;
+        };
+        asks_version(
+            editing.opened_fingerprint.as_deref(),
+            editing.config_before.version.as_deref(),
+            config.version.as_deref(),
+            || saved_fingerprint(self.installed(editing.id.as_deref()?)?, &self.doc),
+        )
+    }
+
+    /// When a save waits for the question about the version, what follows it.
+    pub(super) fn after_version_question(&mut self, after: AfterSave) {
+        if let Some(question) = self
+            .editing
+            .as_mut()
+            .and_then(|e| e.version_question.as_mut())
+        {
+            *question = after;
+        }
+    }
+
+    /// The question asked when a save changes one of the user's templates without a new
+    /// version: increase it (x.y to x.y+1) and save, keep it and save, or cancel (not
+    /// saved). Asked once while it is edited; then the save goes on to what was asked
+    /// (ending editing, exporting).
+    pub(super) fn template_version_modal(&mut self, ctx: &egui::Context) {
+        let Some(after) = self.editing.as_ref().and_then(|e| e.version_question) else {
+            return;
+        };
+        let Some(config) = crate::template::edit::config(&self.doc).cloned() else {
+            return;
+        };
+        let current = config.version.clone().unwrap_or_default();
+        let current = current.trim();
+        let Some(next) = template::next_version(current) else {
+            if let Some(editing) = &mut self.editing {
+                editing.version_question = None;
+            }
+            return;
+        };
+        let name = edited_name(&self.doc);
+        let response = dialog(ctx, "template_version")
+            .show(ctx, |ui| template_version_body(ui, &name, current, &next));
+        let (increase, keep, mut cancel) = response.inner;
+        cancel |= response.should_close();
+        if !(increase || keep || cancel) {
+            return;
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.version_question = None;
+            if !cancel {
+                editing.opened_fingerprint = None;
+            }
+        }
+        if cancel {
+            return;
+        }
+        if increase {
+            let mut config = config;
+            config.version = Some(next);
+            crate::template::edit::set_config(&mut self.doc, config);
+            self.dirty = true;
+        }
+        self.save_template_edit();
+        if self.dirty {
+            return;
+        }
+        match after {
+            AfterSave::Nothing => {}
+            AfterSave::End => self.end_template_editing_now(),
+            AfterSave::Export => self.ask_export_template(ctx),
         }
     }
 
@@ -611,9 +786,12 @@ impl ArtworkApp {
         }
         if save {
             self.save_template_edit();
-            // Saved: done; failed: still editing, the message says why.
+            // Saved: done; failed: still editing, the message says why; asked about
+            // its version: done once answered.
             if !self.dirty {
                 self.end_template_editing_now();
+            } else {
+                self.after_version_question(AfterSave::End);
             }
         } else if discard {
             self.end_template_editing_now();
@@ -824,5 +1002,81 @@ impl ArtworkApp {
         {
             self.run_command(ui.ctx(), Command::EditTemplate);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_asks_about_the_version_once_a_change_keeps_it() {
+        let changed = || Some("b".to_owned());
+        let same = || Some("a".to_owned());
+        assert!(asks_version(Some("a"), Some("1.2"), Some(" 1.2 "), changed));
+        // Never asked (a new template, a copy, or asked already).
+        assert!(!asks_version(None, Some("1.2"), Some("1.2"), changed));
+        // Saved as it was, or can't be told.
+        assert!(!asks_version(Some("a"), Some("1.2"), Some("1.2"), same));
+        assert!(!asks_version(Some("a"), Some("1.2"), Some("1.2"), || None));
+        // A new version set by hand, or one that can't go up.
+        assert!(!asks_version(Some("a"), Some("1.2"), Some("2.0"), changed));
+        assert!(!asks_version(Some("a"), Some("v1"), Some("v1"), changed));
+        assert!(!asks_version(Some("a"), None, None, changed));
+    }
+
+    #[test]
+    fn the_version_question_offers_the_next_version_or_the_same() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut answer = (true, true, true);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "v").show(ui.ctx(), |ui| {
+                    answer = template_version_body(ui, "Cosmox - T16", "1.2", "1.3");
+                });
+            });
+            out.textures_delta.clear();
+            assert_eq!(answer, (false, false, false), "nothing clicked");
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for text in ["Increase to 1.3", "Keep 1.2", "Cancel"] {
+            assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+        }
+        assert!(
+            texts.iter().any(|t| t.contains("Cosmox - T16")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn only_a_change_that_projects_see_alters_the_saved_fingerprint() {
+        let t16 = crate::template::tests::t16();
+        let mut config = t16.config.clone();
+        config
+            .version
+            .get_or_insert_with(|| template::FIRST_VERSION.to_owned());
+        let doc = crate::template::edit::open(&t16, config.clone()).unwrap();
+        let opened = saved_fingerprint(&t16, &doc).expect("T16 saves");
+        // Saved again as it is: the same files.
+        assert_eq!(saved_fingerprint(&t16, &doc).as_ref(), Some(&opened));
+        // A guide added: projects don't use guides.
+        let mut guided = doc.clone();
+        guided.guides.push(crate::document::Guide {
+            vertical: true,
+            at: 12.0,
+        });
+        assert_eq!(saved_fingerprint(&t16, &guided).as_ref(), Some(&opened));
+        // Another vendor: a change.
+        let mut changed = doc.clone();
+        config.vendor = Some("Someone else".into());
+        crate::template::edit::set_config(&mut changed, config);
+        let fp = saved_fingerprint(&t16, &changed).expect("still saves");
+        assert_ne!(fp, opened);
     }
 }

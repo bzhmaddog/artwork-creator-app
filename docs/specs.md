@@ -346,6 +346,11 @@ version, or one not of the form x.y, stops it). What is checked:
 - The template is shown centered on its page, as a project shows it.
 - A project that uses the template takes the saved version when editing ends (Undo goes
   back).
+- Saving one of your templates changed (its guides don't count) without changing its
+  version asks once while it is edited whether to increase it: **Increase to x.y+1**
+  (1.2 to 1.3) saves it with that version, **Keep x.y** saves it as it is, Cancel (or
+  Esc) doesn't save. A new template, or a copy not saved yet, isn't asked; a new first
+  number (2.0) is set in the Version field.
 
 ### Template properties panel
 
@@ -485,7 +490,8 @@ the `id` the editor gives that shape in `template.svg`; `bindings_origin` is whe
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
 (they are moved along when the template opens elsewhere on its page). `guides` are the
 editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the
-template whatever its page. Projects only use the shapes as drawn:
+template whatever its page; changing them doesn't count as a change of the template for
+the projects that use it. Projects only use the shapes as drawn:
 
 ```json
 {
