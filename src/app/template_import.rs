@@ -3,7 +3,8 @@
 //! folder; editing it makes a copy) or as an editable copy (in the user's templates).
 //! One of a template already installed, by folder or by name, then asks whether it goes
 //! beside it or, for one installed the same way, replaces it, and can compare them on the
-//! canvas.
+//! canvas. An editable copy of one of the user's own templates (a zip of it exported) is
+//! matched with it, so it can replace it.
 
 use super::*;
 use crate::template::archive::Imported;
@@ -56,24 +57,14 @@ pub(super) enum Step {
 impl PendingImport {
     /// The import waits for the user when an installed template (not the project's own
     /// copy) has its folder name, or else its vendor and name; otherwise it is given back.
+    /// One installed as the import will be, which it can replace, comes first.
     pub(super) fn new(
         imported: Imported,
         templates: &[TemplateEntry],
     ) -> Result<Self, Box<Imported>> {
-        let key = |v: Option<&str>| v.map(|v| v.trim().to_lowercase());
-        let installed = || {
-            templates
-                .iter()
-                .filter(|t| t.origin != template::Origin::Project)
-        };
-        let same = installed()
-            .find(|t| t.id.eq_ignore_ascii_case(&imported.id))
-            .or_else(|| {
-                installed().find(|t| {
-                    key(t.vendor.as_deref()) == key(imported.vendor.as_deref())
-                        && t.name.trim().eq_ignore_ascii_case(imported.name.trim())
-                })
-            });
+        let target = target_origin(&imported);
+        let same = same_template(templates, &imported, |t| t.origin == target)
+            .or_else(|| same_template(templates, &imported, |_| true));
         match same {
             Some(t) => Ok(Self {
                 same_files: files_match(t, &imported),
@@ -200,6 +191,42 @@ fn imported_name(name: &str) -> String {
     } else {
         named
     }
+}
+
+/// The installed template (not the project's own copy) among `templates` that `keep`
+/// keeps and that has the folder name of `imported`, or else its vendor and name.
+fn same_template<'a>(
+    templates: &'a [TemplateEntry],
+    imported: &Imported,
+    keep: impl Fn(&TemplateEntry) -> bool,
+) -> Option<&'a TemplateEntry> {
+    let key = |v: Option<&str>| v.map(|v| v.trim().to_lowercase());
+    let installed = || {
+        templates
+            .iter()
+            .filter(|t| t.origin != template::Origin::Project && keep(t))
+    };
+    installed()
+        .find(|t| t.id.eq_ignore_ascii_case(&imported.id))
+        .or_else(|| {
+            installed().find(|t| {
+                key(t.vendor.as_deref()) == key(imported.vendor.as_deref())
+                    && t.name.trim().eq_ignore_ascii_case(imported.name.trim())
+            })
+        })
+}
+
+/// Makes `imported` an editable copy: the user's, no longer the template it was imported
+/// from, so without its source. Named "T16 - imported", not to be taken for the T16
+/// installed, unless it is one of the user's own templates (a zip of it exported): it
+/// keeps its name then, to be offered to replace it.
+fn make_editable_copy(imported: &mut Imported, templates: &[TemplateEntry]) -> Result<(), String> {
+    imported.source = None;
+    let users = |t: &TemplateEntry| t.origin == template::Origin::User;
+    if same_template(templates, imported, users).is_some() {
+        return Ok(());
+    }
+    imported.rename(&imported_name(&imported.name))
 }
 
 /// `installed` has the very same files as `imported`.
@@ -537,11 +564,9 @@ impl ArtworkApp {
                 read_only,
             } = self.import_mode.take().unwrap();
             imported.read_only = read_only;
-            // An editable copy is the user's, no longer the template it was imported from:
-            // named so, and without its source, it is not taken for that one installed.
             let renamed = match read_only {
                 true => Ok(()),
-                false => imported.rename(&imported_name(&imported.name)),
+                false => make_editable_copy(&mut imported, &self.templates),
             };
             match renamed {
                 Ok(()) => self.import_as(imported),
@@ -1000,6 +1025,35 @@ mod tests {
         assert_eq!(imported.name, named);
         assert_eq!(imported.id, format!("Cosmox - {named}"));
         assert!(imported.source.is_none());
+    }
+
+    #[test]
+    fn an_editable_copy_of_a_users_template_keeps_its_name_to_replace_it() {
+        let (mut templates, mut imported) = setup("import-own");
+        imported.source = Some(crate::template::repository::Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "cosmox-t16".into(),
+            version: "1.0".into(),
+            fingerprint: String::new(),
+        });
+        // Only the T16 provided: renamed, not to be taken for it.
+        let (_, mut copy) = setup("import-own-copy");
+        make_editable_copy(&mut copy, &templates).unwrap();
+        assert_eq!(copy.name, imported_name("T16"));
+        // One of the user's of that name, in another folder than the provided one of the
+        // same folder name: kept as it is, it is offered to replace the user's.
+        let mut mine = (templates.iter())
+            .find(|t| t.id == "cosmox - T16")
+            .unwrap()
+            .clone();
+        (mine.id, mine.origin) = ("my T16".into(), template::Origin::User);
+        templates.push(mine);
+        make_editable_copy(&mut imported, &templates).unwrap();
+        assert_eq!(imported.name, "T16");
+        assert!(imported.source.is_none());
+        let p = pending(&templates, imported);
+        assert_eq!(p.installed.id, "my T16");
+        assert!(p.can_replace());
     }
 
     #[test]

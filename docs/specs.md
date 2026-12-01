@@ -226,7 +226,8 @@ does not fit on the page is flagged.
   templates, to change as you like, named with " - imported" added ("T16 - imported"; one
   named so already keeps its name) and without its `source.json`: it is yours, not the
   template it came from, so it can't replace a read-only one and the template manager
-  doesn't count it as installed. **Read-only** installs it into the
+  doesn't count it as installed. A zip of one of your own templates (the same folder
+  name, or the same vendor and name) keeps its name instead, so it can replace it. **Read-only** installs it into the
   installed templates folder (`installed-templates` in the app's data folder), marked
   with a padlock in the template list: like a provided template, it can't be changed, and
   editing it makes a copy in your templates; a template from a repository can be updated
@@ -234,9 +235,10 @@ does not fit on the page is flagged.
 - Once the popup is answered, the template is checked against the installed ones under
   the name it is installed under: its own for a read-only import, "T16 - imported" for an
   editable copy (so an editable copy is compared with an earlier editable copy, not with
-  the read-only T16).
+  the read-only T16), its own for an editable copy of one of your templates.
 - When a template of the same folder name, or the same vendor and name, is installed
-  (provided, read-only or yours), both are compared on the canvas at once: the installed
+  (provided, read-only or yours; one installed the same way as the import first, which it
+  can replace), both are compared on the canvas at once: the installed
   one left of a divider, the imported one right of it, each labeled with its version, every
   element of both (whatever the View panel hides). A bar at the bottom of the canvas says
   which template is installed and how, and asks: **Replace** (only for one installed the
