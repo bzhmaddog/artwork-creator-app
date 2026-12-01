@@ -218,12 +218,14 @@ fn same_template<'a>(
 
 /// Makes `imported` an editable copy: the user's, no longer the template it was imported
 /// from, so without its source. Named "T16 - imported", not to be taken for the T16
-/// installed, unless it is one of the user's own templates (a zip of it exported): it
-/// keeps its name then, to be offered to replace it.
+/// installed, unless it is a zip of one of the user's own templates (picked by hand, so
+/// with no repository behind it, and of the same folder or name as one of theirs): it
+/// keeps its name then, to be offered to replace it. One downloaded from a repository is
+/// always renamed, so that it is never offered in place of the user's own work.
 fn make_editable_copy(imported: &mut Imported, templates: &[TemplateEntry]) -> Result<(), String> {
-    imported.source = None;
+    let downloaded = imported.source.take().is_some();
     let users = |t: &TemplateEntry| t.origin == template::Origin::User;
-    if same_template(templates, imported, users).is_some() {
+    if !downloaded && same_template(templates, imported, users).is_some() {
         return Ok(());
     }
     imported.rename(&imported_name(&imported.name))
@@ -1029,28 +1031,35 @@ mod tests {
 
     #[test]
     fn an_editable_copy_of_a_users_template_keeps_its_name_to_replace_it() {
-        let (mut templates, mut imported) = setup("import-own");
-        imported.source = Some(crate::template::repository::Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "cosmox-t16".into(),
-            version: "1.0".into(),
-            fingerprint: String::new(),
-        });
+        let (mut templates, imported) = setup("import-own");
         // Only the T16 provided: renamed, not to be taken for it.
         let (_, mut copy) = setup("import-own-copy");
         make_editable_copy(&mut copy, &templates).unwrap();
         assert_eq!(copy.name, imported_name("T16"));
         // One of the user's of that name, in another folder than the provided one of the
-        // same folder name: kept as it is, it is offered to replace the user's.
+        // same folder name.
         let mut mine = (templates.iter())
             .find(|t| t.id == "cosmox - T16")
             .unwrap()
             .clone();
         (mine.id, mine.origin) = ("my T16".into(), template::Origin::User);
         templates.push(mine);
+        // Downloaded from a repository: renamed all the same, never offered in place of
+        // the user's own work, and without its source.
+        let (_, mut downloaded) = setup("import-own-downloaded");
+        downloaded.source = Some(crate::template::repository::Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "cosmox-t16".into(),
+            version: "1.0".into(),
+            fingerprint: String::new(),
+        });
+        make_editable_copy(&mut downloaded, &templates).unwrap();
+        assert_eq!(downloaded.name, imported_name("T16"));
+        assert!(downloaded.source.is_none());
+        // A zip picked by hand: kept as it is, it is offered to replace the user's.
+        let mut imported = imported;
         make_editable_copy(&mut imported, &templates).unwrap();
         assert_eq!(imported.name, "T16");
-        assert!(imported.source.is_none());
         let p = pending(&templates, imported);
         assert_eq!(p.installed.id, "my T16");
         assert!(p.can_replace());

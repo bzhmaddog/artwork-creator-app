@@ -180,7 +180,8 @@ pub struct TemplateConfig {
     pub guides: Vec<crate::document::Guide>,
     /// Fields this app doesn't know (`engines`, `description`, `texts`, or fields added
     /// by later apps), kept as they are so that saving a template never removes them.
-    /// Written last, in the order read; nothing is written for a template without any.
+    /// Written last, in alphabetical order (whatever their order in the file); nothing is
+    /// written for a template without any.
     #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -610,6 +611,12 @@ impl TemplateFiles {
     /// any computer and in any version of the app (64-bit FNV-1a, in hex). The template
     /// editor's guides in `template.json` don't count: projects don't use them.
     pub fn fingerprint(&self) -> String {
+        self.hash(true)
+    }
+
+    /// The hash of the files' names and contents, the guides left out of `template.json`
+    /// or not.
+    fn hash(&self, without_guides_too: bool) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for &b in bytes {
@@ -620,7 +627,7 @@ impl TemplateFiles {
         let mut files: Vec<_> = self.0.iter().collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, data) in files {
-            let without_guides = (name == CONFIG_FILE)
+            let without_guides = (without_guides_too && name == CONFIG_FILE)
                 .then(|| without_guides(data))
                 .flatten();
             let data = without_guides.as_deref().unwrap_or(data);
@@ -633,7 +640,8 @@ impl TemplateFiles {
     }
 
     /// Writes the files into a folder named `id` of their own (under the system's
-    /// temporary folder, once for each fingerprint) and returns it, to be read as an
+    /// temporary folder, once for each content, guides included: copies that differ only
+    /// in their guides each open with their own) and returns it, to be read as an
     /// installed template is.
     pub fn unpack(&self, id: &str) -> Result<PathBuf, String> {
         let id = normal_path(id)
@@ -641,7 +649,7 @@ impl TemplateFiles {
             .unwrap_or_else(|| PathBuf::from("template"));
         let dir = std::env::temp_dir()
             .join("artwork-creator-templates")
-            .join(self.fingerprint())
+            .join(self.hash(false))
             .join(id);
         let done = dir.join(".complete");
         if done.is_file() {
@@ -1903,6 +1911,30 @@ pub(crate) mod tests {
         // Without fields it doesn't know, nothing more is written for them.
         assert!(config.extra.is_empty());
         assert!(!json.contains("extra"));
+    }
+
+    #[test]
+    fn copies_that_differ_only_in_their_guides_unpack_apart() {
+        let config = |guides: &str| {
+            let json = format!(r#"{{"name": "T", "guides": [{guides}]}}"#);
+            TemplateFiles(vec![(
+                CONFIG_FILE.to_owned(),
+                std::sync::Arc::new(json.into_bytes()),
+            )])
+        };
+        let (a, b) = (
+            config(r#"{"vertical": true, "at": 1}"#),
+            config(r#"{"vertical": true, "at": 2}"#),
+        );
+        // The same template for projects, each opened with its own guides.
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        let (da, db) = (a.unpack("t").unwrap(), b.unpack("t").unwrap());
+        assert_ne!(da, db);
+        let at = |dir: &Path| written_fields(dir)["guides"][0]["at"].as_f64();
+        let (ga, gb) = (at(&da), at(&db));
+        let _ = std::fs::remove_dir_all(da.parent().unwrap());
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+        assert_eq!((ga, gb), (Some(1.0), Some(2.0)));
     }
 
     #[test]

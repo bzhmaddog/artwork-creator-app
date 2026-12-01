@@ -69,14 +69,15 @@ pub(super) fn template_version_body(
     ui.add_space(4.0);
     ui.label(tr!("TEMPLATE_NEW_VERSION_HINT"));
     ui.add_space(8.0);
+    // From the right: Increase (the main choice), Cancel on its left, then Keep.
     dialog_button_row(ui, |ui| {
         let increase = ui
             .button(tr!("INCREASE_TEMPLATE_VERSION", version = next))
             .clicked();
+        let cancel = ui.button(tr!("CANCEL")).clicked();
         let keep = ui
             .button(tr!("KEEP_TEMPLATE_VERSION", version = current))
             .clicked();
-        let cancel = ui.button(tr!("CANCEL")).clicked();
         (increase, keep, cancel)
     })
 }
@@ -641,6 +642,11 @@ impl ArtworkApp {
             editing.version_question = None;
             if !cancel {
                 editing.opened_fingerprint = None;
+            } else if after == AfterSave::End {
+                // Not saved, so still editing: the closing of the window or the restart
+                // that ending it was for is called off, as the end popup's Cancel does.
+                editing.then_quit = false;
+                self.restarting = false;
             }
         }
         if cancel {
@@ -1047,16 +1053,19 @@ mod tests {
             assert_eq!(answer, (false, false, false), "nothing clicked");
             texts = (out.shapes.iter())
                 .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos.x)),
                     _ => None,
                 })
                 .collect();
         }
         for text in ["Increase to 1.3", "Keep 1.2", "Cancel"] {
-            assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+            assert!(texts.iter().any(|(t, _)| t == text), "{text} in {texts:?}");
         }
+        // Increase rightmost, Cancel on its left, Keep left of Cancel.
+        let x = |text: &str| texts.iter().find(|(t, _)| t == text).unwrap().1;
+        assert!(x("Keep 1.2") < x("Cancel") && x("Cancel") < x("Increase to 1.3"));
         assert!(
-            texts.iter().any(|t| t.contains("Cosmox - T16")),
+            texts.iter().any(|(t, _)| t.contains("Cosmox - T16")),
             "{texts:?}"
         );
     }

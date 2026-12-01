@@ -494,7 +494,7 @@ group's `id` (the app always writes its fields in the order shown below):
   edit them yet.
 - Fields the app doesn't know (those three, or fields of later apps) are kept as they are:
   saving a template in the template editor, copying it, exporting and importing it never
-  remove them. The app writes them after its own fields.
+  remove them. The app writes them after its own fields, in alphabetical order.
 - Without `elements`, the whole `template.svg` (or else the folder's single DXF file) is
   used as the outline.
 - An older template draws each element in its own DXF file, named by `"dxf":

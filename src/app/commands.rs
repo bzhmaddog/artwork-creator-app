@@ -429,6 +429,8 @@ impl ArtworkApp {
             }
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),
+            // Already open: it stays as it is, with its download going on.
+            Command::ManageTemplates if self.template_manager.is_some() => {}
             Command::ManageTemplates => {
                 let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
                 // A download started before it was closed is shown again.
