@@ -20,6 +20,7 @@ use crate::render::effects::repository::{
 };
 use crate::render::effects::{PluginRef, python, registry};
 use crate::ui::callout::{Tone, callout};
+use crate::ui::repositories;
 
 /// Width of the window.
 const WINDOW_WIDTH: f32 = 860.0;
@@ -27,10 +28,6 @@ const WINDOW_WIDTH: f32 = 860.0;
 /// the same for both tabs, the lists scrolling inside.
 const BODY_SHARE: f32 = 0.65;
 const BODY_HEIGHT: std::ops::RangeInclusive<f32> = 320.0..=720.0;
-/// Width of the field taking a repository's address.
-const URL_WIDTH: f32 = 420.0;
-/// Width of the Available tab's drop-down of repositories.
-const SOURCE_WIDTH: f32 = 260.0;
 /// Width of the Available tab's drop-downs of versions.
 const VERSION_WIDTH: f32 = 130.0;
 
@@ -70,34 +67,7 @@ struct Job {
     handle: JoinHandle<Result<PathBuf, String>>,
 }
 
-/// A repository's list: being downloaded, read, or why it could not be.
-enum Fetch {
-    Loading(JoinHandle<Result<Repository, String>>),
-    Ready(Repository),
-    Failed(String),
-}
-
-impl Fetch {
-    fn start(url: &str) -> Self {
-        let url = url.to_owned();
-        Fetch::Loading(std::thread::spawn(move || repository::fetch(&url)))
-    }
-
-    /// Takes the result of a finished download.
-    fn update(&mut self) {
-        if let Fetch::Loading(h) = self
-            && h.is_finished()
-        {
-            let Fetch::Loading(h) = std::mem::replace(self, Fetch::Failed(String::new())) else {
-                unreachable!()
-            };
-            *self = match h.join().unwrap_or_else(|_| Err("stopped".into())) {
-                Ok(r) => Fetch::Ready(r),
-                Err(e) => Fetch::Failed(e),
-            };
-        }
-    }
-}
+type Fetch = repositories::Fetch<Repository>;
 
 /// The open window.
 pub struct Manager {
@@ -245,12 +215,7 @@ impl Manager {
         let mut error = None;
         let response = dialog(ctx, "plugins").show(ctx, |ui| {
             ui.set_width(WINDOW_WIDTH);
-            ui.horizontal(|ui| {
-                ui.heading(tr!("PLUGINS_TITLE"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = crate::ui::panels::cross_button(ui, tr!("CLOSE")).clicked();
-                });
-            });
+            close = repositories::title_bar(ui, tr!("PLUGINS_TITLE"));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let installed = tr!("PLUGINS_INSTALLED_TAB");
@@ -480,83 +445,34 @@ impl Manager {
 
     /// The Repositories tab: the repositories, to add or remove.
     fn repositories(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let field = ui.add_enabled(
-                self.adding.is_none(),
-                egui::TextEdit::singleline(&mut self.new_repo)
-                    .hint_text(tr!("REPOSITORY_URL_HINT"))
-                    .desired_width(URL_WIDTH),
-            );
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if self.adding.is_some() {
-                ui.spinner();
-            } else if ui.button(tr!("ADD_REPOSITORY")).clicked() || enter {
+        let texts = repositories::Texts {
+            hint: tr!("REPOSITORY_URL_HINT"),
+            empty: tr!("NO_REPOSITORIES"),
+            name: tr!("PLUGIN_NAME"),
+            status: tr!("REPOSITORY_PLUGINS"),
+        };
+        let repos: Vec<_> = (self.repos.iter())
+            .map(|r| (r.url.as_str(), &r.list))
+            .collect();
+        let error = self.add_error.as_deref();
+        let adding = self.adding.is_some();
+        let action = repositories::tab(
+            ui,
+            "plugin_repositories",
+            &mut self.new_repo,
+            adding,
+            error,
+            &repos,
+            &texts,
+        );
+        let remove = match action {
+            repositories::Action::Add => {
                 self.add_repository();
+                None
             }
-        });
-        if let Some(e) = &self.add_error {
-            callout(ui, Tone::Warning, e);
-        }
-        ui.add_space(8.0);
-        if self.repos.is_empty() {
-            callout(ui, Tone::Info, tr!("NO_REPOSITORIES"));
-            return;
-        }
-        let mut remove = None;
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height())
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                egui::Grid::new("plugin_repositories")
-                    .num_columns(4)
-                    .spacing([12.0, 6.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for header in [
-                            tr!("PLUGIN_NAME"),
-                            tr!("REPOSITORY_ADDRESS"),
-                            tr!("REPOSITORY_PLUGINS"),
-                        ] {
-                            ui.strong(header);
-                        }
-                        // The last column takes the rest of the width, Remove at its right.
-                        ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
-                        ui.end_row();
-                        for (i, r) in self.repos.iter().enumerate() {
-                            match &r.list {
-                                Fetch::Ready(list) => ui.label(&list.name),
-                                _ => ui.label("?"),
-                            };
-                            let size = egui::vec2(URL_WIDTH, ui.spacing().interact_size.y);
-                            let left = egui::Layout::left_to_right(egui::Align::Center);
-                            ui.allocate_ui_with_layout(size, left, |ui| {
-                                let url = egui::RichText::new(&r.url).weak();
-                                ui.add(egui::Label::new(url).truncate())
-                                    .on_hover_text(&r.url);
-                            });
-                            match &r.list {
-                                Fetch::Loading(_) => {
-                                    ui.spinner();
-                                }
-                                Fetch::Ready(list) => {
-                                    ui.weak(tr_n!("REPOSITORY_PLUGIN_COUNT", list.plugins.len()));
-                                }
-                                Fetch::Failed(e) => {
-                                    ui.weak(tr!("REPOSITORY_STATUS_FAILED")).on_hover_text(e);
-                                }
-                            }
-                            let row =
-                                egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-                            let right = egui::Layout::right_to_left(egui::Align::Center);
-                            ui.allocate_ui_with_layout(row, right, |ui| {
-                                if ui.add(danger_button(tr!("REMOVE_REPOSITORY"))).clicked() {
-                                    remove = Some(i);
-                                }
-                            });
-                            ui.end_row();
-                        }
-                    });
-            });
+            repositories::Action::Remove(i) => Some(i),
+            repositories::Action::None => None,
+        };
         if let Some(i) = remove {
             // Its plugins stay installed.
             let r = self.repos.remove(i);
@@ -583,29 +499,11 @@ impl Manager {
             callout(ui, Tone::Info, tr!("NO_REPOSITORIES"));
             return;
         };
-        let name = |r: &Repo| match &r.list {
-            Fetch::Ready(list) => list.name.clone(),
-            _ => r.url.clone(),
-        };
         ui.horizontal(|ui| {
-            let selected = self.repos.iter().find(|r| r.url == current).map(name);
-            egui::ComboBox::from_id_salt("plugin_source")
-                .width(SOURCE_WIDTH)
-                .selected_text(selected.unwrap_or_default())
-                .show_ui(ui, |ui| {
-                    for r in &self.repos {
-                        let on = r.url == current;
-                        if ui
-                            .selectable_label(on, name(r))
-                            .on_hover_text(&r.url)
-                            .clicked()
-                        {
-                            self.source = r.url.clone();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(&current);
+            let repos = self.repos.iter().map(|r| (r.url.as_str(), &r.list));
+            if let Some(url) = repositories::source_picker(ui, "plugin_source", repos, &current) {
+                self.source = url;
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text(tr!("FILTER_PLUGINS_HINT"))
@@ -626,6 +524,9 @@ impl Manager {
             }
             Fetch::Ready(list) => list,
         };
+        if let Some(saved) = &list.saved {
+            repositories::saved_note(ui, saved, tr!("REPOSITORY_SAVED"), &r.url);
+        }
         let filter = self.filter.trim().to_lowercase();
         let (repo, url, origin) = (list.name.as_str(), r.url.as_str(), plugin::origin(&r.url));
         let shown: Vec<&Entry> = list
@@ -661,17 +562,14 @@ impl Manager {
                     .spacing([12.0, 6.0])
                     .striped(true)
                     .show(ui, |ui| {
-                        for header in [
+                        let headers = [
                             tr!("PLUGIN_NAME"),
                             tr!("PLUGIN_VERSION"),
                             tr!("PLUGIN_KIND"),
                             tr!("PLUGIN_PROVIDES"),
-                        ] {
-                            ui.strong(header);
-                        }
+                        ];
                         // The description takes the rest of the width, Install at its right.
-                        description_header(ui, right);
-                        ui.end_row();
+                        header_row(ui, &headers, right);
                         for p in &shown {
                             let compatible = p.compatible();
                             let best = self.picked(url, p, &compatible);
@@ -904,20 +802,17 @@ impl Manager {
             .spacing([12.0, 6.0])
             .striped(true)
             .show(ui, |ui| {
-                for header in [
+                let headers = [
                     tr!("PLUGIN_ENABLED"),
                     tr!("PLUGIN_NAME"),
                     tr!("PLUGIN_VERSION"),
                     tr!("PLUGIN_KIND"),
                     tr!("PLUGIN_PROVIDES"),
                     tr!("PLUGIN_STATUS"),
-                ] {
-                    ui.strong(header);
-                }
+                ];
                 // The description takes the rest of the width: the rows go across the
                 // window, Update and Edit at their right end.
-                description_header(ui, right);
-                ui.end_row();
+                header_row(ui, &headers, right);
                 // By repository, in the order of their names; those from none last.
                 let mut files: Vec<_> = (self.files.iter())
                     .filter(|f| !self.uninstalled.contains(&f.path))
@@ -1101,8 +996,12 @@ fn group_header(ui: &mut Ui, source: Option<&(String, String)>) {
     ui.end_row();
 }
 
-/// The Description column's header, up to `right`: the rows go across the window.
-fn description_header(ui: &mut Ui, right: f32) {
+/// A grid's row of headers: `headers`, then the Description column's, up to `right`:
+/// the rows go across the window.
+fn header_row(ui: &mut Ui, headers: &[&str], right: f32) {
+    for header in headers {
+        ui.strong(*header);
+    }
     let height = ui.text_style_height(&egui::TextStyle::Body);
     let size = egui::vec2(right - ui.cursor().left(), height);
     let left = egui::Layout::left_to_right(egui::Align::Center);
@@ -1110,6 +1009,7 @@ fn description_header(ui: &mut Ui, right: f32) {
         ui.strong(tr!("PLUGIN_DESCRIPTION"));
         ui.allocate_space(ui.available_size());
     });
+    ui.end_row();
 }
 
 /// What a plugin adds, as counts ("1 effect, 1 generator"), the names in the tooltip;

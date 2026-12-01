@@ -1,11 +1,7 @@
 #[test]
 fn a_click_in_the_template_editor_picks_the_hole_under_it() {
     use crate::template::ElementKind;
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-    let entry = crate::template::scan(&dir)
-        .into_iter()
-        .find(|t| t.id.contains("T16"))
-        .expect("Cosmox T16");
+    let entry = crate::template::tests::t16();
     let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
     let of_kind = |doc: &crate::document::Document, kind| {
         doc.leaves()
@@ -789,11 +785,7 @@ fn source_compare_preview() {
     let Ok(path) = std::env::var("SOURCE_COMPARE_PREVIEW") else {
         return;
     };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-    let entry = crate::template::scan(&dir)
-        .into_iter()
-        .find(|t| t.id.contains("T16"))
-        .expect("Cosmox T16");
+    let entry = crate::template::tests::t16();
     let source = crate::template::load(&entry).unwrap();
     let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
     // Moved: the comparison shows it.
@@ -2823,4 +2815,62 @@ fn panning_from_empty_canvas_keeps_the_selection() {
     assert_ne!(c.state.camera.pan, pan, "the view moved");
     assert_eq!(c.selected, Some(1));
     assert_eq!(doc.layer(1).unwrap().transform.center, [100.0, 100.0]);
+}
+
+#[test]
+fn the_reference_is_scaled_by_a_length_measured_on_it() {
+    let entry = crate::template::tests::t16();
+    let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+    // A 100 x 50 mm reference.
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+    l.size_px = [100, 50];
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let center = doc.layer(id).unwrap().transform.center;
+    let mut c = Canvas::new(&mut doc);
+    c.state.measure = Some(Measure::new(id));
+    // Two points 40 mm apart on it.
+    let (a, b) = ([center[0] - 20.0, center[1]], [center[0] + 20.0, center[1]]);
+    for p in [a, b] {
+        let at = c.screen(p);
+        c.frame(&mut doc, vec![Event::PointerMoved(at)]);
+        c.frame(&mut doc, vec![Canvas::button(at, true)]);
+        c.frame(&mut doc, vec![Canvas::button(at, false)]);
+    }
+    // Nothing selected or moved meanwhile.
+    assert_eq!(doc.layer(id).unwrap().transform.center, center);
+    // They are 20 mm apart in truth.
+    c.frame(&mut doc, Vec::new());
+    c.frame(&mut doc, vec![Event::Text("20".into())]);
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    c.frame(&mut doc, vec![enter]);
+    assert!(c.state.measure.is_none());
+    let r = doc.layer(id).unwrap();
+    let [w, h] = r.size_mm();
+    assert!(
+        (w - 50.0).abs() < 0.5 && (h - 25.0).abs() < 0.3,
+        "{w} x {h}"
+    );
+    // The first point stays where it was: the center moved halfway to it.
+    let near = |p: P2, q: P2| (p[0] - q[0]).abs() < 0.3 && (p[1] - q[1]).abs() < 0.3;
+    let expected = [a[0] + (center[0] - a[0]) * w / 100.0, center[1]];
+    assert!(
+        near(r.transform.center, expected),
+        "{:?}",
+        r.transform.center
+    );
+}
+
+#[test]
+fn a_measured_length_is_read_in_mm() {
+    use super::measure::parse_length;
+    assert_eq!(parse_length("30"), Some(30.0));
+    assert_eq!(parse_length(" 30,5 mm "), Some(30.5));
+    assert_eq!(parse_length("0"), None);
+    assert_eq!(parse_length("abc"), None);
 }

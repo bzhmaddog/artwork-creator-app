@@ -306,6 +306,7 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
     doc.variables = std::mem::take(&mut config.variables);
     config.bindings.clear();
     let saved_origin = config.bindings_origin.take();
+    let guides = std::mem::take(&mut config.guides);
     doc.edited_template = Some(Box::new(EditedTemplate {
         config,
         size_mm: size,
@@ -313,14 +314,22 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         reference,
     }));
     place(&mut doc);
-    // Linked positions are page positions as they were saved: moved by as much as the
-    // SVG's top-left corner is now elsewhere on the page (the SVG's own (0, 0) is
-    // (-lo x, hi y) in the frame).
+    // Where the SVG's top-left corner is on the page (its own (0, 0) is (-lo x, hi y) in
+    // the frame).
+    let [fx, fy] = frame_origin(&doc);
+    let now = [fx - bounds.0[0] as f32, fy + bounds.1[1] as f32];
+    // Linked positions are page positions as they were saved: moved by as much as that
+    // corner is now elsewhere on the page.
     if let Some([ox, oy]) = saved_origin {
-        let [fx, fy] = frame_origin(&doc);
-        let now = [fx - bounds.0[0] as f32, fy + bounds.1[1] as f32];
         crate::document::variables::shift_positions(&mut doc, [now[0] - ox, now[1] - oy]);
     }
+    // The guides, from that corner.
+    doc.guides = (guides.into_iter())
+        .map(|g| crate::document::Guide {
+            at: g.at + if g.vertical { now[0] } else { now[1] },
+            ..g
+        })
+        .collect();
     sync(&mut doc);
     // Laid out as the canvas lays them out, with their lines' width: the document opened
     // is the one saved, not changed by the first frame.
@@ -508,6 +517,17 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     new.bindings_origin = (!bindings.is_empty()).then_some(origin).flatten();
     new.bindings = bindings;
     new.reference = save_reference(doc, config.reference.as_ref(), folder)?;
+    // The guides, from the SVG's top-left corner: they stay where they are on the
+    // template when it opens elsewhere on its page.
+    new.guides = match origin {
+        Some([ox, oy]) => (doc.guides.iter())
+            .map(|g| crate::document::Guide {
+                at: g.at - if g.vertical { ox } else { oy },
+                ..*g
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let json = serde_json::to_string_pretty(&new).map_err(|e| e.to_string())?;
     let path = folder.join(CONFIG_FILE);
     std::fs::write(&path, json + "\n")
@@ -531,8 +551,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             let _ = std::fs::remove_file(folder.join(p));
         }
     }
-    // The variables and links stay in the document.
+    // The variables, links and guides stay in the document.
     new.variables.clear();
+    new.guides.clear();
     new.bindings.clear();
     new.bindings_origin = None;
     Ok(Saved {
@@ -867,11 +888,7 @@ mod tests {
 
     #[test]
     fn every_shape_has_an_id_kept_from_save_to_save() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let source = crate::template::scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let source = crate::template::tests::t16();
         let doc = open(&source, source.config.clone()).unwrap();
         let out = std::env::temp_dir().join(format!("artwork-ids-{}", std::process::id()));
         let saved = save(&doc, &out).unwrap();
@@ -903,8 +920,7 @@ mod tests {
 
     #[test]
     fn provided_templates_round_trip() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for source in crate::template::scan(&dir) {
+        for source in crate::template::tests::real_templates() {
             let doc = open(&source, source.config.clone()).unwrap();
             let out = std::env::temp_dir().join(format!(
                 "artwork-rt-{}-{}",
@@ -939,12 +955,62 @@ mod tests {
     }
 
     #[test]
+    fn saving_keeps_the_fields_the_app_doesnt_know() {
+        use crate::template::tests::{
+            t16, t16_with_unknown_fields, unknown_fields, written_fields,
+        };
+        let dir = std::env::temp_dir().join(format!("artwork-save-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Saved where it was read, as the editor saves: all of them, the same values.
+        let folder = dir.join("t16");
+        let entry = t16_with_unknown_fields(&folder);
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        let saved = save(&doc, &folder).unwrap();
+        let written = written_fields(&folder);
+        // Without them: nothing more written, and saved again, the very same file.
+        let plain = dir.join("plain");
+        (template::TemplateFiles::read(&t16()).unwrap())
+            .write_into(&plain)
+            .unwrap();
+        let save_plain = || {
+            let entry = template::read_entry(&plain).unwrap();
+            save(&open(&entry, entry.config.clone()).unwrap(), &plain).unwrap();
+            std::fs::read(plain.join(CONFIG_FILE)).unwrap()
+        };
+        let (first, second) = (save_plain(), save_plain());
+        let plain_fields = written_fields(&plain);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved.config.extra, unknown_fields());
+        for (key, value) in unknown_fields() {
+            assert_eq!(written.get(&key), Some(&value), "{key}");
+        }
+        assert_eq!(first, second);
+        let known = [
+            "name",
+            "vendor",
+            "version",
+            "source",
+            "page",
+            "units",
+            "dxf",
+            "elements",
+            "variables",
+            "bindings",
+            "bindings_origin",
+            "reference",
+            "guides",
+        ];
+        for key in plain_fields.keys() {
+            assert!(known.contains(&key.as_str()), "{key}");
+        }
+    }
+
+    #[test]
     fn a_template_opened_is_not_changed_by_the_first_frames() {
         // What the app does to the document each frame: it must find nothing to change
         // in a template just opened, or it would count as an unsaved change.
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
         let ctx = egui::Context::default();
-        for entry in crate::template::scan(&dir) {
+        for entry in crate::template::tests::real_templates() {
             let mut doc = open(&entry, entry.config.clone()).unwrap();
             let before = serde_json::to_string(&doc).unwrap();
             let mut applied = crate::document::variables::Applied::new();
@@ -960,13 +1026,54 @@ mod tests {
     }
 
     #[test]
+    fn guides_are_saved_and_stay_on_the_template_when_its_page_changes() {
+        use crate::document::Guide;
+        let source = crate::template::tests::t16();
+        let mut doc = open(&source, source.config.clone()).unwrap();
+        // Guides through the center of a button.
+        let (id, [x, y]) = doc
+            .leaves()
+            .iter()
+            .find(|l| element_of(&doc, l.layer.id).is_some_and(|t| t.kind == ElementKind::Holes))
+            .map(|l| (l.layer.id, l.layer.transform.center))
+            .unwrap();
+        doc.guides = vec![
+            Guide {
+                vertical: true,
+                at: x,
+            },
+            Guide {
+                vertical: false,
+                at: y,
+            },
+        ];
+        let out = std::env::temp_dir().join(format!("artwork-guides-{}", std::process::id()));
+        let config = save(&doc, &out).unwrap().config;
+        // Kept in the document, not in its settings.
+        assert!(config.guides.is_empty());
+        let mut saved = crate::template::read_entry(&out).unwrap();
+        assert_eq!(saved.config.guides.len(), 2);
+        // Opened on a wider page: still through the button's center.
+        saved.config.page = Some(crate::template::PageConfig {
+            size: Some(crate::template::PageSizeConfig::Named("A3".into())),
+            orientation: Some("landscape".into()),
+        });
+        let again = open(&saved, saved.config.clone()).unwrap();
+        std::fs::remove_dir_all(&out).ok();
+        // The button, the same shape: by its position in the list, as ids are new.
+        let index = |d: &Document, id| d.leaves().iter().position(|l| l.layer.id == id);
+        let i = index(&doc, id).unwrap();
+        let [nx, ny] = again.leaves()[i].layer.transform.center;
+        assert!((nx - x).abs() > 1.0, "the page didn't change");
+        assert_eq!(again.guides.len(), 2);
+        assert!((again.guides[0].at - nx).abs() < 0.01);
+        assert!((again.guides[1].at - ny).abs() < 0.01);
+    }
+
+    #[test]
     fn variables_and_links_are_saved_and_follow_the_page() {
         use crate::document::variables::{self, Field, Value, Variable};
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let source = crate::template::scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let source = crate::template::tests::t16();
         let mut doc = open(&source, source.config.clone()).unwrap();
         // A button linked to two variables: its x and its width.
         let button = doc
@@ -1043,11 +1150,7 @@ mod tests {
 
     #[test]
     fn a_template_opens_centered_on_its_page_and_saves_as_it_was() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let source = crate::template::scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let source = crate::template::tests::t16();
         let mut doc = open(&source, source.config.clone()).unwrap();
         // A4 landscape, as its template.json says.
         assert_eq!(doc.page, PageSize::A4);
@@ -1194,11 +1297,7 @@ mod previews {
         let Ok(path) = std::env::var("TEMPLATE_EDITOR_PREVIEW") else {
             return;
         };
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let entry = crate::template::scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let entry = crate::template::tests::t16();
         let mut opened = open(&entry, entry.config.clone()).unwrap();
         let reference = std::env::var("TEMPLATE_EDITOR_REFERENCE").ok().map(|file| {
             let mut l =

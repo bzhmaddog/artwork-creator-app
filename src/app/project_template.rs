@@ -118,6 +118,9 @@ pub(crate) fn template_selector(
                             Some(template::Origin::User) => {
                                 ui.label(tr!("TEMPLATE_USER_HINT"));
                             }
+                            Some(template::Origin::Installed) => {
+                                ui.label(tr!("TEMPLATE_READ_ONLY_HINT"));
+                            }
                             Some(template::Origin::Project) => {
                                 ui.label(tr!("TEMPLATE_PROJECT_HINT"));
                             }
@@ -163,10 +166,10 @@ pub(crate) fn template_selector(
 }
 
 /// The mark before a template's name in the template list: the app's icon for a
-/// template provided with it, a person for one of the user's, a sheet for one only the
-/// project keeps; drawn, so it shows
+/// template provided with it, a person for one of the user's, a padlock for one installed
+/// read-only, a sheet for one only the project keeps; drawn, so it shows
 /// whatever the font has. Without an origin, an empty space as wide, to line names up.
-pub(super) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> egui::Atom<'static> {
+pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> egui::Atom<'static> {
     let size = egui::Vec2::splat(14.0);
     match origin {
         None => egui::Atom::paint(size, |_, _| {}),
@@ -217,6 +220,22 @@ pub(super) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> eg
                 color,
                 egui::Stroke::NONE,
             ));
+        }),
+        Some(template::Origin::Installed) => egui::Atom::paint(size, |ui, args| {
+            // A padlock: a shackle over a body.
+            let c = args.rect.center();
+            let color = ui.visuals().widgets.inactive.fg_stroke.color;
+            let painter = ui.painter();
+            let shackle: Vec<egui::Pos2> = (0..=12)
+                .map(|k| {
+                    let a = std::f32::consts::PI * k as f32 / 12.0;
+                    c + egui::vec2(-3.0 * a.cos(), -1.0 - 3.5 * a.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(shackle, egui::Stroke::new(1.4, color)));
+            let body =
+                egui::Rect::from_min_max(c + egui::vec2(-5.0, -1.0), c + egui::vec2(5.0, 6.0));
+            painter.rect_filled(body, 1.5, color);
         }),
         Some(template::Origin::Project) => egui::Atom::paint(size, |ui, args| {
             // A sheet with a folded corner: the project's file.
@@ -555,6 +574,7 @@ impl ArtworkApp {
             || !self.orphans.is_empty()
             || self.confirm_leave.is_some()
             || self.pending_import.is_some()
+            || self.import_mode.is_some()
         {
             return;
         }
@@ -780,6 +800,10 @@ impl ArtworkApp {
         if let Err(e) = result {
             self.messages.push(e);
         }
+        // Done with the template picked in the template manager, deleted or not.
+        if self.template_dialog.is_none() {
+            self.delete_target = None;
+        }
     }
 
     /// Notices when the installed template of the project's changes on disk (its
@@ -838,13 +862,22 @@ impl ArtworkApp {
         }
     }
 
+    /// The templates of the three templates folders.
+    pub(super) fn scan_templates(&self) -> Vec<TemplateEntry> {
+        template::scan_all(
+            self.templates_dir.as_deref(),
+            self.installed_templates_dir.as_deref(),
+            self.user_templates_dir.as_deref(),
+        )
+    }
+
     /// Lists the templates folders again and reloads the current template.
     pub(super) fn rescan_templates(&mut self) {
-        self.templates = template::scan_all(
-            self.templates_dir.as_deref(),
-            self.user_templates_dir.as_deref(),
-        );
+        self.templates = self.scan_templates();
         self.refresh_installed();
+        if let Some(manager) = &mut self.template_manager {
+            manager.set_templates(&self.templates);
+        }
         // A project whose template could not be found may find it now.
         if self.template.is_none() {
             self.load_template();

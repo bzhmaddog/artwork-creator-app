@@ -147,8 +147,8 @@ fn template_import_preview() {
                 });
         });
         ui.add_space(20.0);
-        import_compare_bar_body(ui, true);
-        import_compare_bar_body(ui, false);
+        import_compare_bar_body(ui, "Cosmox - T16 is already installed.", true);
+        import_compare_bar_body(ui, "Cosmox - T16 is already installed.", false);
     });
 }
 
@@ -276,5 +276,33 @@ fn project_save_path_adds_archive_extension() {
     assert_eq!(
         p("/a/v1.2"),
         PathBuf::from(format!("/a/v1.2.{}", project::EXTENSION))
+    );
+}
+
+#[test]
+fn each_origin_has_its_mark_and_none_an_empty_space_as_wide() {
+    let ctx = egui::Context::default();
+    let mut widths = Vec::new();
+    // Twice: the provided template's icon is loaded once, then kept.
+    for _ in 0..2 {
+        widths.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for origin in [
+                None,
+                Some(template::Origin::Provided),
+                Some(template::Origin::Installed),
+                Some(template::Origin::User),
+                Some(template::Origin::Project),
+            ] {
+                let mark = origin_mark(ui, origin);
+                let button = egui::Button::new(mark).frame(false);
+                widths.push(ui.add(button).rect.width());
+            }
+        });
+        out.textures_delta.clear();
+    }
+    assert!(
+        widths.iter().all(|w| (w - widths[0]).abs() < 0.5),
+        "{widths:?}"
     );
 }

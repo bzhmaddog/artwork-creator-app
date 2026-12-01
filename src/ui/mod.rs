@@ -12,8 +12,10 @@ pub mod panels;
 pub mod plugins;
 #[cfg(test)]
 pub mod preview;
+mod repositories;
 pub mod shortcuts;
 pub mod template;
+pub mod template_manager;
 pub mod text_links;
 pub mod theme;
 pub mod toast;

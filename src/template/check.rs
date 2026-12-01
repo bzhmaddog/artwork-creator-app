@@ -634,8 +634,7 @@ mod tests {
 
     #[test]
     fn the_provided_templates_are_valid() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for entry in template::scan(&dir) {
+        for entry in crate::template::tests::real_templates() {
             let found = check_entry(&entry);
             assert!(!has_errors(&found), "{}: {}", entry.id, summary(&found));
         }

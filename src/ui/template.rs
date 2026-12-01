@@ -33,8 +33,9 @@ pub enum Dialog {
         name: String,
         /// The copy's, as the user may change it.
         copy: String,
-        /// Provided with the app (else only the project has it).
-        provided: bool,
+        /// Where it is: provided with the app, installed read-only, or only in the
+        /// project.
+        origin: crate::template::Origin,
     },
 }
 
@@ -66,11 +67,7 @@ impl Dialog {
                 others,
                 replacement,
             } => delete_dialog(ctx, name, others.as_deref(), replacement),
-            Dialog::EditCopy {
-                name,
-                copy,
-                provided,
-            } => edit_copy_dialog(ctx, name, copy, *provided),
+            Dialog::EditCopy { name, copy, origin } => edit_copy_dialog(ctx, name, copy, *origin),
         }
     }
 }
@@ -231,16 +228,23 @@ fn delete_dialog(
 
 /// Says that editing the template `name` edits a copy, saved into the user's templates,
 /// and asks the copy's name (`copy`, proposed); Edit a copy goes on.
-fn edit_copy_dialog(ctx: &egui::Context, name: &str, copy: &mut String, provided: bool) -> Outcome {
+fn edit_copy_dialog(
+    ctx: &egui::Context,
+    name: &str,
+    copy: &mut String,
+    origin: crate::template::Origin,
+) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = dialog(ctx, "edit_template_copy").show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("EDIT_TEMPLATE_COPY_TITLE", name = name));
         ui.add_space(4.0);
-        let why = if provided {
-            tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name)
-        } else {
-            tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name)
+        let why = match origin {
+            crate::template::Origin::Provided => tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name),
+            crate::template::Origin::Installed => {
+                tr!("EDIT_TEMPLATE_COPY_INSTALLED", name = name)
+            }
+            _ => tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name),
         };
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
         ui.add_space(4.0);
@@ -497,6 +501,36 @@ impl PropertiesForm {
 mod tests {
     use super::*;
 
+    #[test]
+    fn editing_a_template_that_cant_be_changed_asks_a_copy_s_name() {
+        let ctx = egui::Context::default();
+        for origin in [
+            crate::template::Origin::Provided,
+            crate::template::Origin::Installed,
+            crate::template::Origin::Project,
+        ] {
+            let mut copy = "Copy of T16".to_owned();
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut outcome = Outcome::Canceled;
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    outcome = edit_copy_dialog(ui.ctx(), "Cosmox - T16", &mut copy, origin);
+                });
+                out.textures_delta.clear();
+                assert!(matches!(outcome, Outcome::Open), "nothing clicked");
+                texts = (out.shapes.iter())
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let button = tr!("EDIT_TEMPLATE_COPY_BUTTON");
+            assert!(texts.iter().any(|t| t == button), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "Copy of T16"), "{texts:?}");
+        }
+    }
+
     fn config(json: &str) -> TemplateConfig {
         serde_json::from_str(json).unwrap()
     }
@@ -577,7 +611,7 @@ mod previews {
             Dialog::EditCopy {
                 name: "Cosmox - T16".into(),
                 copy: "Copy of T16".into(),
-                provided: true,
+                origin: crate::template::Origin::Provided,
             },
         )]);
         for (name, dialog) in dialogs {

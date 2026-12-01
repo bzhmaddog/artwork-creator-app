@@ -40,8 +40,14 @@ impl ArtworkApp {
                     .response
                     .on_hover_text(tr!("AUTOSAVE_HINT"));
                 ui.separator();
-                if item(ui, tr!("EXPORT"), Command::Export) {
-                    self.open_export();
+                // While a template is edited, Export... exports it as a zip.
+                let export = if editing {
+                    tr!("EXPORT_TEMPLATE")
+                } else {
+                    tr!("EXPORT")
+                };
+                if item(ui, export, Command::Export) {
+                    self.run_command(&ctx, Command::Export);
                 }
                 if item(ui, tr!("PRINT"), Command::Print) {
                     self.open_print();
@@ -122,30 +128,28 @@ impl ArtworkApp {
                 ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
                     let keys = self.shortcuts.texts(ui.ctx());
                     let idle = self.editing.is_none();
-                    // Not while an import waits for the user's choice.
-                    let free = idle && self.pending_import.is_none();
+                    // Not while an import waits for the user's choice, nor under the
+                    // template manager.
+                    let free = self.can_start_template_editing();
                     // Properties and Delete are about the template being edited.
                     for (command, can) in [
+                        (Command::ManageTemplates, idle),
                         (Command::NewTemplate, free),
-                        (Command::ImportTemplate, idle),
                         (
                             Command::EditTemplate,
                             free && self.template_to_edit().is_some(),
                         ),
-                        (
-                            Command::ExportTemplate,
-                            idle && self.template_to_edit().is_some(),
-                        ),
-                        (
-                            Command::DeleteTemplate,
-                            self.edited_user_template().is_some(),
-                        ),
+                        (Command::DeleteTemplate, self.template_to_delete().is_some()),
                         (
                             Command::OpenTemplateFolder,
                             self.edited_template_folder().is_some(),
                         ),
                         (Command::CheckTemplate, !idle),
                         (Command::ChooseReference, !idle),
+                        (
+                            Command::ScaleReference,
+                            crate::template::edit::reference(&self.doc).is_some(),
+                        ),
                         (
                             Command::CompareTemplateSource,
                             self.template_source_entry().is_some(),
@@ -300,7 +304,6 @@ impl ArtworkApp {
             Command::NewProject
                 | Command::OpenProject
                 | Command::SaveAs
-                | Command::Export
                 | Command::Print
                 | Command::AddImages
                 | Command::AddText
@@ -316,6 +319,7 @@ impl ArtworkApp {
                 | Command::SnapToCenters
                 | Command::NewTemplate
                 | Command::ImportTemplate
+                | Command::ManageTemplates
                 | Command::EditTemplate
                 | Command::ExportTemplate
                 | Command::PencilTool
@@ -335,12 +339,17 @@ impl ArtworkApp {
                 self.save_template_edit();
                 return;
             }
+            if matches!(command, Command::Export | Command::ExportTemplate) {
+                self.export_edited_template(ctx);
+                return;
+            }
             if !Self::works_while_editing(command) {
                 return;
             }
         }
-        // While an import waits for the user's choice, no template is made or edited.
-        if self.pending_import.is_some()
+        // While an import waits for the user's choice, or the template manager is open, no
+        // template is made or edited.
+        if !self.can_start_template_editing()
             && matches!(command, Command::NewTemplate | Command::EditTemplate)
         {
             return;
@@ -412,6 +421,7 @@ impl ArtworkApp {
             Command::CheckTemplate => self.show_template_check(),
             Command::CompareTemplateSource => self.toggle_source_compare(),
             Command::ChooseReference => self.pick_template_reference(ctx),
+            Command::ScaleReference => self.scale_template_reference(),
             Command::About => self.about = true,
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
@@ -419,6 +429,16 @@ impl ArtworkApp {
             }
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),
+            // Already open: it stays as it is, with its download going on.
+            Command::ManageTemplates if self.template_manager.is_some() => {}
+            Command::ManageTemplates => {
+                let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
+                // A download started before it was closed is shown again.
+                if let Some(job) = self.template_download.take() {
+                    manager.resume_download(job);
+                }
+                self.template_manager = Some(manager);
+            }
             Command::ManagePlugins => {
                 self.plugin_manager = Some(crate::ui::plugins::Manager::new(None));
             }
@@ -559,6 +579,43 @@ impl ArtworkApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             crate::ui::plugins::Outcome::Error(e) => self.messages.push(e),
+        }
+    }
+
+    /// The template manager, while open; hidden while a template it imports is asked about
+    /// or compared, and while a message or the built-in file browser is shown.
+    pub(super) fn templates_window(&mut self, ctx: &egui::Context) {
+        // A modal shown after it opened can appear under it: it steps aside for them.
+        if self.browser.is_open()
+            || self.template_dialog.is_some()
+            || self.import_mode.is_some()
+            || self.pending_import.is_some()
+            || !self.messages.is_empty()
+        {
+            return;
+        }
+        let mut keys = if self.template_manager.is_some() {
+            self.shortcuts.texts(ctx)
+        } else {
+            Default::default()
+        };
+        let Some(manager) = &mut self.template_manager else {
+            return;
+        };
+        manager.import_key = keys.remove(&Command::ImportTemplate);
+        match manager.show(ctx) {
+            crate::ui::template_manager::Outcome::Open => {}
+            crate::ui::template_manager::Outcome::Closed => {
+                // A download going on is finished by the app (`template_download_done`).
+                let manager = self.template_manager.take();
+                self.template_download = manager.and_then(|mut m| m.take_download());
+            }
+            crate::ui::template_manager::Outcome::Install(imported) => {
+                self.import_downloaded(*imported);
+            }
+            crate::ui::template_manager::Outcome::Import => self.pick_template_archive(ctx),
+            crate::ui::template_manager::Outcome::Export(id) => self.ask_export_installed(ctx, id),
+            crate::ui::template_manager::Outcome::Delete(id) => self.ask_delete_installed(id),
         }
     }
 

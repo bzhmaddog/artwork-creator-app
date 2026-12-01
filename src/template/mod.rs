@@ -15,6 +15,7 @@ pub mod check;
 pub mod edit;
 pub mod geom;
 pub mod reference;
+pub mod repository;
 pub mod svg;
 
 use std::path::{Path, PathBuf};
@@ -173,6 +174,16 @@ pub struct TemplateConfig {
     /// shown anywhere else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<ReferenceConfig>,
+    /// The template editor's guides, in mm from the top-left corner of `template.svg`:
+    /// kept from one editing to the next, never shown anywhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<crate::document::Guide>,
+    /// Fields this app doesn't know (`engines`, `description`, `texts`, or fields added
+    /// by later apps), kept as they are so that saving a template never removes them.
+    /// Written last, in alphabetical order (whatever their order in the file); nothing is
+    /// written for a template without any.
+    #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The template editor's reference, in `template.json`: its file, in the template's
@@ -262,6 +273,16 @@ pub fn is_valid_version(version: &str) -> bool {
     let number =
         |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     number(parts.next()) && number(parts.next()) && parts.next().is_none()
+}
+
+/// The version after `version` ("1.2" gives "1.3"), when it follows the x.y convention.
+pub fn next_version(version: &str) -> Option<String> {
+    if !is_valid_version(version) {
+        return None;
+    }
+    let (major, minor) = version.split_once('.')?;
+    let minor: u64 = minor.parse().ok()?;
+    Some(format!("{major}.{}", minor.checked_add(1)?))
 }
 
 /// The page a template is made for, in `template.json`: `{ "size": "A4", "orientation":
@@ -367,6 +388,9 @@ pub enum Origin {
     Provided,
     /// In the user's templates folder: can be changed and deleted.
     User,
+    /// Imported read-only (from a zip or a repository), in the installed templates
+    /// folder: as a provided one, editing it makes a copy into the user's templates.
+    Installed,
     /// Not installed: only the copy the open project keeps (listed with the others while
     /// the project is open).
     Project,
@@ -423,10 +447,16 @@ impl TemplateEntry {
             .collect()
     }
 
-    /// Deletes its folder. Only a user template can be deleted.
+    /// Whether it can be deleted: one of the user's, or one imported read-only. Not one
+    /// provided with the app, which the app never changes, nor the project's own copy.
+    pub fn can_be_deleted(&self) -> bool {
+        matches!(self.origin, Origin::User | Origin::Installed)
+    }
+
+    /// Deletes its folder, when it can be deleted (see `can_be_deleted`).
     pub fn delete(&self) -> Result<(), String> {
-        if self.origin != Origin::User {
-            return Err(tr!("PROVIDED_TEMPLATE_READ_ONLY", name = self.full_name()));
+        if !self.can_be_deleted() {
+            return Err(tr!("NO_TEMPLATE_TO_DELETE").to_owned());
         }
         std::fs::remove_dir_all(&self.folder)
             .map_err(|e| tr!("CANNOT_DELETE_FOLDER", path = self.folder.display(), e = e))
@@ -464,6 +494,10 @@ impl TemplateEntry {
                 }
                 std::fs::write(&path, data.as_slice()).map_err(|e| cannot(&path, e))?;
             }
+            // Everything else is kept, the fields this app doesn't know too (see
+            // `TemplateConfig::extra`): its description and translations, and its
+            // `engines`, since the copy, though the user's own, is drawn for the same
+            // app versions as the template it was made from.
             let mut config = self.config.clone();
             config.name = Some(name.to_owned());
             config.vendor = vendor.map(str::to_owned);
@@ -521,6 +555,20 @@ pub fn unique_folder_name(name: &str, taken: &[String], dir: &Path) -> String {
         .expect("some number is free")
 }
 
+/// `template.json` without its `guides`, when it has some, written as the app writes it
+/// (see `write_config`): the same bytes as the app writes for the template without guides.
+/// `None` without guides, or when it can't be read: it then counts as it is, so a
+/// template without guides keeps the fingerprint it always had.
+fn without_guides(config: &[u8]) -> Option<Vec<u8>> {
+    let mut config: TemplateConfig = serde_json::from_slice(config).ok()?;
+    if config.guides.is_empty() {
+        return None;
+    }
+    config.guides.clear();
+    let json = serde_json::to_string_pretty(&config).ok()?;
+    Some((json + "\n").into_bytes())
+}
+
 /// A template's files, as a project keeps them: `template.json` and the SVG or DXF files
 /// it uses, each by its path in the template's folder ("/"-separated).
 #[derive(Clone, Debug, Default)]
@@ -560,8 +608,15 @@ impl TemplateFiles {
     }
 
     /// A fingerprint of the files' names and contents: the same for the same files, on
-    /// any computer and in any version of the app (64-bit FNV-1a, in hex).
+    /// any computer and in any version of the app (64-bit FNV-1a, in hex). The template
+    /// editor's guides in `template.json` don't count: projects don't use them.
     pub fn fingerprint(&self) -> String {
+        self.hash(true)
+    }
+
+    /// The hash of the files' names and contents, the guides left out of `template.json`
+    /// or not.
+    fn hash(&self, without_guides_too: bool) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for &b in bytes {
@@ -572,6 +627,10 @@ impl TemplateFiles {
         let mut files: Vec<_> = self.0.iter().collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, data) in files {
+            let without_guides = (without_guides_too && name == CONFIG_FILE)
+                .then(|| without_guides(data))
+                .flatten();
+            let data = without_guides.as_deref().unwrap_or(data);
             eat(name.as_bytes());
             eat(&[0]);
             eat(&(data.len() as u64).to_le_bytes());
@@ -581,7 +640,8 @@ impl TemplateFiles {
     }
 
     /// Writes the files into a folder named `id` of their own (under the system's
-    /// temporary folder, once for each fingerprint) and returns it, to be read as an
+    /// temporary folder, once for each content, guides included: copies that differ only
+    /// in their guides each open with their own) and returns it, to be read as an
     /// installed template is.
     pub fn unpack(&self, id: &str) -> Result<PathBuf, String> {
         let id = normal_path(id)
@@ -589,7 +649,7 @@ impl TemplateFiles {
             .unwrap_or_else(|| PathBuf::from("template"));
         let dir = std::env::temp_dir()
             .join("artwork-creator-templates")
-            .join(self.fingerprint())
+            .join(self.hash(false))
             .join(id);
         let done = dir.join(".complete");
         if done.is_file() {
@@ -811,16 +871,26 @@ pub fn user_templates_dir() -> Option<PathBuf> {
     crate::data_dir().map(|d| d.join("templates"))
 }
 
+/// The folder of the templates imported read-only, in the app's data folder; it may not
+/// exist yet. The app alone writes there.
+pub fn installed_templates_dir() -> Option<PathBuf> {
+    crate::data_dir().map(|d| d.join("installed-templates"))
+}
+
 /// Lists every subfolder that is a template, sorted by display name.
 #[cfg_attr(not(test), allow(dead_code))] // Tests read one folder of templates.
 pub fn scan(dir: &Path) -> Vec<TemplateEntry> {
-    scan_all(Some(dir), None)
+    scan_all(Some(dir), None, None)
 }
 
-/// Lists the templates of both folders, sorted by display name, each checked
-/// (`TemplateEntry::problems`). A user template hides a provided one of the same folder
-/// name.
-pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEntry> {
+/// Lists the templates of the three folders, sorted by display name, each checked
+/// (`TemplateEntry::problems`). A user template hides an installed or a provided one of
+/// the same folder name, an installed one a provided one.
+pub fn scan_all(
+    provided: Option<&Path>,
+    installed: Option<&Path>,
+    user: Option<&Path>,
+) -> Vec<TemplateEntry> {
     let read = |dir: &Path, origin: Origin| -> Vec<TemplateEntry> {
         let Ok(read) = std::fs::read_dir(dir) else {
             return Vec::new();
@@ -841,14 +911,13 @@ pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEnt
             })
             .collect()
     };
-    let users = user.map(|d| read(d, Origin::User)).unwrap_or_default();
-    let mut out: Vec<TemplateEntry> = provided
-        .map(|d| read(d, Origin::Provided))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| !users.iter().any(|u| u.id == p.id))
-        .collect();
-    out.extend(users);
+    let mut out = user.map(|d| read(d, Origin::User)).unwrap_or_default();
+    for (dir, origin) in [(installed, Origin::Installed), (provided, Origin::Provided)] {
+        let found = dir.map(|d| read(d, origin)).unwrap_or_default();
+        let hidden = |t: &TemplateEntry| out.iter().any(|o| o.id == t.id);
+        let shown: Vec<TemplateEntry> = found.into_iter().filter(|t| !hidden(t)).collect();
+        out.extend(shown);
+    }
     sort_entries(&mut out);
     out
 }
@@ -1321,6 +1390,62 @@ pub(crate) mod tests {
             .expect("test-stick fixture folder")
     }
 
+    /// Folder of the Cosmox T16, kept as a test fixture: the app no longer ships it (it is
+    /// in the templates repository), but it is a real template, drawn in Inkscape.
+    pub(crate) fn t16_dir() -> PathBuf {
+        fixtures_dir().join("cosmox - T16")
+    }
+
+    /// Fields of `template.json` this app doesn't read: a template repository's, and one
+    /// a later app might add.
+    pub(crate) fn unknown_fields() -> serde_json::Map<String, serde_json::Value> {
+        let fields = serde_json::json!({
+            "engines": {"app": ">=0.25.0"},
+            "description": "16-button arcade controller",
+            "texts": {"fr-FR": {"16-button arcade controller": "Manette d'arcade à 16 boutons"}},
+            "future": 1
+        });
+        fields.as_object().unwrap().clone()
+    }
+
+    /// The T16 fixture copied into `folder`, its `template.json` given `unknown_fields`.
+    pub(crate) fn t16_with_unknown_fields(folder: &Path) -> TemplateEntry {
+        let t16 = t16();
+        TemplateFiles::read(&t16)
+            .unwrap()
+            .write_into(folder)
+            .unwrap();
+        let path = folder.join(CONFIG_FILE);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json.as_object_mut().unwrap().extend(unknown_fields());
+        std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+        read_entry(folder).unwrap()
+    }
+
+    /// The fields of the `template.json` in `folder`.
+    pub(crate) fn written_fields(folder: &Path) -> serde_json::Map<String, serde_json::Value> {
+        let data = std::fs::read(folder.join(CONFIG_FILE)).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        json.as_object().unwrap().clone()
+    }
+
+    /// The Cosmox T16 fixture.
+    pub(crate) fn t16() -> TemplateEntry {
+        scan(&fixtures_dir())
+            .into_iter()
+            .find(|t| t.id == "cosmox - T16")
+            .expect("Cosmox T16 fixture folder")
+    }
+
+    /// The templates the app ships, and the T16: real templates, which every check must
+    /// accept.
+    pub(crate) fn real_templates() -> Vec<TemplateEntry> {
+        let mut out = scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"));
+        out.push(t16());
+        out
+    }
+
     #[test]
     fn fixture_loads_at_true_size() {
         let t = load(&fixture()).unwrap();
@@ -1393,7 +1518,8 @@ pub(crate) mod tests {
         let mut e = read_entry(&dir).unwrap();
         assert!(e.config_error.is_none(), "{:?}", e.config_error);
         assert_eq!(e.name, "My stick");
-        // A provided template is read only.
+        // Only the project's own copy can't be deleted.
+        e.origin = Origin::Project;
         assert!(e.delete().is_err());
         e.origin = Origin::User;
         // Without "elements", the folder's DXF is the outline.
@@ -1421,7 +1547,7 @@ pub(crate) mod tests {
             .unwrap();
         // "Me - Stick" is taken (by a provided template, say): the copy is numbered.
         assert_eq!(folder, user.join("Me - Stick (2)"));
-        let all = scan_all(None, Some(&user));
+        let all = scan_all(None, None, Some(&user));
         assert_eq!(all.len(), 1);
         let copy = &all[0];
         assert_eq!(copy.origin, Origin::User);
@@ -1429,7 +1555,20 @@ pub(crate) mod tests {
         assert_eq!(copy.sources.len(), source.sources.len());
         let (a, b) = (load(&source).unwrap(), load(copy).unwrap());
         assert_eq!(a.size_mm, b.size_mm);
-        copy.delete().unwrap();
+        // The project's own copy is not installed: nothing to delete.
+        let mut own = copy.clone();
+        own.origin = Origin::Project;
+        assert!(own.delete().is_err());
+        // Nor one provided with the app: its folder stays.
+        let mut provided = copy.clone();
+        provided.origin = Origin::Provided;
+        assert!(!provided.can_be_deleted());
+        assert!(provided.delete().is_err());
+        assert!(provided.folder.is_dir());
+        // One imported read-only can, as the user's own.
+        let mut read_only = copy.clone();
+        read_only.origin = Origin::Installed;
+        read_only.delete().unwrap();
         assert!(!folder.exists());
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1438,7 +1577,11 @@ pub(crate) mod tests {
     fn user_template_hides_the_provided_one_of_the_same_folder() {
         let root = std::env::temp_dir().join(format!("artwork-hide-{}", std::process::id()));
         let dxf = &fixture().sources[0].path;
-        for (dir, name) in [("provided", "Shipped"), ("user", "Mine")] {
+        for (dir, name) in [
+            ("provided", "Shipped"),
+            ("installed", "Locked"),
+            ("user", "Mine"),
+        ] {
             let folder = root.join(dir).join("stick");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::copy(dxf, folder.join("a.dxf")).unwrap();
@@ -1448,11 +1591,19 @@ pub(crate) mod tests {
             )
             .unwrap();
         }
-        let all = scan_all(Some(&root.join("provided")), Some(&root.join("user")));
+        let (provided, installed) = (root.join("provided"), root.join("installed"));
+        let all = scan_all(Some(&provided), Some(&installed), Some(&root.join("user")));
         assert_eq!(all.len(), 1);
         assert_eq!(
             (all[0].name.as_str(), all[0].origin),
             ("Mine", Origin::User)
+        );
+        // A template installed read-only hides a provided one.
+        let all = scan_all(Some(&provided), Some(&installed), None);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].name.as_str(), all[0].origin),
+            ("Locked", Origin::Installed)
         );
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1511,9 +1662,36 @@ pub(crate) mod tests {
         data.push(b' ');
         changed.0[0].1 = std::sync::Arc::new(data);
         assert_ne!(changed.fingerprint(), fp);
+        // The editor's guides don't count; the rest of template.json does.
+        let config = |version: &str, guides: &[f32]| {
+            let config = TemplateConfig {
+                name: Some("T16".into()),
+                version: Some(version.into()),
+                guides: (guides.iter())
+                    .map(|&at| crate::document::Guide { vertical: true, at })
+                    .collect(),
+                ..Default::default()
+            };
+            let json = serde_json::to_string_pretty(&config).unwrap() + "\n";
+            TemplateFiles(vec![(CONFIG_FILE.into(), std::sync::Arc::new(json.into()))])
+                .fingerprint()
+        };
+        let plain = config("1.0", &[]);
+        assert_eq!(config("1.0", &[32.5]), plain);
+        assert_eq!(config("1.0", &[40.0, 12.0]), plain);
+        assert_ne!(config("1.1", &[32.5]), plain);
+        assert_ne!(config("1.1", &[]), plain);
         // Names leading out of the folder are refused.
         let evil = TemplateFiles(vec![("../evil.dxf".into(), std::sync::Arc::new(vec![]))]);
         assert!(evil.unpack("x").is_err());
+    }
+
+    #[test]
+    fn versions_go_up_by_their_second_number() {
+        assert_eq!(next_version("1.2").as_deref(), Some("1.3"));
+        assert_eq!(next_version("2.9").as_deref(), Some("2.10"));
+        assert_eq!(next_version("1"), None);
+        assert_eq!(next_version("1.2.3"), None);
     }
 
     #[test]
@@ -1542,8 +1720,9 @@ pub(crate) mod tests {
     #[test]
     fn bundled_templates_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for folder in std::fs::read_dir(&dir).unwrap().flatten() {
-            let entry = read_entry(&folder.path()).expect("a template");
+        let folders = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path());
+        for folder in folders.chain([t16_dir()]) {
+            let entry = read_entry(&folder).expect("a template");
             assert!(entry.config_error.is_none(), "{:?}", entry.config_error);
             let t = load(&entry).unwrap();
             assert!(t.elements.iter().any(|e| e.kind == ElementKind::Outline));
@@ -1593,11 +1772,7 @@ pub(crate) mod tests {
 
     #[test]
     fn shapes_with_an_id_are_named_points() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        let entry = scan(&dir)
-            .into_iter()
-            .find(|t| t.id.contains("T16"))
-            .expect("Cosmox T16");
+        let entry = crate::template::tests::t16();
         let t = load(&entry).unwrap();
         let points: Vec<&(String, P2)> = t.elements.iter().flat_map(|e| &e.points).collect();
         assert_eq!(points.len(), 31);
@@ -1670,8 +1845,7 @@ pub(crate) mod tests {
 
     #[test]
     fn outlines_have_no_point_twice_in_a_row() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-        for entry in scan(&dir) {
+        for entry in crate::template::tests::real_templates() {
             let t = load(&entry).unwrap();
             for e in &t.elements {
                 for p in &e.polylines {
@@ -1734,6 +1908,62 @@ pub(crate) mod tests {
         // Read and written again: the same text.
         let again: TemplateConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&again).unwrap(), json);
+        // Without fields it doesn't know, nothing more is written for them.
+        assert!(config.extra.is_empty());
+        assert!(!json.contains("extra"));
+    }
+
+    #[test]
+    fn copies_that_differ_only_in_their_guides_unpack_apart() {
+        let config = |guides: &str| {
+            let json = format!(r#"{{"name": "T", "guides": [{guides}]}}"#);
+            TemplateFiles(vec![(
+                CONFIG_FILE.to_owned(),
+                std::sync::Arc::new(json.into_bytes()),
+            )])
+        };
+        let (a, b) = (
+            config(r#"{"vertical": true, "at": 1}"#),
+            config(r#"{"vertical": true, "at": 2}"#),
+        );
+        // The same template for projects, each opened with its own guides.
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        let (da, db) = (a.unpack("t").unwrap(), b.unpack("t").unwrap());
+        assert_ne!(da, db);
+        let at = |dir: &Path| written_fields(dir)["guides"][0]["at"].as_f64();
+        let (ga, gb) = (at(&da), at(&db));
+        let _ = std::fs::remove_dir_all(da.parent().unwrap());
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+        assert_eq!((ga, gb), (Some(1.0), Some(2.0)));
+    }
+
+    #[test]
+    fn fields_the_app_doesnt_know_are_read_and_written_again() {
+        let mut json = serde_json::json!({"name": "T16", "version": "1.0"});
+        json.as_object_mut().unwrap().extend(unknown_fields());
+        let config: TemplateConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(config.name.as_deref(), Some("T16"));
+        assert_eq!(config.extra, unknown_fields());
+        // Written again: the same fields, the same values; the known ones first.
+        assert_eq!(serde_json::to_value(&config).unwrap(), json);
+        let text = serde_json::to_string(&config).unwrap();
+        assert!(
+            text.find("\"version\"") < text.find("\"engines\""),
+            "{text}"
+        );
+        // The template list reads them from the folder.
+        let dir = std::env::temp_dir().join(format!("artwork-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let entry = t16_with_unknown_fields(&dir.join("t16"));
+        assert_eq!(entry.config.extra, unknown_fields());
+        // A copy keeps them, `engines` too: it needs the same app.
+        let copy = entry.duplicate(&dir, "My T16", None, &[]).unwrap();
+        let written = written_fields(&copy);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(written["name"], "My T16");
+        for (key, value) in unknown_fields() {
+            assert_eq!(written.get(&key), Some(&value), "{key}");
+        }
     }
 
     #[test]

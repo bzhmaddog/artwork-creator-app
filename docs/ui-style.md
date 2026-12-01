@@ -76,6 +76,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A table whose rows come in groups (the plugin manager's Installed tab, by repository)
   has a row above each group with its name in the strong text color (as `ui.strong`), drawn across the row from the first
   column without widening it.
+- A table with a button on each row (Remove in the managers' Repositories tabs) keeps it in
+  the window: the button is the last column, at the right edge, and a column that can be
+  cut short (the address, truncated, whole in its tooltip) takes the width left.
 - A Properties section is `properties::section`: a line above, the fold arrow and title,
   extra buttons at its right, its body not indented. Folding sections inside it (a fill's
   Settings, each effect) indent their body by `spacing.indent`, 8 pt, set app-wide in
