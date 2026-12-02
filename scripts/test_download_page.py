@@ -171,6 +171,30 @@ class Main(unittest.TestCase):
         # Only pre-releases: no stable version file.
         self.assertEqual(self.version_files(releases[1:]), {"version-dev.json": {"version": "0.15.0-beta.1"}})
 
+    def test_a_hotfix_of_an_older_line_is_not_the_newest(self):
+        releases = [
+            release("v0.24.0", "2026-11-28", ALL),
+            release("v0.24.1", "2026-12-02", ALL),
+            release("v0.23.1", "2026-12-03", ALL),
+        ]
+        latest, older = self.run_main(releases).split("<hr>")
+        self.assertIn("Version 0.24.1", latest)
+        # Older releases newest version first.
+        self.assertLess(older.index("v0.24.0"), older.index("v0.23.1"))
+        self.assertEqual(
+            self.version_files(releases),
+            {"version.json": {"version": "0.24.1"}, "version-dev.json": {"version": "0.24.1"}},
+        )
+
+    def test_version_key(self):
+        tags = ["v0.9.0", "v0.10.0-beta.2", "v0.10.0-beta.10", "v0.10.0-rc1", "v0.10.0", "v0.10.1", "v1"]
+        shuffled = [release(t, "2026-01-01", ALL) for t in reversed(tags)]
+        self.assertEqual([r["tag_name"] for r in sorted(shuffled, key=dp.version_key)], tags)
+        # Build metadata doesn't rank: beta+exp.2 is beta, before beta.1.
+        builds = ["v1.0.0-beta+exp.2", "v1.0.0-beta.1", "v1.0.0+build.5"]
+        shuffled = [release(t, "2026-01-01", ALL) for t in reversed(builds)]
+        self.assertEqual([r["tag_name"] for r in sorted(shuffled, key=dp.version_key)], builds)
+
     def test_newest(self):
         releases = [release("v2", "2026-02-01", ALL, prerelease=True), release("v1", "2026-01-01", ALL)]
         self.assertEqual(dp.newest(releases, True)["tag_name"], "v2")
