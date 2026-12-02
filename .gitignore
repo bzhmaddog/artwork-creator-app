@@ -5,6 +5,9 @@
 /.venv
 __pycache__/
  
+# IDE specific files
+.vscode/
+
 
 # Files created by Windows when copying from windows fs to wsl fs
 *:Zone.Identifier
