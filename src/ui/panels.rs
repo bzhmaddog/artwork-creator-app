@@ -31,6 +31,8 @@ const BODY_GAP: f32 = 6.0;
 const EDGE_ZONE: f32 = 48.0;
 /// Size of a panel floated for the first time.
 const FLOAT_SIZE: Vec2 = vec2(320.0, 420.0);
+/// The most of the window's width a side takes, dragged or made wide by its contents.
+const MAX_SHARE: f32 = 0.4;
 
 /// The panels, each with its title and contents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -807,7 +809,11 @@ impl Layout {
                 .id_salt(("panel", id))
                 .max_height(height)
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    // egui rounds the area's edges to whole pixels, so its contents could
+                    // stick out of it by part of a pixel; the side would then widen to
+                    // fit them, on every frame, at a scale such as 1.04 (100 dpi).
+                    let pixel = 1.0 / ui.pixels_per_point();
+                    ui.set_width((ui.available_width() - pixel).max(0.0));
                     app.contents(ui, id);
                 })
                 .content_size
@@ -835,11 +841,16 @@ impl Layout {
             Some((panels, width)) if *panels == shown => *width,
             _ => 0.0,
         };
-        let min_width = shown.iter().map(|id| id.min_width()).fold(needed, f32::max);
+        // Whatever makes the contents stick out, the side never takes over the window
+        // (nor stays that wide from an earlier run).
+        let min_width = shown.iter().map(|id| id.min_width()).fold(0.0, f32::max);
+        let max_width = (ui.ctx().content_rect().width() * MAX_SHARE).max(min_width);
+        let min_width = needed.clamp(min_width, max_width);
         let response = panel
             .resizable(true)
             .default_size(side.default_width())
             .min_size(min_width)
+            .max_size(max_width)
             .show(ui, |ui| {
                 let top = ui.cursor().top();
                 let width = ui.max_rect().width();
@@ -869,11 +880,15 @@ impl Layout {
                 }
                 let used = ui.cursor().top() - top;
                 self.set_overhead(ui.ctx(), side, used - contents);
-                // The contents stuck out of the panel.
-                ui.min_rect().width() > width + 0.5
+                // The contents stuck out of the panel by more than a pixel.
+                ui.min_rect().width() > width + 1.0 / ui.pixels_per_point()
             });
         if response.inner {
-            self.runtime.needed[side.index()] = Some((shown, response.response.rect.width()));
+            // In whole pixels, so that rounding doesn't widen it a little more each time (less a
+            // hair, or a width of 250.00002 pixels would round up to 251).
+            let ppp = ui.pixels_per_point();
+            let width = (response.response.rect.width() * ppp - 1e-3).ceil() / ppp;
+            self.runtime.needed[side.index()] = Some((shown, width));
         }
         self.set_dock_rect(side, response.response.rect);
     }
@@ -1430,6 +1445,81 @@ mod tests {
         // Narrower by the bar (at least) when it scrolls, so the bar covers nothing.
         let (short, tall) = (width(1), width(200));
         assert!(short - tall >= bar, "{short} {tall} {bar}");
+    }
+
+    /// Labels, and in Template a line `more` points wider than it is given.
+    struct Greedy {
+        more: f32,
+    }
+
+    impl Contents for Greedy {
+        fn contents(&mut self, ui: &mut Ui, id: PanelId) -> Option<f32> {
+            if id == PanelId::Template {
+                ui.add_sized(
+                    [ui.available_width() + self.more, 14.0],
+                    egui::Label::new("x"),
+                );
+            }
+            Labels.contents(ui, id)
+        }
+    }
+
+    /// The left side's width on each of `frames` frames, at `scale` pixels per point,
+    /// in a window 1000 points wide.
+    fn left_widths(scale: f32, app: &mut dyn Contents, frames: usize) -> Vec<f32> {
+        let ctx = egui::Context::default();
+        let mut layout = Layout::default();
+        let viewport = egui::ViewportInfo {
+            native_pixels_per_point: Some(scale),
+            ..Default::default()
+        };
+        (0..frames)
+            .map(|k| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+                    time: Some(k as f64 * 0.02),
+                    viewports: std::iter::once((egui::ViewportId::ROOT, viewport.clone()))
+                        .collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    layout.begin_frame(ui.available_rect_before_wrap());
+                    layout.show_dock(ui, Side::Left, app);
+                    layout.show_dock(ui, Side::Right, &mut Labels);
+                });
+                out.textures_delta.clear();
+                layout.runtime.this.docks[Side::Left.index()]
+                    .expect("left side drawn")
+                    .width()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn side_settles_at_any_scale() {
+        // 100 dpi (1.04) made the side a pixel wider on every frame, until it filled the
+        // window: the contents' scroll area, rounded to whole pixels, stuck out of it.
+        for scale in [1.0, 100.0 / 96.0, 1.1, 1.25, 1.33, 1.5, 1.75, 2.0] {
+            let widths = left_widths(scale, &mut Labels, 120);
+            let settled = widths[60];
+            assert!(
+                widths[60..].iter().all(|&w| w == settled),
+                "{scale}: {:?}",
+                &widths[55..70]
+            );
+            assert!(settled < 260.0, "{scale}: {settled}");
+        }
+    }
+
+    #[test]
+    fn side_never_takes_over_the_window() {
+        // Contents that always want more than they get: the side stops at 40% of the
+        // window.
+        for scale in [1.0, 100.0 / 96.0, 1.5] {
+            let widths = left_widths(scale, &mut Greedy { more: 5.0 }, 200);
+            let last = *widths.last().expect("frames");
+            assert!(last <= 1000.0 * MAX_SHARE + 1.0, "{scale}: {last}");
+        }
     }
 
     #[test]

@@ -80,9 +80,9 @@ panel (the template editor adds Template properties and Template check).
   hides it.
 - A click on a docked panel's title folds it.
 - Panels on the same side share its height: small ones get what they need, the others
-  share the rest and scroll. Drag the edge of a side to widen it, or the line between two
-  docked panels to give the one above more or less height (double-click the line to give
-  it the height it needs again).
+  share the rest and scroll. Drag the edge of a side to widen it (up to 40% of the
+  window), or the line between two docked panels to give the one above more or less height
+  (double-click the line to give it the height it needs again).
 - **View > Panels** shows hidden panels again and resets the layout. The layout is kept
   between sessions.
 
