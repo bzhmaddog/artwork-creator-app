@@ -433,7 +433,7 @@ Each says its name, its key and what it does in its tooltip. The elements themse
   (also on the canvas, in the middle of one selected): drag them into an element or delete
   them before saving.
 - Shapes are drawn, moved, resized and point-edited as usual, in their element's color,
-  with no fill, paint or effects, as thin lines (0.15 mm in the editor; the saved
+  with no fill, paint or effects, as thin lines (0.05 mm in the editor; the saved
   `template.svg` keeps its 0.3 mm), and never tilted in 3D or distorted (Properties has no 3D tilt, Perspective or
   their reset buttons, and Ctrl doesn't tilt or distort them on the canvas); images, texts
   and canvases can't be added, and the
@@ -449,12 +449,17 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
 Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page), shown at
 its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
-JPEG's from its JFIF header, else its EXIF, and turned upright as its EXIF says), centered
-on the template.
+JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
+same rounded to whole numbers, and turned upright as its EXIF says), centered
+on the template. A file that doesn't say its real size (an image without a resolution, an
+SVG without a width and height in mm, cm, in, pt, pc or Q, a DXF without units, taken
+in inches) gets a warning first: **Import** (at its guessed size, to be typed in the
+Reference section or set with **Set scale**) or **Cancel** (the reference it had stays).
 
 - Everything about it is in the **Reference** section, at the bottom of the Template
-  properties panel: its file (an eye that hides it, a thumbnail, the file's name, its
-  path in the tooltip), opacity, position, size (its aspect kept) and rotation, then
+  properties panel: its file (an eye that hides it, the file's name, its
+  path in the tooltip), opacity, position (and under it, **Center**: two buttons centering it on
+  the page, across and down), size (its aspect kept) and rotation, then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
   Choose... button when there is none. **Set scale** and **Detect shapes** are in the canvas'
   tool bar (see [Template tool bar](#template-tool-bar)). It is
@@ -476,6 +481,8 @@ on the template.
   photo), edges that aren't plain background (the panel running off the image), or no
   region large enough to be the panel. It reads a solid panel (a scan of the plate, dark
   on light or light on dark) and a line drawing (shapes then along the lines' middle).
+  Transparent parts are background, whatever color is under them: laid over white when
+  what is opaque is mostly dark, over black otherwise.
   Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
   regions under 2.5 mm across (text, dust) are left out, and those no shape fits closely
   are skipped and counted. A rectangle's corner radius is measured at its corners,

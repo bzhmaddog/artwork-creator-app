@@ -37,6 +37,8 @@ const MIN_SEPARABILITY: f32 = 0.85;
 const MIN_BORDER_AGREEMENT: f32 = 0.9;
 /// Smallest part of the image the panel must cover.
 const MIN_PANEL_AREA: f32 = 0.1;
+/// Pixels of background added around an image with transparency (see [flatten]).
+const TRANSPARENT_PAD: u32 = 4;
 /// A panel filling at least this part of its box is solid (a silhouette), not lines.
 const SOLID_FILL: f32 = 0.3;
 /// Smallest hole kept, in mm across: smaller regions are text or dust.
@@ -290,14 +292,13 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
         return Err(Problem::NotImage);
     }
     let data = layer.data.as_deref().ok_or(Problem::NotImage)?;
-    let img = image::load_from_memory(data)
-        .map_err(|_| Problem::NotImage)?
-        .to_luma8();
+    let (img, pad) = flatten(&image::load_from_memory(data).map_err(|_| Problem::NotImage)?);
     // The layer's pixels may be the image's at another size.
     let k = [
-        layer.size_px[0] as f32 / img.width().max(1) as f32,
-        layer.size_px[1] as f32 / img.height().max(1) as f32,
+        layer.size_px[0] as f32 / (img.width() - 2 * pad).max(1) as f32,
+        layer.size_px[1] as f32 / (img.height() - 2 * pad).max(1) as f32,
     ];
+    let pad = pad as f32;
     let mm = [
         layer.transform.scale[0].abs() * k[0],
         layer.transform.scale[1].abs() * k[1],
@@ -307,7 +308,7 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
     let m = layer.affine();
     let rotation = layer.transform.rotation_deg;
     let place = |at: P2, fit: Fit| {
-        let center = m.apply([at[0] * k[0], at[1] * k[1]]);
+        let center = m.apply([(at[0] - pad) * k[0], (at[1] - pad) * k[1]]);
         match fit {
             Fit::Ellipse { size } => {
                 let size = [size[0] * mm[0], size[1] * mm[1]];
@@ -389,6 +390,38 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
     shapes.choices.extend(asked);
     shapes.groups = group(holes);
     Ok(shapes)
+}
+
+/// The image in gray, and the pixels added on each side. Its transparent parts are made
+/// background: laid over white when what is opaque is mostly dark (a dark plate), over
+/// black otherwise (the color under a transparent pixel is often the plate's, which would
+/// hide holes and margins). An image with transparency gets [TRANSPARENT_PAD] pixels of
+/// that background around it, as what lies outside it is transparent too: a plate cut out
+/// to its edges then stands clear of them.
+fn flatten(img: &image::DynamicImage) -> (GrayImage, u32) {
+    let la = img.to_luma_alpha8();
+    if !img.color().has_alpha() || la.pixels().all(|p| p.0[1] == 255) {
+        return (img.to_luma8(), 0);
+    }
+    let (sum, n) = la
+        .pixels()
+        .filter(|p| p.0[1] >= 128)
+        .fold((0u64, 0u64), |(s, n), p| (s + p.0[0] as u64, n + 1));
+    let back: u32 = if n > 0 && sum / n < 128 { 255 } else { 0 };
+    let pad = TRANSPARENT_PAD;
+    let (w, h) = (la.width(), la.height());
+    let flat = GrayImage::from_fn(w + 2 * pad, h + 2 * pad, |x, y| {
+        let (Some(x), Some(y)) = (x.checked_sub(pad), y.checked_sub(pad)) else {
+            return image::Luma([back as u8]);
+        };
+        if x >= w || y >= h {
+            return image::Luma([back as u8]);
+        }
+        let [l, a] = la.get_pixel(x, y).0;
+        let (l, a) = (l as u32, a as u32);
+        image::Luma([((l * a + back * (255 - a) + 127) / 255) as u8])
+    });
+    (flat, pad)
 }
 
 /// Whether two lengths in mm are the same within [GROUP_TOLERANCE], or 0.5 mm.
@@ -867,6 +900,43 @@ mod tests {
             && close(*d, 60.0, 2.0)));
         assert!(found.holes.iter().any(|h| matches!(h.fit,
             Fit::Rect { size, .. } if close(size[0], 80.0, 2.0) && close(size[1], 40.0, 2.0))));
+    }
+
+    #[test]
+    fn transparent_parts_are_background() {
+        // The plate's holes and margin made transparent, over its own dark color: as
+        // flat, it would be one dark sheet.
+        let plate = plate();
+        let rgba = image::RgbaImage::from_fn(plate.width(), plate.height(), |x, y| {
+            let dark = plate.get_pixel(x, y).0[0] == DARK;
+            image::Rgba([DARK, DARK, DARK, if dark { 255 } else { 0 }])
+        });
+        let (flat, pad) = flatten(&image::DynamicImage::ImageRgba8(rgba));
+        let found = detect(&flat, 4.0).unwrap();
+        assert!(found.outline.is_some());
+        assert_eq!(found.holes.len(), 4);
+
+        // Cut out to the plate's edges: what lies around it is transparent too.
+        let cut = image::RgbaImage::from_fn(500, 300, |x, y| {
+            let dark = plate.get_pixel(x + 50, y + 50).0[0] == DARK;
+            image::Rgba([DARK, DARK, DARK, if dark { 255 } else { 0 }])
+        });
+        let (flat, pad2) = flatten(&image::DynamicImage::ImageRgba8(cut));
+        let found = detect(&flat, 4.0).unwrap();
+        let o = found.outline.unwrap();
+        // The plate's center, in the cut image's pixels once the band is taken off.
+        let c = [o.center[0] - pad2 as f32, o.center[1] - pad2 as f32];
+        assert!(close(c[0], 250.0, 1.0) && close(c[1], 150.0, 1.0), "{c:?}");
+        assert_eq!(found.holes.len(), 4);
+        assert_eq!(pad, pad2);
+
+        // Opaque through and through, with an alpha channel: read as it is.
+        let opaque =
+            image::DynamicImage::ImageLumaA8(image::ImageBuffer::from_fn(600, 400, |x, y| {
+                image::LumaA([plate.get_pixel(x, y).0[0], 255])
+            }));
+        let (flat, pad) = flatten(&opaque);
+        assert_eq!((pad, flat.width()), (0, 600));
     }
 
     #[test]

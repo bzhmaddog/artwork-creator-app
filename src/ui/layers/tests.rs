@@ -252,6 +252,47 @@ fn the_reference_is_set_in_its_section_not_among_the_elements() {
 }
 
 #[test]
+fn the_reference_centers_on_the_page_across_then_down() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+    layer.size_px = [600, 400];
+    crate::template::edit::set_reference(&mut doc, layer);
+    crate::template::edit::reference_mut(&mut doc)
+        .unwrap()
+        .transform
+        .center = [10.0, 20.0];
+    let page = doc.page_mm();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.reference_section = true;
+    let labels = h.frame(vec![]);
+    let row = labels.iter().find(|(t, _)| t == "Center").unwrap().1;
+    let x = labels.iter().find(|(t, _)| t == "x").unwrap().1.x;
+    let center = |h: &Harness| {
+        crate::template::edit::reference(&h.doc)
+            .unwrap()
+            .transform
+            .center
+    };
+    // The two buttons of the Center row, under the position's fields: across first, then
+    // down.
+    let mut seen = Vec::new();
+    for dx in (-12..100).step_by(4) {
+        let before = center(&h);
+        h.click(Pos2::new(x + dx as f32, row.y + 6.0));
+        let after = center(&h);
+        if after != before {
+            seen.push(after);
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![[page[0] / 2.0, 20.0], [page[0] / 2.0, page[1] / 2.0]],
+        "page {page:?}"
+    );
+}
+
+#[test]
 fn a_shape_selected_elsewhere_is_shown_in_its_closed_element() {
     let entry = crate::template::tests::t16();
     let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();

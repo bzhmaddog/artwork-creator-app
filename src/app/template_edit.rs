@@ -58,6 +58,38 @@ fn asks_version(
 /// The popup asking whether to increase the version of the template `name`, changed
 /// and saved: Increase to `next` (the main button), Keep `current`, or Cancel (not
 /// saved).
+/// The warning about a reference of unknown size, for `file`: a triangle before its
+/// question, the explanation in a warning callout. Returns what was clicked: (import,
+/// cancel).
+pub(super) fn reference_size_body(ui: &mut egui::Ui, file: &str) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.horizontal(|ui| {
+        crate::ui::callout::warning_icon(ui, ui.visuals().warn_fg_color);
+        ui.strong(tr!("TEMPLATE_REFERENCE_SIZE_QUESTION"));
+    });
+    ui.add_space(8.0);
+    crate::ui::callout::callout(
+        ui,
+        crate::ui::callout::Tone::Warning,
+        &tr!("TEMPLATE_REFERENCE_SIZE_QUESTION_TEXT", file = file),
+    );
+    ui.add_space(8.0);
+    // From the right: Import (the main choice), Cancel on its left.
+    dialog_button_row(ui, |ui| {
+        let import = ui.button(tr!("TEMPLATE_REFERENCE_IMPORT")).clicked();
+        let cancel = ui.button(tr!("CANCEL")).clicked();
+        (import, cancel)
+    })
+}
+
+/// The name of the file at `path`, or the whole path when it has none.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 pub(super) fn template_version_body(
     ui: &mut egui::Ui,
     name: &str,
@@ -484,6 +516,7 @@ impl ArtworkApp {
             selected: self.selected.take(),
             confirm_end: false,
             confirm_detect: false,
+            reference_to_import: None,
             detect_choices: None,
             confirm_export: false,
             then_quit: false,
@@ -1166,13 +1199,28 @@ impl ArtworkApp {
             return;
         }
         let id = self.doc.alloc_id();
-        let mut layer = match crate::template::reference::layer(id, path) {
-            Ok(layer) => layer,
+        let (mut layer, size_guessed) = match crate::template::reference::load(id, path) {
+            Ok(l) => (l.layer, l.size_guessed),
             Err(e) => return self.messages.push(e),
         };
         if let Err(e) = Self::load_image(ctx, &mut layer) {
             return self.messages.push(e);
         }
+        // A file that doesn't say its real size (an image's resolution, a drawing's units)
+        // comes in at a guess, often far from it: asked first (see
+        // [Self::template_reference_size_modal]).
+        if size_guessed {
+            if let Some(editing) = &mut self.editing {
+                editing.reference_to_import = Some(Box::new(layer));
+            }
+            return;
+        }
+        self.place_template_reference(layer);
+    }
+
+    /// Makes `layer` the reference of the template being edited, in place of the one it
+    /// had.
+    fn place_template_reference(&mut self, layer: Layer) {
         // Not selected: it isn't picked on the canvas, its settings are in Template
         // properties.
         let id = crate::template::edit::set_reference(&mut self.doc, layer);
@@ -1180,6 +1228,35 @@ impl ArtworkApp {
             self.selected = None;
         }
         self.dirty = true;
+    }
+
+    /// The warning shown when the chosen reference doesn't say its real size: import it
+    /// at its guessed size (to be set in the Reference section or with Set scale), or
+    /// cancel (the reference it had stays).
+    pub(super) fn template_reference_size_modal(&mut self, ctx: &egui::Context) {
+        let Some(file) = self
+            .editing
+            .as_ref()
+            .and_then(|e| e.reference_to_import.as_ref())
+            .map(|l| file_name(&l.source))
+        else {
+            return;
+        };
+        let mut answer = (false, false);
+        let response = dialog(ctx, "reference_size_unknown").show(ctx, |ui| {
+            answer = reference_size_body(ui, &file);
+        });
+        let (import, cancel) = answer;
+        if !(import || cancel || response.should_close()) {
+            return;
+        }
+        let layer = self
+            .editing
+            .as_mut()
+            .and_then(|e| e.reference_to_import.take());
+        if let Some(layer) = layer.filter(|_| import) {
+            self.place_template_reference(*layer);
+        }
     }
 
     /// Whether a template can be made or edited now: not while one is edited, an import
@@ -1513,6 +1590,47 @@ mod tests {
                 .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
                 .show(ui.ctx(), |ui| choice_bar(ui, &choice, 0, n, &mut 0));
         });
+    }
+
+    #[test]
+    fn the_reference_size_warning_offers_import_or_cancel() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut answer = (true, true);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "r").show(ui.ctx(), |ui| {
+                    answer = reference_size_body(ui, "plate.png");
+                });
+            });
+            out.textures_delta.clear();
+            assert_eq!(answer, (false, false), "nothing clicked");
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos.x)),
+                    _ => None,
+                })
+                .collect();
+        }
+        let x = |text: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == text)
+                .unwrap_or_else(|| panic!("{text} in {texts:?}"))
+                .1
+        };
+        // Import rightmost, Cancel on its left; no other button.
+        assert!(x("Cancel") < x("Import"));
+        assert!(
+            !texts.iter().any(|(t, _)| t.contains("set scale")),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|(t, _)| t.contains("plate.png doesn't say its real size")),
+            "{texts:?}"
+        );
     }
 
     #[test]

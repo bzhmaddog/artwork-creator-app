@@ -301,6 +301,8 @@ struct TemplateEditing {
     /// Detect shapes was asked while the template has shapes: ask whether to add to them
     /// or replace them.
     confirm_detect: bool,
+    /// A reference chosen that doesn't say its real size: ask whether to import it.
+    reference_to_import: Option<Box<Layer>>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
     detect_choices: Option<template_edit::DetectChoices>,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
@@ -886,6 +888,7 @@ impl eframe::App for ArtworkApp {
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_detect_modal(&ctx);
+        self.template_reference_size_modal(&ctx);
         self.template_detect_choice_bar(&ctx);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);

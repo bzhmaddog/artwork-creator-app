@@ -4,7 +4,8 @@
 
 use super::*;
 
-/// The Reference section: the reference's file (eye, thumbnail, name), opacity, position,
+/// The Reference section: the reference's file (eye, name), opacity, position (then
+/// buttons centering it on the page across and down),
 /// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
 /// with a Choose button when there is none. Set scale and Detect shapes are in the canvas'
 /// tool bar.
@@ -26,6 +27,7 @@ pub fn reference_section(
         |_| false,
         |ui| {
             let id = crate::template::edit::reference(doc).map(|l| l.id);
+            let page = doc.page_mm();
             let Some(layer) = id.and_then(|id| doc.layer_mut(id)) else {
                 crate::ui::callout::callout_with(
                     ui,
@@ -47,8 +49,6 @@ pub fn reference_section(
                     out.changed |= eye_toggle(ui, &mut layer.visible, false)
                         .on_hover_text(tr!("TEMPLATE_REFERENCE_SHOWN_HINT"))
                         .changed();
-                    let tex = layer.shown_texture().map(|t| t.id());
-                    thumbnail(ui, tex, layer.size_px, layer.image_uv());
                     let path = layer.source.display().to_string();
                     let name = layer
                         .source
@@ -84,6 +84,22 @@ pub fn reference_section(
                         .changed();
                     }
                     unit(ui, "mm");
+                });
+                ui.end_row();
+
+                // Centered on the page, across or down: a row of its own, as the panel
+                // may be too narrow for them after the position.
+                ui.label(tr!("TEMPLATE_REFERENCE_CENTER"));
+                ui.horizontal(|ui| {
+                    for (axis, a) in [(0, Align::CenterX), (1, Align::CenterY)] {
+                        let mid = page[axis] / 2.0;
+                        if tool_button(ui, Tool::Align(a), true, a.tip())
+                            && layer.transform.center[axis] != mid
+                        {
+                            layer.transform.center[axis] = mid;
+                            out.changed = true;
+                        }
+                    }
                 });
                 ui.end_row();
 

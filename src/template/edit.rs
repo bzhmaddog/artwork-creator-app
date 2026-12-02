@@ -24,7 +24,7 @@ const MARGIN_MM: f64 = 20.0;
 const NEW_PAGE_MM: P2 = [420.0, 297.0];
 /// Width of the lines shapes are drawn with in the editor, in mm (the compared source's
 /// too).
-pub const LINE_WIDTH_MM: f32 = 0.15;
+pub const LINE_WIDTH_MM: f32 = 0.05;
 
 /// What the editor's document holds of the template besides its shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
