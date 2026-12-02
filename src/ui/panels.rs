@@ -248,8 +248,8 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// Template, Page, View, Print, Variables, Colors in use, Template settings and
-    /// Template check (shown only while a template is edited) on the left; Layers and
+    /// Template, Page, View, Print, Variables, Colors in use, Template settings, Reference
+    /// and Template check (shown only while a template is edited) on the left; Layers and
     /// Properties on the right.
     fn default() -> Self {
         Self {

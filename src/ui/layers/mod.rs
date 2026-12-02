@@ -3,6 +3,7 @@
 mod icons;
 mod ops;
 mod properties;
+mod reference;
 mod shape_properties;
 mod text_properties;
 use icons::{
@@ -17,8 +18,11 @@ pub use ops::{
     movable_layers, move_step, move_to_end, name_copy, nudge, random_name, rotate_group,
     step_selection, toggle_clip, turned_about, ungroup,
 };
-use properties::{PROP_ROW_GAP, StyleIcon, choice, mm_value, prop_grid, style_toggle, wide_row};
+use properties::{
+    PROP_ROW_GAP, StyleIcon, choice, mm_value, prefixed_icon, prop_grid, style_toggle, wide_row,
+};
 pub use properties::{field_frames, prefixed, properties_panel, section, unit};
+pub use reference::reference_section;
 use shape_properties::{shape_section, shape_size};
 use text_properties::text_section;
 
@@ -83,6 +87,36 @@ pub struct LayersPanel {
     pub list_focused: bool,
     /// Scroll the list to the selected row, chosen with the keyboard.
     pub scroll_to_selected: bool,
+    /// The selection the list last showed: in the template editor, a new one (picked on
+    /// the canvas, say) opens the groups around it and scrolls to it.
+    pub shown_selection: Option<u64>,
+    /// In the template editor, each shape as the template was last saved (or opened),
+    /// by layer id: Reset puts a shape back to it. Set by the app.
+    pub saved_shapes: HashMap<u64, SavedShape>,
+}
+
+/// A template shape's place and size as last saved: what Reset puts back.
+#[derive(Clone, Debug)]
+pub struct SavedShape {
+    pub transform: crate::document::Transform,
+    pub shape: crate::document::shape::Shape,
+}
+
+/// The template's shapes of `doc` as they are, for [LayersPanel::saved_shapes].
+pub fn saved_shapes(doc: &Document) -> HashMap<u64, SavedShape> {
+    doc.leaves()
+        .iter()
+        .filter_map(|l| {
+            let shape = l.layer.shape.as_deref()?.clone();
+            Some((
+                l.layer.id,
+                SavedShape {
+                    transform: l.layer.transform,
+                    shape,
+                },
+            ))
+        })
+        .collect()
 }
 
 impl LayersPanel {
@@ -153,7 +187,8 @@ pub struct LayersOutput {
     pub edit: Option<Edit>,
     /// A kind was picked from the Element button's menu: add a template element.
     pub add_element: Option<ElementKind>,
-    /// The Reference button was clicked: choose the template's reference file.
+    /// The Reference section's Choose button was clicked: choose the template's reference
+    /// file.
     pub choose_reference: bool,
     /// Set scale... was clicked in the reference's Properties: measure a known length on
     /// it.
@@ -204,7 +239,8 @@ struct Row {
     parent_locked: bool,
 }
 
-/// Rows of the layer list, top of the stack first, skipping collapsed groups' children.
+/// Rows of the layer list, top of the stack first, skipping collapsed groups' children
+/// and a template's reference, which has a panel of its own.
 fn rows(doc: &Document) -> Vec<Row> {
     fn walk(nodes: &[Node], path: &mut Vec<usize>, hidden: bool, locked: bool, out: &mut Vec<Row>) {
         for (i, n) in nodes.iter().enumerate().rev() {
@@ -232,6 +268,7 @@ fn rows(doc: &Document) -> Vec<Row> {
     }
     let mut out = Vec::new();
     walk(&doc.layers, &mut Vec::new(), false, false, &mut out);
+    out.retain(|r| !crate::template::edit::is_reference(doc, r.id));
     out
 }
 
@@ -243,6 +280,12 @@ pub fn show(
     state: &mut LayersPanel,
 ) -> LayersOutput {
     let mut out = LayersOutput::default();
+    if state.template_mode && *selected != state.shown_selection {
+        state.shown_selection = *selected;
+        // Not a change to the document: as when a group is opened by hand.
+        reveal(doc, *selected);
+        state.scroll_to_selected |= selected.is_some();
+    }
     let sel = selected.filter(|&id| doc.path_of(id).is_some());
     let has = sel.is_some();
     let is_group = sel.and_then(|id| doc.node(id)?.as_group()).is_some();
@@ -274,13 +317,6 @@ pub fn show(
                     }
                 }
             });
-            let hint = state.hint(
-                tr!("CHOOSE_TEMPLATE_REFERENCE_HINT"),
-                Command::ChooseReference,
-            );
-            if tool_button(ui, Tool::AddImage, true, &hint) {
-                out.choose_reference = true;
-            }
         } else {
             let hint = state.hint(tr!("ADD_IMAGE_LAYERS"), Command::AddImages);
             if tool_button(ui, Tool::AddImage, true, &hint) {
@@ -291,54 +327,19 @@ pub fn show(
                 out.add_text = true;
             }
         }
-        let hint = match (state.keys.get(&Command::AddShape), state.template_mode) {
-            (Some(s), false) => tr!("ADD_SHAPE_LAYER_WITH_SHORTCUT", shortcut = s),
-            (None, false) => tr!("ADD_SHAPE_LAYER").to_owned(),
-            (Some(s), true) => tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
-            (None, true) => tr!("ADD_TEMPLATE_SHAPE").to_owned(),
-        };
-        // In a template, shapes go into an element: one must be selected (or a shape of
-        // it).
-        let can_add_shape = !state.template_mode
-            || sel.is_some_and(|id| crate::template::edit::element_of(doc, id).is_some());
-        let hint = if can_add_shape {
-            hint
-        } else {
-            tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned()
-        };
-        let button = tool_icon(ui, Tool::AddShape, can_add_shape, &hint);
-        egui::Popup::menu(&button).show(|ui| {
-            for kind in ShapeKind::ALL {
-                let mut b = Button::new(translate(kind.name_key()));
-                // The shortcut adds the kind added last.
-                if kind == state.shape_kind
-                    && let Some(s) = state.keys.get(&Command::AddShape)
-                {
-                    b = b.shortcut_text(s.as_str());
-                }
-                if ui.add(b).clicked() {
+        // In a template, shapes are added from the canvas' tool bar.
+        if !state.template_mode {
+            let hint = match state.keys.get(&Command::AddShape) {
+                Some(s) => tr!("ADD_SHAPE_LAYER_WITH_SHORTCUT", shortcut = s),
+                None => tr!("ADD_SHAPE_LAYER").to_owned(),
+            };
+            let button = tool_icon(ui, Tool::AddShape, true, &hint);
+            egui::Popup::menu(&button).show(|ui| {
+                let key = state.keys.get(&Command::AddShape);
+                if let Some(kind) = shape_entries(ui, state.shape_kind, key) {
                     out.add_shape = Some(kind);
                     ui.close();
                 }
-            }
-            // Paths come from SVG files: a dialog asks for them.
-            ui.separator();
-            let mut b = Button::new(tr!("ADD_PATH_FROM_SVG"));
-            if state.shape_kind == ShapeKind::Path
-                && let Some(s) = state.keys.get(&Command::AddShape)
-            {
-                b = b.shortcut_text(s.as_str());
-            }
-            if ui
-                .add(b)
-                .on_hover_text(tr!("ADD_PATH_FROM_SVG_HINT"))
-                .clicked()
-            {
-                out.add_shape = Some(ShapeKind::Path);
-                ui.close();
-            }
-            // A template has no outline of its own to fill.
-            if !state.template_mode {
                 let mut b = Button::new(tr!("ADD_BACKGROUND_LAYER"));
                 if let Some(s) = state.keys.get(&Command::AddBackground) {
                     b = b.shortcut_text(s.as_str());
@@ -351,8 +352,8 @@ pub fn show(
                     out.add_background = true;
                     ui.close();
                 }
-            }
-        });
+            });
+        }
         // A template has no canvases, groups or stacking order: only shapes in its
         // elements.
         if !state.template_mode {
@@ -433,7 +434,8 @@ pub fn show(
         .id_salt("layer_list")
         .max_height(ui.available_height().max(TOOL))
         .show(ui, |ui| {
-            if doc.layers.is_empty() {
+            let all_rows = rows(doc);
+            if all_rows.is_empty() {
                 let text = if state.template_mode {
                     tr!("NO_ELEMENTS_YET")
                 } else {
@@ -443,7 +445,6 @@ pub fn show(
             }
             let full = ui.max_rect();
             let broken_links = variables::broken_links_by_node(doc);
-            let all_rows = rows(doc);
             for (k, row) in all_rows.iter().enumerate() {
                 // The row below, when it is the node right under this one in the same
                 // list: Alt+click between them clips this one to it.
@@ -452,13 +453,8 @@ pub fn show(
                         && b.path[..b.path.len() - 1] == row.path[..row.path.len() - 1]
                         && b.path.last().map(|i| i + 1) == row.path.last().copied()
                 });
-                // The template's reference: at the bottom, apart from the elements.
-                let reference = crate::template::edit::is_reference(doc, row.id);
                 let can_clip_row = !state.template_mode && row.path.last().is_some_and(|&i| i > 0);
                 let clipped = doc.node_at(&row.path).is_some_and(Node::clip);
-                if reference {
-                    ui.separator();
-                }
                 let Some(node) = doc.node_at_mut(&row.path) else {
                     continue;
                 };
@@ -484,7 +480,6 @@ pub fn show(
                     out.changed |= lock_toggle(ui, locked, row.parent_locked).changed();
                     // In a template, a shape in no element: an error, until moved into one.
                     let orphan = state.template_mode
-                        && !reference
                         && row.depth == 0
                         && match &*node {
                             Node::Group(g) => g.element.is_none(),
@@ -560,54 +555,48 @@ pub fn show(
                             );
                             ui.painter().galley(pos, galley, color);
                         }
-                        // The reference stays where it is, and is no layer to copy.
-                        if !reference {
-                            r.dnd_set_drag_payload(DraggedNode(row.id));
-                        }
-                        if !reference {
-                            r.context_menu(|ui| {
-                                let entry = |key: &str, c: Command| {
-                                    let b = Button::new(translate(key));
-                                    match state.keys.get(&c) {
-                                        Some(s) => b.shortcut_text(s.as_str()),
-                                        None => b,
-                                    }
-                                };
-                                for (edit, key, c, enabled) in [
-                                    (Edit::Cut, tr_noop!("CUT_LAYER"), Command::Cut, true),
-                                    (Edit::Copy, tr_noop!("COPY_LAYER"), Command::Copy, true),
-                                    (
-                                        Edit::Paste,
-                                        tr_noop!("PASTE_LAYER"),
-                                        Command::Paste,
-                                        state.can_paste,
-                                    ),
-                                ] {
-                                    if ui.add_enabled(enabled, entry(key, c)).clicked() {
-                                        pending_edit = Some((row.id, edit));
-                                    }
+                        r.dnd_set_drag_payload(DraggedNode(row.id));
+                        r.context_menu(|ui| {
+                            let entry = |key: &str, c: Command| {
+                                let b = Button::new(translate(key));
+                                match state.keys.get(&c) {
+                                    Some(s) => b.shortcut_text(s.as_str()),
+                                    None => b,
                                 }
+                            };
+                            for (edit, key, c, enabled) in [
+                                (Edit::Cut, tr_noop!("CUT_LAYER"), Command::Cut, true),
+                                (Edit::Copy, tr_noop!("COPY_LAYER"), Command::Copy, true),
+                                (
+                                    Edit::Paste,
+                                    tr_noop!("PASTE_LAYER"),
+                                    Command::Paste,
+                                    state.can_paste,
+                                ),
+                            ] {
+                                if ui.add_enabled(enabled, entry(key, c)).clicked() {
+                                    pending_edit = Some((row.id, edit));
+                                }
+                            }
+                            if ui
+                                .add(entry(tr_noop!("DUPLICATE_LAYER"), Command::Duplicate))
+                                .clicked()
+                            {
+                                pending_duplicate = Some(row.id);
+                            }
+                            // A template has no stacking order to clip with.
+                            if !state.template_mode {
+                                let clip = entry(tr_noop!("CLIP_TO_LAYER_BELOW"), Command::Clip)
+                                    .selected(clipped);
                                 if ui
-                                    .add(entry(tr_noop!("DUPLICATE_LAYER"), Command::Duplicate))
+                                    .add_enabled(clipped || can_clip_row, clip)
+                                    .on_hover_text(tr!("CLIP_TO_LAYER_BELOW_HINT"))
                                     .clicked()
                                 {
-                                    pending_duplicate = Some(row.id);
+                                    pending_clip = Some(row.id);
                                 }
-                                // A template has no stacking order to clip with.
-                                if !state.template_mode {
-                                    let clip =
-                                        entry(tr_noop!("CLIP_TO_LAYER_BELOW"), Command::Clip)
-                                            .selected(clipped);
-                                    if ui
-                                        .add_enabled(clipped || can_clip_row, clip)
-                                        .on_hover_text(tr!("CLIP_TO_LAYER_BELOW_HINT"))
-                                        .clicked()
-                                    {
-                                        pending_clip = Some(row.id);
-                                    }
-                                }
-                            });
-                        }
+                            }
+                        });
                         if r.dragged()
                             && let Some(p) = ui.ctx().pointer_interact_pos()
                         {
@@ -749,6 +738,48 @@ pub fn show(
 
 /// The layer panel's own small widgets, one of each kind, for the widget gallery
 /// (`ui::gallery`).
+/// Opens the groups holding `id`, so its row is in the list.
+fn reveal(doc: &mut Document, id: Option<u64>) {
+    let Some(path) = id.and_then(|id| doc.path_of(id)) else {
+        return;
+    };
+    for end in 1..path.len() {
+        if let Some(Node::Group(g)) = doc.node_at_mut(&path[..end]) {
+            g.expanded = true;
+        }
+    }
+}
+
+/// The entries of an Add shape menu: each kind of shape, a separator, then a path from an
+/// SVG file (a dialog asks for it); `current` (the kind added last) shows `key`, the
+/// shortcut adding it again. Returns the kind clicked.
+pub fn shape_entries(ui: &mut Ui, current: ShapeKind, key: Option<&String>) -> Option<ShapeKind> {
+    let mut picked = None;
+    let entry = |kind: ShapeKind, text: &str| {
+        let mut b = Button::new(text);
+        if kind == current
+            && let Some(s) = key
+        {
+            b = b.shortcut_text(s.as_str());
+        }
+        b
+    };
+    for kind in ShapeKind::ALL {
+        if ui.add(entry(kind, translate(kind.name_key()))).clicked() {
+            picked = Some(kind);
+        }
+    }
+    ui.separator();
+    if ui
+        .add(entry(ShapeKind::Path, tr!("ADD_PATH_FROM_SVG")))
+        .on_hover_text(tr!("ADD_PATH_FROM_SVG_HINT"))
+        .clicked()
+    {
+        picked = Some(ShapeKind::Path);
+    }
+    picked
+}
+
 #[cfg(test)]
 pub(crate) fn sample_widgets(ui: &mut egui::Ui) {
     use crate::document::paint::BrushKind;

@@ -25,7 +25,8 @@ pub(crate) use snap::{Guides, guides, nearest_snap};
 use snap::{snap_axis, snap_points};
 pub use tools::{TOOLS, active_tool, can_paint, clear_paint, has_paint};
 use tools::{
-    canvas_frames, eyedropper_input, paint_brush, paint_dropper_sample, paint_input, tool_bar,
+    canvas_frames, eyedropper_input, paint_brush, paint_dropper_sample, paint_input, template_bar,
+    tool_bar,
 };
 
 use egui::epaint::Vertex;
@@ -86,6 +87,60 @@ pub struct Camera {
     pub zoom: f32,
     /// Screen offset of the page's top-left corner from the canvas' top-left corner.
     pub pan: Vec2,
+}
+
+/// Draws shapes proposed but not added yet (see [`CanvasState::proposed`]): dotted in the
+/// accent color over a wider line of the background's, to stand out on any image.
+fn paint_proposed(
+    painter: &egui::Painter,
+    rings: &[Vec<P2>],
+    cam: Camera,
+    rect: Rect,
+    look: &points::Look,
+) {
+    for ring in rings {
+        let mut pts: Vec<Pos2> = ring.iter().map(|&p| cam.to_screen(rect, p)).collect();
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        painter.add(Shape::line(pts.clone(), Stroke::new(4.0, look.background)));
+        painter.extend(Shape::dashed_line(
+            &pts,
+            Stroke::new(2.0, look.accent),
+            5.0,
+            4.0,
+        ));
+    }
+}
+
+impl CanvasState {
+    /// Frames the page area from `lo` to `hi` (mm) for something the user is asked about,
+    /// clear of `bottom` points along the canvas' bottom edge (a bar over it): centered,
+    /// zoomed in close: it fills about half the view (with up to `MAX_ROOM_MM` around it,
+    /// `MIN_FRAME_MM` across at the least), so even a small hole is seen large, and a
+    /// spread of holes or the outline fits whole.
+    pub fn reveal(&mut self, lo: P2, hi: P2, bottom: f32) {
+        /// The most room shown around what is revealed, on each axis in all, in mm.
+        const MAX_ROOM_MM: f32 = 20.0;
+        /// The smallest width and height shown, in mm.
+        const MIN_FRAME_MM: f32 = 12.0;
+        let rect = self.rect;
+        let margin = 40.0;
+        let view = Rect::from_min_max(
+            rect.min + vec2(margin, margin),
+            rect.max - vec2(margin, margin + bottom),
+        );
+        if !view.is_positive() {
+            return;
+        }
+        let shape = vec2(hi[0] - lo[0], hi[1] - lo[1]);
+        let room = shape.max_elem().min(MAX_ROOM_MM);
+        let size = (shape + vec2(room, room)).max(vec2(MIN_FRAME_MM, MIN_FRAME_MM));
+        let fit = (view.width() / size.x).min(view.height() / size.y);
+        self.camera.zoom = fit.clamp(MIN_ZOOM, MAX_ZOOM);
+        let middle = vec2((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+        self.camera.pan = view.center() - rect.min - middle * self.camera.zoom;
+    }
 }
 
 impl Camera {
@@ -190,6 +245,15 @@ const HATCH_WIDTH: f32 = 2.5;
 /// The hatching's color, straight RGBA: shows over paper and over artwork alike.
 const HATCH_COLOR: [u8; 4] = [120, 120, 120, 200];
 
+/// What the template editor's tool bar on the canvas asks of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Detect shapes on the reference.
+    DetectShapes,
+    /// Add a shape of this kind to the element selected.
+    AddShape(crate::document::shape::ShapeKind),
+}
+
 /// Canvas state that lasts across frames: view, drag, display options and caches.
 pub struct CanvasState {
     /// Current view.
@@ -275,6 +339,13 @@ pub struct CanvasState {
     pub drawing: Option<Drawing>,
     /// The template reference's scale being set by a known length (see `measure`).
     pub measure: Option<Measure>,
+    /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
+    /// page in mm: drawn dotted over everything. Set by the app.
+    pub proposed: Vec<Vec<P2>>,
+    /// What the template editor's tool bar asks of the app, taken by it after the frame.
+    pub request: Option<Request>,
+    /// The kind of shape added last, shown with the Add shape shortcut. Set by the app.
+    pub shape_kind: crate::document::shape::ShapeKind,
     /// The paint tool picked last and its settings; painting in the selected closed
     /// shape replaces selecting and moving. The tool is kept while no such shape is
     /// selected, and in hand again once one is (see [`active_tool`]).
@@ -346,6 +417,9 @@ impl Default for CanvasState {
             points: None,
             drawing: None,
             measure: None,
+            proposed: Vec::new(),
+            request: None,
+            shape_kind: Default::default(),
             group_previews: HashMap::new(),
             background: None,
             brushes: Default::default(),
@@ -683,12 +757,11 @@ pub fn show(
     state.snapped = snapped.anchor;
     state.snapped_guides = snapped.guides;
     paint(ui, doc, elements, *selected, state, rect, f.distorting);
-    // Not in the template editor, which has nothing to paint or pick colors for.
+    // The template editor has nothing to paint or pick colors for: its own tools instead.
     let paintable = can_paint(doc, *selected);
-    if (paintable || doc.edited_template.is_none())
-        && tool_bar(ui, state, rect, paintable, has_paint(doc, *selected))
-        && paintable
-    {
+    if doc.edited_template.is_some() {
+        template_bar(ui, doc, *selected, state, rect);
+    } else if tool_bar(ui, state, rect, paintable, has_paint(doc, *selected)) && paintable {
         changed |= clear_paint(doc, *selected);
     }
     if dropper {
@@ -703,6 +776,7 @@ pub fn show(
     points::paint(&painter, doc, &state.points, cam, rect, &look);
     points::paint_drawing(&painter, doc, &state.drawing, cam, rect, hover, keys, &look);
     measure::paint(ui, &state.measure, cam, rect, hover);
+    paint_proposed(&painter, &state.proposed, cam, rect, &look);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.
     if !ui.rect_contains_pointer(rect) {

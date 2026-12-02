@@ -554,7 +554,14 @@ pub fn generator_menu(ui: &mut Ui, key: u64, inst: &mut EffectInstance) -> bool 
 fn regenerate_icon(ui: &mut Ui, enabled: bool, tip: &str) -> egui::Response {
     let size = ui.spacing().interact_size.y;
     layers::flat_button(ui, vec2(size, size), enabled, tip, |p, rect, color| {
-        let c = rect.center();
+        draw_wand(p, rect.center(), size, color);
+    })
+}
+
+/// A magic wand in a square of `size` around `c`, in `color`: a new random result here,
+/// Detect shapes on a template's reference.
+pub fn draw_wand(p: &egui::Painter, c: egui::Pos2, size: f32, color: egui::Color32) {
+    {
         let at = |x: f32, y: f32| c + size * vec2(x, y);
         let stroke = Stroke::new(crate::ui::tokens::STROKE, color);
         // The wand, from the bottom left, with a lighter tip under the star.
@@ -577,7 +584,7 @@ fn regenerate_icon(ui: &mut Ui, enabled: bool, tip: &str) -> egui::Response {
             p.line_segment([s - vec2(r, 0.0), s + vec2(r, 0.0)], stroke);
             p.line_segment([s - vec2(0.0, r), s + vec2(0.0, r)], stroke);
         }
-    })
+    }
 }
 
 /// The points of the wand's star, around it: its tips and the corners between them.

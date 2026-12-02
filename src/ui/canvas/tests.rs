@@ -25,6 +25,32 @@ use super::rulers::ruler_step;
 use super::*;
 
 #[test]
+fn revealing_frames_what_is_asked_about_with_room_around_it() {
+    let mut state = CanvasState {
+        rect: Rect::from_min_size(pos2(100.0, 50.0), vec2(800.0, 600.0)),
+        ..Default::default()
+    };
+    let view = |s: &CanvasState, p: P2| s.camera.to_screen(s.rect, p);
+    // A 4 mm hole: zoomed in to 12 mm across the view, in its middle, above the bar.
+    state.reveal([100.0, 100.0], [104.0, 104.0], 150.0);
+    let (a, b) = (view(&state, [102.0, 102.0]), view(&state, [108.0, 102.0]));
+    assert!((a.x - 500.0).abs() < 0.5, "{a:?}");
+    assert!((a.y - (50.0 + (600.0 - 150.0) / 2.0)).abs() < 0.5, "{a:?}");
+    assert!(
+        (b.x - a.x - (600.0 - 150.0 - 80.0) / 2.0).abs() < 0.5,
+        "{a:?} {b:?}"
+    );
+    // A 28 mm hole: with 20 mm around it, 48 mm across the view.
+    state.reveal([0.0, 0.0], [28.0, 28.0], 150.0);
+    let (a, b) = (view(&state, [14.0, 14.0]), view(&state, [38.0, 14.0]));
+    assert!((b.x - a.x - 370.0 / 2.0).abs() < 0.5, "{a:?} {b:?}");
+    // Holes 300 mm apart: zoomed out to fit them all.
+    state.reveal([0.0, 0.0], [300.0, 20.0], 150.0);
+    assert!(view(&state, [0.0, 0.0]).x >= 140.0 - 0.5);
+    assert!(view(&state, [300.0, 20.0]).x <= 860.0 + 0.5);
+}
+
+#[test]
 fn safe_area_guide_is_inside_the_outline_and_around_holes() {
     use crate::template::Polyline;
     let rect_poly = |lo: P2, hi: P2| Polyline {
@@ -2818,6 +2844,58 @@ fn panning_from_empty_canvas_keeps_the_selection() {
 }
 
 #[test]
+fn the_reference_is_not_picked_on_the_canvas() {
+    // A template with no shapes yet, and its reference.
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+    l.size_px = [100, 50];
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let center = doc.layer(id).unwrap().transform.center;
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    // A click on it selects nothing; a drag doesn't move it.
+    let p = [center[0] + 10.0, center[1] + 5.0];
+    assert!(doc.layer(id).unwrap().contains(p));
+    assert_eq!(super::layer_to_select(&doc, p), None);
+    let (from, to) = (c.screen(p), c.screen([p[0] + 10.0, p[1]]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, None);
+    assert_eq!(doc.layer(id).unwrap().transform.center, center);
+}
+
+#[test]
+fn the_template_tools_are_in_the_canvas_tool_bar() {
+    for (source, offered) in [("plate.png", true), ("plate.dxf", false)] {
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let mut l = Layer::new(doc.alloc_id(), "r".into(), source.into());
+        l.size_px = [100, 50];
+        l.data = Some(std::sync::Arc::new(Vec::new()));
+        let id = crate::template::edit::set_reference(&mut doc, l);
+        let mut c = Canvas::new(&mut doc);
+        c.selected = None;
+        // Select, the ruler, then the wand, 26 points apart from the bar's top left.
+        let button = |c: &Canvas, i: f32| c.state.rect.min + vec2(24.0 + 26.0 * i, 24.0);
+        let click = |c: &mut Canvas, doc: &mut Document, at: Pos2| {
+            c.frame(doc, vec![Event::PointerMoved(at)]);
+            c.frame(doc, vec![Canvas::button(at, true)]);
+            c.frame(doc, vec![Canvas::button(at, false)]);
+        };
+        let wand = button(&c, 2.0);
+        click(&mut c, &mut doc, wand);
+        let asked = c.state.request.take() == Some(super::Request::DetectShapes);
+        assert_eq!(asked, offered, "{source}");
+        // The ruler starts setting the scale, Select (or the ruler again) stops it.
+        let ruler = button(&c, 1.0);
+        click(&mut c, &mut doc, ruler);
+        assert_eq!(c.state.measure.as_ref().map(|m| m.layer), Some(id));
+        let select = button(&c, 0.0);
+        click(&mut c, &mut doc, select);
+        assert!(c.state.measure.is_none());
+        assert_eq!(c.selected, None, "a click on the bar selects nothing");
+    }
+}
+
+#[test]
 fn the_reference_is_scaled_by_a_length_measured_on_it() {
     let entry = crate::template::tests::t16();
     let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
@@ -2873,4 +2951,24 @@ fn a_measured_length_is_read_in_mm() {
     assert_eq!(parse_length(" 30,5 mm "), Some(30.5));
     assert_eq!(parse_length("0"), None);
     assert_eq!(parse_length("abc"), None);
+}
+
+/// Draws the template editor's tool bar, an element selected, to `TEMPLATE_BAR_PREVIEW`.
+#[test]
+#[ignore]
+fn template_bar_preview() {
+    let Ok(path) = std::env::var("TEMPLATE_BAR_PREVIEW") else {
+        return;
+    };
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "plate.png".into());
+    l.size_px = [100, 50];
+    l.data = Some(std::sync::Arc::new(Vec::new()));
+    crate::template::edit::set_reference(&mut doc, l);
+    let outline = doc.layers.iter().map(Node::id).next();
+    let state = std::cell::RefCell::new(CanvasState::default());
+    crate::ui::preview::render(&path, vec2(260.0, 60.0), |ui| {
+        let mut sel = outline;
+        super::show(ui, &mut doc.clone(), &[], &mut sel, &mut state.borrow_mut());
+    });
 }

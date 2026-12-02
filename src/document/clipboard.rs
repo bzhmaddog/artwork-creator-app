@@ -61,6 +61,10 @@ impl Clipboard {
     /// Copies the selected node, then deletes it. Returns the text to put on the system
     /// clipboard.
     pub fn cut(&mut self, doc: &mut Document, selected: &mut Option<u64>) -> Option<String> {
+        // Not the template's reference, removed only by its Remove button.
+        if selected.is_some_and(|id| crate::template::edit::is_reference(doc, id)) {
+            return None;
+        }
         let text = self.copy(doc, *selected)?;
         layers::delete(doc, selected);
         self.in_place = true;

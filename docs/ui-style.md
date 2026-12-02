@@ -110,6 +110,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`shortcuts::with_key`). A command gets a default key when its siblings have one.
 - A menu entry with an icon is `layers::icon_entry`, as wide as the other entries of its
   menu.
+- A question about something on the canvas (Detect shapes' choices between fits) is a
+  bar at the bottom of the canvas, not a modal dialog, so what it asks about stays in
+  sight: drawn dotted on the canvas (`CanvasState::proposed`) and framed in the view
+  (`CanvasState::reveal`). Several such questions are asked one at a time, "2 of 4" in
+  the bar's title; Next (the last one's says what it does) at the right, Back on its
+  left, Cancel at the left edge; Enter goes on and Esc cancels.
 - Something that must not stop the user is a toast (`ui::toast`), not a message box: a
   warning about something that still worked, a canceled job, an offer (a call to action,
   such as Review or Install). App code pushes it to `App::toasts`, other code with

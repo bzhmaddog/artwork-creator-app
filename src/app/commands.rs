@@ -140,21 +140,8 @@ impl ArtworkApp {
                             free && self.template_to_edit().is_some(),
                         ),
                         (Command::DeleteTemplate, self.template_to_delete().is_some()),
-                        (
-                            Command::OpenTemplateFolder,
-                            self.edited_template_folder().is_some(),
-                        ),
-                        (Command::CheckTemplate, !idle),
-                        (Command::ChooseReference, !idle),
-                        (
-                            Command::ScaleReference,
-                            crate::template::edit::reference(&self.doc).is_some(),
-                        ),
-                        (
-                            Command::DetectShapes,
-                            crate::template::edit::reference(&self.doc)
-                                .is_some_and(crate::template::detect::can_detect),
-                        ),
+                        // Open template folder, Check template and the reference's
+                        // commands are in the template editor's panels, not here.
                         (
                             Command::CompareTemplateSource,
                             self.template_source_entry().is_some(),

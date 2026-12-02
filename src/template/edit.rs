@@ -9,8 +9,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::document::shape::{self, DashStyle, Shape, ShapeKind};
+use crate::document::variables::Field;
 use crate::document::{Document, Group, Layer, Node, Orientation, P2, PageSize};
-use crate::i18n::{tr, translate};
+use crate::i18n::{tr, tr_noop, translate};
 use crate::template::geom::{self, Frame, Made};
 use crate::template::svg::{self as template_svg, SVG_FILE};
 use crate::template::{
@@ -23,7 +24,7 @@ const MARGIN_MM: f64 = 20.0;
 const NEW_PAGE_MM: P2 = [420.0, 297.0];
 /// Width of the lines shapes are drawn with in the editor, in mm (the compared source's
 /// too).
-pub const LINE_WIDTH_MM: f32 = 0.3;
+pub const LINE_WIDTH_MM: f32 = 0.15;
 
 /// What the editor's document holds of the template besides its shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -516,7 +517,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     new.variables = variables;
     new.bindings_origin = (!bindings.is_empty()).then_some(origin).flatten();
     new.bindings = bindings;
-    new.reference = save_reference(doc, config.reference.as_ref(), folder)?;
+    // The shapes' top-left corner in the frame: the frame's own once opened again.
+    let corner = origin.map_or([0.0; 2], |[ox, oy]| [ox - x, oy - y]);
+    new.reference = save_reference(doc, config.reference.as_ref(), folder, corner)?;
     // The guides, from the SVG's top-left corner: they stay where they are on the
     // template when it opens elsewhere on its page.
     new.guides = match origin {
@@ -701,12 +704,15 @@ pub fn set_reference(doc: &mut Document, mut layer: Layer) -> u64 {
 }
 
 /// Copies the reference's file into the template's folder, as `reference.<extension>`,
-/// and says where it lies (`doc` is in the template's frame). A reference whose file
-/// couldn't be read stays as it was (`old`).
+/// and says where it lies: from `corner`, the top-left corner of the saved shapes, which
+/// is the frame's when the template opens again (`doc` is in the frame it is edited in,
+/// which may be larger). A reference whose file couldn't be read stays as it was
+/// (`old`).
 fn save_reference(
     doc: &Document,
     old: Option<&template::ReferenceConfig>,
     folder: &Path,
+    corner: P2,
 ) -> Result<Option<template::ReferenceConfig>, String> {
     let Some(l) = reference_id(doc).and_then(|id| doc.layer(id)) else {
         return Ok(None);
@@ -729,9 +735,10 @@ fn save_reference(
         std::fs::copy(&l.source, &to)
             .map_err(|e| tr!("CANNOT_WRITE_FILE", path = to.display(), e = e))?;
     }
+    let [x, y] = l.transform.center;
     Ok(Some(template::ReferenceConfig {
         file,
-        center: l.transform.center,
+        center: [x - corner[0], y - corner[1]],
         size: l.size_mm(),
         rotation: l.transform.rotation_deg,
         opacity: l.opacity,
@@ -814,14 +821,232 @@ pub struct Added {
     pub outline_kept: bool,
     /// Regions found that no shape fits closely, left out.
     pub unrecognized: usize,
+    /// Length variables made for the sizes of the shapes added.
+    pub variables: usize,
 }
 
-/// **Detect shapes**: adds the shapes found on the reference image (see
-/// [add_detected]); fails with what makes the reference unfit.
-pub fn detect_shapes(doc: &mut Document) -> Result<Added, template::detect::Problem> {
+/// A name for variables made by **Detect shapes**: `key`'s text, its `{shape}` (if it
+/// has one) filled with `shape`, or `english` filled the same when the translation
+/// doesn't make a valid name.
+fn variable_name(key: &str, english: &str, shape: &str) -> String {
+    use crate::document::variables::is_valid_name;
+    let fill = |text: &str| crate::i18n::fill(text, &[("shape", &shape)]);
+    let name = fill(translate(key));
+    if is_valid_name(&name) {
+        name
+    } else {
+        fill(english)
+    }
+}
+
+/// The sizes of detected shape `placed` that variables are made for: the fields each one
+/// links and its value. A circle's diameter (its width and height), an ellipse's or a
+/// rectangle's width and height, and a rounded rectangle's corner radius.
+fn sizes(placed: &template::detect::Placed, shape: &str) -> Vec<(Vec<Field>, String, f32)> {
+    use template::detect::Placed;
+    let diameter = || {
+        variable_name(
+            tr_noop!("DETECTED_VARIABLE_DIAMETER"),
+            "{shape}_diameter",
+            shape,
+        )
+    };
+    let width = || variable_name(tr_noop!("DETECTED_VARIABLE_WIDTH"), "{shape}_width", shape);
+    let height = || {
+        variable_name(
+            tr_noop!("DETECTED_VARIABLE_HEIGHT"),
+            "{shape}_height",
+            shape,
+        )
+    };
+    let radius = || {
+        variable_name(
+            tr_noop!("DETECTED_VARIABLE_RADIUS"),
+            "{shape}_radius",
+            shape,
+        )
+    };
+    match *placed {
+        Placed::Ellipse { size, .. } if placed.is_circle() => {
+            vec![(vec![Field::Width, Field::Height], diameter(), size[0])]
+        }
+        Placed::Ellipse { size, .. } => vec![
+            (vec![Field::Width], width(), size[0]),
+            (vec![Field::Height], height(), size[1]),
+        ],
+        Placed::Rect {
+            size, radius: r, ..
+        } => {
+            let mut out = vec![
+                (vec![Field::Width], width(), size[0]),
+                (vec![Field::Height], height(), size[1]),
+            ];
+            if r > 0.0 {
+                out.push((vec![Field::CornerRadius], radius(), r));
+            }
+            out
+        }
+    }
+}
+
+/// Makes length variables for the sizes of detected shapes `placed` (one of a group
+/// stands for them all) and links `layers`, made from them, to them. Their names start
+/// with `shape(n)`, for the first `n` from 1 that no variable's name starts with (then
+/// `_`). Returns how many were made.
+fn link_sizes(
+    doc: &mut Document,
+    layers: &mut [Layer],
+    placed: &template::detect::Placed,
+    shape: impl Fn(usize) -> String,
+) -> usize {
+    use crate::document::variables::{Value, Variable};
+    let taken = doc.all_variables();
+    let free = |prefix: &str| {
+        let start = format!("{prefix}_");
+        taken.iter().all(|v| !v.name.starts_with(&start))
+    };
+    let prefix = (1..)
+        .map(&shape)
+        .find(|p| free(p))
+        .expect("some number is free");
+    let mut sizes = sizes(placed, &prefix);
+    // A translation without `{shape}` in it could still give a name in use.
+    sizes.retain(|(_, name, _)| taken.iter().all(|v| v.name != *name));
+    for (fields, name, value) in &sizes {
+        doc.variables.push(Variable {
+            name: name.clone(),
+            value: Value::Length(*value),
+            formula: None,
+        });
+        for layer in layers.iter_mut() {
+            for &f in fields {
+                layer.bindings.insert(f, name.clone());
+            }
+        }
+    }
+    sizes.len()
+}
+
+/// What **Detect shapes** does with the shapes the template already has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectMode {
+    /// Keeps them: the shapes found are added to them.
+    Add,
+    /// Removes them first: the outline elements are emptied, the holes elements removed.
+    Replace,
+}
+
+/// Whether one of the template's elements has shapes, which **Detect shapes** asks about.
+pub fn has_shapes(doc: &Document) -> bool {
+    doc.layers.iter().any(|n| {
+        n.as_group()
+            .is_some_and(|g| g.element.is_some() && !g.children.is_empty())
+    })
+}
+
+/// Whether `name` is one **Detect shapes** gives its variables: `holes2_width`,
+/// `outline_radius`... (see [link_sizes]), in the app's language or in English.
+fn made_by_detection(name: &str) -> bool {
+    let both = |key: &str, english: &str| [translate(key).to_owned(), english.to_owned()];
+    let sizes = [
+        both(tr_noop!("DETECTED_VARIABLE_DIAMETER"), "{shape}_diameter"),
+        both(tr_noop!("DETECTED_VARIABLE_WIDTH"), "{shape}_width"),
+        both(tr_noop!("DETECTED_VARIABLE_HEIGHT"), "{shape}_height"),
+        both(tr_noop!("DETECTED_VARIABLE_RADIUS"), "{shape}_radius"),
+    ];
+    // What a pattern with `{shape}` in it leaves of `text` for it.
+    fn hole<'a>(text: &'a str, pattern: &str) -> Option<&'a str> {
+        let (before, after) = pattern.split_once("{shape}")?;
+        text.strip_prefix(before)?.strip_suffix(after)
+    }
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    sizes
+        .iter()
+        .flatten()
+        .filter_map(|p| hole(name, p))
+        .any(|shape| {
+            let holes = both(tr_noop!("DETECTED_VARIABLE_HOLES"), "holes{shape}");
+            let outline = both(tr_noop!("DETECTED_VARIABLE_OUTLINE"), "outline");
+            holes
+                .iter()
+                .filter_map(|p| hole(shape, p))
+                .any(|n| !n.is_empty() && digits(n))
+                || outline
+                    .iter()
+                    .filter_map(|base| shape.strip_prefix(base.as_str()))
+                    .any(digits)
+        })
+}
+
+/// Empties the outline elements and removes the holes elements, for
+/// [DetectMode::Replace], with the variables left unused: those only their shapes used,
+/// and those **Detect shapes** made (by their names) that nothing uses any more, the
+/// shapes they were made for deleted or unlinked since. The reference stays.
+fn clear_elements(doc: &mut Document) {
+    use crate::document::variables::use_count;
+    let names: Vec<String> = doc.variables.iter().map(|v| v.name.clone()).collect();
+    let used: Vec<String> = names
+        .into_iter()
+        .filter(|n| made_by_detection(n) || use_count(doc, n) > 0)
+        .collect();
+    doc.layers.retain(|n| {
+        n.as_group()
+            .and_then(|g| g.element)
+            .is_none_or(|t| t.kind == ElementKind::Outline)
+    });
+    for n in &mut doc.layers {
+        if let Some(g) = n.as_group_mut()
+            && g.element.is_some()
+        {
+            g.children.clear();
+        }
+    }
+    let unused: Vec<String> = used
+        .into_iter()
+        .filter(|n| use_count(doc, n) == 0)
+        .collect();
+    doc.variables.retain(|v| !unused.contains(&v.name));
+}
+
+/// **Detect shapes**: the shapes found on the reference image, with the choices left to
+/// the user (see [template::detect::Shapes::resolve]); fails with what makes the
+/// reference unfit.
+pub fn find_shapes(doc: &Document) -> Result<template::detect::Shapes, template::detect::Problem> {
     let reference = reference(doc).ok_or(template::detect::Problem::NotImage)?;
-    let found = template::detect::detect_layer(reference)?;
-    Ok(add_detected(doc, &found))
+    template::detect::detect_layer(reference)
+}
+
+/// Adds the shapes found (choices made, see [add_detected]), after removing those the
+/// template had when `mode` says so.
+pub fn add_found(doc: &mut Document, found: &template::detect::Shapes, mode: DetectMode) -> Added {
+    if mode == DetectMode::Replace {
+        clear_elements(doc);
+    }
+    add_detected(doc, found)
+}
+
+/// How a detected shape is described when the user chooses between two fits: "Circle
+/// Ø3.7 mm", "Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"...
+pub fn describe_detected(p: &template::detect::Placed) -> String {
+    use template::detect::Placed;
+    let mm = |v: f32| format!("{v:.1}");
+    match *p {
+        Placed::Ellipse { size, .. } if p.is_circle() => {
+            tr!("DETECTED_SHAPE_CIRCLE", d = mm(size[0]))
+        }
+        Placed::Ellipse { size, .. } => {
+            tr!("DETECTED_SHAPE_ELLIPSE", w = mm(size[0]), h = mm(size[1]))
+        }
+        Placed::Rect { size, radius, .. } if radius > 0.0 => tr!(
+            "DETECTED_SHAPE_ROUNDED_RECT",
+            w = mm(size[0]),
+            h = mm(size[1]),
+            r = mm(radius)
+        ),
+        Placed::Rect { size, .. } => {
+            tr!("DETECTED_SHAPE_RECT", w = mm(size[0]), h = mm(size[1]))
+        }
+    }
 }
 
 /// Adds the shapes **Detect shapes** found: the outline into the outline element (made if
@@ -848,7 +1073,11 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
             .as_group()
             .is_some_and(|g| g.children.is_empty());
         if empty {
-            let layer = placed_layer(doc, outline);
+            let mut layer = placed_layer(doc, outline);
+            added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
+                let name = variable_name(tr_noop!("DETECTED_VARIABLE_OUTLINE"), "outline", "");
+                if n == 1 { name } else { format!("{name}{n}") }
+            });
             if let Some(g) = doc.layers[at].as_group_mut() {
                 g.children.push(Node::Layer(Box::new(layer)));
             }
@@ -873,10 +1102,16 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
         };
         let color = DETECTED_COLORS[i % DETECTED_COLORS.len()];
         let mut g = element_group(doc, ElementKind::Holes, name, color);
-        for p in holes {
-            let layer = placed_layer(doc, p);
-            g.children.push(Node::Layer(Box::new(layer)));
-        }
+        let mut layers: Vec<Layer> = holes.iter().map(|p| placed_layer(doc, p)).collect();
+        added.variables += link_sizes(doc, &mut layers, first, |n| {
+            variable_name(
+                tr_noop!("DETECTED_VARIABLE_HOLES"),
+                "holes{shape}",
+                &n.to_string(),
+            )
+        });
+        g.children
+            .extend(layers.into_iter().map(|l| Node::Layer(Box::new(l))));
         added.shapes += holes.len();
         added.elements += 1;
         doc.layers.push(Node::Group(g));
@@ -1006,6 +1241,32 @@ mod tests {
         );
         assert!(close(l.size_mm(), before.1));
         assert_eq!(l.opacity, 0.5);
+
+        // Shapes moved within the frame (a new template's frame is larger than its
+        // shapes): the reference stays where it is on them once opened again.
+        let mut again = again;
+        let id = reference(&again).unwrap().id;
+        again.for_each_layer_mut(|l| {
+            if l.id != id {
+                l.transform.center = [l.transform.center[0] + 7.0, l.transform.center[1] + 5.0];
+            }
+        });
+        let gap = |doc: &Document| {
+            let r = reference(doc).unwrap().transform.center;
+            let first = doc.leaves().into_iter().find(|l| l.layer.id != id).unwrap();
+            let s = first.layer.transform.center;
+            [r[0] - s[0], r[1] - s[1]]
+        };
+        let before = gap(&again);
+        save(&again, &folder).unwrap();
+        let entry = crate::template::read_entry(&folder).unwrap();
+        let reopened = open(&entry, entry.config.clone()).unwrap();
+        assert!(
+            close(gap(&reopened), before),
+            "{:?} {:?}",
+            gap(&reopened),
+            before
+        );
 
         // Removed: its file goes with the next save.
         let mut again = again;
@@ -1403,6 +1664,62 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// **Detect shapes** with the closer fit wherever there is a choice.
+    fn detect_shapes(
+        doc: &mut Document,
+        mode: DetectMode,
+    ) -> Result<Added, template::detect::Problem> {
+        let found = find_shapes(doc)?;
+        Ok(add_found(doc, &found.resolve(&[]), mode))
+    }
+
+    #[test]
+    fn detection_names_are_told_apart() {
+        for name in [
+            "holes1_diameter",
+            "holes12_width",
+            "holes3_height",
+            "holes2_radius",
+            "outline_width",
+            "outline2_radius",
+        ] {
+            assert!(made_by_detection(name), "{name}");
+        }
+        for name in [
+            "holes_width",
+            "holesX_width",
+            "outline_depth",
+            "button_diameter",
+            "holes1",
+            "margin",
+        ] {
+            assert!(!made_by_detection(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn detected_shapes_are_described_for_a_choice() {
+        use crate::template::detect::Placed;
+        let rect = |radius: f32| Placed::Rect {
+            center: [0.0; 2],
+            size: [3.6, 3.84],
+            rotation: 0.0,
+            radius,
+        };
+        let ellipse = |h: f32| Placed::Ellipse {
+            center: [0.0; 2],
+            size: [3.7, h],
+            rotation: 0.0,
+        };
+        assert_eq!(describe_detected(&ellipse(3.7)), "Circle Ø3.7 mm");
+        assert_eq!(describe_detected(&ellipse(5.0)), "Ellipse 3.7 × 5.0 mm");
+        assert_eq!(
+            describe_detected(&rect(1.8)),
+            "Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"
+        );
+        assert_eq!(describe_detected(&rect(0.0)), "Rectangle 3.6 × 3.8 mm");
+    }
+
     #[test]
     fn detected_shapes_fill_the_empty_outline_and_add_hole_elements() {
         use crate::template::detect::{Placed, Shapes};
@@ -1421,6 +1738,7 @@ mod tests {
             }),
             groups: vec![vec![circle(50.0), circle(90.0)]],
             unrecognized: 0,
+            choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
         assert_eq!(
@@ -1430,6 +1748,7 @@ mod tests {
                 elements: 1,
                 outline_kept: false,
                 unrecognized: 0,
+                variables: 4,
             }
         );
         let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
@@ -1473,6 +1792,7 @@ mod tests {
                 }],
             ],
             unrecognized: 2,
+            choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
         assert_eq!(
@@ -1503,7 +1823,7 @@ mod tests {
     fn shapes_are_detected_on_the_reference_only_when_it_is_an_image() {
         let mut doc = new_document(TemplateConfig::default());
         assert_eq!(
-            detect_shapes(&mut doc),
+            detect_shapes(&mut doc, DetectMode::Add),
             Err(template::detect::Problem::NotImage)
         );
         let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
@@ -1511,9 +1831,174 @@ mod tests {
         layer.data = Some(std::sync::Arc::new(template::detect::sample_plate_png()));
         layer.transform.scale = [0.25; 2];
         set_reference(&mut doc, layer);
-        let added = detect_shapes(&mut doc).unwrap();
+        let added = detect_shapes(&mut doc, DetectMode::Add).unwrap();
         assert_eq!((added.shapes, added.elements), (5, 3));
         assert!(!added.outline_kept);
+    }
+
+    #[test]
+    fn replacing_detected_shapes_removes_those_the_template_had() {
+        let mut doc = new_document(TemplateConfig::default());
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(template::detect::sample_plate_png()));
+        layer.transform.scale = [0.25; 2];
+        let reference = set_reference(&mut doc, layer);
+        assert!(!has_shapes(&doc));
+        detect_shapes(&mut doc, DetectMode::Add).unwrap();
+        assert!(has_shapes(&doc));
+        let groups = |doc: &Document| doc.layers.iter().filter_map(Node::as_group).count();
+        assert_eq!(groups(&doc), 4);
+        // Added again: the outline is kept, the holes come twice.
+        let again = detect_shapes(&mut doc, DetectMode::Add).unwrap();
+        assert!(again.outline_kept);
+        assert_eq!(groups(&doc), 7);
+        // Replaced: as after the first time, the reference still there.
+        let outline = doc.layers[1].as_group().unwrap().id;
+        let replaced = detect_shapes(&mut doc, DetectMode::Replace).unwrap();
+        assert_eq!((replaced.shapes, replaced.elements), (5, 3));
+        assert!(!replaced.outline_kept);
+        // The variables of the shapes removed went with them: made again, same names.
+        assert_eq!(doc.variables.len(), replaced.variables);
+        assert_eq!(groups(&doc), 4);
+        assert_eq!(doc.layers[1].as_group().unwrap().id, outline);
+        assert_eq!(doc.layers[1].as_group().unwrap().children.len(), 1);
+        assert!(is_reference(&doc, reference));
+        assert!(doc.layer(reference).is_some());
+    }
+
+    #[test]
+    fn detected_groups_get_variables_for_their_sizes() {
+        use crate::document::variables::{self, Value, Variable};
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.5, 28.5],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: Some(Placed::Ellipse {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+            }),
+            groups: vec![
+                vec![circle(50.0), circle(90.0)],
+                vec![Placed::Rect {
+                    center: [120.0, 100.0],
+                    size: [24.0, 13.0],
+                    rotation: 30.0,
+                    radius: 2.0,
+                }],
+                vec![Placed::Rect {
+                    center: [160.0, 100.0],
+                    size: [10.0, 8.0],
+                    rotation: 0.0,
+                    radius: 0.0,
+                }],
+            ],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(added.variables, 8);
+        let value = |doc: &Document, name: &str| {
+            doc.variables
+                .iter()
+                .find(|v| v.name == name)
+                .map(|v| v.value.clone())
+        };
+        assert_eq!(value(&doc, "outline_width"), Some(Value::Length(296.0)));
+        assert_eq!(value(&doc, "outline_height"), Some(Value::Length(196.0)));
+        assert_eq!(value(&doc, "holes1_diameter"), Some(Value::Length(28.5)));
+        assert_eq!(value(&doc, "holes2_width"), Some(Value::Length(24.0)));
+        assert_eq!(value(&doc, "holes2_height"), Some(Value::Length(13.0)));
+        assert_eq!(value(&doc, "holes2_radius"), Some(Value::Length(2.0)));
+        assert_eq!(value(&doc, "holes3_width"), Some(Value::Length(10.0)));
+        assert_eq!(value(&doc, "holes3_radius"), None);
+        // Every circle of the group is linked to the diameter, both ways.
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        for c in &groups[1].children {
+            let b = &c.as_layer().unwrap().bindings;
+            assert_eq!(b[&Field::Width], "holes1_diameter");
+            assert_eq!(b[&Field::Height], "holes1_diameter");
+        }
+        let rect = &groups[2].children[0].as_layer().unwrap().bindings;
+        assert_eq!(rect[&Field::CornerRadius], "holes2_radius");
+        assert_eq!(rect.len(), 3);
+        // The links leave the shapes as they are, and a changed variable resizes them.
+        let before = serde_json::to_string(&doc.layers).unwrap();
+        let mut applied = variables::Applied::new();
+        variables::apply(&mut doc, &mut applied, &[]);
+        assert_eq!(serde_json::to_string(&doc.layers).unwrap(), before);
+        doc.variables
+            .iter_mut()
+            .find(|v| v.name == "holes1_diameter")
+            .unwrap()
+            .value = Value::Length(30.0);
+        variables::apply(&mut doc, &mut applied, &[]);
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        let s = groups[1].children[1]
+            .as_layer()
+            .unwrap()
+            .shape
+            .as_deref()
+            .unwrap();
+        assert!(
+            s.size.iter().all(|v| (v - 30.0).abs() < 1e-3),
+            "{:?}",
+            s.size
+        );
+
+        // Added again: new names, the outline left out.
+        doc.variables.push(Variable {
+            name: "margin".into(),
+            value: Value::Length(5.0),
+            formula: None,
+        });
+        let again = add_detected(&mut doc, &found);
+        assert!(again.outline_kept);
+        assert_eq!(again.variables, 6);
+        assert!(value(&doc, "holes4_diameter").is_some());
+        assert!(value(&doc, "holes6_width").is_some());
+        // Replaced: the variables of the shapes removed go, the user's own stay, and so
+        // do detection's names still in use. Detection's left unused (their shapes
+        // deleted) go too.
+        let unused = |name: &str| Variable {
+            name: name.into(),
+            value: Value::Length(1.0),
+            formula: None,
+        };
+        doc.variables.push(unused("holes9_radius"));
+        doc.variables.push(unused("outline2_width"));
+        doc.variables.push(unused("holes_width"));
+        clear_elements(&mut doc);
+        let names: Vec<&str> = doc.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["margin", "holes_width"]);
+    }
+
+    #[test]
+    fn replacing_keeps_the_template_when_nothing_can_be_detected() {
+        let mut doc = new_document(TemplateConfig::default());
+        let found = template::detect::Shapes {
+            outline: None,
+            groups: vec![vec![template::detect::Placed::Ellipse {
+                center: [50.0; 2],
+                size: [10.0; 2],
+                rotation: 0.0,
+            }]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        add_detected(&mut doc, &found);
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(Vec::new()));
+        set_reference(&mut doc, layer);
+        let before = serde_json::to_string(&doc).unwrap();
+        assert!(detect_shapes(&mut doc, DetectMode::Replace).is_err());
+        assert_eq!(serde_json::to_string(&doc).unwrap(), before);
     }
 
     #[test]

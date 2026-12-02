@@ -93,13 +93,15 @@ pub(super) fn topmost_hit(doc: &Document, p: P2) -> Option<u64> {
         .iter()
         .rev()
         .filter(|l| l.visible && !l.locked && l.layer.contains(p))
+        .filter(|l| !crate::template::edit::is_reference(doc, l.layer.id))
         .map(|l| l.layer);
     pick(doc, hits)
 }
 
 /// The layer a click at a page point selects: an unlocked one, or else a locked one. A
 /// locked layer can be selected (for the layer toolbar and Properties) but does not
-/// hide the layers under it from clicks.
+/// hide the layers under it from clicks. Never the template's reference (set in Template
+/// properties).
 pub(super) fn layer_to_select(doc: &Document, p: P2) -> Option<u64> {
     topmost_hit(doc, p).or_else(|| {
         let leaves = doc.leaves();
@@ -107,6 +109,7 @@ pub(super) fn layer_to_select(doc: &Document, p: P2) -> Option<u64> {
             .iter()
             .rev()
             .filter(|l| l.visible && l.layer.contains(p))
+            .filter(|l| !crate::template::edit::is_reference(doc, l.layer.id))
             .map(|l| l.layer);
         pick(doc, hits)
     })

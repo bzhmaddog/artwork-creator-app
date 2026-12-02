@@ -27,16 +27,35 @@ impl Measure {
     }
 }
 
-/// `p` held level with or plumb under `from` (Shift), whichever is nearer.
-fn constrained(from: P2, p: P2, shift: bool) -> P2 {
-    if !shift {
+/// Within this angle of level or plumb, the line snaps to it.
+const SNAP_DEG: f32 = 3.0;
+/// Or within this many screen pixels of it, for a short line.
+const SNAP_PX: f32 = 6.0;
+
+/// `p` held level with or plumb under `from`, whichever is nearer: always with Shift,
+/// and when it is nearly so (within [SNAP_DEG], or [SNAP_PX] at `px_per_mm`) unless Alt
+/// places it freely.
+fn constrained(from: P2, p: P2, keys: egui::Modifiers, px_per_mm: f32) -> P2 {
+    let (dx, dy) = ((p[0] - from[0]).abs(), (p[1] - from[1]).abs());
+    let (along, off) = (dx.max(dy), dx.min(dy));
+    let near = off <= along * SNAP_DEG.to_radians().tan() || off * px_per_mm <= SNAP_PX;
+    if !(keys.shift || near && !keys.alt) {
         return p;
     }
-    if (p[0] - from[0]).abs() >= (p[1] - from[1]).abs() {
+    if dx >= dy {
         [p[0], from[1]]
     } else {
         [from[0], p[1]]
     }
+}
+
+/// Screen pixels per page mm.
+fn px_per_mm(cam: Camera, rect: Rect) -> f32 {
+    let (a, b) = (
+        cam.to_screen(rect, [0.0, 0.0]),
+        cam.to_screen(rect, [1.0, 0.0]),
+    );
+    (b - a).length()
 }
 
 fn distance(a: P2, b: P2) -> f32 {
@@ -60,8 +79,8 @@ pub fn scale_about(layer: &mut Layer, fixed: P2, k: f32) {
     layer.transform.scale = layer.transform.scale.map(|s| s * k);
 }
 
-/// While measuring: the left clicks place the two points (Shift keeps the line level or
-/// plumb), Esc ends it. Returns whether it took the pointer (nothing is selected then).
+/// While measuring: the left clicks place the two points (the line snapping level or
+/// plumb when nearly so; Shift keeps it so, Alt places it freely), Esc ends it. Returns whether it took the pointer (nothing is selected then).
 pub(super) fn input(
     ui: &egui::Ui,
     doc: &Document,
@@ -91,9 +110,9 @@ pub(super) fn input(
             && let Some(p) = response.interact_pointer_pos()
         {
             let at = cam.to_mm(rect, p);
-            let shift = ui.input(|i| i.modifiers.shift);
+            let keys = ui.input(|i| i.modifiers);
             let at = match m.points.first() {
-                Some(&from) => constrained(from, at, shift),
+                Some(&from) => constrained(from, at, keys, px_per_mm(cam, rect)),
                 None => at,
             };
             // Two points apart: a length to scale by.
@@ -121,12 +140,13 @@ pub(super) fn paint(
     let Some(&from) = m.points.first() else {
         return;
     };
-    let shift = ui.input(|i| i.modifiers.shift);
+    let keys = ui.input(|i| i.modifiers);
+    let scale = px_per_mm(cam, rect);
     let to = m
         .points
         .get(1)
         .copied()
-        .or_else(|| hover.map(|h| constrained(from, cam.to_mm(rect, h), shift)));
+        .or_else(|| hover.map(|h| constrained(from, cam.to_mm(rect, h), keys, scale)));
     let painter = ui.painter_at(rect);
     let a = cam.to_screen(rect, from);
     painter.circle_filled(a, 4.0, ACCENT);
@@ -210,5 +230,32 @@ pub(super) fn dialog(
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn a_nearly_level_or_plumb_line_snaps_to_it() {
+        let none = egui::Modifiers::NONE;
+        // 2° off level over 100 mm: level.
+        let p = [100.0, 100.0 * 2f32.to_radians().tan()];
+        assert_eq!(constrained([0.0; 2], p, none, 4.0), [100.0, 0.0]);
+        // Nearly plumb, upward.
+        assert_eq!(constrained([0.0; 2], [2.0, -80.0], none, 4.0), [0.0, -80.0]);
+        // 10° off: left as it is, unless Shift.
+        let p = [100.0, 100.0 * 10f32.to_radians().tan()];
+        assert_eq!(constrained([0.0; 2], p, none, 4.0), p);
+        assert_eq!(
+            constrained([0.0; 2], p, egui::Modifiers::SHIFT, 4.0),
+            [100.0, 0.0]
+        );
+        // A short line a pixel off: snapped, though steeper than 3°.
+        assert_eq!(constrained([0.0; 2], [5.0, 1.0], none, 1.0), [5.0, 0.0]);
+        // Alt places it freely.
+        let p = [100.0, 2.0];
+        assert_eq!(constrained([0.0; 2], p, egui::Modifiers::ALT, 4.0), p);
     }
 }

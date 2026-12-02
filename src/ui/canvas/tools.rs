@@ -114,6 +114,98 @@ pub(super) fn tool_bar(
     clear
 }
 
+/// The template editor's tool bar at the canvas' top left: Select; the ruler, setting
+/// the reference's scale by a known length (on while it is set); the wand, detecting
+/// shapes on the reference image; then Add shape, its menu of kinds, into the element
+/// selected. What the app must do is left in `state.request`.
+pub(super) fn template_bar(
+    ui: &egui::Ui,
+    doc: &Document,
+    selected: Option<u64>,
+    state: &mut CanvasState,
+    rect: Rect,
+) {
+    use crate::ui::layers::Tool as Icon;
+    use crate::ui::shortcuts::Command;
+    let reference = crate::template::edit::reference(doc);
+    let can_detect = reference.is_some_and(crate::template::detect::can_detect);
+    let can_add = selected.is_some_and(|id| crate::template::edit::element_of(doc, id).is_some());
+    let hint = |c: Command, text: &str| {
+        let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
+        format!("{named}\n{text}")
+    };
+    let scale_tip = hint(
+        Command::ScaleReference,
+        crate::i18n::tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
+    );
+    let detect_tip = hint(
+        Command::DetectShapes,
+        crate::i18n::tr!("DETECT_TEMPLATE_SHAPES_HINT"),
+    );
+    let add_tip = match (can_add, state.keys.get(&Command::AddShape)) {
+        (false, _) => crate::i18n::tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned(),
+        (true, Some(s)) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
+        (true, None) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE").to_owned(),
+    };
+    egui::Area::new(ui.scope_id().with("template_bar"))
+        .fixed_pos(rect.min + vec2(8.0, 8.0))
+        .order(egui::Order::Middle)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(4.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let c = Command::SelectTool;
+                        let tip = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
+                        let measuring = state.measure.is_some();
+                        if tool_toggle(ui, Icon::Select, !measuring, &tip).clicked() {
+                            state.measure = None;
+                        }
+                        // Not without a reference to measure on.
+                        let ruler = match reference {
+                            Some(_) => tool_toggle(ui, Icon::Measure, measuring, &scale_tip),
+                            None => crate::ui::layers::tool_icon(
+                                ui,
+                                Icon::Measure,
+                                false,
+                                crate::i18n::tr!("NO_TEMPLATE_REFERENCE"),
+                            ),
+                        };
+                        if ruler.clicked()
+                            && let Some(r) = reference
+                        {
+                            state.measure = (!measuring).then(|| Measure::new(r.id));
+                        }
+                        // Shapes found on an image (PNG or JPEG) only.
+                        let tip = if can_detect {
+                            detect_tip.as_str()
+                        } else if reference.is_some() {
+                            crate::i18n::tr!("DETECT_SHAPES_NOT_IMAGE")
+                        } else {
+                            crate::i18n::tr!("NO_TEMPLATE_REFERENCE")
+                        };
+                        if crate::ui::layers::tool_button(ui, Icon::DetectShapes, can_detect, tip) {
+                            state.request = Some(Request::DetectShapes);
+                        }
+                        ui.separator();
+                        let button =
+                            crate::ui::layers::tool_icon(ui, Icon::AddShape, can_add, &add_tip);
+                        let key = state.keys.get(&Command::AddShape).cloned();
+                        let current = state.shape_kind;
+                        egui::Popup::menu(&button).show(|ui| {
+                            if let Some(kind) =
+                                crate::ui::layers::shape_entries(ui, current, key.as_ref())
+                            {
+                                state.request = Some(Request::AddShape(kind));
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+        });
+}
+
 /// A tool bar button with `icon`, standing out when `on`, the tool in hand.
 pub(super) fn tool_toggle(
     ui: &mut egui::Ui,

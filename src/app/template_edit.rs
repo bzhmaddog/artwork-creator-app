@@ -148,6 +148,7 @@ impl ArtworkApp {
             self.toggle_source_compare();
         }
         self.template_folder_buttons(ui);
+        self.template_reference_section(ui);
         let Some(config) = config else {
             return;
         };
@@ -159,6 +160,14 @@ impl ArtworkApp {
             self.canvas.fit_pending = true;
         }
         self.dirty = true;
+    }
+
+    /// The Template properties panel's Reference section (see
+    /// `layers::reference_section`), and what it asks for.
+    fn template_reference_section(&mut self, ui: &mut egui::Ui) {
+        let grid = super::dialogs::panel_grid(ui, "template_reference_grid");
+        let out = crate::ui::layers::reference_section(ui, &mut self.doc, &self.layers_panel, grid);
+        self.layers_output(ui.ctx(), out);
     }
 
     /// The Template properties panel's buttons about the template's folder: Open folder,
@@ -474,6 +483,8 @@ impl ArtworkApp {
             history,
             selected: self.selected.take(),
             confirm_end: false,
+            confirm_detect: false,
+            detect_choices: None,
             confirm_export: false,
             then_quit: false,
             check: None,
@@ -545,6 +556,7 @@ impl ArtworkApp {
                     e.shape_ids = saved.shape_ids;
                 }
                 self.history.mark_saved(&self.doc);
+                self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
                 if let Some(editing) = &mut self.editing {
                     editing.id = Some(id);
                     editing.copy_of = None;
@@ -754,6 +766,44 @@ impl ArtworkApp {
         }
     }
 
+    /// The question asked by **Detect shapes** when the template already has shapes: add
+    /// the shapes found to them, replace them all, or cancel.
+    pub(super) fn template_detect_modal(&mut self, ctx: &egui::Context) {
+        if !self.editing.as_ref().is_some_and(|e| e.confirm_detect) {
+            return;
+        }
+        let (mut add, mut replace, mut cancel) = (false, false, false);
+        let response = dialog(ctx, "confirm_detect_shapes").show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.strong(tr!("DETECT_SHAPES_QUESTION"));
+            ui.add_space(4.0);
+            ui.label(tr!("DETECT_SHAPES_QUESTION_TEXT"));
+            ui.add_space(8.0);
+            dialog_button_row(ui, |ui| {
+                add |= ui.button(tr!("DETECT_SHAPES_ADD")).clicked();
+                cancel |= ui.button(tr!("CANCEL")).clicked();
+                at_left_edge(ui, |ui| {
+                    replace |= ui
+                        .add(danger_button(tr!("DETECT_SHAPES_REPLACE")))
+                        .clicked();
+                });
+            });
+        });
+        cancel |= response.should_close();
+        if !(add || replace || cancel) {
+            return;
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.confirm_detect = false;
+        }
+        use crate::template::edit::DetectMode;
+        if add {
+            self.detect_template_shapes_now(ctx, DetectMode::Add);
+        } else if replace {
+            self.detect_template_shapes_now(ctx, DetectMode::Replace);
+        }
+    }
+
     /// The question asked before ending template editing with unsaved changes: save,
     /// don't save or cancel.
     pub(super) fn template_end_modal(&mut self, ctx: &egui::Context) {
@@ -937,27 +987,157 @@ impl ArtworkApp {
     }
 
     /// Starts setting the scale of the template's reference by a known length on the
-    /// canvas (see `canvas::Measure`), the reference selected.
+    /// canvas (see `canvas::Measure`).
     pub(super) fn scale_template_reference(&mut self) {
         let Some(id) = crate::template::edit::reference(&self.doc).map(|l| l.id) else {
             return;
         };
-        self.selected = Some(id);
         self.canvas.measure = Some(crate::ui::canvas::Measure::new(id));
     }
 
     /// Adds the shapes found on the template's reference image (see `template::detect`):
     /// its outline and its holes, one element per kind and size. A toast says what was
     /// added, or why the image can't be read.
+    /// When the template already has shapes, asks first whether to add to them or replace
+    /// them (see [Self::template_detect_modal]). Not while the choices of the last
+    /// detection are being made.
     pub(super) fn detect_template_shapes(&mut self, ctx: &egui::Context) {
-        if crate::template::edit::reference(&self.doc).is_none() {
+        let choosing = self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.detect_choices.is_some());
+        if crate::template::edit::reference(&self.doc).is_none() || choosing {
             return;
         }
-        let result = crate::template::edit::detect_shapes(&mut self.doc);
-        self.toasts.push(detect_toast(&result));
-        if result.is_ok_and(|added| added.shapes > 0) {
+        if crate::template::edit::has_shapes(&self.doc) {
+            if let Some(editing) = &mut self.editing {
+                editing.confirm_detect = true;
+            }
+            return;
+        }
+        self.detect_template_shapes_now(ctx, crate::template::edit::DetectMode::Add);
+    }
+
+    /// Detects the shapes on the reference, adding them to the template's or replacing
+    /// them as `mode` says; asks first which fit to use for the shapes two fit about as
+    /// well (see [Self::template_detect_choice_bar]).
+    fn detect_template_shapes_now(
+        &mut self,
+        ctx: &egui::Context,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        match crate::template::edit::find_shapes(&self.doc) {
+            Err(problem) => self.toasts.push(detect_toast(&Err(problem))),
+            Ok(found) if found.choices.is_empty() => self.add_found_shapes(ctx, &found, mode),
+            Ok(found) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.detect_choices = Some(DetectChoices {
+                        picks: vec![0; found.choices.len()],
+                        found,
+                        mode,
+                        step: 0,
+                        revealed: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Adds the shapes found, the choices made, and says what was added.
+    fn add_found_shapes(
+        &mut self,
+        ctx: &egui::Context,
+        found: &crate::template::detect::Shapes,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        let added = crate::template::edit::add_found(&mut self.doc, found, mode);
+        self.toasts.push(detect_toast(&Ok(added)));
+        if added.shapes > 0 {
             crate::document::shape::sync(ctx, &mut self.doc, true);
             self.dirty = true;
+        }
+    }
+
+    /// The choices **Detect shapes** leaves to the user (shapes two fits suit about as
+    /// well: a near-circle, or a rectangle with fully rounded ends), one at a time, in a
+    /// bar at the bottom of the canvas: its shapes drawn dotted on the canvas (in the fit
+    /// picked, or the one under the pointer) and brought into view. Next (Enter) goes on,
+    /// the last adds the shapes; Back goes back; Cancel (Esc) adds nothing.
+    pub(super) fn template_detect_choice_bar(&mut self, ctx: &egui::Context) {
+        let Some(p) = self
+            .editing
+            .as_mut()
+            .and_then(|e| e.detect_choices.as_mut())
+        else {
+            self.canvas.proposed.clear();
+            return;
+        };
+        let n = p.found.choices.len();
+        p.step = p.step.min(n.saturating_sub(1));
+        let step = p.step;
+        let Some(choice) = p.found.choices.get(step) else {
+            return;
+        };
+        let mut act = None;
+        let mut hovered = None;
+        let rect = self.canvas.rect;
+        let shown = egui::Area::new(egui::Id::unique("detect_choice_bar"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                (act, hovered) = choice_bar(ui, choice, step, n, &mut p.picks[step]);
+            });
+        // Not while typing in a field, which Esc and Enter leave.
+        if act.is_none() && !ctx.egui_wants_keyboard_input() {
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::Escape) {
+                    act = Some(ChoiceAct::Cancel);
+                } else if i.key_pressed(egui::Key::Enter) {
+                    act = Some(ChoiceAct::Next);
+                }
+            });
+        }
+        // The shapes asked about, in the fit under the pointer or else the one picked.
+        let fit = hovered.unwrap_or(p.picks[step]);
+        let proposed: Vec<Vec<crate::document::P2>> = choice
+            .options
+            .get(fit)
+            .map(|p| p.outline())
+            .into_iter()
+            .collect();
+        if proposed != self.canvas.proposed {
+            self.canvas.proposed = proposed;
+            ctx.request_repaint();
+        }
+        // Each choice's shapes brought into view once, clear of the bar.
+        if p.revealed != Some(step) {
+            p.revealed = Some(step);
+            let pts = choice.options.iter().flat_map(|p| p.outline());
+            let (lo, hi) = pts.fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), q| {
+                (
+                    [lo[0].min(q[0]), lo[1].min(q[1])],
+                    [hi[0].max(q[0]), hi[1].max(q[1])],
+                )
+            });
+            self.canvas
+                .reveal(lo, hi, shown.response.rect.height() + 16.0);
+            ctx.request_repaint();
+        }
+        match act {
+            None => {}
+            Some(ChoiceAct::Back) => p.step = step.saturating_sub(1),
+            Some(ChoiceAct::Next) if step + 1 < n => p.step = step + 1,
+            Some(ChoiceAct::Next | ChoiceAct::Cancel) => {
+                let pending = self.editing.as_mut().and_then(|e| e.detect_choices.take());
+                self.canvas.proposed.clear();
+                if act == Some(ChoiceAct::Next)
+                    && let Some(p) = pending
+                {
+                    let found = p.found.resolve(&p.picks);
+                    self.add_found_shapes(ctx, &found, p.mode);
+                }
+            }
         }
     }
 
@@ -993,7 +1173,12 @@ impl ArtworkApp {
         if let Err(e) = Self::load_image(ctx, &mut layer) {
             return self.messages.push(e);
         }
-        self.selected = Some(crate::template::edit::set_reference(&mut self.doc, layer));
+        // Not selected: it isn't picked on the canvas, its settings are in Template
+        // properties.
+        let id = crate::template::edit::set_reference(&mut self.doc, layer);
+        if self.selected.is_some_and(|s| self.doc.layer(s).is_none()) || self.selected == Some(id) {
+            self.selected = None;
+        }
         self.dirty = true;
     }
 
@@ -1033,6 +1218,89 @@ impl ArtworkApp {
     }
 }
 
+/// What was asked in the bar of **Detect shapes**' choices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChoiceAct {
+    Back,
+    Next,
+    Cancel,
+}
+
+/// The bar of **Detect shapes**' choices: choice `step` of `n` (one shape), its fits
+/// (`pick` the one picked), Back, Next (Add the shapes for the last) and Cancel. Returns what
+/// was clicked and the fit under the pointer.
+fn choice_bar(
+    ui: &mut egui::Ui,
+    choice: &crate::template::detect::Choice,
+    step: usize,
+    n: usize,
+    pick: &mut usize,
+) -> (Option<ChoiceAct>, Option<usize>) {
+    let (mut act, mut hovered) = (None, None);
+    let accent = ui.visuals().selection.bg_fill;
+    egui::Frame::popup(ui.style())
+        .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
+        .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
+        .show(ui, |ui| {
+            ui.set_max_width(520.0);
+            ui.horizontal(|ui| {
+                ui.strong(tr!("DETECT_SHAPES_CHOICE_STEP", i = step + 1, n = n));
+                if choice.outline {
+                    ui.weak(tr!("DETECTED_CHOICE_OUTLINE"));
+                } else {
+                    ui.weak(tr!("DETECTED_CHOICE_HOLE"));
+                }
+            });
+            ui.label(tr!("DETECT_SHAPES_CHOICE_TEXT"));
+            ui.add_space(6.0);
+            for (i, option) in choice.options.iter().enumerate() {
+                let text = crate::template::edit::describe_detected(option);
+                if ui.radio_value(pick, i, text).hovered() {
+                    hovered = Some(i);
+                }
+            }
+            ui.add_space(8.0);
+            dialog_button_row(ui, |ui| {
+                let main = if step + 1 == n {
+                    tr!("DETECT_SHAPES_FINISH")
+                } else {
+                    tr!("DETECT_SHAPES_NEXT")
+                };
+                if ui.button(main).clicked() {
+                    act = Some(ChoiceAct::Next);
+                }
+                let back = egui::Button::new(tr!("DETECT_SHAPES_BACK"));
+                if ui.add_enabled(step > 0, back).clicked() {
+                    act = Some(ChoiceAct::Back);
+                }
+                at_left_edge(ui, |ui| {
+                    let hint = crate::ui::shortcuts::with_key(
+                        tr!("DETECT_SHAPES_CANCEL_HINT"),
+                        Some(&"Esc".to_owned()),
+                    );
+                    if ui.button(tr!("CANCEL")).on_hover_text(hint).clicked() {
+                        act = Some(ChoiceAct::Cancel);
+                    }
+                });
+            });
+        });
+    (act, hovered)
+}
+
+/// Shapes **Detect shapes** found, waiting for the user to choose between two fits for
+/// some of them.
+pub(super) struct DetectChoices {
+    pub(super) found: crate::template::detect::Shapes,
+    /// Added to the template's shapes or replacing them.
+    pub(super) mode: crate::template::edit::DetectMode,
+    /// The fit chosen for each of `found.choices`: an index in its options, 0 the closer.
+    pub(super) picks: Vec<usize>,
+    /// The choice being asked about.
+    pub(super) step: usize,
+    /// The choice whose shapes were last brought into view.
+    pub(super) revealed: Option<usize>,
+}
+
 /// The toast saying what **Detect shapes** added, or why it couldn't.
 fn detect_toast(
     result: &Result<crate::template::edit::Added, crate::template::detect::Problem>,
@@ -1050,6 +1318,9 @@ fn detect_toast(
         added.shapes,
         elements = added.elements
     )];
+    if added.variables > 0 {
+        lines.push(tr_n!("DETECTED_VARIABLES", added.variables));
+    }
     if added.outline_kept {
         lines.push(tr!("DETECTED_OUTLINE_KEPT").to_owned());
     }
@@ -1069,6 +1340,181 @@ fn detect_toast(
 mod tests {
     use super::*;
 
+    /// A hole about 3.7 mm across: a rounded rectangle or a circle.
+    fn sample_choice() -> crate::template::detect::Choice {
+        use crate::template::detect::Placed;
+        crate::template::detect::Choice {
+            outline: false,
+            options: vec![
+                Placed::Rect {
+                    center: [10.0, 20.0],
+                    size: [3.6, 3.8],
+                    rotation: 0.0,
+                    radius: 1.8,
+                },
+                Placed::Ellipse {
+                    center: [10.0, 20.0],
+                    size: [3.7, 3.7],
+                    rotation: 0.0,
+                },
+            ],
+        }
+    }
+
+    /// Runs the choice bar for a frame with `events`: what was clicked, the fit under the
+    /// pointer, and where each text was drawn.
+    fn run_bar(
+        ctx: &egui::Context,
+        step: usize,
+        pick: &mut usize,
+        events: Vec<egui::Event>,
+    ) -> (Option<ChoiceAct>, Option<usize>, Vec<(String, egui::Pos2)>) {
+        let choice = sample_choice();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 300.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut got = (None, None);
+        let mut out = ctx.run_ui(input, |ui| got = choice_bar(ui, &choice, step, 4, pick));
+        out.textures_delta.clear();
+        let texts = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
+                _ => None,
+            })
+            .collect();
+        (got.0, got.1, texts)
+    }
+
+    #[test]
+    fn the_choice_bar_says_which_shapes_and_steps_through_them() {
+        let ctx = egui::Context::default();
+        let mut pick = 0;
+        let (_, _, texts) = run_bar(&ctx, 1, &mut pick, vec![]);
+        let has = |t: &str| texts.iter().any(|(s, _)| s == t);
+        assert!(has("Which shape? 2 of 4"), "{texts:?}");
+        assert!(has("A hole"));
+        assert!(has("Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"));
+        assert!(has("Circle Ø3.7 mm"));
+        assert!(has("Next") && has("Back") && !has("Add the shapes"));
+        let at = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1 + egui::vec2(4.0, 6.0);
+        let click = |ctx: &egui::Context, p: egui::Pos2, pick: &mut usize| {
+            let mut got = (None, None);
+            for pressed in [None, Some(true), Some(false)] {
+                let mut events = vec![egui::Event::PointerMoved(p)];
+                if let Some(pressed) = pressed {
+                    events.push(egui::Event::PointerButton {
+                        pos: p,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+                let (act, hovered, _) = run_bar(ctx, 1, pick, events);
+                got = (act.or(got.0), hovered);
+            }
+            got
+        };
+        // Pointing at the circle previews it; clicking picks it.
+        let (act, hovered) = click(&ctx, at("Circle Ø3.7 mm"), &mut pick);
+        assert_eq!((act, hovered, pick), (None, Some(1), 1));
+        assert_eq!(click(&ctx, at("Back"), &mut pick).0, Some(ChoiceAct::Back));
+        assert_eq!(click(&ctx, at("Next"), &mut pick).0, Some(ChoiceAct::Next));
+        assert_eq!(
+            click(&ctx, at("Cancel"), &mut pick).0,
+            Some(ChoiceAct::Cancel)
+        );
+        // The last choice adds the shapes.
+        let (_, _, texts) = run_bar(&ctx, 3, &mut pick, vec![]);
+        assert!(texts.iter().any(|(s, _)| s == "Add the shapes"));
+    }
+
+    /// The canvas with a reference and the shapes of a choice drawn dotted, the bar over
+    /// it: `DETECT_CHOICE_PREVIEW=out.png DETECT_CHOICE_REFERENCE=<png or jpeg> cargo test
+    /// detect_choice_preview -- --ignored`. The first choice found on the reference, or its
+    /// first holes shown as one when there is none.
+    #[test]
+    #[ignore]
+    fn detect_choice_preview() {
+        use std::cell::RefCell;
+        let (Ok(path), Ok(file)) = (
+            std::env::var("DETECT_CHOICE_PREVIEW"),
+            std::env::var("DETECT_CHOICE_REFERENCE"),
+        ) else {
+            return;
+        };
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let layer =
+            crate::template::reference::layer(doc.alloc_id(), std::path::Path::new(&file)).unwrap();
+        crate::template::edit::set_reference(&mut doc, layer);
+        let found = crate::template::edit::find_shapes(&doc).unwrap();
+        let choice = found.choices.first().cloned().unwrap_or_else(|| {
+            let hole = found.groups.first().and_then(|g| g.first()).copied();
+            crate::template::detect::Choice {
+                outline: false,
+                options: hole.into_iter().collect(),
+            }
+        });
+        let n = found.choices.len().max(1);
+        let doc = RefCell::new(doc);
+        let state = RefCell::new(crate::ui::canvas::CanvasState::default());
+        let last: RefCell<Option<egui::Context>> = Default::default();
+        let revealed = RefCell::new(false);
+        crate::ui::preview::render(&path, egui::vec2(1000.0, 700.0), |ui| {
+            let mut doc = doc.borrow_mut();
+            let mut state = state.borrow_mut();
+            if last.borrow().as_ref() != Some(ui.ctx()) {
+                if let Some(l) = crate::template::edit::reference_mut(&mut doc) {
+                    let img = image::load_from_memory(l.data.as_ref().unwrap())
+                        .unwrap()
+                        .to_rgba8();
+                    let side = ui.input(|i| i.max_texture_side) as u32;
+                    let img = crate::render::downscale(&img, side);
+                    let size = [img.width() as usize, img.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                    l.texture = Some(ui.ctx().load_texture(
+                        "reference",
+                        color,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+                *state = crate::ui::canvas::CanvasState::default();
+                state.fit_pending = true;
+                *revealed.borrow_mut() = false;
+                *last.borrow_mut() = Some(ui.ctx().clone());
+            }
+            state.proposed = choice
+                .options
+                .first()
+                .map(|p| p.outline())
+                .into_iter()
+                .collect();
+            let mut sel = None;
+            crate::ui::canvas::show(ui, &mut doc, &[], &mut sel, &mut state);
+            // Framed as the app frames it, once the canvas knows its place.
+            if !*revealed.borrow() && state.rect.is_positive() {
+                let pts = state.proposed.iter().flatten();
+                let lo = pts
+                    .clone()
+                    .fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
+                let hi = pts.fold([f32::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
+                state.reveal(lo, hi, 190.0);
+                *revealed.borrow_mut() = true;
+            }
+            let rect = state.rect;
+            egui::Area::new(egui::Id::unique("detect_choice_preview_bar"))
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
+                .show(ui.ctx(), |ui| choice_bar(ui, &choice, 0, n, &mut 0));
+        });
+    }
+
     #[test]
     fn the_detect_toast_says_what_was_added_or_why_not() {
         use crate::template::detect::Problem;
@@ -1082,14 +1528,19 @@ mod tests {
             elements: 4,
             outline_kept: false,
             unrecognized: 0,
+            variables: 6,
         }));
         assert_eq!(t.intent, Intent::Success);
-        assert_eq!(t.text, "Added 31 shapes. New hole elements: 4.");
+        assert_eq!(
+            t.text,
+            "Added 31 shapes. New hole elements: 4.\nMade 6 variables for their sizes."
+        );
         let t = detect_toast(&Ok(Added {
             shapes: 0,
             elements: 0,
             outline_kept: true,
             unrecognized: 1,
+            variables: 0,
         }));
         assert_eq!(t.intent, Intent::Info);
         let lines: Vec<&str> = t.text.lines().collect();

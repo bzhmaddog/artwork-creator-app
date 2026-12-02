@@ -187,15 +187,26 @@ pub fn duplicate(doc: &mut Document, selected: &mut Option<u64>) -> bool {
 /// Deletes the selected node and selects the one that took its place, the one below, or its
 /// group.
 pub fn delete(doc: &mut Document, selected: &mut Option<u64>) -> bool {
+    // The template's reference goes only by its Remove button, in Template properties.
+    let reference = |id: u64| crate::template::edit::is_reference(doc, id);
+    if selected.is_some_and(reference) {
+        return false;
+    }
     let Some((path, _)) = selected.and_then(|id| doc.remove(id)) else {
         return false;
     };
     let (&i, parent) = path.split_last().unwrap();
     let siblings = doc.list(parent).map(Vec::as_slice).unwrap_or_default();
-    // Next selection: the node that took its place, the one below, or the parent group.
+    // Next selection: the node that took its place, the one below, or the parent group;
+    // never the reference, which isn't selected.
+    let pickable = |n: &&Node| !crate::template::edit::is_reference(doc, n.id());
     *selected = siblings
         .get(i)
-        .or(i.checked_sub(1).and_then(|j| siblings.get(j)))
+        .filter(pickable)
+        .or(i
+            .checked_sub(1)
+            .and_then(|j| siblings.get(j))
+            .filter(pickable))
         .map(Node::id)
         .or_else(|| doc.node_at(parent).map(Node::id));
     true
