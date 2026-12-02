@@ -5,9 +5,11 @@ Usage: download-page.py [--version-files DIR] < RELEASES_JSON > download.html
 
 Reads the GitHub API's list of releases on stdin (gh api --paginate --slurp
 repos/OWNER/REPO/releases | jq 'add', or curl .../releases?per_page=100) and writes the
-page to stdout. The template is the repository's pages/download.html. The newest published
-release goes in the template's <!-- LATEST --> marker, one card per platform; the others
-in <!-- OLDER -->, one row each. Drafts are left out, as are files the page doesn't know.
+page to stdout. The template is the repository's pages/download.html. Releases are ordered
+by version, not by date: a hotfix of an older line (0.23.1, published after 0.24.1) is not
+the newest. The newest release goes in the template's <!-- LATEST --> marker, one card per
+platform; the others in <!-- OLDER -->, one row each. Drafts are left out, as are files
+the page doesn't know.
 With --version-files, also writes into DIR the version files the app reads to tell about a
 new version (src/app/version_check.rs), as {"version": "1.2.0"}: version.json, of the
 newest release that isn't a pre-release (the stable update channel), and version-dev.json,
@@ -17,6 +19,7 @@ saying nothing without it. Run by .github/workflows/pages.yml.
 
 import argparse
 import json
+import re
 import sys
 from html import escape
 from pathlib import Path
@@ -107,6 +110,19 @@ def older_html(releases):
     return "\n".join(out)
 
 
+def version_key(release):
+    """Sorts releases by their tag's version (v1.2.3, v1.3.0-beta.2), oldest first: a
+    pre-release before the release of the same version, its parts compared as numbers
+    when they are numbers (beta.2 before beta.10), build metadata (+exp.1) left out; the
+    publish date breaks ties."""
+    version = release.get("tag_name", "").lstrip("v").partition("+")[0]  # Build metadata: no rank.
+    core, _, pre = version.partition("-")
+    numbers = [int(m.group()) if (m := re.match(r"\d+", part)) else 0 for part in core.split(".")]
+    numbers += [0] * (3 - len(numbers))
+    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")) if pre else ()
+    return tuple(numbers), not pre, parts, release.get("published_at") or ""
+
+
 def version_json(r):
     return json.dumps({"version": r["tag_name"].lstrip("v")}) + "\n"
 
@@ -137,7 +153,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     releases = [r for r in json.load(sys.stdin) if not r.get("draft") and files(r)]
-    releases.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+    releases.sort(key=version_key, reverse=True)
     if args.version_files:
         write_version_files(releases, args.version_files)
     page = TEMPLATE.read_text(encoding="utf-8")
