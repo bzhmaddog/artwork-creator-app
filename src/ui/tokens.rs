@@ -37,8 +37,9 @@ pub const ICON_TOOL: f32 = 24.0;
 pub const ICON_PANEL: f32 = 20.0;
 /// Side of an icon in a list row (eye, lock) and of a color swatch.
 pub const ICON_ROW: f32 = 18.0;
-/// Side of an angle dial.
-pub const DIAL: f32 = 22.0;
+/// Side of an angle dial: a field's height (egui's `interact_size.y`), so it is no
+/// taller than the fields on its row.
+pub const DIAL: f32 = 20.0;
 /// Side of a layer thumbnail.
 pub const THUMB: f32 = 28.0;
 

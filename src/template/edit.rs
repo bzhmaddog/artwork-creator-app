@@ -774,6 +774,16 @@ const DETECTED_COLORS: [[u8; 3]; 6] = [
 fn placed_layer(doc: &mut Document, placed: &template::detect::Placed) -> Layer {
     use template::detect::Placed;
     match *placed {
+        Placed::Polygon { ref points } => {
+            let center = placed.center();
+            let mut s = Shape::new(ShapeKind::Polygon);
+            s.points = points
+                .iter()
+                .map(|p| [p[0] - center[0], p[1] - center[1]])
+                .collect();
+            let name = translate(ShapeKind::Polygon.name_key()).to_owned();
+            shape::new_shape_layer(doc.alloc_id(), name, s, center)
+        }
         Placed::Ellipse { center, size, .. } if placed.is_circle() => made_layer(
             doc,
             Made::Circle {
@@ -874,6 +884,7 @@ fn sizes(placed: &template::detect::Placed, shape: &str) -> Vec<(Vec<Field>, Str
             (vec![Field::Width], width(), size[0]),
             (vec![Field::Height], height(), size[1]),
         ],
+        Placed::Polygon { .. } => Vec::new(),
         Placed::Rect {
             size, radius: r, ..
         } => {
@@ -934,6 +945,101 @@ pub enum DetectMode {
     Add,
     /// Removes them first: the outline elements are emptied, the holes elements removed.
     Replace,
+}
+
+/// The template's polygons (closed polygons and paths) that a rounded rectangle follows
+/// closely (see [template::detect::rounded_rect_of]), as choices between the polygon and
+/// the rectangle, each with its layer's id; top to bottom in the layer list.
+pub fn polygon_choices(doc: &Document) -> Vec<(u64, template::detect::Choice)> {
+    use template::detect::{Choice, Placed};
+    let mut out = Vec::new();
+    for g in doc.layers.iter().filter_map(Node::as_group) {
+        let Some(element) = g.element else {
+            continue;
+        };
+        for l in g.children.iter().filter_map(|n| match n {
+            Node::Layer(l) => Some(l),
+            _ => None,
+        }) {
+            let polygon = l
+                .shape
+                .as_deref()
+                .is_some_and(|s| matches!(s.kind, ShapeKind::Polygon | ShapeKind::Path));
+            let contours = shape::page_contours(l);
+            let [(points, true)] = contours.as_slice() else {
+                continue;
+            };
+            if !polygon {
+                continue;
+            }
+            if let Some(mut rect) = template::detect::rounded_rect_of(points) {
+                // A square with fully rounded corners is a circle, whichever way it turns.
+                if let Placed::Rect {
+                    center,
+                    size,
+                    radius,
+                    ..
+                } = rect
+                    && (size[0] - size[1]).abs() <= 0.03 * size[0].max(size[1])
+                    && radius >= 0.45 * size[0].min(size[1])
+                {
+                    let d = ((size[0] + size[1]) / 2.0 * 10.0).round() / 10.0;
+                    rect = Placed::Ellipse {
+                        center,
+                        size: [d, d],
+                        rotation: 0.0,
+                    };
+                }
+                out.push((
+                    l.id,
+                    Choice {
+                        outline: element.kind == ElementKind::Outline,
+                        options: vec![
+                            Placed::Polygon {
+                                points: points.clone(),
+                            },
+                            rect,
+                        ],
+                    },
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Makes layer `id`'s shape `placed` (a rounded rectangle offered for a polygon by
+/// [polygon_choices]), in its place: its id, name, colors and lines kept. Whether it was
+/// there.
+pub fn reshape(doc: &mut Document, id: u64, placed: &template::detect::Placed) -> bool {
+    let Some(old) = doc.layer(id).cloned() else {
+        return false;
+    };
+    let mut new = placed_layer(doc, placed);
+    let (Some(mut shape), Some(made)) = (old.shape.clone(), new.shape.take()) else {
+        return false;
+    };
+    shape.kind = made.kind;
+    shape.size = made.size;
+    shape.corner_radius = made.corner_radius;
+    shape.points = made.points;
+    shape.handles = made.handles;
+    shape.contours = made.contours;
+    shape.even_odd = made.even_odd;
+    let Some(layer) = doc.layer_mut(id) else {
+        return false;
+    };
+    layer.shape = Some(shape);
+    layer.transform = new.transform;
+    layer.size_px = new.size_px;
+    layer.shape_state = std::mem::take(&mut new.shape_state);
+    shape::layout(layer, false);
+    if layer.name == translate(ShapeKind::Polygon.name_key())
+        || layer.name == translate(ShapeKind::Path.name_key())
+    {
+        layer.name = new.name;
+    }
+    true
 }
 
 /// Whether one of the template's elements has shapes, which **Detect shapes** asks about.
@@ -1046,6 +1152,15 @@ pub fn describe_detected(p: &template::detect::Placed) -> String {
         Placed::Rect { size, .. } => {
             tr!("DETECTED_SHAPE_RECT", w = mm(size[0]), h = mm(size[1]))
         }
+        Placed::Polygon { ref points } => {
+            let s = p.dimensions_box();
+            tr!(
+                "DETECTED_SHAPE_POLYGON",
+                n = points.len(),
+                w = mm(s[0]),
+                h = mm(s[1])
+            )
+        }
     }
 }
 
@@ -1098,6 +1213,10 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
             template::detect::Placed::Ellipse { size: s, .. }
             | template::detect::Placed::Rect { size: s, .. } => {
                 tr!("DETECTED_HOLES", w = size(s[0]), h = size(s[1]))
+            }
+            template::detect::Placed::Polygon { .. } => {
+                let s = first.dimensions_box();
+                tr!("DETECTED_POLYGON_HOLE", w = size(s[0]), h = size(s[1]))
             }
         };
         let color = DETECTED_COLORS[i % DETECTED_COLORS.len()];
@@ -1380,6 +1499,7 @@ mod tests {
         let known = [
             "name",
             "vendor",
+            "description",
             "version",
             "source",
             "page",
@@ -1664,13 +1784,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// **Detect shapes** with the closer fit wherever there is a choice.
+    /// **Detect shapes** with the fit picked to start with wherever there is a choice.
     fn detect_shapes(
         doc: &mut Document,
         mode: DetectMode,
     ) -> Result<Added, template::detect::Problem> {
         let found = find_shapes(doc)?;
-        Ok(add_found(doc, &found.resolve(&[]), mode))
+        Ok(add_found(doc, &found.resolve(&[], &[]), mode))
     }
 
     #[test]
@@ -1695,6 +1815,91 @@ mod tests {
         ] {
             assert!(!made_by_detection(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_polygon_close_to_a_rounded_rectangle_can_become_one() {
+        use template::detect::Placed;
+        let mut doc = new_document(TemplateConfig::default());
+        add_element(&mut doc, ElementKind::Outline);
+        // A rounded rectangle drawn as a polygon, and an L that is none.
+        let rect = Placed::Rect {
+            center: [100.0, 80.0],
+            size: [60.0, 30.0],
+            rotation: 0.0,
+            radius: 5.0,
+        };
+        let mut ring = rect.outline();
+        ring.pop();
+        let rounded = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let l = placed_layer(
+            &mut doc,
+            &Placed::Polygon {
+                points: vec![
+                    [0.0, 0.0],
+                    [10.0, 0.0],
+                    [10.0, 5.0],
+                    [5.0, 5.0],
+                    [5.0, 10.0],
+                    [0.0, 10.0],
+                ],
+            },
+        );
+        let (id, other) = (rounded.id, l.id);
+        if let Some(g) = doc.layers.last_mut().and_then(Node::as_group_mut) {
+            g.children.push(Node::Layer(Box::new(rounded)));
+            g.children.push(Node::Layer(Box::new(l)));
+        }
+        let choices = polygon_choices(&doc);
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        let (found, choice) = &choices[0];
+        assert_eq!(*found, id);
+        assert!(choice.outline);
+        assert!(choice.options[0].is_polygon());
+        assert_eq!(choice.default_pick(), 1);
+        assert!(reshape(&mut doc, id, &choice.options[1]));
+        let layer = doc.layer(id).unwrap();
+        let shape = layer.shape.as_deref().unwrap();
+        assert_eq!(shape.kind, ShapeKind::Rectangle);
+        assert!(
+            (shape.size[0] - 60.0).abs() < 0.2 && (shape.size[1] - 30.0).abs() < 0.2,
+            "{:?}",
+            shape.size
+        );
+        assert!(
+            (shape.corner_radius - 5.0).abs() < 0.3,
+            "{}",
+            shape.corner_radius
+        );
+        let c = layer.transform.center;
+        assert!(
+            (c[0] - 100.0).abs() < 0.2 && (c[1] - 80.0).abs() < 0.2,
+            "{c:?}"
+        );
+        assert!(doc.layer(other).is_some());
+        assert!(polygon_choices(&doc).is_empty());
+        // A round polygon: a circle.
+        let round = Placed::Ellipse {
+            center: [20.0, 20.0],
+            size: [3.6, 3.6],
+            rotation: 0.0,
+        };
+        let mut ring = round.outline();
+        ring.pop();
+        let hole = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let hole_id = hole.id;
+        if let Some(g) = doc.layers.last_mut().and_then(Node::as_group_mut) {
+            g.children.push(Node::Layer(Box::new(hole)));
+        }
+        let choices = polygon_choices(&doc);
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        assert!(choices[0].1.options[1].is_circle(), "{choices:?}");
+        assert!(reshape(&mut doc, hole_id, &choices[0].1.options[1]));
+        let kind = doc
+            .layer(hole_id)
+            .and_then(|l| l.shape.as_deref())
+            .map(|s| s.kind);
+        assert_eq!(kind, Some(ShapeKind::Ellipse));
     }
 
     #[test]

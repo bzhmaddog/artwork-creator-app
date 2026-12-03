@@ -1113,22 +1113,40 @@ pub fn page_points(layer: &Layer) -> Vec<P2> {
 /// is closed: the path a text can follow. Curves are cut in short straight pieces; only
 /// the first contour counts.
 pub fn page_outline(layer: &Layer) -> Option<(Vec<P2>, bool)> {
+    let closed = layer.shape.as_deref()?.kind.closed();
+    let (first, _) = page_contours(layer).into_iter().next()?;
+    (first.len() >= 2).then_some((first, closed))
+}
+
+/// Every contour of the shape on the page, as lines through points along them (curves
+/// cut in short straight pieces), each with whether it is closed (it ends with a close,
+/// or the shape's kind is closed).
+pub fn page_contours(layer: &Layer) -> Vec<(Vec<P2>, bool)> {
     use tiny_skia::PathSegment;
-    let shape = layer.shape.as_deref()?;
-    let path = shape.path()?;
-    let mut frame: Vec<P2> = Vec::new();
-    let mut last = [0.0f32; 2];
+    let Some(shape) = layer.shape.as_deref() else {
+        return Vec::new();
+    };
+    let Some(path) = shape.path() else {
+        return Vec::new();
+    };
     let sample = |out: &mut Vec<P2>, c: [P2; 4]| {
         for j in 1..=32 {
             out.push(cubic_at(c, j as f32 / 32.0));
         }
     };
+    let mut contours: Vec<(Vec<P2>, bool)> = Vec::new();
+    let mut frame: Vec<P2> = Vec::new();
+    let mut last = [0.0f32; 2];
+    let mut flush = |frame: &mut Vec<P2>, closed: bool| {
+        let page: Vec<P2> = frame.drain(..).filter_map(|p| to_page(layer, p)).collect();
+        if page.len() >= 2 {
+            contours.push((page, closed));
+        }
+    };
     for seg in path.segments() {
         match seg {
             PathSegment::MoveTo(p) => {
-                if !frame.is_empty() {
-                    break;
-                }
+                flush(&mut frame, shape.kind.closed());
                 last = [p.x, p.y];
                 frame.push(last);
             }
@@ -1154,14 +1172,11 @@ pub fn page_outline(layer: &Layer) -> Option<(Vec<P2>, bool)> {
                 sample(&mut frame, [last, [c1.x, c1.y], [c2.x, c2.y], e]);
                 last = e;
             }
-            PathSegment::Close => break,
+            PathSegment::Close => flush(&mut frame, true),
         }
     }
-    let page: Vec<P2> = frame
-        .into_iter()
-        .filter_map(|p| to_page(layer, p))
-        .collect();
-    (page.len() >= 2).then_some((page, shape.kind.closed()))
+    flush(&mut frame, shape.kind.closed());
+    contours
 }
 
 /// Points of a shape layer that snap to anchors when it is moved: the center of its
@@ -1843,6 +1858,26 @@ mod tests {
         // A horizontal line is as thick as its stroke, round caps included.
         let line = layer(ShapeKind::Line);
         assert_eq!(line.size_px, [410, 10]);
+    }
+
+    #[test]
+    fn a_shape_s_contours_are_on_the_page() {
+        // The 40 x 25 mm rectangle around (100, 80): one closed contour through its corners.
+        let rect = page_contours(&layer(ShapeKind::Rectangle));
+        assert_eq!(rect.len(), 1);
+        let (points, closed) = &rect[0];
+        assert!(closed);
+        for corner in [[80.0, 67.5], [120.0, 67.5], [120.0, 92.5], [80.0, 92.5]] {
+            assert!(points.iter().any(|&p| close(p, corner)), "{corner:?}");
+        }
+        // A line: open.
+        let line = page_contours(&layer(ShapeKind::Line));
+        assert_eq!(line.len(), 1);
+        assert!(!line[0].1);
+        // Every kind has one.
+        for kind in ShapeKind::ALL {
+            assert!(!page_contours(&layer(kind)).is_empty(), "{kind:?}");
+        }
     }
 
     #[test]

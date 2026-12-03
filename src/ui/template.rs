@@ -87,6 +87,27 @@ fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
     )
 }
 
+/// The description's field: a box of a few lines, the text wrapped in it, as wide as
+/// [text_field]. A description is one line (a template repository refuses others), so a
+/// line break typed or pasted becomes a space.
+fn description_field(ui: &mut Ui, text: &mut String) -> egui::Response {
+    let response = ui.add(
+        egui::TextEdit::multiline(text)
+            .hint_text(tr!("TEMPLATE_DESCRIPTION_HINT"))
+            .desired_rows(3)
+            .desired_width(FIELD_WIDTH.min(ui.available_width())),
+    );
+    if text.contains(['\r', '\n']) {
+        *text = one_line(text);
+    }
+    response
+}
+
+/// `text` with each line break a space (one char for one, so the cursor stays put).
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
 /// A one-line label cut to `max_width` with "…"; while the mouse is over a text too
 /// long, it scrolls to its end and back, marquee style, easing in and out.
 fn marquee_label(ui: &mut Ui, text: &str, max_width: f32) -> egui::Response {
@@ -286,6 +307,7 @@ pub struct PropertiesForm {
     config: TemplateConfig,
     vendor: String,
     name: String,
+    description: String,
     version: String,
     /// The page it is made for; `None` leaves the project's as it is.
     page: Option<PageSize>,
@@ -317,6 +339,7 @@ impl PropertiesForm {
         Self {
             vendor: config.vendor.clone().unwrap_or_default(),
             name: config.name.clone().unwrap_or_default(),
+            description: config.description.clone().unwrap_or_default(),
             version: config.version.clone().unwrap_or_default(),
             page,
             custom_mm,
@@ -331,6 +354,7 @@ impl PropertiesForm {
         let mut config = self.config.clone();
         config.vendor = non_empty(&self.vendor);
         config.name = non_empty(&self.name);
+        config.description = non_empty(&self.description);
         config.version = non_empty(&self.version);
         if self.page_error.is_none() {
             let size = self.page.map(|p| match p {
@@ -425,18 +449,45 @@ impl PropertiesForm {
     ) -> (Option<TemplateConfig>, bool) {
         let mut compare_clicked = false;
         let before = self.config();
+        use crate::ui::callout::field_error;
+        // What is wrong with the name, description and version, shown under each.
+        let name_error = non_empty(&self.name)
+            .is_none()
+            .then(|| tr!("TEMPLATE_NAME_REQUIRED").to_owned());
+        let description_error = non_empty(&self.description)
+            .is_none()
+            .then(|| tr!("TEMPLATE_DESCRIPTION_REQUIRED").to_owned());
+        let version_error = match non_empty(&self.version) {
+            None => Some(tr!("TEMPLATE_VERSION_REQUIRED").to_owned()),
+            Some(v) if !crate::template::is_valid_version(&v) => {
+                Some(tr!("TEMPLATE_VERSION_INVALID", version = v))
+            }
+            Some(_) => None,
+        };
+        // Room above the first field for its outline when it is wrong.
+        ui.add_space(4.0);
         egui::Grid::new("template_properties_grid")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label(tr!("TEMPLATE_NAME"));
-                text_field(ui, &mut self.name, "");
+                field_error(ui, name_error.as_deref(), |ui| {
+                    text_field(ui, &mut self.name, "")
+                });
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VENDOR"));
                 text_field(ui, &mut self.vendor, tr!("TEMPLATE_VENDOR_HINT"));
                 ui.end_row();
+                ui.label(tr!("TEMPLATE_DESCRIPTION"));
+                field_error(ui, description_error.as_deref(), |ui| {
+                    description_field(ui, &mut self.description)
+                        .on_hover_text(tr!("TEMPLATE_DESCRIPTION_TOOLTIP"))
+                });
+                ui.end_row();
                 ui.label(tr!("TEMPLATE_VERSION"));
-                text_field(ui, &mut self.version, tr!("TEMPLATE_VERSION_HINT"));
+                field_error(ui, version_error.as_deref(), |ui| {
+                    text_field(ui, &mut self.version, tr!("TEMPLATE_VERSION_HINT"))
+                });
                 ui.end_row();
                 // A copy: the template it was made from, kept as it is.
                 if let Some(source) = &self.config.source {
@@ -468,30 +519,6 @@ impl PropertiesForm {
                 }
                 self.page_rows(ui);
             });
-        if non_empty(&self.name).is_none() {
-            crate::ui::callout::callout_small(
-                ui,
-                crate::ui::callout::Tone::Warning,
-                tr!("TEMPLATE_NAME_REQUIRED"),
-            );
-        }
-        match non_empty(&self.version) {
-            None => {
-                crate::ui::callout::callout_small(
-                    ui,
-                    crate::ui::callout::Tone::Warning,
-                    tr!("TEMPLATE_VERSION_REQUIRED"),
-                );
-            }
-            Some(v) if !crate::template::is_valid_version(&v) => {
-                crate::ui::callout::callout_small(
-                    ui,
-                    crate::ui::callout::Tone::Warning,
-                    &tr!("TEMPLATE_VERSION_INVALID", version = v),
-                );
-            }
-            Some(_) => {}
-        }
         let after = self.config();
         ((after != before).then_some(after), compare_clicked)
     }
@@ -550,12 +577,31 @@ mod tests {
         form.custom_mm = [300.0, 200.0];
         form.vendor = "  ".into();
         form.version = " 1.1 ".into();
+        form.description = " 16-button arcade controller ".into();
         let config = form.config();
         assert_eq!(config.vendor, None);
+        assert_eq!(
+            config.description.as_deref(),
+            Some("16-button arcade controller")
+        );
         assert_eq!(config.version.as_deref(), Some("1.1"));
         assert_eq!(
             config.page.unwrap().size,
             Some(PageSizeConfig::Mm([300.0, 200.0]))
+        );
+    }
+
+    #[test]
+    fn a_description_stays_one_line() {
+        assert_eq!(
+            one_line("16-button\narcade\r\ncontroller"),
+            "16-button arcade  controller"
+        );
+        let mut form = PropertiesForm::new(&config(r#"{ "name": "X" }"#));
+        form.description = one_line("Arcade\ncontroller ");
+        assert_eq!(
+            form.config().description.as_deref(),
+            Some("Arcade controller")
         );
     }
 

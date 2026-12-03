@@ -252,7 +252,7 @@ fn the_reference_is_set_in_its_section_not_among_the_elements() {
 }
 
 #[test]
-fn the_reference_centers_on_the_page_across_then_down() {
+fn the_reference_aligns_with_the_page_edges_and_middle() {
     let mut doc = crate::template::edit::new_document(Default::default());
     let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
     layer.size_px = [600, 400];
@@ -266,7 +266,7 @@ fn the_reference_centers_on_the_page_across_then_down() {
     h.state.template_mode = true;
     h.reference_section = true;
     let labels = h.frame(vec![]);
-    let row = labels.iter().find(|(t, _)| t == "Center").unwrap().1;
+    let row = labels.iter().find(|(t, _)| t == "Align").unwrap().1;
     let x = labels.iter().find(|(t, _)| t == "x").unwrap().1.x;
     let center = |h: &Harness| {
         crate::template::edit::reference(&h.doc)
@@ -274,10 +274,10 @@ fn the_reference_centers_on_the_page_across_then_down() {
             .transform
             .center
     };
-    // The two buttons of the Center row, under the position's fields: across first, then
-    // down.
+    // The six buttons of the Align row, under the position's fields: left, middle and
+    // right, then top, middle and bottom. 600 × 400 mm, at 1 mm/px.
     let mut seen = Vec::new();
-    for dx in (-12..100).step_by(4) {
+    for dx in (-12..240).step_by(4) {
         let before = center(&h);
         h.click(Pos2::new(x + dx as f32, row.y + 6.0));
         let after = center(&h);
@@ -285,9 +285,17 @@ fn the_reference_centers_on_the_page_across_then_down() {
             seen.push(after);
         }
     }
+    let (mid, right) = (page[0] / 2.0, page[0] - 300.0);
     assert_eq!(
         seen,
-        vec![[page[0] / 2.0, 20.0], [page[0] / 2.0, page[1] / 2.0]],
+        vec![
+            [300.0, 20.0],
+            [mid, 20.0],
+            [right, 20.0],
+            [right, 200.0],
+            [right, page[1] / 2.0],
+            [right, page[1] - 200.0],
+        ],
         "page {page:?}"
     );
 }
@@ -441,7 +449,10 @@ fn reference_section_preview() {
         return;
     };
     let mut doc = crate::template::edit::new_document(Default::default());
-    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+    // A real image, its size from its file (96 DPI) not the one it has: Reset size on.
+    let file = std::env::temp_dir().join(format!("plate-{}.png", std::process::id()));
+    image::RgbaImage::new(600, 400).save(&file).unwrap();
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), file.clone());
     layer.size_px = [600, 400];
     layer.transform.scale = [0.5; 2];
     layer.data = Some(std::sync::Arc::new(Vec::new()));
@@ -462,6 +473,7 @@ fn reference_section_preview() {
             reference_section(ui, &mut empty.clone(), &state, grid("b"))
         });
     });
+    let _ = std::fs::remove_file(&file);
 }
 
 #[test]

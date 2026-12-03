@@ -452,6 +452,21 @@ impl Command {
     }
 }
 
+/// How far the arrow keys move things, in mm, with the modifiers held: 1, 10 with Shift,
+/// 0.1 with Ctrl (Cmd on macOS). None with others, which aren't the arrows' (see
+/// [fixed]).
+pub fn nudge_step(m: Modifiers) -> Option<f32> {
+    if m.matches_exact(NONE) {
+        Some(1.0)
+    } else if m.matches_exact(Modifiers::SHIFT) {
+        Some(10.0)
+    } else if m.matches_exact(CMD) {
+        Some(0.1)
+    } else {
+        None
+    }
+}
+
 /// The keys of the commands that keep theirs. egui also turns Shift+Del, Ctrl+Insert
 /// and Shift+Insert into cut, copy and paste on Windows.
 fn fixed(command: Command) -> Vec<KeyboardShortcut> {
@@ -486,7 +501,7 @@ fn fixed(command: Command) -> Vec<KeyboardShortcut> {
             Key::ArrowDown,
         ]
         .into_iter()
-        .flat_map(|k| [sc(NONE, k), sc(shift, k)])
+        .flat_map(|k| [sc(NONE, k), sc(shift, k), sc(CMD, k)])
         .collect(),
         _ => Vec::new(),
     }
@@ -1151,6 +1166,19 @@ mod tests {
     }
 
     #[test]
+    fn the_arrows_step_by_the_modifiers_held() {
+        assert_eq!(nudge_step(Modifiers::NONE), Some(1.0));
+        assert_eq!(nudge_step(Modifiers::SHIFT), Some(10.0));
+        assert_eq!(nudge_step(CTRL), Some(0.1));
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(nudge_step(ctrl_shift), None);
+        assert_eq!(nudge_step(Modifiers::ALT), None);
+    }
+
+    #[test]
     fn a_plain_key_given_to_a_file_command_does_not_fire_while_typing() {
         let mut s = Shortcuts::default();
         assert_eq!(s.assign(Command::SaveAs, None, sc(NONE, Key::A)), Ok(()));
@@ -1184,6 +1212,10 @@ mod tests {
         );
         assert_eq!(
             s.assign(Command::Quit, None, sc(NONE, Key::ArrowUp)),
+            Err(Command::Nudge)
+        );
+        assert_eq!(
+            s.assign(Command::Quit, None, sc(CMD, Key::ArrowLeft)),
             Err(Command::Nudge)
         );
         assert!(s.get(Command::Quit).is_empty());

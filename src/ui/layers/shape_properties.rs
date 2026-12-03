@@ -73,13 +73,15 @@ pub(super) fn shape_section(
                         ui.label(tr!("SHAPE_CORNER_RADIUS"));
                         let max = s.size[0].min(s.size[1]) / 2.0;
                         ui.horizontal(|ui| {
-                            changed |= variables_ui::field(
-                                ui,
-                                &mut layer.bindings,
-                                Field::CornerRadius,
-                                &mut s.corner_radius,
-                                |d| d.range(0.0..=max).speed(0.1).fixed_decimals(1),
-                            )
+                            changed |= super::prefixed_icon(ui, corner_icon, |ui| {
+                                variables_ui::field(
+                                    ui,
+                                    &mut layer.bindings,
+                                    Field::CornerRadius,
+                                    &mut s.corner_radius,
+                                    |d| d.range(0.0..=max).speed(0.1).fixed_decimals(1),
+                                )
+                            })
                             .changed();
                             unit(ui, "mm");
                         });
@@ -277,4 +279,26 @@ pub(super) fn shape_section(
         },
     );
     changed
+}
+
+/// A rounded corner, a field's icon for a corner radius: an edge up, the curve, an edge
+/// to the right; in the weak text color, as [variables_ui::kind_icon]'s.
+pub fn corner_icon(ui: &mut egui::Ui) {
+    let side = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let color = ui.visuals().weak_text_color();
+        let stroke = egui::Stroke::new(crate::ui::tokens::STROKE, color);
+        let r = rect.shrink(side * 0.22);
+        let rad = r.width() * 0.55;
+        let c = r.left_top() + egui::vec2(rad, rad);
+        let mut line = vec![r.left_bottom()];
+        line.extend((0..=8).map(|i| {
+            let t = std::f32::consts::PI * (1.0 + 0.5 * i as f32 / 8.0);
+            c + rad * egui::vec2(t.cos(), t.sin())
+        }));
+        line.push(r.right_top());
+        ui.painter().add(egui::Shape::line(line, stroke));
+    }
+    response.on_hover_text(tr!("SHAPE_CORNER_RADIUS"));
 }

@@ -40,31 +40,46 @@ fn template_check_preview() {
     let Ok(path) = std::env::var("TEMPLATE_CHECK_PREVIEW") else {
         return;
     };
-    let problem = |severity, text: &str, layer| Problem {
+    use crate::template::check::Item;
+    let problem = |item, severity, text: &str, layer| Problem {
         severity,
         text: text.to_owned(),
         layer,
+        item,
     };
     let problems = [
-        problem(Severity::Warning, "Menu buttons: no shapes", None),
         problem(
+            Item::Properties,
+            Severity::Error,
+            "The template needs a description to be saved.",
+            None,
+        ),
+        problem(
+            Item::Shapes,
+            Severity::Warning,
+            "Menu buttons: no shapes",
+            None,
+        ),
+        problem(
+            Item::Holes,
             Severity::Error,
             "Action buttons: Circle 30.0 mm crosses the outline",
             Some(1),
         ),
         problem(
+            Item::Holes,
             Severity::Error,
             "Circle 24.0 mm (Action buttons) and Circle 30.0 mm (Action buttons) overlap",
             Some(2),
         ),
     ];
-    crate::ui::preview::render(&path, egui::vec2(560.0, 260.0), |ui| {
+    crate::ui::preview::render(&path, egui::vec2(560.0, 420.0), |ui| {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(260.0);
-                problem_list(ui, &problems, Some(1));
+                checklist(ui, &problems, Some(1));
                 ui.add_space(12.0);
-                problem_list(ui, &[], None);
+                checklist(ui, &[], None);
             });
             ui.add_space(16.0);
             ui.vertical(|ui| {

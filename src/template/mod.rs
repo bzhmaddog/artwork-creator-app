@@ -132,6 +132,10 @@ pub struct TemplateConfig {
     /// Who makes the controller ("Cosmox"): the templates are listed by vendor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vendor: Option<String>,
+    /// What the template is for, in one line of English ("16-button arcade controller"):
+    /// shown under its name in a template repository's index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Which version of the template this is ("1.2"), shown to tell copies apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -179,7 +183,7 @@ pub struct TemplateConfig {
     /// kept from one editing to the next, never shown anywhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<crate::document::Guide>,
-    /// Fields this app doesn't know (`engines`, `description`, `texts`, or fields added
+    /// Fields this app doesn't know (`engines`, `texts`, or fields added
     /// by later apps), kept as they are so that saving a template never removes them.
     /// Written last, in alphabetical order (whatever their order in the file); nothing is
     /// written for a template without any.
@@ -496,7 +500,7 @@ impl TemplateEntry {
                 std::fs::write(&path, data.as_slice()).map_err(|e| cannot(&path, e))?;
             }
             // Everything else is kept, the fields this app doesn't know too (see
-            // `TemplateConfig::extra`): its description and translations, and its
+            // `TemplateConfig::extra`): its description, its translations, and its
             // `engines`, since the copy, though the user's own, is drawn for the same
             // app versions as the template it was made from.
             let mut config = self.config.clone();
@@ -1402,7 +1406,6 @@ pub(crate) mod tests {
     pub(crate) fn unknown_fields() -> serde_json::Map<String, serde_json::Value> {
         let fields = serde_json::json!({
             "engines": {"app": ">=0.25.0"},
-            "description": "16-button arcade controller",
             "texts": {"fr-FR": {"16-button arcade controller": "Manette d'arcade à 16 boutons"}},
             "future": 1
         });
@@ -1940,16 +1943,22 @@ pub(crate) mod tests {
 
     #[test]
     fn fields_the_app_doesnt_know_are_read_and_written_again() {
-        let mut json = serde_json::json!({"name": "T16", "version": "1.0"});
+        let mut json = serde_json::json!({"name": "T16", "version": "1.0",
+            "description": "16-button arcade controller"});
         json.as_object_mut().unwrap().extend(unknown_fields());
         let config: TemplateConfig = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(config.name.as_deref(), Some("T16"));
+        assert_eq!(
+            config.description.as_deref(),
+            Some("16-button arcade controller")
+        );
         assert_eq!(config.extra, unknown_fields());
         // Written again: the same fields, the same values; the known ones first.
         assert_eq!(serde_json::to_value(&config).unwrap(), json);
         let text = serde_json::to_string(&config).unwrap();
         assert!(
-            text.find("\"version\"") < text.find("\"engines\""),
+            text.find("\"description\"") < text.find("\"version\"")
+                && text.find("\"version\"") < text.find("\"engines\""),
             "{text}"
         );
         // The template list reads them from the folder.

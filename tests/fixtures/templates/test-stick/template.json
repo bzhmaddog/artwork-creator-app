@@ -1,5 +1,6 @@
 {
   "name": "Test stick",
+  "description": "Test stick with action and menu buttons",
   "version": "1.0",
   "elements": [
     {"kind": "outline", "dxf": "outline.dxf", "name": "Outline"},

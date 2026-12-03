@@ -45,12 +45,15 @@ use crate::render::{Cuts, PlacedElement};
 use crate::template::ElementKind;
 pub use crate::ui::canvas::points::{Drawing, PointEdit};
 use crate::ui::layers;
-pub use measure::Measure;
+pub use measure::{Mark, Measure, MeasureKind, length_field, parse_length, shape_label_rect};
 
 /// Screen points per mm when the page is shown at real size on a 96 DPI screen.
 pub const REAL_SIZE_ZOOM: f32 = 96.0 / 25.4;
-const MIN_ZOOM: f32 = 0.2;
-const MAX_ZOOM: f32 = 80.0;
+/// Screen points per mm at the farthest zoom: 30 %.
+const MIN_ZOOM: f32 = 0.3 * REAL_SIZE_ZOOM;
+/// Screen points per mm at the closest zoom: about 21000 %, a hundredth of a mm 8 points
+/// across (shapes are drawn sharp at any zoom in the template editor).
+const MAX_ZOOM: f32 = 800.0;
 const HANDLE_RADIUS: f32 = 6.0;
 const ROTATE_HANDLE_OFFSET: f32 = 26.0;
 /// Smallest width or height an edge drag can squash a layer to.
@@ -114,6 +117,11 @@ fn paint_proposed(
 }
 
 impl CanvasState {
+    /// Where the tool bar over the canvas' top left was last drawn, on screen.
+    pub(crate) fn bar_rect(&self) -> Rect {
+        self.bar_rect
+    }
+
     /// Frames the page area from `lo` to `hi` (mm) for something the user is asked about,
     /// clear of `bottom` points along the canvas' bottom edge (a bar over it): centered,
     /// zoomed in close: it fills about half the view (with up to `MAX_ROOM_MM` around it,
@@ -327,6 +335,9 @@ pub struct CanvasState {
     pub(crate) rect: Rect,
     /// Where the canvas is on screen, rulers included.
     full_rect: Rect,
+    /// Where the tool bar over the canvas' top left was last drawn, on screen: what is
+    /// shown over the canvas (the scale's label) keeps out of it.
+    bar_rect: Rect,
     drag: Option<Drag>,
     /// A left drag that started on empty canvas pans the view.
     panning: bool,
@@ -339,6 +350,8 @@ pub struct CanvasState {
     pub drawing: Option<Drawing>,
     /// The template reference's scale being set by a known length (see `measure`).
     pub measure: Option<Measure>,
+    /// What Scale measures: the sub-tool picked last.
+    pub measure_kind: MeasureKind,
     /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
     /// page in mm: drawn dotted over everything. Set by the app.
     pub proposed: Vec<Vec<P2>>,
@@ -411,12 +424,14 @@ impl Default for CanvasState {
             compare_safe_area: None,
             rect: Rect::NOTHING,
             full_rect: Rect::NOTHING,
+            bar_rect: Rect::NOTHING,
             drag: None,
             panning: false,
             typing: None,
             points: None,
             drawing: None,
             measure: None,
+            measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
             request: None,
             shape_kind: Default::default(),
@@ -775,7 +790,7 @@ pub fn show(
     };
     points::paint(&painter, doc, &state.points, cam, rect, &look);
     points::paint_drawing(&painter, doc, &state.drawing, cam, rect, hover, keys, &look);
-    measure::paint(ui, &state.measure, cam, rect, hover);
+    measure::paint(ui, &state.measure, cam, rect, state.bar_rect, hover);
     paint_proposed(&painter, &state.proposed, cam, rect, &look);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.
@@ -792,7 +807,7 @@ pub fn show(
         paint_rulers(ui, state, doc.page_mm(), full, rect);
     }
     changed |= guide_dialog(ui.ctx(), doc, state);
-    changed |= measure::dialog(ui.ctx(), doc, &mut state.measure, cam, rect);
+    changed |= measure::dialog(ui.ctx(), doc, &mut state.measure, cam, rect, state.bar_rect);
     changed
 }
 
@@ -803,6 +818,11 @@ const DIVIDER_GRAB: f32 = 6.0;
 /// Half the size of the square around the divider's handle (a circle of radius 12)
 /// where a press grabs the divider, in screen points.
 const HANDLE_DEAD_ZONE: f32 = 24.0;
+
+// For the widget gallery; here, after the code, as the translation keys' scan stops at the
+// first test item.
+#[cfg(test)]
+pub use measure::paint_length_label;
 
 #[cfg(test)]
 mod tests;

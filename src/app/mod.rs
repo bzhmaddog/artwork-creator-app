@@ -15,7 +15,7 @@ pub(crate) use dialogs::{
 };
 use dialogs::{menu_entry, padded, panel_grid};
 use file::modified_time;
-use project_template::problem_list;
+use project_template::checklist;
 pub(crate) use project_template::{origin_mark, template_selector};
 use template_edit::edited_name;
 
@@ -301,6 +301,9 @@ struct TemplateEditing {
     /// Detect shapes was asked while the template has shapes: ask whether to add to them
     /// or replace them.
     confirm_detect: bool,
+    /// How many of the opened template's polygons could be simplified, while the dialog
+    /// offering it is open (see `template_simplify_modal`); 0 otherwise.
+    offer_simplify: usize,
     /// A reference chosen that doesn't say its real size: ask whether to import it.
     reference_to_import: Option<Box<Layer>>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
@@ -888,6 +891,7 @@ impl eframe::App for ArtworkApp {
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_detect_modal(&ctx);
+        self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
         self.template_detect_choice_bar(&ctx);
         self.template_export_modal(&ctx);

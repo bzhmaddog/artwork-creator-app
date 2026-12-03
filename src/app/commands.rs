@@ -14,8 +14,10 @@ impl ArtworkApp {
             ui.menu_button(tr!("MENU_FILE"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
-                // While a template is edited, only Save (it) and Quit.
+                // While a template is edited, only Save (it) and Quit; Save only when the
+                // template check finds no errors.
                 let editing = self.editing.is_some();
+                let check_fails = editing && self.edited_check_fails();
                 let item = |ui: &mut egui::Ui, label: &str, c: Command| {
                     let can = !editing || Self::works_while_editing(c);
                     ui.add_enabled(can, menu_entry(label, keys.get(&c)))
@@ -30,7 +32,13 @@ impl ArtworkApp {
                 ui.add_enabled_ui(!editing && !self.recent.paths().is_empty(), |ui| {
                     ui.menu_button(tr!("MENU_OPEN_RECENT"), |ui| self.recent_menu(ui));
                 });
-                if item(ui, tr!("SAVE"), Command::Save) {
+                let save = ui
+                    .add_enabled(
+                        !check_fails,
+                        menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
+                    )
+                    .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"));
+                if save.clicked() {
                     self.run_command(&ctx, Command::Save);
                 }
                 if item(ui, tr!("SAVE_PROJECT_AS"), Command::SaveAs) {
@@ -239,7 +247,9 @@ impl ArtworkApp {
         }
         // The arrow keys nudge; they cannot be changed.
         let arrows = ctx.input(|i| {
-            let step = if i.modifiers.shift { 10.0 } else { 1.0 };
+            let Some(step) = crate::ui::shortcuts::nudge_step(i.modifiers) else {
+                return [0.0, 0.0];
+            };
             let mut d = [0.0f32, 0.0];
             for (key, v) in [
                 (Key::ArrowLeft, [-step, 0.0]),
@@ -253,6 +263,11 @@ impl ArtworkApp {
             }
             d
         });
+        // While Detect shapes asks which fit to use, they move the shape asked about.
+        if arrows != [0.0, 0.0] && self.nudge_detect_choice(arrows) {
+            ctx.request_repaint();
+            return;
+        }
         // The layer list clicked last: Up and Down select the row above or below.
         let mut arrows = arrows;
         if self.layers_panel.list_focused && !self.point_picked() && arrows[1] != 0.0 {

@@ -191,7 +191,7 @@ fn ui_tokens() {
 #[ignore = "draws docs/widgets.png"]
 fn widget_gallery() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/widgets.png");
-    crate::ui::preview::render(path, vec2(640.0, 1480.0), |ui| {
+    crate::ui::preview::render(path, vec2(640.0, 1660.0), |ui| {
         layers::field_frames(ui);
 
         section(ui, "egui widgets, as the app uses them");
@@ -287,6 +287,14 @@ fn widget_gallery() {
                     variables::field(ui, &mut bindings, Field::Y, &mut y, |d| d.fixed_decimals(1))
                 });
                 layers::unit(ui, "mm");
+                // An icon instead of a letter: a corner radius.
+                let mut radius = 1.6f32;
+                layers::prefixed_icon(ui, layers::corner_icon, |ui| {
+                    variables::field(ui, &mut bindings, Field::CornerRadius, &mut radius, |d| {
+                        d.fixed_decimals(1)
+                    })
+                });
+                layers::unit(ui, "mm");
             });
         });
         row(ui, "Angle dial", |ui| {
@@ -366,6 +374,28 @@ fn widget_gallery() {
             layers::sample_widgets(ui);
         });
 
+        section(ui, "Canvas");
+        row(ui, "Measure label", |ui| {
+            ui.horizontal(|ui| {
+                // While the line or circle is drawn: painted beside it.
+                for diameter in [false, true] {
+                    let (rect, _) = ui.allocate_exact_size(vec2(78.0, 22.0), egui::Sense::hover());
+                    let at = rect.left_bottom() + vec2(3.0, -3.0);
+                    let spot = |s: egui::Vec2| egui::Rect::from_min_size(at - vec2(0.0, s.y), s);
+                    crate::ui::canvas::paint_length_label(ui.painter(), spot, diameter, 28.1);
+                }
+                // Once placed: a field, the length measured faded in it, or the one typed.
+                let mut empty = String::new();
+                use crate::ui::canvas::Mark;
+                crate::ui::canvas::length_field(ui, Mark::Diameter, &mut empty, 28.1, "");
+                let mut typed = "30".to_owned();
+                crate::ui::canvas::length_field(ui, Mark::None, &mut typed, 28.1, "");
+                let mut width = "40.0".to_owned();
+                crate::ui::canvas::length_field(ui, Mark::Name("w"), &mut width, 40.0, "");
+            });
+            ui.weak("drawn (a distance, a diameter), then a field (measured, typed, a width)");
+        });
+
         section(ui, "Messages");
         row(ui, "Toasts", |ui| {
             use crate::ui::toast::{Intent, Toast, card};
@@ -404,7 +434,23 @@ fn widget_gallery() {
             callout::callout_with(ui, Tone::Error, "With a button at its end.", |ui| {
                 let _ = ui.button("Install");
             });
-            callout::callout_small(ui, Tone::Warning, "A small one, under a field.");
+            callout::callout_small(ui, Tone::Warning, "A small one, in a tight place.");
+        });
+        row(ui, "Field errors", |ui| {
+            // A field whose value is wrong: outlined, what is wrong right under it.
+            let mut text = String::new();
+            callout::field_error(ui, Some("The template needs a name to be saved."), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut text).desired_width(240.0))
+            });
+        });
+        row(ui, "Checklist marks", |ui| {
+            ui.horizontal(|ui| {
+                use callout::Status;
+                for s in [Status::Passed, Status::Warning, Status::Failed] {
+                    callout::status_icon(ui, s);
+                }
+                ui.weak("passed, warnings only, failed");
+            });
         });
         row(ui, "Warning marks", |ui| {
             ui.horizontal(|ui| {

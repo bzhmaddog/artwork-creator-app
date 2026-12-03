@@ -10,7 +10,7 @@ use icons::{
     TOOL, aspect_lock, clip_mark, error_mark, expander, eye_toggle, folder_icon, lock_toggle,
     thumbnail,
 };
-pub use icons::{Tool, flat_button, icon_entry, tool_button, tool_icon};
+pub use icons::{Tool, field_icon, flat_button, icon_entry, tool_button, tool_icon};
 use ops::name_mut;
 pub use ops::{
     align, can_clip, can_step, delete, drop_allowed, drop_node, duplicate, flip_group,
@@ -18,10 +18,8 @@ pub use ops::{
     movable_layers, move_step, move_to_end, name_copy, nudge, random_name, rotate_group,
     step_selection, toggle_clip, turned_about, ungroup,
 };
-use properties::{
-    PROP_ROW_GAP, StyleIcon, choice, mm_value, prefixed_icon, prop_grid, style_toggle, wide_row,
-};
-pub use properties::{field_frames, prefixed, properties_panel, section, unit};
+use properties::{PROP_ROW_GAP, StyleIcon, choice, mm_value, prop_grid, style_toggle, wide_row};
+pub use properties::{field_frames, prefixed, prefixed_icon, properties_panel, section, unit};
 pub use reference::reference_section;
 use shape_properties::{shape_section, shape_size};
 use text_properties::text_section;
@@ -779,6 +777,11 @@ pub fn shape_entries(ui: &mut Ui, current: ShapeKind, key: Option<&String>) -> O
     }
     picked
 }
+
+// For the widget gallery; here, after the code, as the translation keys' scan stops at the
+// first test item.
+#[cfg(test)]
+pub use shape_properties::corner_icon;
 
 #[cfg(test)]
 pub(crate) fn sample_widgets(ui: &mut egui::Ui) {

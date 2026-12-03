@@ -181,6 +181,52 @@ pub fn warning_icon(ui: &mut Ui, color: Color32) -> Response {
     response
 }
 
+/// How a checklist item came out (see [status_icon]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Nothing fails it: a check mark in a green circle.
+    Passed,
+    /// Only warnings: "!" in an amber circle.
+    Warning,
+    /// An error fails it: a cross in a red circle.
+    Failed,
+}
+
+/// A checklist item's mark, the size of [warning_icon]: a filled circle in the status'
+/// color, its sign in white.
+pub fn status_icon(ui: &mut Ui, status: Status) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
+    let v = ui.visuals();
+    let fill = match status {
+        Status::Passed => crate::ui::tokens::tip(v),
+        Status::Warning => v.warn_fg_color,
+        Status::Failed => v.error_fg_color,
+    };
+    let c = rect.center();
+    let r = 6.5;
+    let painter = ui.painter();
+    painter.circle_filled(c, r, fill);
+    let stroke = Stroke::new(1.6, Color32::WHITE);
+    let at = |x: f32, y: f32| pos2(c.x + x * r, c.y + y * r);
+    match status {
+        Status::Passed => {
+            painter.add(Shape::line(
+                vec![at(-0.5, 0.0), at(-0.12, 0.38), at(0.5, -0.36)],
+                stroke,
+            ));
+        }
+        Status::Failed => {
+            painter.line_segment([at(-0.38, -0.38), at(0.38, 0.38)], stroke);
+            painter.line_segment([at(0.38, -0.38), at(-0.38, 0.38)], stroke);
+        }
+        Status::Warning => {
+            painter.line_segment([at(0.0, -0.55), at(0.0, 0.15)], stroke);
+            painter.circle_filled(at(0.0, 0.48), 1.0, Color32::WHITE);
+        }
+    }
+    response
+}
+
 /// A warning triangle in `color`, as tall as a line of text, to put in a row or a
 /// button: drawn, so it shows whatever the font has.
 pub fn warning_mark(color: Color32) -> egui::Atom<'static> {
@@ -188,6 +234,56 @@ pub fn warning_mark(color: Color32) -> egui::Atom<'static> {
         let rect = Rect::from_center_size(args.rect.center(), egui::Vec2::splat(13.0));
         paint_warning(ui.painter(), rect, color, ui.visuals().panel_fill);
     })
+}
+
+/// A field and what is wrong with its value, as a web form shows it: when `error` is
+/// set, the field (added by `field`) is outlined in the error color (see
+/// [mark_field]), with `error` in small text of that color right under it, as wide as
+/// the field (see [field_error_text]). Returns the field's response.
+pub fn field_error(
+    ui: &mut Ui,
+    error: Option<&str>,
+    field: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    let Some(error) = error else {
+        return field(ui);
+    };
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = FIELD_ERROR_GAP;
+        let response = field(ui);
+        mark_field(ui, response.rect);
+        field_error_text(ui, error, response.rect.left(), response.rect.width());
+        response
+    })
+    .inner
+}
+
+/// Space between a wrong field and what is wrong with it, in points.
+pub const FIELD_ERROR_GAP: f32 = 4.0;
+
+/// Outlines field `rect` in the error color: its value is wrong. Inside its edge, so a
+/// panel's edge doesn't cut it.
+pub fn mark_field(ui: &Ui, rect: Rect) {
+    let radius = ui.visuals().widgets.inactive.corner_radius;
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.5, ui.visuals().error_fg_color),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// What is wrong with a field, in small text of the error color, from `left` (the
+/// field's left edge, under it) and at most `width` wide.
+pub fn field_error_text(ui: &mut Ui, error: &str, left: f32, width: f32) {
+    let color = ui.visuals().error_fg_color;
+    ui.horizontal(|ui| {
+        ui.add_space((left - ui.cursor().left()).max(0.0));
+        ui.scope(|ui| {
+            ui.set_max_width(width);
+            ui.add(Label::new(RichText::new(error).small().color(color)).wrap());
+        });
+    });
 }
 
 #[cfg(test)]

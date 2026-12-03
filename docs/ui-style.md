@@ -27,6 +27,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   in the tone that fits: `Info`, `Tip`, `Warning` or `Error`. A button acting on what it
   says goes inside it, at its right end (`callout_with`). Data shown for information
   (sizes, counts, paths) stays plain weak text (`ui.weak`).
+- A field whose value is wrong (required and empty, or invalid) is outlined in the error
+  color (inside its edge, so a panel's edge doesn't cut it), with what is wrong in small
+  text of that color right under it, 4 points below, as wide as the
+  field (`callout::field_error`), as a web form shows it: not a callout away from the
+  field. In a row of fields (a variable's), the wrong one is outlined (`mark_field`) and
+  the message goes under the row, from the row's first field (`field_error_text`).
 - Labels can't be selected (`selectable_labels = false` in `app::set_interaction`).
 - Don't add notes, hints or tooltips nobody asked for; one generic message rather than
   one per case.
@@ -51,6 +57,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   `interact_selectable` when on (`properties::style_toggle`).
 
 ## Fields
+
+- Nothing on a row of fields is taller than a field (`interact_size.y`, 20 pt): an
+  angle dial (`DIAL`), an icon button (`layers::field_icon`), a swatch or a toggle
+  beside them is that high or less, so the row keeps the fields' height and its parts
+  line up on their middles. A taller widget makes the row grow down, leaving the others
+  higher than it.
 
 - A unit never goes inside a field or a slider's value box (no `.suffix`/`.prefix`): it
   follows the field with `layers::unit`. A pair of fields on one row (x and y, width and
@@ -91,6 +103,18 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   line up with the effect's other ones (`params_grid`).
 - A button acting on a whole effect (a plugin effect's magic wand, for a new random result) goes in the
   effect's header, at the right, left of its trash, not among its settings.
+- An icon button on a row of fields (a reset after a size) is `layers::field_icon`, the
+  fields' height: a `tool_icon` is taller, and the row, growing down for it, leaves it
+  lower than the fields.
+- A length shown on the canvas beside what it measures (the reference's scale, a
+  detected shape's sizes) is a label in white on `ACCENT`, mm after the value and a
+  painted Ø mark before a diameter's, or its short name ("w", "h", "r") before another's
+  (`canvas::Mark`) (`canvas::paint_length_label`); a value typed for it goes in that
+  label, made a field (`canvas::length_field`: the length measured faded in it until one
+  is typed), not in a separate box. It goes beside a point of what it measures where it
+  fits, else centered above or below it (a circle's: outside it, else inside), and in
+  last resort against the canvas' edge, never over the line or circle it measures; it
+  stays on the canvas, 8 pt at least from its edges, the rulers and the tool bar.
 
 ## Dialogs, menus and notices
 

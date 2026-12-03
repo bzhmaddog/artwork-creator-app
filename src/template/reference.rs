@@ -65,6 +65,12 @@ pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
     })
 }
 
+/// The size of the file at `path` in mm, as [load] places it: its true size, or the guess
+/// for an image that doesn't say its resolution. None if it can't be read.
+pub fn file_size_mm(path: &Path) -> Option<P2> {
+    render(path).ok().map(|r| r.size_mm)
+}
+
 fn render(path: &Path) -> Result<Rendered, String> {
     let fail = |e: &dyn std::fmt::Display| tr!("CANNOT_OPEN_FILE", path = path.display(), e = e);
     let data = std::fs::read(path).map_err(|e| fail(&e))?;

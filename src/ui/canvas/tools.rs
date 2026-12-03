@@ -35,7 +35,7 @@ pub(super) fn tool_bar(
 ) -> bool {
     use crate::ui::layers::Tool as Icon;
     let mut clear = false;
-    egui::Area::new(ui.scope_id().with("tool_bar"))
+    let bar = egui::Area::new(ui.scope_id().with("tool_bar"))
         .fixed_pos(rect.min + vec2(8.0, 8.0))
         .order(egui::Order::Middle)
         .show(ui.ctx(), |ui| {
@@ -111,11 +111,13 @@ pub(super) fn tool_bar(
                     });
                 });
         });
+    state.bar_rect = bar.response.rect;
     clear
 }
 
-/// The template editor's tool bar at the canvas' top left: Select; the ruler, setting
-/// the reference's scale by a known length (on while it is set); the wand, detecting
+/// The template editor's tool bar at the canvas' top left: Select; Scale, the ruler,
+/// setting the reference's scale by a known length (on while it is set; its menu, as the
+/// brush's, picks what it measures: a distance or a diameter); the wand, detecting
 /// shapes on the reference image; then Add shape, its menu of kinds, into the element
 /// selected. What the app must do is left in `state.request`.
 pub(super) fn template_bar(
@@ -134,9 +136,13 @@ pub(super) fn template_bar(
         let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
         format!("{named}\n{text}")
     };
-    let scale_tip = hint(
-        Command::ScaleReference,
-        crate::i18n::tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
+    let scale_tip = format!(
+        "{}\n{}",
+        hint(
+            Command::ScaleReference,
+            crate::i18n::tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
+        ),
+        crate::i18n::tr!("SCALE_KIND_HINT")
     );
     let detect_tip = hint(
         Command::DetectShapes,
@@ -147,7 +153,7 @@ pub(super) fn template_bar(
         (true, Some(s)) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
         (true, None) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE").to_owned(),
     };
-    egui::Area::new(ui.scope_id().with("template_bar"))
+    let bar = egui::Area::new(ui.scope_id().with("template_bar"))
         .fixed_pos(rect.min + vec2(8.0, 8.0))
         .order(egui::Order::Middle)
         .show(ui.ctx(), |ui| {
@@ -162,7 +168,7 @@ pub(super) fn template_bar(
                         if tool_toggle(ui, Icon::Select, !measuring, &tip).clicked() {
                             state.measure = None;
                         }
-                        // Not without a reference to measure on.
+                        // Scale, the ruler; not without a reference to measure on.
                         let ruler = match reference {
                             Some(_) => tool_toggle(ui, Icon::Measure, measuring, &scale_tip),
                             None => crate::ui::layers::tool_icon(
@@ -172,10 +178,16 @@ pub(super) fn template_bar(
                                 crate::i18n::tr!("NO_TEMPLATE_REFERENCE"),
                             ),
                         };
-                        if ruler.clicked()
-                            && let Some(r) = reference
-                        {
-                            state.measure = (!measuring).then(|| Measure::new(r.id));
+                        // As the brush: a click takes it (and keeps it), and opens the
+                        // menu of what it measures.
+                        if let Some(r) = reference {
+                            if ruler.clicked() && !measuring {
+                                state.measure = Some(Measure::new(r.id, state.measure_kind));
+                            }
+                            if let Some(kind) = measure_menu(ui, &ruler, state.measure_kind) {
+                                state.measure_kind = kind;
+                                state.measure = Some(Measure::new(r.id, kind));
+                            }
                         }
                         // Shapes found on an image (PNG or JPEG) only.
                         let tip = if can_detect {
@@ -204,6 +216,7 @@ pub(super) fn template_bar(
                     });
                 });
         });
+    state.bar_rect = bar.response.rect;
 }
 
 /// A tool bar button with `icon`, standing out when `on`, the tool in hand.
@@ -307,13 +320,44 @@ pub(super) fn paint_dropper_sample(
 
 /// The brush button's corner mark, saying it has more kinds, and the menu of them
 /// below it, opened by a click (which also takes the brush): each kind's icon and name.
-pub(super) fn brush_menu(
+/// The Scale button's menu, as the brush's (its corner marked): what it measures, a
+/// distance or a diameter, `current` standing out. Returns the one picked.
+fn measure_menu(
     ui: &egui::Ui,
     button: &egui::Response,
-    brushes: &mut crate::document::paint::Brushes,
-) {
-    use crate::i18n::translate;
+    current: MeasureKind,
+) -> Option<MeasureKind> {
+    use crate::i18n::tr;
     use crate::ui::layers::{Tool as Icon, icon_entry};
+    menu_mark(ui, button);
+    let kinds = [
+        (
+            MeasureKind::Distance,
+            Icon::MeasureDistance,
+            tr!("SCALE_KIND_DISTANCE"),
+        ),
+        (
+            MeasureKind::Diameter,
+            Icon::MeasureDiameter,
+            tr!("SCALE_KIND_DIAMETER"),
+        ),
+    ];
+    let labels = kinds.map(|(_, _, label)| label);
+    let mut picked = None;
+    egui::Popup::menu(button).show(|ui| {
+        for (kind, icon, label) in kinds {
+            if icon_entry(ui, icon, label, &labels, kind == current).clicked() {
+                picked = Some(kind);
+                ui.close();
+            }
+        }
+    });
+    picked
+}
+
+/// The mark of a tool bar button opening a menu: a small triangle in its bottom right
+/// corner.
+fn menu_mark(ui: &egui::Ui, button: &egui::Response) {
     let r = button.rect;
     let color = ui.visuals().widgets.inactive.fg_stroke.color;
     ui.painter().add(Shape::convex_polygon(
@@ -325,6 +369,16 @@ pub(super) fn brush_menu(
         color,
         Stroke::NONE,
     ));
+}
+
+pub(super) fn brush_menu(
+    ui: &egui::Ui,
+    button: &egui::Response,
+    brushes: &mut crate::document::paint::Brushes,
+) {
+    use crate::i18n::translate;
+    use crate::ui::layers::{Tool as Icon, icon_entry};
+    menu_mark(ui, button);
     let labels = crate::document::paint::BrushKind::ALL.map(|k| translate(k.name_key()));
     egui::Popup::menu(button).show(|ui| {
         for kind in crate::document::paint::BrushKind::ALL {

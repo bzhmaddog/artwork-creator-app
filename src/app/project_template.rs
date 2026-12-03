@@ -278,37 +278,69 @@ pub(super) fn problems_tooltip(ui: &mut egui::Ui, problems: &[Problem]) {
     }
 }
 
-/// The Template check panel's contents: the problems found, counted, errors first; one
-/// about a shape is a button selecting it. Returns the layer clicked.
-pub(super) fn problem_list(
+/// The template editor's checklist (see [crate::template::check::Item]): each item
+/// checked when nothing fails it, else with the error or warning mark and its problems
+/// under it, errors first. The properties' problems are shown under their fields in
+/// Template properties, not here. Returns the shape clicked in a problem.
+pub(super) fn checklist(
     ui: &mut egui::Ui,
     problems: &[Problem],
     selected: Option<u64>,
 ) -> Option<u64> {
-    if problems.is_empty() {
-        crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("TEMPLATE_CHECK_OK"));
-        return None;
-    }
-    let mut sorted: Vec<&Problem> = problems.iter().collect();
-    sorted.sort_by_key(|p| p.severity);
-    let errors = sorted
-        .iter()
-        .filter(|p| p.severity == Severity::Error)
-        .count();
-    let warnings = sorted.len() - errors;
-    let counts: Vec<String> = [
-        (errors > 0).then(|| tr_n!("TEMPLATE_CHECK_ERRORS", errors)),
-        (warnings > 0).then(|| tr_n!("TEMPLATE_CHECK_WARNINGS", warnings)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    ui.weak(counts.join(", "));
-    ui.add_space(4.0);
+    use crate::template::check::Item;
     let mut clicked = None;
-    for p in sorted {
+    for item in Item::ALL {
+        let mut mine: Vec<&Problem> = problems.iter().filter(|p| p.item == item).collect();
+        mine.sort_by_key(|p| p.severity);
+        ui.horizontal(|ui| {
+            use crate::ui::callout::{Status, status_icon};
+            let status = match mine.first().map(|p| p.severity) {
+                None => Status::Passed,
+                Some(Severity::Error) => Status::Failed,
+                Some(_) => Status::Warning,
+            };
+            status_icon(ui, status);
+            ui.label(crate::i18n::translate(item.name_key()));
+        });
+        if mine.is_empty() {
+            continue;
+        }
+        ui.indent(("template_checklist_item", item as u8), |ui| {
+            if item == Item::Properties {
+                // Lined up with the problems' texts (see [problem_rows]).
+                ui.horizontal_top(|ui| {
+                    ui.add_space(ui.spacing().button_padding.x);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tr!("TEMPLATE_CHECK_PROPERTIES_HINT")).weak(),
+                        )
+                        .wrap(),
+                    );
+                });
+            } else if let Some(id) = problem_rows(ui, &mine, mine[0].severity, selected) {
+                clicked = Some(id);
+            }
+        });
+    }
+    clicked
+}
+
+/// `problems` of a checklist item whose problems are at worst `worst`, one per row; those
+/// about a shape are buttons selecting it. The item's mark already says how serious they
+/// are: only those less so (a warning in a failed item) have a mark of their own.
+/// Returns the shape clicked.
+pub(super) fn problem_rows(
+    ui: &mut egui::Ui,
+    problems: &[&Problem],
+    worst: Severity,
+    selected: Option<u64>,
+) -> Option<u64> {
+    let mut clicked = None;
+    for p in problems {
         ui.horizontal_top(|ui| {
-            crate::ui::callout::warning_icon(ui, problem_color(ui, p.severity));
+            if p.severity != worst {
+                crate::ui::callout::warning_icon(ui, problem_color(ui, p.severity));
+            }
             match p.layer {
                 Some(id) => {
                     let button = egui::Button::selectable(selected == Some(id), p.text.as_str())
@@ -322,6 +354,8 @@ pub(super) fn problem_list(
                     }
                 }
                 None => {
+                    // Lined up with the text of the buttons.
+                    ui.add_space(ui.spacing().button_padding.x);
                     ui.add(egui::Label::new(p.text.as_str()).wrap());
                 }
             }

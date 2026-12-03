@@ -260,24 +260,18 @@ impl ArtworkApp {
         }
     }
 
-    /// The Template check panel: what makes the template being edited invalid, errors
-    /// first; a click on a problem about a shape selects it.
-    /// It is checked again after every change; Check, at its bottom, checks it again now.
+    /// Whether the template diagnostic finds errors in the template being edited, which
+    /// keep it from being saved.
+    pub(super) fn edited_check_fails(&mut self) -> bool {
+        crate::template::check::has_errors(&self.edited_problems())
+    }
+
+    /// The Template check panel: the checklist (see [checklist]); a click on a problem
+    /// about a shape selects it. It is checked again after every change.
     pub(super) fn template_check_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.edited_problems();
-        if let Some(id) = problem_list(ui, &problems, self.selected) {
+        if let Some(id) = checklist(ui, &problems, self.selected) {
             self.selected = Some(id);
-        }
-        ui.add_space(6.0);
-        let mut check = false;
-        ui.vertical_centered(|ui| {
-            check = ui
-                .button(tr!("CHECK_TEMPLATE_BUTTON"))
-                .on_hover_text(tr!("CHECK_TEMPLATE_AGAIN_HINT"))
-                .clicked();
-        });
-        if check && let Some(editing) = &mut self.editing {
-            editing.check = None;
         }
     }
 
@@ -461,6 +455,66 @@ impl ArtworkApp {
         }
         let from = self.doc.template.clone();
         self.start_template_editing(id, copy_of, from, doc);
+        let simplifiable = crate::template::edit::polygon_choices(&self.doc).len();
+        if let Some(editing) = &mut self.editing {
+            editing.offer_simplify = simplifiable;
+        }
+    }
+
+    /// The question asked when a template opened has polygons that a rounded rectangle
+    /// or a circle follows closely: simplify them (see [Self::simplify_polygons]) or not.
+    pub(super) fn template_simplify_modal(&mut self, ctx: &egui::Context) {
+        let n = self.editing.as_ref().map_or(0, |e| e.offer_simplify);
+        if n == 0 {
+            return;
+        }
+        let (mut accept, mut decline) = (false, false);
+        let response = dialog(ctx, "offer_simplify_shapes").show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.strong(tr!("SIMPLIFY_SHAPES_QUESTION"));
+            ui.add_space(4.0);
+            ui.label(tr_n!("SIMPLIFY_SHAPES_QUESTION_TEXT", n));
+            ui.add_space(8.0);
+            dialog_button_row(ui, |ui| {
+                accept |= ui.button(tr!("SIMPLIFY_SHAPES_ACCEPT")).clicked();
+                decline |= ui.button(tr!("SIMPLIFY_SHAPES_DECLINE")).clicked();
+            });
+        });
+        decline |= response.should_close();
+        if !(accept || decline) {
+            return;
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.offer_simplify = 0;
+        }
+        if accept {
+            self.simplify_polygons();
+        }
+    }
+
+    /// Asks, for each of the template's polygons that a rounded rectangle or a circle
+    /// follows closely, whether to make it that shape, easier to change, in the bar
+    /// **Detect shapes** asks its choices in (see [Self::template_detect_choice_bar]).
+    fn simplify_polygons(&mut self) {
+        let (ids, choices): (Vec<u64>, Vec<_>) = crate::template::edit::polygon_choices(&self.doc)
+            .into_iter()
+            .unzip();
+        let Some(editing) = self.editing.as_mut().filter(|_| !choices.is_empty()) else {
+            return;
+        };
+        editing.detect_choices = Some(DetectChoices {
+            picks: choices.iter().map(|c| c.default_pick()).collect(),
+            found: crate::template::detect::Shapes {
+                choices,
+                ..Default::default()
+            },
+            mode: crate::template::edit::DetectMode::Add,
+            step: 0,
+            revealed: None,
+            dims: DimFields::default(),
+            typed: Vec::new(),
+            reshaping: ids,
+        });
     }
 
     /// Starts a new template named `name`: an empty outline to draw in.
@@ -516,6 +570,7 @@ impl ArtworkApp {
             selected: self.selected.take(),
             confirm_end: false,
             confirm_detect: false,
+            offer_simplify: 0,
             reference_to_import: None,
             detect_choices: None,
             confirm_export: false,
@@ -557,6 +612,21 @@ impl ArtworkApp {
             self.messages.push(tr!("TEMPLATE_NAME_REQUIRED").to_owned());
             return;
         }
+        if config.description.is_none() {
+            self.messages
+                .push(tr!("TEMPLATE_DESCRIPTION_REQUIRED").to_owned());
+            return;
+        }
+        // Not saved with errors: said, with what is wrong in sight.
+        if self.edited_check_fails() {
+            self.messages
+                .push(tr!("TEMPLATE_SAVE_CHECK_FAILS").to_owned());
+            self.show_template_check();
+            return;
+        }
+        let Some(editing) = &self.editing else {
+            return;
+        };
         let id = editing.id.clone().unwrap_or_else(|| {
             let taken: Vec<String> = self.templates.iter().map(|t| t.id.clone()).collect();
             template::unique_folder_name(&edited_name(&self.doc), &taken, &dir)
@@ -595,18 +665,6 @@ impl ArtworkApp {
                     editing.copy_of = None;
                     editing.saved = true;
                     editing.last_saved = Some(SystemTime::now());
-                }
-                // Saved anyway: an unfinished template is worth keeping. Said, with
-                // what is wrong in sight.
-                let errors = self
-                    .edited_problems()
-                    .iter()
-                    .filter(|p| p.severity == Severity::Error)
-                    .count();
-                if errors > 0 {
-                    self.messages
-                        .push(tr_n!("TEMPLATE_SAVED_WITH_ERRORS", errors));
-                    self.show_template_check();
                 }
                 // Listed at once, a new folder too: Delete and Open folder find it. The
                 // project's template is checked again when editing ends.
@@ -844,6 +902,7 @@ impl ArtworkApp {
             return;
         }
         let name = edited_name(&self.doc);
+        let can_save = !self.edited_check_fails();
         let (mut save, mut discard, mut cancel) = (false, false, false);
         let response = dialog(ctx, "confirm_end_template").show(ctx, |ui| {
             ui.set_max_width(420.0);
@@ -856,7 +915,10 @@ impl ArtworkApp {
             );
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                save |= ui.button(tr!("SAVE")).clicked();
+                save |= ui
+                    .add_enabled(can_save, egui::Button::new(tr!("SAVE")))
+                    .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"))
+                    .clicked();
                 cancel |= ui.button(tr!("CANCEL")).clicked();
                 at_left_edge(ui, |ui| {
                     discard |= ui.add(danger_button(tr!("DONT_SAVE"))).clicked();
@@ -1020,12 +1082,13 @@ impl ArtworkApp {
     }
 
     /// Starts setting the scale of the template's reference by a known length on the
-    /// canvas (see `canvas::Measure`).
+    /// canvas, a distance or a diameter as picked last (see `canvas::Measure`).
     pub(super) fn scale_template_reference(&mut self) {
         let Some(id) = crate::template::edit::reference(&self.doc).map(|l| l.id) else {
             return;
         };
-        self.canvas.measure = Some(crate::ui::canvas::Measure::new(id));
+        let kind = self.canvas.measure_kind;
+        self.canvas.measure = Some(crate::ui::canvas::Measure::new(id, kind));
     }
 
     /// Adds the shapes found on the template's reference image (see `template::detect`):
@@ -1065,11 +1128,14 @@ impl ArtworkApp {
             Ok(found) => {
                 if let Some(editing) = &mut self.editing {
                     editing.detect_choices = Some(DetectChoices {
-                        picks: vec![0; found.choices.len()],
+                        picks: found.choices.iter().map(|c| c.default_pick()).collect(),
                         found,
                         mode,
                         step: 0,
                         revealed: None,
+                        dims: DimFields::default(),
+                        typed: Vec::new(),
+                        reshaping: Vec::new(),
                     });
                 }
             }
@@ -1119,7 +1185,8 @@ impl ArtworkApp {
             .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                (act, hovered) = choice_bar(ui, choice, step, n, &mut p.picks[step]);
+                let reshaping = !p.reshaping.is_empty();
+                (act, hovered) = choice_bar(ui, choice, step, n, &mut p.picks[step], reshaping);
             });
         // Not while typing in a field, which Esc and Enter leave.
         if act.is_none() && !ctx.egui_wants_keyboard_input() {
@@ -1157,6 +1224,23 @@ impl ArtworkApp {
                 .reveal(lo, hi, shown.response.rect.height() + 16.0);
             ctx.request_repaint();
         }
+        // The picked fit's sizes, in fields beside it, to set them.
+        let pick = p.picks[step];
+        if let Some(placed) = p
+            .found
+            .choices
+            .get_mut(step)
+            .and_then(|c| c.options.get_mut(pick))
+        {
+            let avoid = [self.canvas.bar_rect(), shown.response.rect];
+            let (cam, key) = (self.canvas.camera, (step, pick));
+            if dimension_fields(ctx, placed, &mut p.dims, key, cam, rect, &avoid) {
+                if !p.typed.contains(&key) {
+                    p.typed.push(key);
+                }
+                ctx.request_repaint();
+            }
+        }
         match act {
             None => {}
             Some(ChoiceAct::Back) => p.step = step.saturating_sub(1),
@@ -1165,13 +1249,52 @@ impl ArtworkApp {
                 let pending = self.editing.as_mut().and_then(|e| e.detect_choices.take());
                 self.canvas.proposed.clear();
                 if act == Some(ChoiceAct::Next)
+                    && let Some(p) = &pending
+                    && !p.reshaping.is_empty()
+                {
+                    self.reshape_polygons(ctx, p);
+                } else if act == Some(ChoiceAct::Next)
                     && let Some(p) = pending
                 {
-                    let found = p.found.resolve(&p.picks);
+                    let typed: Vec<bool> = (p.picks.iter().enumerate())
+                        .map(|(i, &fit)| p.typed.contains(&(i, fit)))
+                        .collect();
+                    let found = p.found.resolve(&p.picks, &typed);
                     self.add_found_shapes(ctx, &found, p.mode);
                 }
             }
         }
+    }
+
+    /// Makes each polygon asked about when the template was opened the rounded rectangle
+    /// picked for it.
+    fn reshape_polygons(&mut self, ctx: &egui::Context, p: &DetectChoices) {
+        let mut changed = false;
+        for ((id, choice), &pick) in p.reshaping.iter().zip(&p.found.choices).zip(&p.picks) {
+            if let Some(placed) = choice.options.get(pick).filter(|o| !o.is_polygon()) {
+                changed |= crate::template::edit::reshape(&mut self.doc, *id, placed);
+            }
+        }
+        if changed {
+            crate::document::shape::sync(ctx, &mut self.doc, true);
+            self.dirty = true;
+        }
+    }
+
+    /// While **Detect shapes** asks which fit to use, moves the shape asked about by `d`
+    /// mm, in every fit (the arrow keys). Whether it was asking.
+    pub(super) fn nudge_detect_choice(&mut self, d: crate::document::P2) -> bool {
+        let Some(p) = self
+            .editing
+            .as_mut()
+            .and_then(|e| e.detect_choices.as_mut())
+        else {
+            return false;
+        };
+        if let Some(choice) = p.found.choices.get_mut(p.step) {
+            choice.translate(d);
+        }
+        true
     }
 
     /// Opens the dialog to choose the reference of the template being edited.
@@ -1269,8 +1392,8 @@ impl ArtworkApp {
             && self.template_manager.is_none()
     }
 
-    /// The Template panel's Edit button, next to the template field. A provided template
-    /// is copied into the user's templates when saved.
+    /// The Template panel's Edit button, a pencil next to the template field. A provided
+    /// template is copied into the user's templates when saved.
     pub(super) fn edit_template_button(&mut self, ui: &mut egui::Ui) {
         let Some(entry) = self.template_to_edit() else {
             return;
@@ -1282,14 +1405,8 @@ impl ArtworkApp {
             _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
         };
         let can = self.can_start_template_editing();
-        if ui
-            .add_enabled(can, egui::Button::new(tr!("EDIT_TEMPLATE_BUTTON")))
-            .on_hover_text(crate::ui::shortcuts::with_key(
-                hint,
-                keys.get(&Command::EditTemplate),
-            ))
-            .clicked()
-        {
+        let tip = crate::ui::shortcuts::with_key(hint, keys.get(&Command::EditTemplate));
+        if crate::ui::layers::tool_button(ui, crate::ui::layers::Tool::Pencil, can, &tip) {
             self.run_command(ui.ctx(), Command::EditTemplate);
         }
     }
@@ -1312,6 +1429,7 @@ fn choice_bar(
     step: usize,
     n: usize,
     pick: &mut usize,
+    reshaping: bool,
 ) -> (Option<ChoiceAct>, Option<usize>) {
     let (mut act, mut hovered) = (None, None);
     let accent = ui.visuals().selection.bg_fill;
@@ -1328,7 +1446,12 @@ fn choice_bar(
                     ui.weak(tr!("DETECTED_CHOICE_HOLE"));
                 }
             });
-            ui.label(tr!("DETECT_SHAPES_CHOICE_TEXT"));
+            ui.label(if reshaping {
+                tr!("POLYGON_RECT_CHOICE_TEXT")
+            } else {
+                tr!("DETECT_SHAPES_CHOICE_TEXT")
+            });
+            ui.weak(tr!("DETECT_SHAPES_CHOICE_NUDGE"));
             ui.add_space(6.0);
             for (i, option) in choice.options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
@@ -1338,7 +1461,9 @@ fn choice_bar(
             }
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                let main = if step + 1 == n {
+                let main = if step + 1 == n && reshaping {
+                    tr!("POLYGON_RECT_FINISH")
+                } else if step + 1 == n {
                     tr!("DETECT_SHAPES_FINISH")
                 } else {
                     tr!("DETECT_SHAPES_NEXT")
@@ -1352,7 +1477,11 @@ fn choice_bar(
                 }
                 at_left_edge(ui, |ui| {
                     let hint = crate::ui::shortcuts::with_key(
-                        tr!("DETECT_SHAPES_CANCEL_HINT"),
+                        if reshaping {
+                            tr!("POLYGON_RECT_CANCEL_HINT")
+                        } else {
+                            tr!("DETECT_SHAPES_CANCEL_HINT")
+                        },
                         Some(&"Esc".to_owned()),
                     );
                     if ui.button(tr!("CANCEL")).on_hover_text(hint).clicked() {
@@ -1370,12 +1499,112 @@ pub(super) struct DetectChoices {
     pub(super) found: crate::template::detect::Shapes,
     /// Added to the template's shapes or replacing them.
     pub(super) mode: crate::template::edit::DetectMode,
-    /// The fit chosen for each of `found.choices`: an index in its options, 0 the closer.
+    /// The fit chosen for each of `found.choices`: an index in its options, 0 the closer;
+    /// at first [default_pick](crate::template::detect::Choice::default_pick).
     pub(super) picks: Vec<usize>,
     /// The choice being asked about.
     pub(super) step: usize,
     /// The choice whose shapes were last brought into view.
     pub(super) revealed: Option<usize>,
+    /// The fields of the picked fit's sizes, on the canvas.
+    pub(super) dims: DimFields,
+    /// The fits whose sizes were typed, as (choice, fit): their sizes are kept as typed
+    /// when the holes are grouped.
+    pub(super) typed: Vec<(usize, usize)>,
+    /// When a template was opened, not detecting: the layers of the polygons asked about,
+    /// one per choice, each made the rounded rectangle picked for it, if it was.
+    pub(super) reshaping: Vec<u64>,
+}
+
+/// The texts of the fields showing a shape's sizes while **Detect shapes** asks about it
+/// (see [dimension_fields]).
+#[derive(Default)]
+pub(super) struct DimFields {
+    /// The choice and the fit they are for.
+    key: Option<(usize, usize)>,
+    texts: Vec<String>,
+    /// The field being typed in, last frame.
+    focused: Option<usize>,
+}
+
+/// The sizes of `placed` (a diameter; a width and a height; and a corner radius), each in
+/// a field on the canvas as the scale's length is, outside the shape and clear of
+/// `avoid` (the bars over the canvas). They start at the sizes detected; what is typed
+/// changes the shape as it is typed. `key` says which choice and fit they are for: their
+/// texts start over for another. Returns true if the shape changed.
+fn dimension_fields(
+    ctx: &egui::Context,
+    placed: &mut crate::template::detect::Placed,
+    fields: &mut DimFields,
+    key: (usize, usize),
+    cam: crate::ui::canvas::Camera,
+    rect: egui::Rect,
+    avoid: &[egui::Rect],
+) -> bool {
+    use crate::template::detect::Dim;
+    use crate::ui::canvas::{Mark, length_field, parse_length, shape_label_rect};
+    let dims = placed.dimensions();
+    let text = |v: f32| format!("{v:.1}");
+    // A radius can be 0: square corners.
+    let parse = |s: &str, dim: Dim| {
+        parse_length(s).or_else(|| {
+            let zero = s.trim().trim_end_matches("mm").trim().parse::<f32>() == Ok(0.0);
+            (dim == Dim::Radius && zero).then_some(0.0)
+        })
+    };
+    if fields.key != Some(key) || fields.texts.len() != dims.len() {
+        fields.key = Some(key);
+        fields.texts = dims.iter().map(|&(_, v)| text(v)).collect();
+        fields.focused = None;
+    }
+    // A field not being typed in shows the shape's size (a radius made smaller by a side).
+    for (i, &(dim, v)) in dims.iter().enumerate() {
+        let shown = parse(&fields.texts[i], dim);
+        if fields.focused != Some(i) && shown.is_none_or(|t| (t - v).abs() > 0.05) {
+            fields.texts[i] = text(v);
+        }
+    }
+    let points: Vec<egui::Pos2> = placed
+        .outline()
+        .into_iter()
+        .map(|q| cam.to_screen(rect, q))
+        .collect();
+    let bounds = egui::Rect::from_points(&points);
+    let mut avoid = avoid.to_vec();
+    let (mut changed, mut focused) = (false, None);
+    for (i, &(dim, v)) in dims.iter().enumerate() {
+        let id = egui::Id::unique("detect_dimension").with(i);
+        let size = ctx
+            .memory(|m| m.area_rect(id))
+            .map_or(egui::vec2(80.0, 20.0), |r| r.size());
+        let at = shape_label_rect(bounds, dim, size, rect, &avoid);
+        avoid.push(at);
+        let mark = match dim {
+            Dim::Diameter => Mark::Diameter,
+            Dim::Width => Mark::Name(tr!("LAYER_WIDTH_PREFIX")),
+            Dim::Height => Mark::Name(tr!("LAYER_HEIGHT_PREFIX")),
+            Dim::Radius => Mark::Name(tr!("DETECTED_RADIUS_PREFIX")),
+        };
+        egui::Area::new(id)
+            .fixed_pos(at.min)
+            .constrain_to(rect)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let tip = tr!("DETECTED_DIMENSION_HINT");
+                let field = length_field(ui, mark, &mut fields.texts[i], v, tip);
+                if field.has_focus() {
+                    focused = Some(i);
+                }
+                if field.changed()
+                    && let Some(t) = parse(&fields.texts[i], dim)
+                {
+                    placed.set_dimension(dim, t);
+                    changed = true;
+                }
+            });
+    }
+    fields.focused = focused;
+    changed
 }
 
 /// The toast saying what **Detect shapes** added, or why it couldn't.
@@ -1418,6 +1647,87 @@ mod tests {
     use super::*;
 
     /// A hole about 3.7 mm across: a rounded rectangle or a circle.
+    #[test]
+    fn a_size_typed_on_the_canvas_changes_the_shape_asked_about() {
+        use crate::template::detect::{Dim, Placed};
+        let ctx = egui::Context::default();
+        let mut placed = Placed::Ellipse {
+            center: [50.0, 50.0],
+            size: [10.0, 10.0],
+            rotation: 0.0,
+        };
+        let mut fields = DimFields::default();
+        let cam = crate::ui::canvas::Camera {
+            zoom: 4.0,
+            pan: egui::Vec2::ZERO,
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let frame = |events: Vec<egui::Event>, placed: &mut Placed, fields: &mut DimFields| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut changed = false;
+            ctx.run_ui(input, |_| {
+                changed = dimension_fields(&ctx, placed, fields, (0, 0), cam, screen, &[]);
+            })
+            .textures_delta
+            .clear();
+            changed
+        };
+        // Twice: an area is sized on its first frame.
+        frame(vec![], &mut placed, &mut fields);
+        frame(vec![], &mut placed, &mut fields);
+        // It shows the diameter detected.
+        assert_eq!(fields.texts, vec!["10.0".to_owned()]);
+        let id = egui::Id::unique("detect_dimension").with(0);
+        let label = ctx.memory(|m| m.area_rect(id)).unwrap();
+        // Outside the circle (180 to 220 points across on screen), right of it.
+        assert!(label.left() > 220.0 && label.width() > 30.0, "{label:?}");
+        let at = label.center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            vec![egui::Event::PointerMoved(at), click(true)],
+            &mut placed,
+            &mut fields,
+        );
+        frame(vec![click(false)], &mut placed, &mut fields);
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let typed = egui::Event::Text("12.5".into());
+        assert!(frame(vec![select_all, typed], &mut placed, &mut fields));
+        assert_eq!(placed.dimensions(), vec![(Dim::Diameter, 12.5)]);
+        assert_eq!(placed.center(), [50.0, 50.0]);
+        // Another fit or choice: its own sizes.
+        let mut rect = Placed::Rect {
+            center: [50.0, 50.0],
+            size: [20.0, 8.0],
+            rotation: 0.0,
+            radius: 2.0,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |_| {
+            dimension_fields(&ctx, &mut rect, &mut fields, (0, 1), cam, screen, &[]);
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(fields.texts, vec!["20.0", "8.0", "2.0"]);
+    }
+
     fn sample_choice() -> crate::template::detect::Choice {
         use crate::template::detect::Placed;
         crate::template::detect::Choice {
@@ -1456,7 +1766,9 @@ mod tests {
             ..Default::default()
         };
         let mut got = (None, None);
-        let mut out = ctx.run_ui(input, |ui| got = choice_bar(ui, &choice, step, 4, pick));
+        let mut out = ctx.run_ui(input, |ui| {
+            got = choice_bar(ui, &choice, step, 4, pick, false)
+        });
         out.textures_delta.clear();
         let texts = out
             .shapes
@@ -1532,7 +1844,7 @@ mod tests {
         crate::template::edit::set_reference(&mut doc, layer);
         let found = crate::template::edit::find_shapes(&doc).unwrap();
         let choice = found.choices.first().cloned().unwrap_or_else(|| {
-            let hole = found.groups.first().and_then(|g| g.first()).copied();
+            let hole = found.groups.first().and_then(|g| g.first()).cloned();
             crate::template::detect::Choice {
                 outline: false,
                 options: hole.into_iter().collect(),
@@ -1588,7 +1900,7 @@ mod tests {
             egui::Area::new(egui::Id::unique("detect_choice_preview_bar"))
                 .pivot(egui::Align2::CENTER_BOTTOM)
                 .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
-                .show(ui.ctx(), |ui| choice_bar(ui, &choice, 0, n, &mut 0));
+                .show(ui.ctx(), |ui| choice_bar(ui, &choice, 0, n, &mut 0, false));
         });
     }
 

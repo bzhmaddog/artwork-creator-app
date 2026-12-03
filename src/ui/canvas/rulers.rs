@@ -47,7 +47,8 @@ pub(super) fn ruler_input(
 /// `RULER_LABEL_SPACING` apart on screen, and how many parts the marks between them cut
 /// that into.
 pub(super) fn ruler_step(zoom: f32) -> (f32, i64) {
-    let mut base = 1.0;
+    // Down to hundredths of a mm, zoomed in close.
+    let mut base = 0.01;
     loop {
         for (m, parts) in [(1.0, 10), (2.0, 4), (5.0, 5)] {
             let step = base * m;
@@ -56,6 +57,23 @@ pub(super) fn ruler_step(zoom: f32) -> (f32, i64) {
             }
         }
         base *= 10.0;
+    }
+}
+
+/// A ruler's number at `mm`, its marks `step` mm apart: as many decimals as the step
+/// has (none for whole mm).
+pub(super) fn ruler_label(mm: f32, step: f32) -> String {
+    let decimals = if step >= 1.0 {
+        0
+    } else {
+        (-step.log10() - 1e-3).ceil() as usize
+    };
+    let s = format!("{mm:.decimals$}");
+    // No "-0" left of the page.
+    if s.trim_start_matches(['-', '0', '.']).is_empty() {
+        s.trim_start_matches('-').to_owned()
+    } else {
+        s
     }
 }
 
@@ -110,7 +128,7 @@ pub(super) fn paint_rulers(ui: &egui::Ui, state: &CanvasState, page: P2, full: R
             };
             clip.line_segment(mark, Stroke::new(1.0, ink));
             if k % parts == 0 {
-                let label = format!("{}", ((k / parts) as f32 * step).round() as i64);
+                let label = ruler_label((k / parts) as f32 * step, step);
                 if axis == 0 {
                     clip.text(
                         pos2(s + 3.0, band.top() + 1.0),
