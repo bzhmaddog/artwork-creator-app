@@ -342,8 +342,11 @@ impl ArtworkApp {
         // While a template is edited: Save saves it; the commands about the project, its
         // template, images, texts and paint do nothing.
         if self.editing.is_some() {
+            // Disabled, as File > Save is, while the template check finds errors.
             if command == Command::Save {
-                self.save_template_edit();
+                if !self.edited_check_fails() {
+                    self.save_template_edit();
+                }
                 return;
             }
             if matches!(command, Command::Export | Command::ExportTemplate) {

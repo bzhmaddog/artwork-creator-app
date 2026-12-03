@@ -338,8 +338,8 @@ to select it). The properties' problems are shown under their fields in Template
 properties (outlined in red, the message right under each), so Properties only says to
 look there. **View > Panels** shows the panel again after it was closed. A
 template with errors can't be saved: **File > Save** is disabled (its tooltip says why),
-and so is Save in the dialog asked when editing ends with unsaved changes; Ctrl+S, and
-saving before an export, say so and show the panel. What is checked:
+and so are its shortcut (Ctrl+S does nothing) and Save in the dialog asked when editing
+ends with unsaved changes; saving before an export says so and shows the panel. What is checked:
 
 - Files and settings: `template.json` can be read, its colors, page and units are
   understood, it has a version of the form x.y, each element names a group that
