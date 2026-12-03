@@ -1550,6 +1550,8 @@ pub(super) struct DimFields {
     texts: Vec<String>,
     /// The field being typed in, last frame.
     focused: Option<usize>,
+    /// The fields' widgets, last frame: Tab goes round them.
+    ids: Vec<egui::Id>,
 }
 
 /// The sizes of `placed` (a diameter; a width and a height; and a corner radius), each in
@@ -1566,10 +1568,43 @@ fn dimension_fields(
     rect: egui::Rect,
     avoid: &[egui::Rect],
 ) -> bool {
-    use crate::template::detect::Dim;
+    use crate::template::detect::{Dim, Placed};
     use crate::ui::canvas::{Mark, length_field, parse_length, shape_label_rect};
-    let dims = placed.dimensions();
+    let mut dims = placed.dimensions();
+    // While its width or height is being typed, an ellipse keeps both fields even when they
+    // are equal for a moment (10 typed on the way to 10.5): a circle with one Ø field
+    // only once the field is left.
+    let typing = fields.key == Some(key) && fields.focused.is_some() && fields.texts.len() == 2;
+    if typing
+        && let Placed::Ellipse { size, .. } = *placed
+        && size[0] == size[1]
+    {
+        dims = vec![(Dim::Width, size[0]), (Dim::Height, size[1])];
+    }
     let text = |v: f32| format!("{v:.1}");
+    // Tab and Shift+Tab go round the fields, not on to the rest of the window.
+    if let Some(i) = fields.focused
+        && fields.ids.len() == dims.len()
+        && dims.len() > 1
+    {
+        let step = ctx.input_mut(|input| {
+            // Shift+Tab first: Tab alone would take it too.
+            if input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
+                Some(dims.len() - 1)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        if let Some(step) = step {
+            let next = fields.ids[(i + step) % dims.len()];
+            ctx.memory_mut(|m| {
+                m.move_focus(egui::FocusDirection::None);
+                m.request_focus(next);
+            });
+        }
+    }
     // A radius can be 0: square corners.
     let parse = |s: &str, dim: Dim| {
         parse_length(s).or_else(|| {
@@ -1597,6 +1632,7 @@ fn dimension_fields(
     let bounds = egui::Rect::from_points(&points);
     let mut avoid = avoid.to_vec();
     let (mut changed, mut focused) = (false, None);
+    fields.ids.clear();
     for (i, &(dim, v)) in dims.iter().enumerate() {
         let id = egui::Id::unique("detect_dimension").with(i);
         let size = ctx
@@ -1617,13 +1653,22 @@ fn dimension_fields(
             .show(ctx, |ui| {
                 let tip = tr!("DETECTED_DIMENSION_HINT");
                 let field = length_field(ui, mark, &mut fields.texts[i], v, tip);
+                fields.ids.push(field.id);
                 if field.has_focus() {
                     focused = Some(i);
                 }
                 if field.changed()
                     && let Some(t) = parse(&fields.texts[i], dim)
                 {
-                    placed.set_dimension(dim, t);
+                    match (&mut *placed, dim) {
+                        // A round ellipse whose side is being typed (see above).
+                        (Placed::Ellipse { size, .. }, Dim::Width | Dim::Height)
+                            if t.is_finite() && t > 0.0 =>
+                        {
+                            size[usize::from(dim == Dim::Height)] = t;
+                        }
+                        _ => placed.set_dimension(dim, t),
+                    }
                     changed = true;
                 }
             });
@@ -1752,6 +1797,159 @@ mod tests {
         .textures_delta
         .clear();
         assert_eq!(fields.texts, vec!["20.0", "8.0", "2.0"]);
+    }
+
+    /// Runs the size fields of `placed` for a frame with `events`.
+    fn run_dims(
+        ctx: &egui::Context,
+        placed: &mut crate::template::detect::Placed,
+        fields: &mut DimFields,
+        events: Vec<egui::Event>,
+    ) {
+        let cam = crate::ui::canvas::Camera {
+            zoom: 4.0,
+            pan: egui::Vec2::ZERO,
+            ..Default::default()
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |_| {
+            dimension_fields(ctx, placed, fields, (0, 0), cam, screen, &[]);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn an_ellipse_typed_round_on_the_way_keeps_its_two_fields() {
+        use crate::template::detect::{Dim, Placed};
+        let ctx = egui::Context::default();
+        let mut placed = Placed::Ellipse {
+            center: [50.0, 50.0],
+            size: [10.0, 8.0],
+            rotation: 0.0,
+        };
+        let mut fields = DimFields::default();
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        // Into the height field.
+        let id = egui::Id::unique("detect_dimension").with(1);
+        let at = ctx.memory(|m| m.area_rect(id)).unwrap().center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![egui::Event::PointerMoved(at), click(true)],
+        );
+        run_dims(&ctx, &mut placed, &mut fields, vec![click(false)]);
+        assert_eq!(fields.focused, Some(1));
+        let all = key(egui::Key::A, egui::Modifiers::COMMAND);
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![all, egui::Event::Text("10".into())],
+        );
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        assert_eq!(fields.texts.len(), 2);
+        assert_eq!(fields.focused, Some(1));
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![egui::Event::Text(".5".into())],
+        );
+        assert_eq!(
+            placed.dimensions(),
+            vec![(Dim::Width, 10.0), (Dim::Height, 10.5)]
+        );
+        // Typed round and left: a circle.
+        let all = key(egui::Key::A, egui::Modifiers::COMMAND);
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![all, egui::Event::Text("10".into())],
+        );
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![key(egui::Key::Escape, Default::default())],
+        );
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        assert_eq!(placed.dimensions(), vec![(Dim::Diameter, 10.0)]);
+        assert_eq!(fields.texts.len(), 1);
+    }
+
+    #[test]
+    fn tab_and_shift_tab_go_round_the_size_fields() {
+        use crate::template::detect::Placed;
+        let ctx = egui::Context::default();
+        let mut placed = Placed::Rect {
+            center: [50.0, 50.0],
+            size: [20.0, 8.0],
+            rotation: 0.0,
+            radius: 2.0,
+        };
+        let mut fields = DimFields::default();
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        let id = egui::Id::unique("detect_dimension").with(0);
+        let at = ctx.memory(|m| m.area_rect(id)).unwrap().center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run_dims(
+            &ctx,
+            &mut placed,
+            &mut fields,
+            vec![egui::Event::PointerMoved(at), click(true)],
+        );
+        run_dims(&ctx, &mut placed, &mut fields, vec![click(false)]);
+        let mut seen = vec![fields.focused];
+        for _ in 0..4 {
+            run_dims(
+                &ctx,
+                &mut placed,
+                &mut fields,
+                vec![key(egui::Key::Tab, Default::default())],
+            );
+            run_dims(&ctx, &mut placed, &mut fields, vec![]);
+            seen.push(fields.focused);
+        }
+        let back = key(egui::Key::Tab, egui::Modifiers::SHIFT);
+        run_dims(&ctx, &mut placed, &mut fields, vec![back]);
+        run_dims(&ctx, &mut placed, &mut fields, vec![]);
+        seen.push(fields.focused);
+        assert_eq!(
+            seen,
+            [0, 1, 2, 0, 1, 0].map(Some).to_vec(),
+            "round the fields"
+        );
     }
 
     fn sample_choice() -> crate::template::detect::Choice {

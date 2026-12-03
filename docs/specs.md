@@ -566,7 +566,10 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   the sizes detected; what is typed in one changes the shape as it is typed (about its
   center; a corner radius stays at most half the shorter side), and the fit's text in
   the bar follows. Another fit, or another shape, shows its own sizes. While typing in
-  one, Enter and Esc leave the field rather than go on or cancel.
+  one, Enter and Esc leave the field rather than go on or cancel; Tab and Shift+Tab go
+  round the shape's fields. An ellipse typed round keeps its w and h fields until the
+  field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
+  circle with its Ø field.
   **Next** (Enter) goes to the next
   choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
   **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. A round hole
