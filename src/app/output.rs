@@ -202,16 +202,12 @@ impl ArtworkApp {
                 tr!("EXPORT_PROGRESS_TITLE")
             });
             ui.add_space(4.0);
-            ui.label(if canceling {
+            let stage = if canceling {
                 tr!("EXPORT_CANCELING")
             } else {
                 stage.as_str()
-            });
-            ui.add(
-                egui::ProgressBar::new(fraction)
-                    .show_percentage()
-                    .animate(true),
-            );
+            };
+            crate::ui::progress::show(ui, stage, fraction);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.weak(format!(

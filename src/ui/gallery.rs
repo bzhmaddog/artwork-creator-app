@@ -120,6 +120,7 @@ fn ui_tokens() {
                     ("ICON_ROW", tokens::ICON_ROW),
                     ("DIAL", tokens::DIAL),
                     ("THUMB", tokens::THUMB),
+                    ("PROGRESS", tokens::PROGRESS),
                 ] {
                     ui.vertical(|ui| {
                         sample(ui, side, fill, 0.0);
@@ -136,6 +137,7 @@ fn ui_tokens() {
                 for (name, r) in [
                     ("RADIUS", tokens::RADIUS),
                     ("RADIUS_CALLOUT", f32::from(tokens::RADIUS_CALLOUT)),
+                    ("RADIUS_PROGRESS", tokens::RADIUS_PROGRESS),
                 ] {
                     sample(ui, 32.0, fill, r);
                     ui.weak(format!("{name}, {r} pt"));
@@ -256,6 +258,10 @@ fn widget_gallery() {
             egui::CollapsingHeader::new("Section")
                 .default_open(false)
                 .show(ui, |_| {});
+        });
+        row(ui, "Progress (ui::progress)", |ui| {
+            ui.set_width(320.0);
+            crate::ui::progress::show(ui, "Finding the regions", 0.42);
         });
 
         section(ui, "Numbers and angles");

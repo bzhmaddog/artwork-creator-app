@@ -42,6 +42,8 @@ pub const ICON_ROW: f32 = 18.0;
 pub const DIAL: f32 = 20.0;
 /// Side of a layer thumbnail.
 pub const THUMB: f32 = 28.0;
+/// Height of a progress bar (`ui::progress`).
+pub const PROGRESS: f32 = 6.0;
 
 // Corner radii, in points.
 
@@ -49,6 +51,8 @@ pub const THUMB: f32 = 28.0;
 pub const RADIUS: f32 = 3.0;
 /// Callouts.
 pub const RADIUS_CALLOUT: u8 = 6;
+/// Progress bars: nearly square.
+pub const RADIUS_PROGRESS: f32 = 1.0;
 
 // Spacing, in points.
 
