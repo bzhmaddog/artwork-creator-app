@@ -337,9 +337,10 @@ error or warning mark, with its problems under it, errors first (click one about
 to select it). The properties' problems are shown under their fields in Template
 properties (outlined in red, the message right under each), so Properties only says to
 look there. **View > Panels** shows the panel again after it was closed. A
-template with errors can't be saved: **File > Save** is disabled (its tooltip says why),
-and so are its shortcut (Ctrl+S does nothing) and Save in the dialog asked when editing
-ends with unsaved changes; saving before an export says so and shows the panel. What is checked:
+template with errors can't be saved or exported: **File > Save** and **File > Export
+template…** are disabled (their tooltips say why), and so is Save in the dialog asked
+when editing ends with unsaved changes; their shortcuts show an error toast instead and
+show the panel. What is checked:
 
 - Files and settings: `template.json` can be read, its colors, page and units are
   understood, it has a version of the form x.y, each element names a group that
@@ -576,7 +577,8 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   [variables](#variables) for its size, which all its holes are linked to:
   `holes1_diameter` for circles, `holes2_width` and `holes2_height` for ellipses and
   rectangles, and `holes2_radius` for rounded corners (the outline's are `outline_width`
-  and so on); the number is the first that gives names no variable has. When the
+  and so on), in English whatever the interface's language; the number is the first that
+  gives names no variable has. When the
   template already has shapes, a dialog first asks whether to **Add** the shapes found to
   them or **Replace all** (the outline elements are emptied, the holes elements removed, and the
   variables left unused deleted: those only their shapes used, and those Detect shapes

@@ -54,7 +54,11 @@ impl ArtworkApp {
                 } else {
                     tr!("EXPORT")
                 };
-                if item(ui, export, Command::Export) {
+                // Nor exported, as it can't be saved, while the check finds errors.
+                let export = ui
+                    .add_enabled(!check_fails, menu_entry(export, keys.get(&Command::Export)))
+                    .on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"));
+                if export.clicked() {
                     self.run_command(&ctx, Command::Export);
                 }
                 if item(ui, tr!("PRINT"), Command::Print) {
@@ -342,9 +346,18 @@ impl ArtworkApp {
         // While a template is edited: Save saves it; the commands about the project, its
         // template, images, texts and paint do nothing.
         if self.editing.is_some() {
-            // Disabled, as File > Save is, while the template check finds errors.
+            // Not saved while the template check finds errors (File > Save is disabled):
+            // said, with what is wrong in sight.
             if command == Command::Save {
-                if !self.edited_check_fails() {
+                if self.edited_check_fails() {
+                    self.toasts.push(Toast::new(
+                        "template_not_saved",
+                        Intent::Error,
+                        tr!("TEMPLATE_NOT_SAVED"),
+                        tr!("TEMPLATE_SAVE_CHECK_FAILS"),
+                    ));
+                    self.show_template_check();
+                } else {
                     self.save_template_edit();
                 }
                 return;

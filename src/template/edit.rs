@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::document::shape::{self, DashStyle, Shape, ShapeKind};
 use crate::document::variables::Field;
 use crate::document::{Document, Group, Layer, Node, Orientation, P2, PageSize};
-use crate::i18n::{tr, tr_noop, translate};
+use crate::i18n::{tr, translate};
 use crate::template::geom::{self, Frame, Made};
 use crate::template::svg::{self as template_svg, SVG_FILE};
 use crate::template::{
@@ -835,18 +835,11 @@ pub struct Added {
     pub variables: usize,
 }
 
-/// A name for variables made by **Detect shapes**: `key`'s text, its `{shape}` (if it
-/// has one) filled with `shape`, or `english` filled the same when the translation
-/// doesn't make a valid name.
-fn variable_name(key: &str, english: &str, shape: &str) -> String {
-    use crate::document::variables::is_valid_name;
-    let fill = |text: &str| crate::i18n::fill(text, &[("shape", &shape)]);
-    let name = fill(translate(key));
-    if is_valid_name(&name) {
-        name
-    } else {
-        fill(english)
-    }
+/// A name for variables made by **Detect shapes**: `pattern`, its `{shape}` (if it has
+/// one) filled with `shape`. In English whatever the app's language, so that they read the
+/// same, and are known again, in every language.
+fn variable_name(pattern: &str, shape: &str) -> String {
+    crate::i18n::fill(pattern, &[("shape", &shape)])
 }
 
 /// The sizes of detected shape `placed` that variables are made for: the fields each one
@@ -854,28 +847,10 @@ fn variable_name(key: &str, english: &str, shape: &str) -> String {
 /// rectangle's width and height, and a rounded rectangle's corner radius.
 fn sizes(placed: &template::detect::Placed, shape: &str) -> Vec<(Vec<Field>, String, f32)> {
     use template::detect::Placed;
-    let diameter = || {
-        variable_name(
-            tr_noop!("DETECTED_VARIABLE_DIAMETER"),
-            "{shape}_diameter",
-            shape,
-        )
-    };
-    let width = || variable_name(tr_noop!("DETECTED_VARIABLE_WIDTH"), "{shape}_width", shape);
-    let height = || {
-        variable_name(
-            tr_noop!("DETECTED_VARIABLE_HEIGHT"),
-            "{shape}_height",
-            shape,
-        )
-    };
-    let radius = || {
-        variable_name(
-            tr_noop!("DETECTED_VARIABLE_RADIUS"),
-            "{shape}_radius",
-            shape,
-        )
-    };
+    let diameter = || variable_name("{shape}_diameter", shape);
+    let width = || variable_name("{shape}_width", shape);
+    let height = || variable_name("{shape}_height", shape);
+    let radius = || variable_name("{shape}_radius", shape);
     match *placed {
         Placed::Ellipse { size, .. } if placed.is_circle() => {
             vec![(vec![Field::Width, Field::Height], diameter(), size[0])]
@@ -1051,14 +1026,13 @@ pub fn has_shapes(doc: &Document) -> bool {
 }
 
 /// Whether `name` is one **Detect shapes** gives its variables: `holes2_width`,
-/// `outline_radius`... (see [link_sizes]), in the app's language or in English.
+/// `outline_radius`... (see [link_sizes]).
 fn made_by_detection(name: &str) -> bool {
-    let both = |key: &str, english: &str| [translate(key).to_owned(), english.to_owned()];
     let sizes = [
-        both(tr_noop!("DETECTED_VARIABLE_DIAMETER"), "{shape}_diameter"),
-        both(tr_noop!("DETECTED_VARIABLE_WIDTH"), "{shape}_width"),
-        both(tr_noop!("DETECTED_VARIABLE_HEIGHT"), "{shape}_height"),
-        both(tr_noop!("DETECTED_VARIABLE_RADIUS"), "{shape}_radius"),
+        "{shape}_diameter",
+        "{shape}_width",
+        "{shape}_height",
+        "{shape}_radius",
     ];
     // What a pattern with `{shape}` in it leaves of `text` for it.
     fn hole<'a>(text: &'a str, pattern: &str) -> Option<&'a str> {
@@ -1066,22 +1040,10 @@ fn made_by_detection(name: &str) -> bool {
         text.strip_prefix(before)?.strip_suffix(after)
     }
     let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
-    sizes
-        .iter()
-        .flatten()
-        .filter_map(|p| hole(name, p))
-        .any(|shape| {
-            let holes = both(tr_noop!("DETECTED_VARIABLE_HOLES"), "holes{shape}");
-            let outline = both(tr_noop!("DETECTED_VARIABLE_OUTLINE"), "outline");
-            holes
-                .iter()
-                .filter_map(|p| hole(shape, p))
-                .any(|n| !n.is_empty() && digits(n))
-                || outline
-                    .iter()
-                    .filter_map(|base| shape.strip_prefix(base.as_str()))
-                    .any(digits)
-        })
+    sizes.iter().filter_map(|p| hole(name, p)).any(|shape| {
+        hole(shape, "holes{shape}").is_some_and(|n| !n.is_empty() && digits(n))
+            || shape.strip_prefix("outline").is_some_and(digits)
+    })
 }
 
 /// Empties the outline elements and removes the holes elements, for
@@ -1190,7 +1152,7 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
         if empty {
             let mut layer = placed_layer(doc, outline);
             added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
-                let name = variable_name(tr_noop!("DETECTED_VARIABLE_OUTLINE"), "outline", "");
+                let name = variable_name("outline", "");
                 if n == 1 { name } else { format!("{name}{n}") }
             });
             if let Some(g) = doc.layers[at].as_group_mut() {
@@ -1223,11 +1185,7 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
         let mut g = element_group(doc, ElementKind::Holes, name, color);
         let mut layers: Vec<Layer> = holes.iter().map(|p| placed_layer(doc, p)).collect();
         added.variables += link_sizes(doc, &mut layers, first, |n| {
-            variable_name(
-                tr_noop!("DETECTED_VARIABLE_HOLES"),
-                "holes{shape}",
-                &n.to_string(),
-            )
+            variable_name("holes{shape}", &n.to_string())
         });
         g.children
             .extend(layers.into_iter().map(|l| Node::Layer(Box::new(l))));
