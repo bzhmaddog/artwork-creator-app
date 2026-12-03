@@ -1205,6 +1205,29 @@ pub fn element_of(doc: &Document, id: u64) -> Option<ElementTag> {
     doc.layers.get(*path.first()?)?.as_group()?.element
 }
 
+/// The page area (mm, smallest corner then largest) the shapes of element `id` cover;
+/// none for a node that isn't an element, or an element without shapes.
+pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
+    fn collect(nodes: &[Node], out: &mut Vec<P2>) {
+        for n in nodes {
+            match n {
+                Node::Layer(l) => out.extend(l.corners()),
+                Node::Group(g) => collect(&g.children, out),
+            }
+        }
+    }
+    let g = doc.node(id)?.as_group().filter(|g| g.element.is_some())?;
+    let mut corners = Vec::new();
+    collect(&g.children, &mut corners);
+    let first = *corners.first()?;
+    Some(corners.iter().fold((first, first), |(lo, hi), q| {
+        (
+            [lo[0].min(q[0]), lo[1].min(q[1])],
+            [hi[0].max(q[0]), hi[1].max(q[1])],
+        )
+    }))
+}
+
 /// **Detect shapes**: the shapes found on the reference image, with the choices left to
 /// the user (see [template::detect::Shapes::resolve]); fails with what makes the
 /// reference unfit.
@@ -1929,6 +1952,40 @@ mod tests {
         let again = add_detected(&mut doc, &found);
         assert!(again.outline_kept);
         assert_eq!(again.shapes, 2);
+    }
+
+    #[test]
+    fn an_element_covers_its_shapes_and_an_empty_one_nothing() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.0, 28.0],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: None,
+            groups: vec![vec![circle(50.0), circle(90.0)]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        add_detected(&mut doc, &found);
+        let holes = doc
+            .layers
+            .iter()
+            .filter_map(Node::as_group)
+            .find(|g| g.element.is_some_and(|e| e.kind == ElementKind::Holes))
+            .unwrap();
+        let (holes, first) = (holes.id, holes.children[0].id());
+        let (lo, hi) = element_bounds(&doc, holes).unwrap();
+        for (got, want) in [lo, hi].concat().into_iter().zip([36.0, 36.0, 104.0, 64.0]) {
+            // Its outline's stroke included.
+            assert!((got - want).abs() <= 0.5, "{lo:?} {hi:?}");
+        }
+        // A shape is no element; an element without shapes covers nothing.
+        assert_eq!(element_bounds(&doc, first), None);
+        let empty = add_element(&mut doc, ElementKind::Holes);
+        assert_eq!(element_bounds(&doc, empty), None);
     }
 
     #[test]

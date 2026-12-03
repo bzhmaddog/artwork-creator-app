@@ -373,32 +373,9 @@ impl ArtworkApp {
         if self.editing.is_none() {
             return;
         }
-        let Some(Node::Group(g)) = self.doc.node(id) else {
-            return;
-        };
-        if g.element.is_none() {
-            return;
+        if let Some((lo, hi)) = crate::template::edit::element_bounds(&self.doc, id) {
+            self.canvas.reveal(lo, hi, 0.0);
         }
-        fn collect(nodes: &[Node], out: &mut Vec<crate::document::P2>) {
-            for n in nodes {
-                match n {
-                    Node::Layer(l) => out.extend(l.corners()),
-                    Node::Group(g) => collect(&g.children, out),
-                }
-            }
-        }
-        let mut corners = Vec::new();
-        collect(&g.children, &mut corners);
-        let Some(&first) = corners.first() else {
-            return;
-        };
-        let (lo, hi) = corners.iter().fold((first, first), |(lo, hi), q| {
-            (
-                [lo[0].min(q[0]), lo[1].min(q[1])],
-                [hi[0].max(q[0]), hi[1].max(q[1])],
-            )
-        });
-        self.canvas.reveal(lo, hi, 0.0);
     }
 
     /// The panels left out now.
