@@ -366,6 +366,41 @@ impl ArtworkApp {
         }
     }
 
+    /// Brings the template element `id` into view, picked in the layer list: zoomed in on
+    /// a small one, out for one larger than the view (see [CanvasState::reveal]). Not a
+    /// shape, nor an element without shapes.
+    pub(super) fn reveal_element(&mut self, id: u64) {
+        if self.editing.is_none() {
+            return;
+        }
+        let Some(Node::Group(g)) = self.doc.node(id) else {
+            return;
+        };
+        if g.element.is_none() {
+            return;
+        }
+        fn collect(nodes: &[Node], out: &mut Vec<crate::document::P2>) {
+            for n in nodes {
+                match n {
+                    Node::Layer(l) => out.extend(l.corners()),
+                    Node::Group(g) => collect(&g.children, out),
+                }
+            }
+        }
+        let mut corners = Vec::new();
+        collect(&g.children, &mut corners);
+        let Some(&first) = corners.first() else {
+            return;
+        };
+        let (lo, hi) = corners.iter().fold((first, first), |(lo, hi), q| {
+            (
+                [lo[0].min(q[0]), lo[1].min(q[1])],
+                [hi[0].max(q[0]), hi[1].max(q[1])],
+            )
+        });
+        self.canvas.reveal(lo, hi, 0.0);
+    }
+
     /// The panels left out now.
     pub(super) fn hidden_panels(&self) -> &'static [PanelId] {
         if self.editing.is_some() {

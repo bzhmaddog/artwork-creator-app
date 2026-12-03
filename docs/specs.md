@@ -446,6 +446,10 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 - A shape selected anywhere (on the canvas, after adding it, with Undo) is shown in the
   list: its element opens if it was closed, and the list scrolls to its row. An element
   closed by hand afterward stays closed until another shape is selected.
+- An element selected in the list (a click on its row, or the arrow keys) is brought
+  into view on the canvas, its shapes centered and filling about half of it: zoomed in on
+  a small one, out for one larger than the view. An element without shapes leaves the
+  view as it is.
 - Every shape belongs to an element: a shape can be dragged from an element to another,
   never out of them, and pasted only into one. Shapes the SVG draws in no element (drawn
   outside its layers in Inkscape, say) are listed at the top in red, with an error mark

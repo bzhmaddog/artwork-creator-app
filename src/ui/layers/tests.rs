@@ -47,6 +47,8 @@ struct Harness {
     reference_section: bool,
     /// The Reference section's Choose button was clicked.
     choose_reference: bool,
+    /// The rows the list said were selected in it, in order.
+    picked: Vec<u64>,
 }
 
 impl Harness {
@@ -66,6 +68,7 @@ impl Harness {
             detect_shapes: false,
             reference_section: false,
             choose_reference: false,
+            picked: Vec::new(),
         };
         h.frame(vec![]);
         h.frame(vec![]);
@@ -84,6 +87,7 @@ impl Harness {
         let mut added = None;
         let mut detect = false;
         let mut choose = false;
+        let mut picked = None;
         let mut out = self.ctx.run_ui(input, |ui| {
             if self.reference_section {
                 let grid = egui::Grid::new("reference").num_columns(2);
@@ -93,7 +97,10 @@ impl Harness {
                 ui.separator();
             }
             // The Layers panel above the Properties panel, as docked by default.
-            added = show(ui, &mut self.doc, &mut self.selected, &mut self.state).add_shape;
+            let out = show(ui, &mut self.doc, &mut self.selected, &mut self.state);
+            added = out.add_shape;
+            // A frame can run twice: the pick is in the first.
+            picked = picked.or(out.picked);
             ui.separator();
             detect |= properties_panel(
                 ui,
@@ -108,6 +115,7 @@ impl Harness {
         self.added_shape = self.added_shape.or(added);
         self.detect_shapes |= detect;
         self.choose_reference |= choose;
+        self.picked.extend(picked);
         out.textures_delta.clear();
         self.cursor = out.platform_output.cursor_icon;
         self.dots = out
@@ -647,6 +655,18 @@ fn clicking_right_of_a_short_name_selects_the_layer() {
     let p = h.label("b");
     h.click(Pos2::new(380.0, p.y));
     assert_eq!(h.selected, Some(2));
+}
+
+#[test]
+fn a_row_selected_in_the_list_is_reported_not_one_selected_elsewhere() {
+    let mut h = Harness::new(doc_with(vec![named(1, "a"), named(2, "b")]));
+    let p = h.label("b");
+    h.click(p);
+    assert_eq!(h.picked, vec![2]);
+    // Selected on the canvas: nothing to bring into view.
+    h.selected = Some(1);
+    h.frame(vec![]);
+    assert_eq!(h.picked, vec![2]);
 }
 
 #[test]

@@ -277,6 +277,10 @@ impl ArtworkApp {
         if self.layers_panel.list_focused && !self.point_picked() && arrows[1] != 0.0 {
             if layers::step_selection(&self.doc, &mut self.selected, arrows[1] > 0.0) {
                 self.layers_panel.scroll_to_selected = true;
+                // As a click on the row: its element brought into view.
+                if let Some(id) = self.selected {
+                    self.reveal_element(id);
+                }
             }
             arrows[1] = 0.0;
         }

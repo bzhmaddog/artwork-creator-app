@@ -195,6 +195,9 @@ pub struct LayersOutput {
     pub detect_shapes: bool,
     /// The height the layer list and its toolbar would take without a limit.
     pub natural_height: f32,
+    /// A row was clicked in the list, selecting it: the template editor brings its
+    /// element into view (as when the arrow keys reach it, see `step_selection`).
+    pub picked: Option<u64>,
 }
 
 /// Clipboard commands, which the app carries out.
@@ -278,6 +281,7 @@ pub fn show(
     state: &mut LayersPanel,
 ) -> LayersOutput {
     let mut out = LayersOutput::default();
+    let before = *selected;
     if state.template_mode && *selected != state.shown_selection {
         state.shown_selection = *selected;
         // Not a change to the document: as when a group is opened by hand.
@@ -712,6 +716,9 @@ pub fn show(
             }
         });
     out.natural_height = list.content_size.y + toolbar;
+    if *selected != before {
+        out.picked = *selected;
+    }
     // A press in the list gives it the arrow keys, a press anywhere else takes them back.
     if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin())) {
         state.list_focused = p.is_some_and(|p| list.inner_rect.contains(p));
