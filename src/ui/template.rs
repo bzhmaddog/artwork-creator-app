@@ -1,4 +1,4 @@
-//! Templates in the app's UI: the dialogs naming a new one and deleting the one edited,
+//! Templates in the app's UI: the dialogs deleting the one edited and naming a copy,
 //! and the form of its settings (its `template.json`) in the Template properties panel.
 //! Provided templates are never changed: editing one makes a copy in the user's
 //! templates when saved.
@@ -15,8 +15,6 @@ const FIELD_WIDTH: f32 = 220.0;
 
 /// A dialog about templates, open over the window.
 pub enum Dialog {
-    /// Names a new template before it is edited.
-    New { name: String, vendor: String },
     /// Asks before deleting the user template being edited.
     Delete {
         /// As shown.
@@ -45,11 +43,6 @@ pub enum Outcome {
     Open,
     /// Closed without doing anything.
     Canceled,
-    /// Start a new template of this name and vendor.
-    New {
-        name: String,
-        vendor: Option<String>,
-    },
     /// Delete the template being edited; the project, if it used it, uses `replacement`
     /// (`None`: no template).
     Delete { replacement: Option<String> },
@@ -61,7 +54,6 @@ impl Dialog {
     /// Shows the dialog and returns what was decided.
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
-            Dialog::New { name, vendor } => new_dialog(ctx, name, vendor),
             Dialog::Delete {
                 name,
                 others,
@@ -153,52 +145,6 @@ fn marquee_label(ui: &mut Ui, text: &str, max_width: f32) -> egui::Response {
         ui.painter().galley(rect.min, galley, color);
     }
     response
-}
-
-/// Asks a new template's name and vendor.
-fn new_dialog(ctx: &egui::Context, name: &mut String, vendor: &mut String) -> Outcome {
-    let mut outcome = Outcome::Open;
-    let response = dialog(ctx, "name_template").show(ctx, |ui| {
-        ui.set_max_width(420.0);
-        ui.strong(tr!("NEW_TEMPLATE_TITLE"));
-        ui.add_space(4.0);
-        crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("NEW_TEMPLATE_INFO"));
-        ui.add_space(6.0);
-        let mut enter = false;
-        egui::Grid::new("new_template_grid")
-            .num_columns(2)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(tr!("TEMPLATE_NAME"));
-                let field = text_field(ui, name, "");
-                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    enter = true;
-                }
-                // Typed over at once.
-                if ui.memory(|m| m.focused().is_none()) {
-                    field.request_focus();
-                }
-                ui.end_row();
-                ui.label(tr!("TEMPLATE_VENDOR"));
-                text_field(ui, vendor, tr!("TEMPLATE_VENDOR_HINT"));
-                ui.end_row();
-            });
-        ui.add_space(8.0);
-        let can = non_empty(name).is_some();
-        let (ok, cancel) = crate::app::dialog_buttons(ui, tr!("NEW_TEMPLATE_BUTTON"), can);
-        if (ok || (enter && can))
-            && let Some(name) = non_empty(name)
-        {
-            let vendor = non_empty(vendor);
-            outcome = Outcome::New { name, vendor };
-        } else if cancel {
-            outcome = Outcome::Canceled;
-        }
-    });
-    if response.should_close() && matches!(outcome, Outcome::Open) {
-        outcome = Outcome::Canceled;
-    }
-    outcome
 }
 
 fn delete_dialog(
@@ -317,6 +263,8 @@ pub struct PropertiesForm {
     orientation: Option<Orientation>,
     /// A page setting the form can't show (an unknown name): kept unless changed.
     page_error: Option<String>,
+    /// The name field takes the focus when next shown (a new template, to be named).
+    pub focus_name: bool,
 }
 
 impl PropertiesForm {
@@ -345,6 +293,7 @@ impl PropertiesForm {
             custom_mm,
             orientation,
             page_error,
+            focus_name: false,
             config,
         }
     }
@@ -471,9 +420,12 @@ impl PropertiesForm {
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label(tr!("TEMPLATE_NAME"));
-                field_error(ui, name_error.as_deref(), |ui| {
+                let name = field_error(ui, name_error.as_deref(), |ui| {
                     text_field(ui, &mut self.name, "")
                 });
+                if std::mem::take(&mut self.focus_name) {
+                    name.request_focus();
+                }
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VENDOR"));
                 text_field(ui, &mut self.vendor, tr!("TEMPLATE_VENDOR_HINT"));
@@ -620,7 +572,7 @@ mod previews {
 
     /// Draws the template dialogs and the settings form, to look at them:
     /// `TEMPLATE_DIALOGS_PREVIEW=out cargo test template_dialogs_preview -- --ignored`
-    /// writes out-new.png, out-properties.png and out-delete.png.
+    /// writes out-properties.png, out-delete.png and out-edit-copy.png.
     #[test]
     #[ignore]
     fn template_dialogs_preview() {
@@ -633,25 +585,16 @@ mod previews {
                  "page": { "size": "A4", "orientation": "landscape" } }"#,
         )
         .unwrap();
-        let dialogs = [
-            (
-                "new",
-                Dialog::New {
-                    name: "T16".into(),
-                    vendor: String::new(),
-                },
-            ),
-            (
-                "delete",
-                Dialog::Delete {
-                    name: "Cosmox - T16".into(),
-                    others: Some(crate::template::scan(
-                        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"),
-                    )),
-                    replacement: None,
-                },
-            ),
-        ];
+        let dialogs = [(
+            "delete",
+            Dialog::Delete {
+                name: "Cosmox - T16".into(),
+                others: Some(crate::template::scan(
+                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"),
+                )),
+                replacement: None,
+            },
+        )];
         let dialogs = dialogs.into_iter().chain([(
             "edit-copy",
             Dialog::EditCopy {

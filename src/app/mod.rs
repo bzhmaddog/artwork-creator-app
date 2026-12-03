@@ -310,6 +310,8 @@ struct TemplateEditing {
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
     detecting: Option<template_edit::DetectJob>,
+    /// A new template: its name field in Template properties takes the focus.
+    name_first: bool,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
     /// it first.
     confirm_export: bool,

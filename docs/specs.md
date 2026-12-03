@@ -56,7 +56,7 @@ artwork is clipped to the panel outline and left blank in the holes.
 - **View**: Panels (show or hide each panel, reset the layout), Theme (System, Light,
   Dark), Language, Keyboard shortcuts….
 - **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
-  [Template repositories](#template-repositories)), New template…, Edit
+  [Template repositories](#template-repositories)), New template, Edit
   template…, Delete template…, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
@@ -357,8 +357,9 @@ show the panel. What is checked:
 ## Template editor
 
 - **Edit** (a pencil) next to the Template panel's template field, or **Tools > Templates >
-  Edit template...**, opens the project's template; **Tools > Templates > New template...** a
-  new one. The project is put aside and the template opens in the window, under a colored
+  Edit template...**, opens the project's template; **Tools > Templates > New template** a
+  new one at once, without asking anything: untitled, with the Template properties panel
+  open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
   bar saying which one, with **Back to project** (ends editing, asking to save first).
   **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
   nothing, while the template manager is open or an imported template waits for a choice.

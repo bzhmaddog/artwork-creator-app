@@ -430,12 +430,7 @@ impl ArtworkApp {
             Command::LockGuides => self.canvas.lock_guides ^= true,
             Command::ClearGuides => self.dirty |= canvas::clear_guides(&mut self.doc),
             Command::KeyboardShortcuts => self.open_shortcuts(),
-            Command::NewTemplate => {
-                self.template_dialog = Some(crate::ui::template::Dialog::New {
-                    name: String::new(),
-                    vendor: String::new(),
-                });
-            }
+            Command::NewTemplate => self.new_template(),
             Command::ImportTemplate => self.pick_template_archive(ctx),
             Command::EditTemplate => self.edit_template(None),
             Command::ExportTemplate => self.ask_export_template(ctx),

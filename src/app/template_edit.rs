@@ -119,7 +119,8 @@ pub(super) fn edited_name(doc: &Document) -> String {
     let Some(config) = crate::template::edit::config(doc) else {
         return String::new();
     };
-    let name = config.name.clone().unwrap_or_default();
+    // A new template, not named yet.
+    let name = (config.name.clone()).unwrap_or_else(|| tr!("UNTITLED_TEMPLATE").to_owned());
     match &config.vendor {
         Some(v) => format!("{v} - {name}"),
         None => name,
@@ -172,6 +173,7 @@ impl ArtworkApp {
         let Some((form, seen)) = &mut editing.form else {
             return;
         };
+        form.focus_name |= std::mem::take(&mut editing.name_first);
         let (config, compare_clicked) = form.show(ui, compare, &compare_hint);
         if let Some(config) = &config {
             *seen = config.clone();
@@ -518,16 +520,10 @@ impl ArtworkApp {
         });
     }
 
-    /// Starts a new template named `name`: an empty outline to draw in.
-    pub(super) fn new_template(
-        &mut self,
-        _ctx: &egui::Context,
-        name: String,
-        vendor: Option<String>,
-    ) {
+    /// Starts a new template: an empty outline to draw in, named in the Template
+    /// properties panel, opened with its name field in hand.
+    pub(super) fn new_template(&mut self) {
         let config = template::TemplateConfig {
-            name: Some(name),
-            vendor,
             version: Some(template::FIRST_VERSION.to_owned()),
             ..Default::default()
         };
@@ -537,6 +533,10 @@ impl ArtworkApp {
             None,
             crate::template::edit::new_document(config),
         );
+        if let Some(editing) = &mut self.editing {
+            editing.name_first = true;
+            self.panels.set_open(PanelId::TemplateSettings, true);
+        }
     }
 
     /// Puts the project aside and edits `doc`, the template of folder `id`.
@@ -575,6 +575,7 @@ impl ArtworkApp {
             reference_to_import: None,
             detect_choices: None,
             detecting: None,
+            name_first: false,
             confirm_export: false,
             then_quit: false,
             check: None,

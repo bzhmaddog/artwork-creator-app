@@ -821,10 +821,6 @@ impl ArtworkApp {
         }
         let result = match outcome {
             Outcome::Open | Outcome::Canceled => Ok(()),
-            Outcome::New { name, vendor } => {
-                self.new_template(ctx, name, vendor);
-                Ok(())
-            }
             Outcome::Delete { replacement } => self.delete_template(replacement),
             Outcome::EditCopy { name } => {
                 self.edit_template(Some(name));
