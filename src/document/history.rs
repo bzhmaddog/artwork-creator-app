@@ -6,7 +6,9 @@
 //! is one step, and every kind of edit is covered without hooks in the editing code.
 //! Snapshots are cheap: image pixels and textures are shared, not copied.
 
-use crate::document::Document;
+use std::collections::HashMap;
+
+use crate::document::{Document, Node};
 
 /// Oldest steps are dropped beyond this.
 const MAX_STEPS: usize = 200;
@@ -30,9 +32,32 @@ fn snapshot(doc: &Document) -> Document {
     d
 }
 
-/// What gets compared: everything saved to the project file.
+/// What gets compared: everything saved to the project file but which groups are open in
+/// the layer list: opening or closing one (by hand, or to show a shape selected on the
+/// canvas) is no edit.
 fn key(doc: &Document) -> String {
-    serde_json::to_string(doc).unwrap_or_default()
+    let mut d = doc.clone();
+    for n in &mut d.layers {
+        n.for_each_node_mut(&mut |n| {
+            if let Node::Group(g) = n {
+                g.expanded = true;
+            }
+        });
+    }
+    serde_json::to_string(&d).unwrap_or_default()
+}
+
+/// Which groups of `doc` are open in the layer list, by id.
+fn open_groups(doc: &mut Document) -> HashMap<u64, bool> {
+    let mut open = HashMap::new();
+    for n in &mut doc.layers {
+        n.for_each_node_mut(&mut |n| {
+            if let Node::Group(g) = n {
+                open.insert(g.id, g.expanded);
+            }
+        });
+    }
+    open
 }
 
 impl History {
@@ -106,7 +131,18 @@ impl History {
 
     /// Copies the current snapshot back into `doc`.
     fn restore(&mut self, doc: &mut Document) {
+        // Groups stay open or closed as they are, that being no edit (see [key]).
+        let open = open_groups(doc);
         *doc = self.current.clone();
+        for n in &mut doc.layers {
+            n.for_each_node_mut(&mut |n| {
+                if let Node::Group(g) = n
+                    && let Some(&e) = open.get(&g.id)
+                {
+                    g.expanded = e;
+                }
+            });
+        }
         self.current_key = key(doc);
     }
 
@@ -213,6 +249,41 @@ mod tests {
         assert_eq!(x(&doc), 0.0);
         assert!(h.redo(&mut doc));
         assert_eq!(x(&doc), 3.0);
+    }
+
+    #[test]
+    fn opening_or_closing_a_group_is_no_edit() {
+        let mut doc = doc_with_layer();
+        let l = Layer::new(5, "b".into(), "b.png".into());
+        doc.layers.push(Node::Group(crate::document::Group {
+            id: 4,
+            name: "g".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: false,
+            children: vec![Node::Layer(Box::new(l))],
+            element: None,
+        }));
+        let open = |doc: &mut Document, e: bool| {
+            if let Some(Node::Group(g)) = doc.layers.last_mut() {
+                g.expanded = e;
+            }
+        };
+        let is_open = |doc: &Document| doc.layers.last().unwrap().as_group().unwrap().expanded;
+        let mut h = History::new(&doc);
+        open(&mut doc, true);
+        h.update(&doc, true);
+        assert!(!h.can_undo() && !h.is_modified());
+        // Undoing an edit leaves the group open.
+        doc.layer_mut(1).unwrap().name = "renamed".into();
+        h.update(&doc, true);
+        assert!(h.undo(&mut doc));
+        assert_eq!(doc.layer(1).unwrap().name, "a");
+        assert!(is_open(&doc));
+        assert!(!h.is_modified());
     }
 
     #[test]

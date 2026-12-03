@@ -146,7 +146,9 @@ its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warn
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
   whether to save them (Save, Don't save or Cancel).
 - Saving a project whose image files are missing warns which layers can't be shown.
-- **Undo / redo** for every change to the project.
+- **Undo / redo** for every change to the project. Opening or closing a group in the layer
+  list is no change: neither an undo step nor an unsaved change (Undo leaves groups as
+  they are).
 - Several windows of the app can be open at once; layers can be copied between them.
 
 ### Autosave and crash recovery
