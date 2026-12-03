@@ -574,6 +574,7 @@ impl ArtworkApp {
             offer_simplify: 0,
             reference_to_import: None,
             detect_choices: None,
+            detecting: None,
             confirm_export: false,
             then_quit: false,
             check: None,
@@ -1103,7 +1104,7 @@ impl ArtworkApp {
         let choosing = self
             .editing
             .as_ref()
-            .is_some_and(|e| e.detect_choices.is_some());
+            .is_some_and(|e| e.detect_choices.is_some() || e.detecting.is_some());
         if crate::template::edit::reference(&self.doc).is_none() || choosing {
             return;
         }
@@ -1124,7 +1125,110 @@ impl ArtworkApp {
         ctx: &egui::Context,
         mode: crate::template::edit::DetectMode,
     ) {
-        match crate::template::edit::find_shapes(&self.doc) {
+        use crate::template::detect::Problem;
+        let Some(reference) = crate::template::edit::reference(&self.doc).cloned() else {
+            return self.toasts.push(detect_toast(&Err(Problem::NotImage)));
+        };
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        // On a thread of its own: a large image takes a moment (see
+        // [Self::detect_progress_window]).
+        let progress = crate::template::detect::Progress::default();
+        let shared = progress.clone();
+        let job = std::thread::spawn(move || {
+            crate::template::detect::detect_layer_with(&reference, &shared)
+        });
+        editing.detecting = Some(DetectJob {
+            job: Some(job),
+            progress,
+            mode,
+            started: Instant::now(),
+        });
+        ctx.request_repaint();
+    }
+
+    /// Once **Detect shapes**' thread has finished: what it found, added or asked about
+    /// (see [Self::template_detect_choice_bar]), or why it couldn't.
+    pub(super) fn poll_detect(&mut self, ctx: &egui::Context) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let Some(running) = &mut editing.detecting else {
+            return;
+        };
+        if running.job.as_ref().is_some_and(|j| !j.is_finished()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        let mode = running.mode;
+        let result = running.job.take().map(std::thread::JoinHandle::join);
+        editing.detecting = None;
+        match result {
+            Some(Ok(found)) => self.detected(ctx, found, mode),
+            Some(Err(_)) | None => {
+                let title = tr!("DETECT_SHAPES_FAILED_TITLE");
+                let text = tr!("DETECT_SHAPES_FAILED_UNEXPECTEDLY");
+                self.toasts
+                    .push(Toast::new("detect_shapes", Intent::Error, title, text));
+            }
+        }
+    }
+
+    /// The window shown while **Detect shapes** runs, as while exporting: what it is
+    /// doing, a progress bar, the time taken and Cancel. Modal: the template can't change
+    /// meanwhile.
+    pub(super) fn detect_progress_window(&mut self, ctx: &egui::Context) {
+        let Some(running) = self.editing.as_ref().and_then(|e| e.detecting.as_ref()) else {
+            return;
+        };
+        let (fraction, stage) = running.progress.get();
+        let canceling = running.progress.is_canceled();
+        let elapsed = running.started.elapsed().as_secs_f32().floor();
+        let mut cancel = false;
+        crate::app::dialog(ctx, "detect-progress").show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.heading(tr!("DETECT_SHAPES_PROGRESS_TITLE"));
+            ui.add_space(4.0);
+            ui.label(if canceling {
+                tr!("EXPORT_CANCELING")
+            } else {
+                stage.as_str()
+            });
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .show_percentage()
+                    .animate(true),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.weak(format!("{elapsed:.0} s"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui
+                        .add_enabled(!canceling, egui::Button::new(tr!("CANCEL")))
+                        .clicked();
+                });
+            });
+        });
+        if cancel {
+            running.progress.cancel();
+        }
+    }
+
+    /// What **Detect shapes** found, or why it found nothing.
+    fn detected(
+        &mut self,
+        ctx: &egui::Context,
+        found: Result<crate::template::detect::Shapes, crate::template::detect::Problem>,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        use crate::template::detect::Problem;
+        match found {
+            Err(Problem::Canceled) => {
+                let title = tr!("DETECT_SHAPES_CANCELED_TITLE");
+                self.toasts
+                    .push(Toast::new("detect_shapes", Intent::Info, title, ""));
+            }
             Err(problem) => self.toasts.push(detect_toast(&Err(problem))),
             Ok(found) if found.choices.is_empty() => self.add_found_shapes(ctx, &found, mode),
             Ok(found) => {
@@ -1539,6 +1643,23 @@ pub(super) struct DetectChoices {
     /// How far each choice was moved with the arrow keys, in mm (none for those missing):
     /// a polygon kept while reshaping is moved by it.
     pub(super) moved: Vec<crate::document::P2>,
+}
+
+/// **Detect shapes** running on a thread of its own: canceled when dropped (editing
+/// ended).
+pub(super) struct DetectJob {
+    job: Option<std::thread::JoinHandle<DetectResult>>,
+    progress: crate::template::detect::Progress,
+    mode: crate::template::edit::DetectMode,
+    started: Instant,
+}
+
+type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
+
+impl Drop for DetectJob {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
 }
 
 /// The texts of the fields showing a shape's sizes while **Detect shapes** asks about it

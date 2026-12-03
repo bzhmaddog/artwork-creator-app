@@ -21,6 +21,8 @@
   "ELEMENT_LINE_COLOR": "Line colour, on screen and in the export",
   "EXPORT_CANCELED": "Export cancelled",
   "EXPORT_CANCELING": "Cancelling…",
+  "DETECT_SHAPES_CANCELED": "Detection was cancelled.",
+  "DETECT_SHAPES_CANCELED_TITLE": "Detection cancelled",
   "EXPORT_TILE_CENTER": "Centre",
   "EXPORT_TILE_OVERLAP_HINT": "Artwork printed on both neighbouring sheets, so one can be trimmed and glued over the other without a gap",
   "EXPORT_TILE_POSITION_HINT": "Moves the sheets over the page, from centred: to keep the joins out of the buttons, for instance. Sheets are added or left out so the page stays covered. You can also drag them on the preview",

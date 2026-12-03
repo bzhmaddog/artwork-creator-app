@@ -1076,14 +1076,6 @@ fn clear_elements(doc: &mut Document) {
     doc.variables.retain(|v| !unused.contains(&v.name));
 }
 
-/// **Detect shapes**: the shapes found on the reference image, with the choices left to
-/// the user (see [template::detect::Shapes::resolve]); fails with what makes the
-/// reference unfit.
-pub fn find_shapes(doc: &Document) -> Result<template::detect::Shapes, template::detect::Problem> {
-    let reference = reference(doc).ok_or(template::detect::Problem::NotImage)?;
-    template::detect::detect_layer(reference)
-}
-
 /// Adds the shapes found (choices made, see [add_detected]), after removing those the
 /// template had when `mode` says so.
 pub fn add_found(doc: &mut Document, found: &template::detect::Shapes, mode: DetectMode) -> Added {
@@ -1211,6 +1203,15 @@ pub fn layer_centers(layer: &Layer) -> Vec<P2> {
 pub fn element_of(doc: &Document, id: u64) -> Option<ElementTag> {
     let path = doc.path_of(id)?;
     doc.layers.get(*path.first()?)?.as_group()?.element
+}
+
+/// **Detect shapes**: the shapes found on the reference image, with the choices left to
+/// the user (see [template::detect::Shapes::resolve]); fails with what makes the
+/// reference unfit.
+#[cfg(test)]
+pub fn find_shapes(doc: &Document) -> Result<template::detect::Shapes, template::detect::Problem> {
+    let reference = reference(doc).ok_or(template::detect::Problem::NotImage)?;
+    template::detect::detect_layer(reference)
 }
 
 #[cfg(test)]

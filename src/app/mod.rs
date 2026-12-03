@@ -308,6 +308,8 @@ struct TemplateEditing {
     reference_to_import: Option<Box<Layer>>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
     detect_choices: Option<template_edit::DetectChoices>,
+    /// Detect shapes running, on a thread of its own.
+    detecting: Option<template_edit::DetectJob>,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
     /// it first.
     confirm_export: bool,
@@ -752,6 +754,7 @@ impl eframe::App for ArtworkApp {
         self.layers_panel.keys = self.shortcuts.texts(&ctx);
         self.canvas.keys = self.layers_panel.keys.clone();
         self.poll_export(&ctx);
+        self.poll_detect(&ctx);
         self.watch_template(&ctx);
         // Undo, redo or a reload may have changed effects or images.
         self.sync_effects(&ctx);
@@ -866,6 +869,7 @@ impl eframe::App for ArtworkApp {
         self.export_window(&ctx);
         self.print_window(&ctx);
         self.export_progress_window(&ctx);
+        self.detect_progress_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);
         }

@@ -535,7 +535,13 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   region large enough to be the panel. It reads a solid panel (a scan of the plate, dark
   on light or light on dark) and a line drawing (shapes then along the lines' middle).
   Transparent parts are background, whatever color is under them: laid over white when
-  what is opaque is mostly dark, over black otherwise.
+  what is opaque is mostly dark, over black otherwise. An image larger than 4096 pixels
+  on a side is reduced to that first, as a JPEG reference is when imported (a pixel is
+  still finer than the sizes' 0.1 mm), so that a large scan takes a moment. Detection
+  runs in the background, with a progress window as an export has (what it is doing:
+  reading the image, finding the regions, fitting the shapes; the time taken; and
+  **Cancel**, after which a toast says it was canceled and nothing is added); the
+  template can't be changed meanwhile.
   Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
   regions under 2.5 mm across (text, dust) are left out. A region no shape fits closely
   (an L, a triangle, a cross), the outline included, is traced along its edge as a

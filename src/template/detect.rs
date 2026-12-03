@@ -25,6 +25,8 @@ use image::GrayImage;
 use crate::document::{Layer, P2};
 use crate::i18n::tr;
 
+pub use crate::export::Progress;
+
 /// The reference files shapes can be detected on.
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 /// Smallest width or height of an image, in pixels.
@@ -57,6 +59,16 @@ const AMBIGUOUS: f32 = 0.5;
 /// scanned a little out of round: the user is offered both.
 const NEAR_ROUND: f32 = 0.1;
 
+/// Largest width or height of the image shapes are detected on, in pixels: a larger one
+/// is reduced to it first, as a JPEG reference is when imported (at 4096 px across
+/// 300 mm, a pixel is 0.07 mm: finer than the sizes' 0.1 mm), so that a large scan
+/// takes a moment, not seconds, and less memory.
+pub const MAX_DETECT_SIDE: u32 = 4096;
+/// Share of the progress bar taken by reading the image (decoding, reducing, making it
+/// gray), then by finding its regions; fitting the shapes takes the rest.
+const READ_SHARE: f32 = 0.3;
+const REGIONS_SHARE: f32 = 0.4;
+
 /// Why shapes can't be detected on an image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
@@ -73,6 +85,8 @@ pub enum Problem {
     Cropped,
     /// No region large enough to be the panel.
     NoPanel,
+    /// The user canceled it.
+    Canceled,
 }
 
 impl Problem {
@@ -89,6 +103,7 @@ impl Problem {
             Problem::LowContrast => tr!("DETECT_SHAPES_LOW_CONTRAST").to_owned(),
             Problem::Cropped => tr!("DETECT_SHAPES_CROPPED").to_owned(),
             Problem::NoPanel => tr!("DETECT_SHAPES_NO_PANEL").to_owned(),
+            Problem::Canceled => tr!("DETECT_SHAPES_CANCELED").to_owned(),
         }
     }
 }
@@ -431,13 +446,21 @@ pub fn can_detect(layer: &Layer) -> bool {
 }
 
 /// The shapes on the reference `layer`, on the page; fails with what makes its image
-/// unfit.
-pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
+/// unfit. Says how far it is in `progress`, and stops (with [Problem::Canceled]) once it
+/// is canceled there: it runs on a thread of its own.
+pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, Problem> {
     if !can_detect(layer) {
         return Err(Problem::NotImage);
     }
     let data = layer.data.as_deref().ok_or(Problem::NotImage)?;
-    let (img, pad) = flatten(&image::load_from_memory(data).map_err(|_| Problem::NotImage)?);
+    progress.set(tr!("DETECT_STEP_READING"), 0.0);
+    let decoded = image::load_from_memory(data).map_err(|_| Problem::NotImage)?;
+    check(progress, READ_SHARE / 3.0)?;
+    let decoded = reduced(decoded);
+    check(progress, READ_SHARE * 2.0 / 3.0)?;
+    let (img, pad) = flatten(&decoded);
+    drop(decoded);
+    check(progress, READ_SHARE)?;
     // The layer's pixels may be the image's at another size.
     let k = [
         layer.size_px[0] as f32 / (img.width() - 2 * pad).max(1) as f32,
@@ -449,7 +472,8 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
         layer.transform.scale[1].abs() * k[1],
     ];
     let px_per_mm = 1.0 / mm[0].max(mm[1]).max(1e-6);
-    let found = detect(&img, px_per_mm)?;
+    let found = detect_with(&img, px_per_mm, progress)?;
+    drop(img);
     let m = layer.affine();
     let rotation = layer.transform.rotation_deg;
     let place = |at: P2, fit: Fit| {
@@ -565,6 +589,31 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
     Ok(shapes)
 }
 
+/// Sets how far detection is (0 to 1), unless it was canceled.
+fn check(progress: &Progress, fraction: f32) -> Result<(), Problem> {
+    if progress.is_canceled() {
+        return Err(Problem::Canceled);
+    }
+    let (_, stage) = progress.get();
+    progress.set(&stage, fraction);
+    Ok(())
+}
+
+/// `img`, reduced to at most [MAX_DETECT_SIDE] pixels across if larger, keeping its
+/// proportions.
+fn reduced(img: image::DynamicImage) -> image::DynamicImage {
+    let side = img.width().max(img.height());
+    if side <= MAX_DETECT_SIDE {
+        return img;
+    }
+    let k = MAX_DETECT_SIDE as f64 / side as f64;
+    let w = ((img.width() as f64 * k).round() as u32).max(1);
+    let h = ((img.height() as f64 * k).round() as u32).max(1);
+    // Averaging each block of pixels: as good as a finer filter for edges at this
+    // reduction, and several times quicker on a large scan.
+    img.thumbnail_exact(w, h)
+}
+
 /// The image in gray, and the pixels added on each side. Its transparent parts are made
 /// background: laid over white when what is opaque is mostly dark (a dark plate), over
 /// black otherwise (the color under a transparent pixel is often the plate's, which would
@@ -572,9 +621,15 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
 /// that background around it, as what lies outside it is transparent too: a plate cut out
 /// to its edges then stands clear of them.
 fn flatten(img: &image::DynamicImage) -> (GrayImage, u32) {
-    let la = img.to_luma_alpha8();
-    if !img.color().has_alpha() || la.pixels().all(|p| p.0[1] == 255) {
+    // Converted once: a large image takes a while.
+    if !img.color().has_alpha() {
         return (img.to_luma8(), 0);
+    }
+    let la = img.to_luma_alpha8();
+    if la.pixels().all(|p| p.0[1] == 255) {
+        let gray = la.pixels().map(|p| p.0[0]).collect();
+        let gray = GrayImage::from_raw(la.width(), la.height(), gray);
+        return (gray.expect("one byte per pixel"), 0);
     }
     let (sum, n) = la
         .pixels()
@@ -850,11 +905,20 @@ fn otsu(px: &[u8]) -> (u8, f32) {
 
 /// Labels the regions of both tones of `fg`, joined by their sides: each pixel's region
 /// index, and the regions.
-fn regions(fg: &[bool], w: usize, h: usize) -> (Vec<u32>, Vec<Region>) {
+fn regions(
+    fg: &[bool],
+    w: usize,
+    h: usize,
+    mut step: impl FnMut(f32) -> Result<(), Problem>,
+) -> Result<(Vec<u32>, Vec<Region>), Problem> {
     let mut label = vec![u32::MAX; w * h];
     let mut out = Vec::new();
     let mut stack = Vec::new();
     for start in 0..w * h {
+        // How far, by rows: often enough for the bar, rarely enough to cost nothing.
+        if start % (w * 64) == 0 {
+            step(start as f32 / (w * h) as f32)?;
+        }
         if label[start] != u32::MAX {
             continue;
         }
@@ -899,7 +963,7 @@ fn regions(fg: &[bool], w: usize, h: usize) -> (Vec<u32>, Vec<Region>) {
         }
         out.push(r);
     }
-    (label, out)
+    Ok((label, out))
 }
 
 /// The corner radius of the region of box `b` for which `inside` holds, in pixels,
@@ -1210,8 +1274,9 @@ fn grow_traced(mut t: Traced, d: f32) -> Traced {
 }
 
 /// The shapes on a grayscale image at `px_per_mm`, in pixels; fails with what makes it
-/// unfit (see the module's description).
-pub fn detect(img: &GrayImage, px_per_mm: f32) -> Result<Detection, Problem> {
+/// unfit (see the module's description). Says how far it is in `progress` (from
+/// [READ_SHARE] to 1), and stops once it is canceled there.
+fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<Detection, Problem> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     if w.min(h) < MIN_SIDE {
         return Err(Problem::TooSmall);
@@ -1240,7 +1305,11 @@ pub fn detect(img: &GrayImage, px_per_mm: f32) -> Result<Detection, Problem> {
         return Err(Problem::Cropped);
     }
     let fg: Vec<bool> = px.iter().map(|&v| (v <= t) != bg_dark).collect();
-    let (label, regions) = regions(&fg, w, h);
+    progress.set(tr!("DETECT_STEP_REGIONS"), READ_SHARE);
+    let (label, regions) = regions(&fg, w, h, |done| {
+        check(progress, READ_SHARE + REGIONS_SHARE * done)
+    })?;
+    progress.set(tr!("DETECT_STEP_FITTING"), READ_SHARE + REGIONS_SHARE);
     let min_panel = (MIN_PANEL_AREA * (w * h) as f32) as usize;
     let panel = regions
         .iter()
@@ -1290,7 +1359,12 @@ pub fn detect(img: &GrayImage, px_per_mm: f32) -> Result<Detection, Problem> {
         out.outline_traced = trace(outline_box, outline_in).map(|t| grow_traced(t, outline_grown));
     }
     let min_hole = (MIN_HOLE_MM * px_per_mm).max(4.0) as usize;
-    for (i, r) in closed {
+    let count = closed.len().max(1) as f32;
+    for (done, (i, r)) in closed.into_iter().enumerate() {
+        check(
+            progress,
+            READ_SHARE + REGIONS_SHARE + (1.0 - READ_SHARE - REGIONS_SHARE) * done as f32 / count,
+        )?;
         if inside.is_some_and(|(j, _)| j == i) {
             continue;
         }
@@ -1308,6 +1382,21 @@ pub fn detect(img: &GrayImage, px_per_mm: f32) -> Result<Detection, Problem> {
         }
     }
     Ok(out)
+}
+
+// For tests; here, after the code, as the translation keys' scan stops at the first
+// test item.
+
+/// [detect_layer_with], without progress.
+#[cfg(test)]
+pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
+    detect_layer_with(layer, &Progress::default())
+}
+
+/// [detect_with], without progress.
+#[cfg(test)]
+pub fn detect(img: &GrayImage, px_per_mm: f32) -> Result<Detection, Problem> {
+    detect_with(img, px_per_mm, &Progress::default())
 }
 
 /// A PNG of a dark plate with holes (see the tests' `plate`), for other modules' tests.
@@ -1350,7 +1439,14 @@ mod tests {
     /// A dark plate (500 × 300 px, from 50, 50) with round holes of 60, 60 and 20 px and
     /// an 80 × 40 px slot, on white.
     pub(super) fn plate() -> GrayImage {
-        image(600, 400, |x, y| {
+        plate_at(1.0)
+    }
+
+    /// [plate], `k` times as many pixels across.
+    fn plate_at(k: f32) -> GrayImage {
+        let side = |v: f32| (v * k).round() as u32;
+        image(side(600.0), side(400.0), |x, y| {
+            let (x, y) = (x / k, y / k);
             in_rect(x, y, [50.0, 50.0, 550.0, 350.0])
                 && !in_circle(x, y, [150.0, 150.0], 60.0)
                 && !in_circle(x, y, [300.0, 150.0], 60.0)
@@ -1946,6 +2042,48 @@ mod tests {
         l.transform.center = [100.0, 100.0];
         l.transform.scale = [mm_per_px; 2];
         l
+    }
+
+    #[test]
+    fn a_large_image_is_reduced_first_and_gives_the_same_shapes() {
+        // 4800 × 3200 px, reduced to 4096 across: the plate's shapes, at the same sizes.
+        let mut png = Vec::new();
+        plate_at(8.0)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let large = detect_layer(&reference("plate.png", png, [4800, 3200], 0.25 / 8.0));
+        let small = detect_layer(&reference(
+            "plate.png",
+            sample_plate_png(),
+            [600, 400],
+            0.25,
+        ));
+        let (large, small) = (large.unwrap(), small.unwrap());
+        let sizes = |s: &Shapes| {
+            let mut v: Vec<P2> = s.groups.iter().flatten().map(Placed::size).collect();
+            v.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            v
+        };
+        assert_eq!(sizes(&large).len(), sizes(&small).len());
+        for (a, b) in sizes(&large).iter().zip(sizes(&small)) {
+            assert!(
+                close(a[0], b[0], 0.3) && close(a[1], b[1], 0.3),
+                "{a:?} {b:?}"
+            );
+        }
+        assert!(close(large.outline.unwrap().size()[0], 125.0, 0.3));
+    }
+
+    #[test]
+    fn detection_says_how_far_it_is_and_stops_when_canceled() {
+        let layer = reference("plate.png", sample_plate_png(), [600, 400], 0.25);
+        let progress = Progress::default();
+        assert!(detect_layer_with(&layer, &progress).is_ok());
+        let (fraction, stage) = progress.get();
+        assert!(fraction > 0.9, "{fraction}");
+        assert_eq!(stage, tr!("DETECT_STEP_FITTING"));
+        progress.cancel();
+        assert_eq!(detect_layer_with(&layer, &progress), Err(Problem::Canceled));
     }
 
     #[test]
