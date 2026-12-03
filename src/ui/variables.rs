@@ -630,6 +630,9 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
             // or with another error.
             // What is wrong with the name being typed (or the name itself).
             let mut name_error = None;
+            // Where the name and value fields are, to mark the wrong one and say why under
+            // the row.
+            let (mut name_rect, mut value_rect) = (None, None);
             let error = match inherited(var, &template_vars) {
                 Some(Err(e)) => Some(e),
                 _ => None,
@@ -665,24 +668,25 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                         let id = ui.scope_id().with(("variable_formula", i));
                         let before = var.formula.clone();
                         if let Some(v) = var.value.number_mut() {
-                            changed |= formula_field(
+                            let r = formula_field(
                                 ui,
                                 id,
                                 &mut var.formula,
                                 kind,
                                 &template_vars,
                                 v,
-                                |d| d.speed(0.1).max_decimals(3),
+                                |d| d.speed(0.1).max_decimals(2),
                                 value_width,
-                            )
-                            .changed();
+                            );
+                            value_rect = Some(r.rect);
+                            changed |= r.changed();
                         }
                         changed |= var.formula != before;
                     } else if let Some(v) = var.value.number_mut() {
                         changed |= ui
                             .add_sized(
                                 [value_width, row_height],
-                                DragValue::new(v).speed(0.1).max_decimals(3),
+                                DragValue::new(v).speed(0.1).max_decimals(2),
                             )
                             .changed();
                     }
@@ -698,14 +702,12 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                     };
                     let problem = name_problem(&draft, taken(&draft));
                     let ok = problem.is_none();
-                    let mut edit = egui::TextEdit::singleline(&mut draft)
+                    let edit = egui::TextEdit::singleline(&mut draft)
                         .desired_width(ui.available_width())
                         .hint_text(tr!("VARIABLE_NAME_HINT"));
-                    if !ok || error.is_some() {
-                        edit = edit.text_color(ui.visuals().error_fg_color);
-                    }
                     let r = ui.add(edit);
-                    // The use count; a problem is told in the warning under the row.
+                    name_rect = Some(r.rect);
+                    // The use count; a problem is told under the row.
                     let r = if ok {
                         r.on_hover_text(tr_n!("VARIABLE_USE_COUNT", used[i]))
                     } else {
@@ -724,20 +726,32 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                     name_error = problem;
                 });
             });
-            if let Some(text) = &name_error {
-                crate::ui::callout::callout(ui, crate::ui::callout::Tone::Warning, text);
-                ui.add_space(2.0);
+            // As in a form: the wrong field outlined, what is wrong under the row, from
+            // the name's left edge to the row's end.
+            let formula_error = match (&error, &var.formula) {
+                (Some(FormulaError::UnknownVariable(source)), Some(_)) => Some(tr!(
+                    "INHERITED_VARIABLE_MISSING",
+                    name = var.name,
+                    source = source
+                )),
+                (Some(e), Some(formula)) => {
+                    Some(format!("{} = {formula}: {}", var.name, e.message()))
+                }
+                _ => None,
+            };
+            if let Some(rect) = name_rect.filter(|_| name_error.is_some()) {
+                crate::ui::callout::mark_field(ui, rect);
             }
-            if let (Some(e), Some(formula)) = (&error, &var.formula) {
-                let text = match e {
-                    FormulaError::UnknownVariable(source) => tr!(
-                        "INHERITED_VARIABLE_MISSING",
-                        name = var.name,
-                        source = source
-                    ),
-                    e => format!("{} = {formula}: {}", var.name, e.message()),
-                };
-                crate::ui::callout::callout(ui, crate::ui::callout::Tone::Warning, &text);
+            if let Some(rect) = value_rect.filter(|_| formula_error.is_some()) {
+                crate::ui::callout::mark_field(ui, rect);
+            }
+            let left = name_rect.map_or(ui.cursor().left(), |r| r.left());
+            let width = ui.max_rect().right() - left;
+            for text in [&name_error, &formula_error].into_iter().flatten() {
+                ui.add_space(crate::ui::callout::FIELD_ERROR_GAP - ui.spacing().item_spacing.y);
+                crate::ui::callout::field_error_text(ui, text, left, width);
+            }
+            if name_error.is_some() || formula_error.is_some() {
                 ui.add_space(2.0);
             }
         }

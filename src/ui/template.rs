@@ -1,4 +1,4 @@
-//! Templates in the app's UI: the dialogs naming a new one and deleting the one edited,
+//! Templates in the app's UI: the dialogs deleting the one edited and naming a copy,
 //! and the form of its settings (its `template.json`) in the Template properties panel.
 //! Provided templates are never changed: editing one makes a copy in the user's
 //! templates when saved.
@@ -15,8 +15,6 @@ const FIELD_WIDTH: f32 = 220.0;
 
 /// A dialog about templates, open over the window.
 pub enum Dialog {
-    /// Names a new template before it is edited.
-    New { name: String, vendor: String },
     /// Asks before deleting the user template being edited.
     Delete {
         /// As shown.
@@ -45,11 +43,6 @@ pub enum Outcome {
     Open,
     /// Closed without doing anything.
     Canceled,
-    /// Start a new template of this name and vendor.
-    New {
-        name: String,
-        vendor: Option<String>,
-    },
     /// Delete the template being edited; the project, if it used it, uses `replacement`
     /// (`None`: no template).
     Delete { replacement: Option<String> },
@@ -61,7 +54,6 @@ impl Dialog {
     /// Shows the dialog and returns what was decided.
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
-            Dialog::New { name, vendor } => new_dialog(ctx, name, vendor),
             Dialog::Delete {
                 name,
                 others,
@@ -85,6 +77,27 @@ fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
             .hint_text(hint)
             .desired_width(FIELD_WIDTH.min(ui.available_width())),
     )
+}
+
+/// The description's field: a box of a few lines, the text wrapped in it, as wide as
+/// [text_field]. A description is one line (a template repository refuses others), so a
+/// line break typed or pasted becomes a space.
+fn description_field(ui: &mut Ui, text: &mut String) -> egui::Response {
+    let response = ui.add(
+        egui::TextEdit::multiline(text)
+            .hint_text(tr!("TEMPLATE_DESCRIPTION_HINT"))
+            .desired_rows(3)
+            .desired_width(FIELD_WIDTH.min(ui.available_width())),
+    );
+    if text.contains(['\r', '\n']) {
+        *text = one_line(text);
+    }
+    response
+}
+
+/// `text` with each line break a space (one char for one, so the cursor stays put).
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
 }
 
 /// A one-line label cut to `max_width` with "…"; while the mouse is over a text too
@@ -132,52 +145,6 @@ fn marquee_label(ui: &mut Ui, text: &str, max_width: f32) -> egui::Response {
         ui.painter().galley(rect.min, galley, color);
     }
     response
-}
-
-/// Asks a new template's name and vendor.
-fn new_dialog(ctx: &egui::Context, name: &mut String, vendor: &mut String) -> Outcome {
-    let mut outcome = Outcome::Open;
-    let response = dialog(ctx, "name_template").show(ctx, |ui| {
-        ui.set_max_width(420.0);
-        ui.strong(tr!("NEW_TEMPLATE_TITLE"));
-        ui.add_space(4.0);
-        crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("NEW_TEMPLATE_INFO"));
-        ui.add_space(6.0);
-        let mut enter = false;
-        egui::Grid::new("new_template_grid")
-            .num_columns(2)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(tr!("TEMPLATE_NAME"));
-                let field = text_field(ui, name, "");
-                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    enter = true;
-                }
-                // Typed over at once.
-                if ui.memory(|m| m.focused().is_none()) {
-                    field.request_focus();
-                }
-                ui.end_row();
-                ui.label(tr!("TEMPLATE_VENDOR"));
-                text_field(ui, vendor, tr!("TEMPLATE_VENDOR_HINT"));
-                ui.end_row();
-            });
-        ui.add_space(8.0);
-        let can = non_empty(name).is_some();
-        let (ok, cancel) = crate::app::dialog_buttons(ui, tr!("NEW_TEMPLATE_BUTTON"), can);
-        if (ok || (enter && can))
-            && let Some(name) = non_empty(name)
-        {
-            let vendor = non_empty(vendor);
-            outcome = Outcome::New { name, vendor };
-        } else if cancel {
-            outcome = Outcome::Canceled;
-        }
-    });
-    if response.should_close() && matches!(outcome, Outcome::Open) {
-        outcome = Outcome::Canceled;
-    }
-    outcome
 }
 
 fn delete_dialog(
@@ -286,6 +253,7 @@ pub struct PropertiesForm {
     config: TemplateConfig,
     vendor: String,
     name: String,
+    description: String,
     version: String,
     /// The page it is made for; `None` leaves the project's as it is.
     page: Option<PageSize>,
@@ -295,6 +263,8 @@ pub struct PropertiesForm {
     orientation: Option<Orientation>,
     /// A page setting the form can't show (an unknown name): kept unless changed.
     page_error: Option<String>,
+    /// The name field takes the focus when next shown (a new template, to be named).
+    pub focus_name: bool,
 }
 
 impl PropertiesForm {
@@ -317,11 +287,13 @@ impl PropertiesForm {
         Self {
             vendor: config.vendor.clone().unwrap_or_default(),
             name: config.name.clone().unwrap_or_default(),
+            description: config.description.clone().unwrap_or_default(),
             version: config.version.clone().unwrap_or_default(),
             page,
             custom_mm,
             orientation,
             page_error,
+            focus_name: false,
             config,
         }
     }
@@ -331,6 +303,7 @@ impl PropertiesForm {
         let mut config = self.config.clone();
         config.vendor = non_empty(&self.vendor);
         config.name = non_empty(&self.name);
+        config.description = non_empty(&self.description);
         config.version = non_empty(&self.version);
         if self.page_error.is_none() {
             let size = self.page.map(|p| match p {
@@ -425,18 +398,48 @@ impl PropertiesForm {
     ) -> (Option<TemplateConfig>, bool) {
         let mut compare_clicked = false;
         let before = self.config();
+        use crate::ui::callout::field_error;
+        // What is wrong with the name, description and version, shown under each.
+        let name_error = non_empty(&self.name)
+            .is_none()
+            .then(|| tr!("TEMPLATE_NAME_REQUIRED").to_owned());
+        let description_error = non_empty(&self.description)
+            .is_none()
+            .then(|| tr!("TEMPLATE_DESCRIPTION_REQUIRED").to_owned());
+        let version_error = match non_empty(&self.version) {
+            None => Some(tr!("TEMPLATE_VERSION_REQUIRED").to_owned()),
+            Some(v) if !crate::template::is_valid_version(&v) => {
+                Some(tr!("TEMPLATE_VERSION_INVALID", version = v))
+            }
+            Some(_) => None,
+        };
+        // Room above the first field for its outline when it is wrong.
+        ui.add_space(4.0);
         egui::Grid::new("template_properties_grid")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label(tr!("TEMPLATE_NAME"));
-                text_field(ui, &mut self.name, "");
+                let name = field_error(ui, name_error.as_deref(), |ui| {
+                    text_field(ui, &mut self.name, "")
+                });
+                if std::mem::take(&mut self.focus_name) {
+                    name.request_focus();
+                }
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VENDOR"));
                 text_field(ui, &mut self.vendor, tr!("TEMPLATE_VENDOR_HINT"));
                 ui.end_row();
+                ui.label(tr!("TEMPLATE_DESCRIPTION"));
+                field_error(ui, description_error.as_deref(), |ui| {
+                    description_field(ui, &mut self.description)
+                        .on_hover_text(tr!("TEMPLATE_DESCRIPTION_TOOLTIP"))
+                });
+                ui.end_row();
                 ui.label(tr!("TEMPLATE_VERSION"));
-                text_field(ui, &mut self.version, tr!("TEMPLATE_VERSION_HINT"));
+                field_error(ui, version_error.as_deref(), |ui| {
+                    text_field(ui, &mut self.version, tr!("TEMPLATE_VERSION_HINT"))
+                });
                 ui.end_row();
                 // A copy: the template it was made from, kept as it is.
                 if let Some(source) = &self.config.source {
@@ -468,30 +471,6 @@ impl PropertiesForm {
                 }
                 self.page_rows(ui);
             });
-        if non_empty(&self.name).is_none() {
-            crate::ui::callout::callout_small(
-                ui,
-                crate::ui::callout::Tone::Warning,
-                tr!("TEMPLATE_NAME_REQUIRED"),
-            );
-        }
-        match non_empty(&self.version) {
-            None => {
-                crate::ui::callout::callout_small(
-                    ui,
-                    crate::ui::callout::Tone::Warning,
-                    tr!("TEMPLATE_VERSION_REQUIRED"),
-                );
-            }
-            Some(v) if !crate::template::is_valid_version(&v) => {
-                crate::ui::callout::callout_small(
-                    ui,
-                    crate::ui::callout::Tone::Warning,
-                    &tr!("TEMPLATE_VERSION_INVALID", version = v),
-                );
-            }
-            Some(_) => {}
-        }
         let after = self.config();
         ((after != before).then_some(after), compare_clicked)
     }
@@ -550,12 +529,31 @@ mod tests {
         form.custom_mm = [300.0, 200.0];
         form.vendor = "  ".into();
         form.version = " 1.1 ".into();
+        form.description = " 16-button arcade controller ".into();
         let config = form.config();
         assert_eq!(config.vendor, None);
+        assert_eq!(
+            config.description.as_deref(),
+            Some("16-button arcade controller")
+        );
         assert_eq!(config.version.as_deref(), Some("1.1"));
         assert_eq!(
             config.page.unwrap().size,
             Some(PageSizeConfig::Mm([300.0, 200.0]))
+        );
+    }
+
+    #[test]
+    fn a_description_stays_one_line() {
+        assert_eq!(
+            one_line("16-button\narcade\r\ncontroller"),
+            "16-button arcade  controller"
+        );
+        let mut form = PropertiesForm::new(&config(r#"{ "name": "X" }"#));
+        form.description = one_line("Arcade\ncontroller ");
+        assert_eq!(
+            form.config().description.as_deref(),
+            Some("Arcade controller")
         );
     }
 
@@ -574,7 +572,7 @@ mod previews {
 
     /// Draws the template dialogs and the settings form, to look at them:
     /// `TEMPLATE_DIALOGS_PREVIEW=out cargo test template_dialogs_preview -- --ignored`
-    /// writes out-new.png, out-properties.png and out-delete.png.
+    /// writes out-properties.png, out-delete.png and out-edit-copy.png.
     #[test]
     #[ignore]
     fn template_dialogs_preview() {
@@ -587,25 +585,16 @@ mod previews {
                  "page": { "size": "A4", "orientation": "landscape" } }"#,
         )
         .unwrap();
-        let dialogs = [
-            (
-                "new",
-                Dialog::New {
-                    name: "T16".into(),
-                    vendor: String::new(),
-                },
-            ),
-            (
-                "delete",
-                Dialog::Delete {
-                    name: "Cosmox - T16".into(),
-                    others: Some(crate::template::scan(
-                        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"),
-                    )),
-                    replacement: None,
-                },
-            ),
-        ];
+        let dialogs = [(
+            "delete",
+            Dialog::Delete {
+                name: "Cosmox - T16".into(),
+                others: Some(crate::template::scan(
+                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"),
+                )),
+                replacement: None,
+            },
+        )];
         let dialogs = dialogs.into_iter().chain([(
             "edit-copy",
             Dialog::EditCopy {

@@ -56,8 +56,8 @@ artwork is clipped to the panel outline and left blank in the holes.
 - **View**: Panels (show or hide each panel, reset the layout), Theme (System, Light,
   Dark), Language, Keyboard shortcuts….
 - **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
-  [Template repositories](#template-repositories)), New template…, Edit
-  template…, Delete template…, Open template folder, Check template, Reference…, Set scale…, Compare with source, and
+  [Template repositories](#template-repositories)), New template, Edit
+  template…, Delete template…, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
 - **Help**: About Artwork Creator (version and build date); Update channel, which new
@@ -69,7 +69,7 @@ Menu entries show their current keyboard shortcut.
 ### Panels
 
 Template, Page, View, Print, Variables, Colors in use, Layers and Properties are each a
-panel (the template editor adds Template properties and Template check).
+panel (the template editor adds Template properties and Checklist).
 
 - Drag a panel by its title onto the left or right side of the window to dock it there,
   above or below the other panels of that side (a line shows where it goes), or anywhere
@@ -78,7 +78,8 @@ panel (the template editor adds Template properties and Template check).
 - The menu at the right of a panel's title docks it on either side, floats it, opens it in
   a window of its own (to put it on another screen; keyboard shortcuts work there too) or
   hides it.
-- A click on a docked panel's title folds it.
+- A click on a docked panel's title folds it; the Checklist doesn't fold (no arrow), so
+  its checks stay in sight while a template is edited.
 - Panels on the same side share its height: small ones get what they need, the others
   share the rest and scroll. Drag the edge of a side to widen it (up to 40% of the
   window), or the line between two docked panels to give the one above more or less height
@@ -91,8 +92,8 @@ panel (the template editor adds Template properties and Template check).
 - **Pan**: Space+drag, middle or right drag, or drag on empty canvas (or outside the
   page). Panning never changes the selection. A plain click on empty canvas, without
   dragging, selects nothing.
-- **Zoom**: mouse wheel, Ctrl+scroll, or Ctrl++ / Ctrl+-. The zoom bar has **-** / **+**, the zoom in
-  percent (100% is real size on a 96 DPI screen), **Fit** (fit the page in the view, F)
+- **Zoom**: mouse wheel, Ctrl+scroll, or Ctrl++ / Ctrl+-, from 30% to about 21000%.
+  The zoom bar has **-** / **+**, the zoom in percent (100% is real size on a 96 DPI screen), **Fit** (fit the page in the view, F)
   and **Real size**.
 
 ### Theme
@@ -145,7 +146,9 @@ its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warn
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
   whether to save them (Save, Don't save or Cancel).
 - Saving a project whose image files are missing warns which layers can't be shown.
-- **Undo / redo** for every change to the project.
+- **Undo / redo** for every change to the project. Opening or closing a group in the layer
+  list is no change: neither an undo step nor an unsaved change (Undo leaves groups as
+  they are).
 - Several windows of the app can be open at once; layers can be copied between them.
 
 ### Autosave and crash recovery
@@ -326,11 +329,20 @@ built-in file browser, a message or a dialog is shown.
 ### Template check
 
 Every template is checked when the templates are listed. While a template is edited, the
-**Template check** panel lists its problems as you work, errors first; click one about a
-shape to select it. **Check**, at the bottom of the panel, checks it again at once.
-**Tools > Templates > Check template** shows the panel again after it was closed. A
-template with errors can still be saved, but you are told it isn't valid (only a missing
-version, or one not of the form x.y, stops it). What is checked:
+**Checklist** panel shows the checks as a list, checked again after every change:
+**Properties** (name, description and version), **Outline** (one outline element, made
+of one closed shape: an outline element without shapes, as a new template has, fails it), **Shapes** (only closed shapes, each in an element, no element
+without shapes), **Holes** (inside the outline, apart from each other), **Page** (the
+template fits on its page) and **Variables** (no shape linked to a variable the template
+doesn't have). An item is checked in green when nothing fails it; otherwise it has the
+error or warning mark, with its problems under it, errors first (click one about a shape
+to select it). The properties' problems are shown under their fields in Template
+properties (outlined in red, the message right under each), so Properties only says to
+look there. **View > Panels** shows the panel again after it was closed. A
+template with errors can't be saved or exported: **File > Save** and **File > Export
+template…** are disabled (their tooltips say why), and so is Save in the dialog asked
+when editing ends with unsaved changes; their shortcuts show an error toast instead and
+show the panel. What is checked:
 
 - Files and settings: `template.json` can be read, its colors, page and units are
   understood, it has a version of the form x.y, each element names a group that
@@ -338,15 +350,16 @@ version, or one not of the form x.y, stops it). What is checked:
   and no shape is in no element. A shape linked to a variable the template doesn't have is
   a warning. An element with no shapes is a warning.
 - Outline: the template has one outline element (none or more than one is an error), made
-  of one closed shape (a warning otherwise), and it fits on the page `page` asks for.
+  of one closed shape (no shape is an error, several a warning), and it fits on the page `page` asks for.
 - Holes: holes lie inside the outline without crossing it, and don't overlap each other.
 - Every shape, in any element, is closed.
 
 ## Template editor
 
-- **Edit...** next to the Template panel's template field, or **Tools > Templates > Edit
-  template...**, opens the project's template; **Tools > Templates > New template...** a
-  new one. The project is put aside and the template opens in the window, under a colored
+- **Edit** (a pencil) next to the Template panel's template field, or **Tools > Templates >
+  Edit template...**, opens the project's template; **Tools > Templates > New template** a
+  new one at once, without asking anything: untitled, with the Template properties panel
+  open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
   bar saying which one, with **Back to project** (ends editing, asking to save first).
   **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
   nothing, while the template manager is open or an imported template waits for a choice.
@@ -368,8 +381,12 @@ version, or one not of the form x.y, stops it). What is checked:
 
 Shown only while a template is edited:
 
-- **Name**, **Vendor** (optional), **Version** and **Page**. A template needs a name and a
-  version; the version is two numbers, x.y (a new template starts at 1.0): without one, or
+- **Name**, **Vendor** (optional), **Description** (one line, in English, shown
+  under the name in a template repository's index and the Manage templates window; its
+  box wraps it over a few lines, and a line break typed or pasted becomes a space),
+  **Version** and **Page**. A template needs a name, a description
+  and a version (without a name or a description, a warning says so and it can't be
+  saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
 - A copy shows its **Source**, the template it was copied from ("Cosmox - T16 - v1.1"), and
@@ -386,52 +403,204 @@ Shown only while a template is edited:
 - Outside the template editor, **Tools > Templates > Delete template...** deletes the
   project's template, yours or one imported read-only, after the same question. A
   provided template can't be deleted (the entry is grayed out): the app never changes it.
+- **Reference**, a section of its own below: the drawing the template is drawn over (see
+  [Reference](#reference)).
+
+### Template tool bar
+
+While a template is edited, the tool bar at the canvas' top left holds the template's
+tools, in place of the paint tools and the Eyedropper:
+
+- **Select**: picking and moving shapes, as usual; it ends setting the scale.
+- **Set scale** (a ruler): sets the reference's scale by a length known on it (see
+  [Reference](#reference)); it stays highlighted meanwhile, and Select ends it. Grayed out
+  without a reference. As the brush's, its button opens a menu (a small triangle in its
+  corner) of what it measures: **By a distance** (a line between two end ticks) or **By a
+  diameter** (Ø); the one picked stays picked the next time.
+- **Detect shapes** (a magic wand): finds the outline and holes on the reference image.
+  Grayed out without a reference, or for one that isn't a PNG or JPEG (its tooltip says
+  why).
+- **Add shape**, after a line: its menu of kinds (and a path from an SVG file) adds a shape
+  into the selected element; grayed out until an element, or a shape of one, is selected.
+
+Each says its name, its key and what it does in its tooltip. The elements themselves
+(Outline, holes, buttons...) are added in the Elements panel.
 
 ### Elements panel
 
 - The Layers panel, renamed **Elements** while a template is edited. Each element is a
   group (Outline, Action buttons...), its shapes inside. A group's Properties show its
   element's **Kind** and set its color.
-- The Element button (an outline with a plus) adds one (Outline is grayed out once the
-  template has one: a template has a single outline); the Shape button adds a shape into
-  the selected element (it waits for one).
+- The Element button (a folder with a plus) adds one (Outline is grayed out once the
+  template has one: a template has a single outline). Shapes are added from the canvas'
+  tool bar (see [Template tool bar](#template-tool-bar)).
 - There are no canvases, groups or stacking order: Group, Ungroup and the move buttons are
   left out.
 - A click on the canvas selects the smallest shape under it, so clicking inside a button
   or a cutout picks that hole rather than the outline around it (the outline is picked
   from its own area or the list).
+- **Reset**, in a shape's Properties, puts it back where it was and as large as it was
+  when the template was last saved, or opened if it hasn't been saved since (its look,
+  its element's color, stays as it is now). It is grayed out when the shape is already so,
+  or was added since (nothing to go back to). Undo goes back.
+- A shape selected anywhere (on the canvas, after adding it, with Undo) is shown in the
+  list: its element opens if it was closed, and the list scrolls to its row. An element
+  closed by hand afterward stays closed until another shape is selected.
+- An element selected in the list (a click on its row, or the arrow keys) is brought
+  into view on the canvas, its shapes centered and filling about half of it: zoomed in on
+  a small one, out for one larger than the view. An element without shapes leaves the
+  view as it is.
 - Every shape belongs to an element: a shape can be dragged from an element to another,
   never out of them, and pasted only into one. Shapes the SVG draws in no element (drawn
   outside its layers in Inkscape, say) are listed at the top in red, with an error mark
   (also on the canvas, in the middle of one selected): drag them into an element or delete
   them before saving.
-- Shapes are drawn, moved, resized and point-edited as usual, in their element's color,
-  with no fill, paint or effects; images, texts and canvases can't be added, and the
+- Shapes are drawn, moved, resized and point-edited as usual, in their element's color
+  (on the canvas as lines drawn at the zoom, sharp however close it is, not as images),
+  with no fill, paint or effects, as thin lines (0.05 mm in the editor; the saved
+  `template.svg` keeps its 0.3 mm), and never tilted in 3D or distorted (Properties has no 3D tilt, Perspective or
+  their reset buttons, and Ctrl doesn't tilt or distort them on the canvas); images, texts
+  and canvases can't be added, and the
   Template, Page, View, Print and Colors in use panels are hidden meanwhile.
 - Circles come in as circles (with their size), rectangles as rectangles (rounded or not),
-  other outlines as paths whose points can be edited.
+  other outlines as paths whose points can be edited. A closed polygon or path that a
+  rounded rectangle follows closely (within 2 % of its shorter side, 0.1 mm at least,
+  its area within 4 %; turned along its longest side when that is closer) is offered as
+  that rectangle, easier to change, or as a circle when that rectangle is a square with
+  fully rounded corners. On opening, a dialog says how many shapes could be simplified
+  ("Simplify shapes?"): **Keep as is** (Esc) leaves them; **Simplify** opens the same
+  bar as Detect shapes' choices, which asks about each, one at a time, "Polygon, 24 corners, 3.6 × 3.6 mm" or "Circle Ø3.6 mm", the
+  rectangle or circle picked to start with. **Done** on the last makes those picked
+  rectangles and circles, keeping each shape's name (unless it is the default one),
+  element and lines; **Cancel** (Esc) keeps every polygon. The dialog comes again the
+  next time the template is opened if a polygon was kept.
 - The **Variables** panel stays: lengths, angles and numbers that the shapes' sizes,
   positions and rotations link to, as in a project (a changed variable moves or resizes
   every shape using it). They are saved in `template.json`, with each shape's links.
 
 ### Reference
 
-A drawing to draw the template over: the Reference button (beside Element) or **Tools >
-Templates > Reference...** takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page),
-shown at its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
-JPEG's from its JFIF header, else its EXIF, and turned upright as its EXIF says), centered
-on the template.
+A drawing to draw the template over: **Choose...** in the **Reference** section of the
+Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page), shown at
+its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
+JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
+same rounded to whole numbers, and turned upright as its EXIF says), centered
+on the template. A file that doesn't say its real size (an image without a resolution, an
+SVG without a width and height in mm, cm, in, pt, pc or Q, a DXF without units, taken
+in inches) gets a warning first: **Import** (at its guessed size, to be typed in the
+Reference section or set with **Set scale**) or **Cancel** (the reference it had stays).
 
-- It is the last row of the Elements panel, below a line, always under every element; it
-  can't be dragged among them.
-- Selected, it is moved, resized and turned on the canvas or in Properties, which also set
-  its opacity; its eye hides it. Choosing another file replaces it, Delete removes it.
-- **Set scale...** (in its Properties, or **Tools > Templates > Set scale...**) scales it
-  by a length known on it, for a photo or a scan whose resolution is wrong: click two
-  points on it (Shift keeps the line level or plumb; its length shows as it is drawn),
-  then type the real distance between them, in mm, in the box beside the second point, and
-  **Scale** (or Enter). It is scaled evenly about the first point, which stays where it
-  is; Undo goes back. Esc or Cancel stops at any time.
+- Everything about it is in the **Reference** section, at the bottom of the Template
+  properties panel: its file (an eye that hides it, the file's name, its
+  path in the tooltip), opacity, position (and under it, **Align**: six buttons lining it up,
+  as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
+  middle down and bottom edge), size (its aspect kept; a circular arrow after it puts it
+  back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
+  drawing's units; grayed out when it is at that size) and rotation, then
+  **Choose...** (another file replaces it) and **Remove** at the right; a note with a
+  Choose... button when there is none. **Set scale** and **Detect shapes** are in the canvas'
+  tool bar (see [Template tool bar](#template-tool-bar)). It is
+  not in the Elements panel and is drawn under every element.
+- It isn't picked on the canvas: a click or a drag on it selects or moves nothing there,
+  so the elements over it can be worked on freely. Only **Remove** takes it away: Delete
+  and Cut never do.
+- **Set scale** scales it by a length known on it, for a photo or a scan whose
+  resolution is wrong, measured by a distance or a diameter (picked in its menu):
+  - By a distance: click two points on it (the line snaps level or plumb when within 3° of
+    it, or 6 screen pixels for a short one; Shift always keeps it so, Alt places it
+    freely). Drag one end to move it (the other stays; it snaps as above), or the line to
+    move it whole.
+  - By a diameter: click the center of a round shape (a hole, a button), then a point of
+    its edge: a circle is drawn around the center through that point. Drag its edge (or
+    the point on it) to make it larger or smaller about its center, or its center or
+    inside to move it whole.
+  - Either can also be drawn by a drag instead of two clicks: press at the first point
+    (the line's first end, the circle's center), drag, and let go at the second.
+  - Its length shows in a red label as it is drawn (Ø before a diameter), where it is
+    whole on the canvas (a small gap kept from its edges, the rulers and the tool bar)
+    and never on what it measures. For a line: beside its middle, then its second point,
+    then its first, trying each side in turn, then centered above or below its middle;
+    always above or below the line, never on it. For a circle: outside it, just past its
+    edge point, else further around it; inside it when there is no room outside and it
+    is large enough (beside its center, off the radius); never across its outline.
+    Failing all that, it is moved in from the canvas' edges, never over the panels or the
+    tool bar. Once both points are
+    placed, the label is a field, the length measured shown in it, faded: type the real
+    distance or diameter there, in mm, and Enter. It is scaled evenly about the line's
+    first point, or the circle's center, which stays where it is; Undo goes back, and the
+    circular arrow after its size in the Reference section puts it back at the size its
+    file gives. Enter with nothing typed takes the length measured as it is: the scale
+    stays, and setting it ends. Esc or Select stops at any time.
+- **Detect shapes** (a PNG or JPEG reference only) finds the panel's
+  outline and holes on the image and adds them as shapes, at the reference's place and
+  scale, so set its scale first. The image is checked
+  before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
+  on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit
+  photo), edges that aren't plain background (the panel running off the image), or no
+  region large enough to be the panel. It reads a solid panel (a scan of the plate, dark
+  on light or light on dark) and a line drawing (shapes then along the lines' middle).
+  Transparent parts are background, whatever color is under them: laid over white when
+  what is opaque is mostly dark, over black otherwise. An image larger than 4096 pixels
+  on a side is reduced to that first, as a JPEG reference is when imported (a pixel is
+  still finer than the sizes' 0.1 mm), so that a large scan takes a moment. Detection
+  runs in the background, with a progress window as an export has (what it is doing:
+  reading the image, finding the regions, fitting the shapes; the time taken; and
+  **Cancel**, after which a toast says it was canceled and nothing is added); the
+  template can't be changed meanwhile.
+  Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
+  regions under 2.5 mm across (text, dust) are left out. A region no shape fits closely
+  (an L, a triangle, a cross), the outline included, is traced along its edge as a
+  polygon with few corners (within 1 % of its larger side, a pixel at least) and asked
+  about like the others, between "Polygon, 6 corners, 30.0 × 35.0 mm" and the rounded
+  rectangle of its box, the rectangle picked to start with (easier to change); a polygon
+  kept goes in a holes element of its own ("Hole 30.0 × 35.0 mm"), without size
+  variables. Those that can't be traced either are skipped and counted. A rectangle's corner radius is measured at its corners,
+  less how far its straight edges lie inside its box (blur, a slight tilt). When two of
+  them fit a shape about as well (a hole between an ellipse and a rectangle with fully
+  rounded ends), or an ellipse is near round (width and height within 10 %: a circle
+  scanned a little out of round, a circle of their average diameter then offered too),
+  the user chooses, one shape at a time (the outline first, then the holes top to bottom
+  and left to right), in a bar at the bottom of the canvas: "Which shape? 2 of 4", "A
+  hole" or "The outline", and its fits ("Ellipse 7.2 × 7.8 mm", "Circle Ø7.5 mm",
+  "Rounded rectangle 7.2 × 7.8 mm, corners 3.6 mm"), the closer first. The circle is
+  picked to start with when the choice is between a circle and an ellipse (a hole is most
+  likely round), the closer otherwise. The shape asked about is drawn dotted on the canvas in the fit picked, or in
+  another while the pointer is over it, and the view zooms in close on it (it takes
+  about half the view, with at most 20 mm around it and 12 mm across at the least, so
+  even a small hole is seen large). The arrow keys move it, in every fit, before it is
+  added (1 mm, 10 mm with Shift, 0.1 mm with Ctrl), to correct where it was found. Its
+  sizes in the fit picked are in red fields on the canvas, as the scale's length is,
+  outside the shape: a circle's diameter (Ø), right of it; an ellipse's or a
+  rectangle's width (w) above it and height (h) right of it; a rectangle's corner radius
+  (r, 0 for square corners) beside its top right corner; each moved to another side
+  when it doesn't fit there (the canvas' edges, the bars, the other fields). They show
+  the sizes detected; what is typed in one changes the shape as it is typed (about its
+  center; a corner radius stays at most half the shorter side), and the fit's text in
+  the bar follows. Another fit, or another shape, shows its own sizes. While typing in
+  one, Enter and Esc leave the field rather than go on or cancel; Tab and Shift+Tab go
+  round the shape's fields. An ellipse typed round keeps its w and h fields until the
+  field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
+  circle with its Ø field.
+  **Next** (Enter) goes to the next
+  choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
+  **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. A round hole
+  with fully rounded corners is always a circle, without asking. The outline goes into
+  the outline element when it is empty (left out otherwise); the holes go into new holes elements, one per kind and size
+  ("Holes Ø28.7 mm"), each hole at the group's average size; a group with holes whose
+  sizes were typed while choosing takes those sizes (their average) instead, so what was
+  typed is kept. The sizes found (and their averages) are rounded to 0.1 mm, as close as
+  an image measures; their positions are not; sizes typed are kept as typed. Each group gets length
+  [variables](#variables) for its size, which all its holes are linked to:
+  `holes1_diameter` for circles, `holes2_width` and `holes2_height` for ellipses and
+  rectangles, and `holes2_radius` for rounded corners (the outline's are `outline_width`
+  and so on), in English whatever the interface's language; the number is the first that
+  gives names no variable has. When the
+  template already has shapes, a dialog first asks whether to **Add** the shapes found to
+  them or **Replace all** (the outline elements are emptied, the holes elements removed, and the
+  variables left unused deleted: those only their shapes used, and those Detect shapes
+  made, known by their names, that nothing uses any more; then the shapes found added;
+  nothing is removed if the image can't be read). A toast says what was added; Undo
+  removes it all.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.
@@ -453,6 +622,7 @@ group's `id` (the app always writes its fields in the order shown below):
 {
   "name": "T16",
   "vendor": "Cosmox",
+  "description": "16-button arcade controller",
   "version": "1.1",
   "page": { "size": "A4", "orientation": "landscape" },
   "elements": [
@@ -483,9 +653,10 @@ group's `id` (the app always writes its fields in the order shown below):
   `orientation` is `landscape` or `portrait`.
 - `version` (such as `"1.2"`) tells versions of a template apart for people; the app tells
   them apart by their files' contents in any case.
-- `description`, `texts` and `engines` are optional, for template repositories (see
-  [docs/template-repository.md](template-repository.md)). `description` is one line in
-  English (`"16-button arcade controller"`). `texts` gives, for each language code, a
+- `description`, `texts` and `engines` are optional in a `template.json`, for template
+  repositories (see [docs/template-repository.md](template-repository.md)); the editor
+  only saves a template with a description. `description` is one line in English
+  (`"16-button arcade controller"`), set in the Template properties panel. `texts` gives, for each language code, a
   catalog from the template's English texts (its name, description and element names) to
   that language's: `{ "fr-FR": { "Action buttons": "Boutons d'action" } }`. `engines` says
   which versions of the app the template needs, as a Cargo version requirement:
@@ -644,7 +815,8 @@ outline of a shape layer, curves included; a text following a shape moves with i
 
 ## Shape layers
 
-- Kinds: **rectangle** (with rounded corners: corner radius), **ellipse**, **line**,
+- Kinds: **rectangle** (with rounded corners: corner radius, its field marked by a
+  rounded corner icon), **ellipse**, **line**,
   **polyline**, **polygon**, **regular polygon** (number of sides), **star** (number of
   points and inner radius, as a share of the points' distance) and **path** (from
   [SVG import](#svg-import)). A shape keeps the kind it was made as.
@@ -844,8 +1016,8 @@ that folds them away.
 
 With a layer selected:
 
-- **Drag** it to move it; the **arrow keys** nudge it by 1 mm (10 mm with Shift). The arrow
-  keys don't move a layer along a linked X or Y.
+- **Drag** it to move it; the **arrow keys** nudge it by 1 mm (10 mm with Shift, 0.1 mm
+  with Ctrl). The arrow keys don't move a layer along a linked X or Y.
 - **Corner handles** scale; **Shift** scales width and height freely.
 - **Edge handles** stretch one side; **Alt** stretches both sides from the center.
 - **Rotation handle** rotates; **Shift** snaps to 15° steps. A selected group has one too,
@@ -1194,6 +1366,7 @@ Named values kept with the project, in the **Variables** panel, each of a kind: 
 
 - **Add a variable** asks for the kind; the panel lists the variables grouped by kind, each
   behind its kind's icon, with its unit after its value and how many fields use it. A
+  value shows at most 2 decimals (one typed with more keeps them, shown rounded). A
   search box narrows the list.
 - A name starts with a lowercase letter or `_` (not a capital or a digit), then letters,
   digits or `_`; its field turns red otherwise, or when another variable has the name.
@@ -1210,8 +1383,10 @@ Named values kept with the project, in the **Variables** panel, each of a kind: 
   type a formula such as `templateVar + 2` in its value, or use its **fx** button (it lists
   the template's variables only). It then follows the template's variables, and the layers
   using it follow too. If the template no longer has a variable the formula uses (the
-  template replaced), the variable's name turns red, a warning under it names the missing
-  variable, and it keeps its last value until the formula is changed or unlinked.
+  template replaced), its value field is outlined in red, a message under the row names
+  the missing variable, and it keeps its last value until the formula is changed or
+  unlinked. A name that isn't valid or is taken is shown the same way: its field outlined,
+  what is wrong under the row (as in Template properties).
 
 ### Linked fields and formulas
 
@@ -1300,7 +1475,7 @@ off with **Snap to page and outline** in the View panel.
 ### Rulers and guides
 
 - Rulers along the canvas' top and left edges measure in mm from the page's top-left
-  corner.
+  corner; zoomed in close, their numbers go down to tenths and hundredths of a mm.
 - Drag from a ruler to add a guide: a horizontal one from the top ruler, a vertical one
   from the left ruler. Drag a guide to move it, off the canvas (onto a ruler) to delete it,
   or double-click it to type its position (or delete it).
@@ -1436,7 +1611,15 @@ The default keys:
 | Finish drawing a polyline or polygon | Double-click, Enter, Esc or right-click; a click on the first point closes it |
 | Edit the points of a line, polyline, polygon or path | Double-click it; Esc or selecting something else to stop |
 | End comparing the edited template with its source | Esc, or End comparison |
-| Stop setting the reference's scale | Esc, or Cancel |
+| Stop setting the reference's scale | Esc, or Select |
+| Scale the reference by the length typed in the scale label | Enter |
+| Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
+| Detect shapes: add nothing | Esc, or Cancel |
+| Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
+| Keep the reference's scale line level or plumb | Shift while placing its second point or dragging a point |
+| Place the reference's scale line without snapping | Alt while placing its second point or dragging a point |
+| Draw the reference's scale line or circle | Two clicks, or a drag from the first point to the second |
+| Adjust the reference's scale line or circle | Drag a line's end, the line, the circle's center or inside (to move it), or its edge (to resize it) |
 | Add a point while editing points | Double-click a segment |
 | Make a point smooth or sharp | Double-click it while editing points |
 | Place a smooth point while drawing | Press and drag |
@@ -1445,7 +1628,7 @@ The default keys:
 | Group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
-| Nudge by 1 mm (10 mm with Shift) | Arrow keys |
+| Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
 | Tilt the selected layer in 3D (Shift: 15° steps) | Ctrl+drag on it |
 | Distort the selected layer (move one corner) | Ctrl+drag a corner handle |
 | Select the layer above / below (the layer list clicked last) | Up / Down |

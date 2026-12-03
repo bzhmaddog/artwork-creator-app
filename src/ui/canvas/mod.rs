@@ -25,7 +25,8 @@ pub(crate) use snap::{Guides, guides, nearest_snap};
 use snap::{snap_axis, snap_points};
 pub use tools::{TOOLS, active_tool, can_paint, clear_paint, has_paint};
 use tools::{
-    canvas_frames, eyedropper_input, paint_brush, paint_dropper_sample, paint_input, tool_bar,
+    canvas_frames, eyedropper_input, paint_brush, paint_dropper_sample, paint_input, template_bar,
+    tool_bar,
 };
 
 use egui::epaint::Vertex;
@@ -44,12 +45,15 @@ use crate::render::{Cuts, PlacedElement};
 use crate::template::ElementKind;
 pub use crate::ui::canvas::points::{Drawing, PointEdit};
 use crate::ui::layers;
-pub use measure::Measure;
+pub use measure::{Mark, Measure, MeasureKind, length_field, parse_length, shape_label_rect};
 
 /// Screen points per mm when the page is shown at real size on a 96 DPI screen.
 pub const REAL_SIZE_ZOOM: f32 = 96.0 / 25.4;
-const MIN_ZOOM: f32 = 0.2;
-const MAX_ZOOM: f32 = 80.0;
+/// Screen points per mm at the farthest zoom: 30 %.
+const MIN_ZOOM: f32 = 0.3 * REAL_SIZE_ZOOM;
+/// Screen points per mm at the closest zoom: about 21000 %, a hundredth of a mm 8 points
+/// across (shapes are drawn sharp at any zoom in the template editor).
+const MAX_ZOOM: f32 = 800.0;
 const HANDLE_RADIUS: f32 = 6.0;
 const ROTATE_HANDLE_OFFSET: f32 = 26.0;
 /// Smallest width or height an edge drag can squash a layer to.
@@ -86,6 +90,80 @@ pub struct Camera {
     pub zoom: f32,
     /// Screen offset of the page's top-left corner from the canvas' top-left corner.
     pub pan: Vec2,
+    /// The farthest zoom out: [MIN_ZOOM], or the zoom last fitted below it (a page or what
+    /// is revealed too large for it), so a view fitted there can be zoomed in and back out.
+    pub floor: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            zoom: 2.0,
+            pan: Vec2::ZERO,
+            floor: MIN_ZOOM,
+        }
+    }
+}
+
+/// Draws shapes proposed but not added yet (see [`CanvasState::proposed`]): dotted in the
+/// accent color over a wider line of the background's, to stand out on any image.
+fn paint_proposed(
+    painter: &egui::Painter,
+    rings: &[Vec<P2>],
+    cam: Camera,
+    rect: Rect,
+    look: &points::Look,
+) {
+    for ring in rings {
+        let mut pts: Vec<Pos2> = ring.iter().map(|&p| cam.to_screen(rect, p)).collect();
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        painter.add(Shape::line(pts.clone(), Stroke::new(4.0, look.background)));
+        painter.extend(Shape::dashed_line(
+            &pts,
+            Stroke::new(2.0, look.accent),
+            5.0,
+            4.0,
+        ));
+    }
+}
+
+impl CanvasState {
+    /// Where the tool bar over the canvas' top left was last drawn, on screen.
+    pub(crate) fn bar_rect(&self) -> Rect {
+        self.bar_rect
+    }
+
+    /// Frames the page area from `lo` to `hi` (mm) for something the user is asked about,
+    /// clear of `bottom` points along the canvas' bottom edge (a bar over it): centered,
+    /// zoomed in close: it fills about half the view (with up to `MAX_ROOM_MM` around it,
+    /// `MIN_FRAME_MM` across at the least), so even a small hole is seen large, and a
+    /// spread of holes or the outline fits whole.
+    pub fn reveal(&mut self, lo: P2, hi: P2, bottom: f32) {
+        /// The most room shown around what is revealed, on each axis in all, in mm.
+        const MAX_ROOM_MM: f32 = 20.0;
+        /// The smallest width and height shown, in mm.
+        const MIN_FRAME_MM: f32 = 12.0;
+        let rect = self.rect;
+        let margin = 40.0;
+        let view = Rect::from_min_max(
+            rect.min + vec2(margin, margin),
+            rect.max - vec2(margin, margin + bottom),
+        );
+        if !view.is_positive() {
+            return;
+        }
+        let shape = vec2(hi[0] - lo[0], hi[1] - lo[1]);
+        let room = shape.max_elem().min(MAX_ROOM_MM);
+        let size = (shape + vec2(room, room)).max(vec2(MIN_FRAME_MM, MIN_FRAME_MM));
+        let fit = (view.width() / size.x).min(view.height() / size.y);
+        // Below the farthest zoom if needed, so what is revealed shows whole.
+        self.camera.zoom = fit.min(MAX_ZOOM);
+        self.camera.floor = MIN_ZOOM.min(self.camera.zoom);
+        let middle = vec2((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+        self.camera.pan = view.center() - rect.min - middle * self.camera.zoom;
+    }
 }
 
 impl Camera {
@@ -109,17 +187,22 @@ impl Camera {
     /// Zooms by `factor`, keeping the point under `anchor` fixed.
     pub fn zoom_at(&mut self, rect: Rect, anchor: Pos2, factor: f32) {
         let mm = self.to_mm(rect, anchor);
-        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        // A view fitted below the farthest zoom can zoom in and back out to the fit, not
+        // further out.
+        let floor = self.floor.min(MIN_ZOOM);
+        self.zoom = (self.zoom * factor).clamp(floor.min(self.zoom), MAX_ZOOM);
         self.pan = anchor - rect.min - vec2(mm[0], mm[1]) * self.zoom;
     }
 
-    /// Zooms and centers so the whole page fits, with a margin.
+    /// Zooms and centers so the whole page fits, with a margin: below the farthest zoom
+    /// for a page too large for it.
     pub fn fit(&mut self, rect: Rect, page: P2) {
         let margin = 0.92;
         self.zoom = (rect.width() / page[0])
             .min(rect.height() / page[1])
-            .clamp(MIN_ZOOM, MAX_ZOOM)
+            .min(MAX_ZOOM)
             * margin;
+        self.floor = MIN_ZOOM.min(self.zoom);
         self.pan = (rect.size() - vec2(page[0], page[1]) * self.zoom) / 2.0;
     }
 }
@@ -189,6 +272,15 @@ const HATCH_PERIOD: f32 = 14.0;
 const HATCH_WIDTH: f32 = 2.5;
 /// The hatching's color, straight RGBA: shows over paper and over artwork alike.
 const HATCH_COLOR: [u8; 4] = [120, 120, 120, 200];
+
+/// What the template editor's tool bar on the canvas asks of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Detect shapes on the reference.
+    DetectShapes,
+    /// Add a shape of this kind to the element selected.
+    AddShape(crate::document::shape::ShapeKind),
+}
 
 /// Canvas state that lasts across frames: view, drag, display options and caches.
 pub struct CanvasState {
@@ -263,6 +355,9 @@ pub struct CanvasState {
     pub(crate) rect: Rect,
     /// Where the canvas is on screen, rulers included.
     full_rect: Rect,
+    /// Where the tool bar over the canvas' top left was last drawn, on screen: what is
+    /// shown over the canvas (the scale's label) keeps out of it.
+    bar_rect: Rect,
     drag: Option<Drag>,
     /// A left drag that started on empty canvas pans the view.
     panning: bool,
@@ -275,6 +370,15 @@ pub struct CanvasState {
     pub drawing: Option<Drawing>,
     /// The template reference's scale being set by a known length (see `measure`).
     pub measure: Option<Measure>,
+    /// What Scale measures: the sub-tool picked last.
+    pub measure_kind: MeasureKind,
+    /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
+    /// page in mm: drawn dotted over everything. Set by the app.
+    pub proposed: Vec<Vec<P2>>,
+    /// What the template editor's tool bar asks of the app, taken by it after the frame.
+    pub request: Option<Request>,
+    /// The kind of shape added last, shown with the Add shape shortcut. Set by the app.
+    pub shape_kind: crate::document::shape::ShapeKind,
     /// The paint tool picked last and its settings; painting in the selected closed
     /// shape replaces selecting and moving. The tool is kept while no such shape is
     /// selected, and in hand again once one is (see [`active_tool`]).
@@ -305,10 +409,7 @@ pub struct CanvasState {
 impl Default for CanvasState {
     fn default() -> Self {
         Self {
-            camera: Camera {
-                zoom: 2.0,
-                pan: Vec2::ZERO,
-            },
+            camera: Camera::default(),
             fit_pending: true,
             show_template: true,
             element_show: Vec::new(),
@@ -340,12 +441,17 @@ impl Default for CanvasState {
             compare_safe_area: None,
             rect: Rect::NOTHING,
             full_rect: Rect::NOTHING,
+            bar_rect: Rect::NOTHING,
             drag: None,
             panning: false,
             typing: None,
             points: None,
             drawing: None,
             measure: None,
+            measure_kind: MeasureKind::Distance,
+            proposed: Vec::new(),
+            request: None,
+            shape_kind: Default::default(),
             group_previews: HashMap::new(),
             background: None,
             brushes: Default::default(),
@@ -683,12 +789,11 @@ pub fn show(
     state.snapped = snapped.anchor;
     state.snapped_guides = snapped.guides;
     paint(ui, doc, elements, *selected, state, rect, f.distorting);
-    // Not in the template editor, which has nothing to paint or pick colors for.
+    // The template editor has nothing to paint or pick colors for: its own tools instead.
     let paintable = can_paint(doc, *selected);
-    if (paintable || doc.edited_template.is_none())
-        && tool_bar(ui, state, rect, paintable, has_paint(doc, *selected))
-        && paintable
-    {
+    if doc.edited_template.is_some() {
+        template_bar(ui, doc, *selected, state, rect);
+    } else if tool_bar(ui, state, rect, paintable, has_paint(doc, *selected)) && paintable {
         changed |= clear_paint(doc, *selected);
     }
     if dropper {
@@ -702,7 +807,8 @@ pub fn show(
     };
     points::paint(&painter, doc, &state.points, cam, rect, &look);
     points::paint_drawing(&painter, doc, &state.drawing, cam, rect, hover, keys, &look);
-    measure::paint(ui, &state.measure, cam, rect, hover);
+    measure::paint(ui, &state.measure, cam, rect, state.bar_rect, hover);
+    paint_proposed(&painter, &state.proposed, cam, rect, &look);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.
     if !ui.rect_contains_pointer(rect) {
@@ -718,7 +824,7 @@ pub fn show(
         paint_rulers(ui, state, doc.page_mm(), full, rect);
     }
     changed |= guide_dialog(ui.ctx(), doc, state);
-    changed |= measure::dialog(ui.ctx(), doc, &mut state.measure, cam, rect);
+    changed |= measure::dialog(ui.ctx(), doc, &mut state.measure, cam, rect, state.bar_rect);
     changed
 }
 
@@ -729,6 +835,11 @@ const DIVIDER_GRAB: f32 = 6.0;
 /// Half the size of the square around the divider's handle (a circle of radius 12)
 /// where a press grabs the divider, in screen points.
 const HANDLE_DEAD_ZONE: f32 = 24.0;
+
+// For the widget gallery; here, after the code, as the translation keys' scan stops at the
+// first test item.
+#[cfg(test)]
+pub use measure::paint_length_label;
 
 #[cfg(test)]
 mod tests;

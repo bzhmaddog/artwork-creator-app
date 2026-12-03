@@ -248,8 +248,8 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// Template, Page, View, Print, Variables, Colors in use, Template settings and
-    /// Template check (shown only while a template is edited) on the left; Layers and
+    /// Template, Page, View, Print, Variables, Colors in use, Template settings, Reference
+    /// and Template check (shown only while a template is edited) on the left; Layers and
     /// Properties on the right.
     fn default() -> Self {
         Self {
@@ -368,7 +368,7 @@ impl Layout {
     }
 
     fn is_folded(&self, id: PanelId) -> bool {
-        self.entry(id).folded
+        id.folds() && self.entry(id).folded
     }
 
     /// The panels shown on a side, top to bottom.
@@ -551,11 +551,14 @@ impl Layout {
     fn header(&mut self, ui: &mut Ui, id: PanelId, kind: Header, panel_rect: Rect) {
         let multi = !ui.ctx().embed_viewports();
         ui.horizontal(|ui| {
-            if kind == Header::Docked {
+            if kind == Header::Docked && id.folds() {
                 let folded = self.is_folded(id);
                 if fold_arrow(ui, folded).clicked() {
                     self.entry_mut(id).folded = !folded;
                 }
+            } else if kind == Header::Docked {
+                // No arrow, its room kept: the title lines up with the others.
+                ui.add_space(ui.spacing().icon_width);
             }
             let sense = if kind == Header::Window {
                 Sense::hover()
@@ -577,7 +580,7 @@ impl Layout {
             if kind != Header::Window {
                 let r = r.on_hover_text(tr!("PANEL_DRAG_HINT"));
                 // As on the sections inside the panels, a click on the title folds it.
-                if kind == Header::Docked && r.clicked() {
+                if kind == Header::Docked && id.folds() && r.clicked() {
                     let e = self.entry_mut(id);
                     e.folded = !e.folded;
                 }
@@ -777,6 +780,12 @@ pub trait Contents {
 }
 
 impl PanelId {
+    /// Whether it can be folded when docked: not the Checklist, whose checks must stay in
+    /// sight while a template is edited.
+    pub fn folds(self) -> bool {
+        self != PanelId::TemplateCheck
+    }
+
     /// Its contents have a part that scrolls (the layer list) and one that does not
     /// (the toolbar above it), so they are not put in a scroll area.
     pub fn scrolls_itself(self) -> bool {
@@ -1109,6 +1118,15 @@ fn fold_arrow(ui: &mut Ui, folded: bool) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_checklist_does_not_fold() {
+        let mut layout = Layout::default();
+        layout.entry_mut(PanelId::TemplateCheck).folded = true;
+        layout.entry_mut(PanelId::Layers).folded = true;
+        assert!(!layout.is_folded(PanelId::TemplateCheck));
+        assert!(layout.is_folded(PanelId::Layers));
+    }
 
     #[test]
     fn small_panels_get_what_they_need_and_big_ones_share() {

@@ -770,6 +770,7 @@ mod tests {
         let cam = Camera {
             zoom: 4.0,
             pan: egui::Vec2::ZERO,
+            ..Default::default()
         };
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 2000.0));
         let layer = doc.layer(1).unwrap();

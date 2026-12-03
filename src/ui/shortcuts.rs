@@ -78,6 +78,7 @@ pub enum Command {
     CompareTemplateSource,
     ChooseReference,
     ScaleReference,
+    DetectShapes,
     SelectTool,
     PencilTool,
     BrushTool,
@@ -143,7 +144,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 58] = [
+    pub const ALL: [Command; 59] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -193,6 +194,7 @@ impl Command {
         Command::CompareTemplateSource,
         Command::ChooseReference,
         Command::ScaleReference,
+        Command::DetectShapes,
         Command::SelectTool,
         Command::PencilTool,
         Command::BrushTool,
@@ -256,6 +258,7 @@ impl Command {
             Command::CompareTemplateSource => tr_noop!("COMPARE_TEMPLATE_SOURCE"),
             Command::ChooseReference => tr_noop!("CHOOSE_TEMPLATE_REFERENCE"),
             Command::ScaleReference => tr_noop!("SCALE_TEMPLATE_REFERENCE"),
+            Command::DetectShapes => tr_noop!("DETECT_TEMPLATE_SHAPES"),
             Command::SelectTool => tr_noop!("TOOL_SELECT"),
             Command::PencilTool => tr_noop!("TOOL_PENCIL"),
             Command::BrushTool => tr_noop!("TOOL_BRUSH"),
@@ -319,6 +322,7 @@ impl Command {
             | Command::CompareTemplateSource
             | Command::ChooseReference
             | Command::ScaleReference
+            | Command::DetectShapes
             | Command::ManageTemplates => Group::Templates,
             Command::SelectTool
             | Command::PencilTool
@@ -430,6 +434,7 @@ impl Command {
             Command::CompareTemplateSource => "compare_template_source",
             Command::ChooseReference => "choose_template_reference",
             Command::ScaleReference => "scale_template_reference",
+            Command::DetectShapes => "detect_template_shapes",
             Command::SelectTool => "select_tool",
             Command::PencilTool => "pencil_tool",
             Command::BrushTool => "brush_tool",
@@ -444,6 +449,21 @@ impl Command {
 
     fn from_id(id: &str) -> Option<Self> {
         Command::ALL.into_iter().find(|c| c.id() == id)
+    }
+}
+
+/// How far the arrow keys move things, in mm, with the modifiers held: 1, 10 with Shift,
+/// 0.1 with Ctrl (Cmd on macOS). None with others, which aren't the arrows' (see
+/// [fixed]).
+pub fn nudge_step(m: Modifiers) -> Option<f32> {
+    if m.matches_exact(NONE) {
+        Some(1.0)
+    } else if m.matches_exact(Modifiers::SHIFT) {
+        Some(10.0)
+    } else if m.matches_exact(CMD) {
+        Some(0.1)
+    } else {
+        None
     }
 }
 
@@ -481,7 +501,7 @@ fn fixed(command: Command) -> Vec<KeyboardShortcut> {
             Key::ArrowDown,
         ]
         .into_iter()
-        .flat_map(|k| [sc(NONE, k), sc(shift, k)])
+        .flat_map(|k| [sc(NONE, k), sc(shift, k), sc(CMD, k)])
         .collect(),
         _ => Vec::new(),
     }
@@ -516,9 +536,15 @@ impl Shortcuts {
         for (id, keys) in saved {
             if let Some(c) = Command::from_id(&id).filter(|c| !c.is_fixed()) {
                 // A modifier alone, recorded before modifiers were skipped, is no shortcut.
+                // Nor one that a command keeping its keys has since taken (Ctrl+Arrow).
+                let taken: Vec<KeyboardShortcut> = Command::ALL
+                    .into_iter()
+                    .filter(|c| c.is_fixed())
+                    .flat_map(fixed)
+                    .collect();
                 let keys = keys
                     .into_iter()
-                    .filter(|s| !is_modifier(s.logical_key))
+                    .filter(|s| !is_modifier(s.logical_key) && !taken.contains(s))
                     .collect();
                 out.keys.insert(c, keys);
             }
@@ -1146,6 +1172,30 @@ mod tests {
     }
 
     #[test]
+    fn the_arrows_step_by_the_modifiers_held() {
+        assert_eq!(nudge_step(Modifiers::NONE), Some(1.0));
+        assert_eq!(nudge_step(Modifiers::SHIFT), Some(10.0));
+        assert_eq!(nudge_step(CTRL), Some(0.1));
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(nudge_step(ctrl_shift), None);
+        assert_eq!(nudge_step(Modifiers::ALT), None);
+    }
+
+    #[test]
+    fn saved_keys_since_taken_by_the_arrows_are_dropped() {
+        let mut saved = BTreeMap::new();
+        saved.insert(
+            Command::Quit.id().to_owned(),
+            vec![sc(CMD, Key::ArrowLeft), sc(CMD, Key::Q)],
+        );
+        let s = Shortcuts::from_saved(saved);
+        assert_eq!(s.get(Command::Quit), &[sc(CMD, Key::Q)]);
+    }
+
+    #[test]
     fn a_plain_key_given_to_a_file_command_does_not_fire_while_typing() {
         let mut s = Shortcuts::default();
         assert_eq!(s.assign(Command::SaveAs, None, sc(NONE, Key::A)), Ok(()));
@@ -1179,6 +1229,10 @@ mod tests {
         );
         assert_eq!(
             s.assign(Command::Quit, None, sc(NONE, Key::ArrowUp)),
+            Err(Command::Nudge)
+        );
+        assert_eq!(
+            s.assign(Command::Quit, None, sc(CMD, Key::ArrowLeft)),
             Err(Command::Nudge)
         );
         assert!(s.get(Command::Quit).is_empty());

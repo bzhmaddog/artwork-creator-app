@@ -264,6 +264,9 @@ impl ArtworkApp {
     /// Carries out what was asked in the Layers or Properties panel.
     pub(super) fn layers_output(&mut self, ctx: &egui::Context, out: layers::LayersOutput) {
         self.dirty |= out.changed;
+        if let Some(id) = out.picked {
+            self.reveal_element(id);
+        }
         if out.add_images {
             self.pick_images(ctx);
         }
@@ -292,6 +295,9 @@ impl ArtworkApp {
         }
         if out.scale_reference {
             self.scale_template_reference();
+        }
+        if out.detect_shapes {
+            self.detect_template_shapes(ctx);
         }
     }
 

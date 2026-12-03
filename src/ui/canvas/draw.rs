@@ -41,7 +41,8 @@ pub(super) fn paint_template(
         });
         let stroke = Stroke::new(1.2, color);
         let line = Stroke {
-            width: width_mm.map_or(stroke.width, |w| w * cam.zoom),
+            // As thin as the editor's own lines at the least (see `paint_shape_lines`).
+            width: width_mm.map_or(stroke.width, |w| (w * cam.zoom).max(stroke.width)),
             ..stroke
         };
         for poly in &e.polylines {
@@ -115,6 +116,26 @@ pub(super) fn paint_divider(
         let chip = Rect::from_min_size(min, size);
         painter.rect_filled(chip, 4.0, visuals.extreme_bg_color.gamma_multiply(0.9));
         painter.galley(chip.min + vec2(6.0, 3.0), galley, visuals.text_color());
+    }
+}
+
+/// Draws a shape layer as lines along its contours, in its stroke color, as wide as its
+/// stroke at the zoom but never thinner than the template's lines in a project (see
+/// [paint_template]): sharp at any zoom.
+fn paint_shape_lines(painter: &egui::Painter, cam: Camera, rect: Rect, l: &Layer, opacity: f32) {
+    let Some(s) = l.shape.as_deref() else {
+        return;
+    };
+    let [r, g, b, a] = s.stroke_color;
+    let color = Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(opacity);
+    let stroke = Stroke::new((s.stroke_width * cam.zoom).max(1.2), color);
+    for (points, closed) in crate::document::shape::page_contours(l) {
+        let pts: Vec<Pos2> = points.iter().map(|&p| cam.to_screen(rect, p)).collect();
+        painter.add(if closed {
+            Shape::closed_line(pts, stroke)
+        } else {
+            Shape::line(pts, stroke)
+        });
     }
 }
 
@@ -247,6 +268,9 @@ pub(super) struct Painting<'a> {
     /// Previews of the previous frame; the ones still in use move to `used`.
     cache: &'a mut HashMap<u64, GroupPreview>,
     used: HashMap<u64, GroupPreview>,
+    /// The template editor: its shapes, lines of one color, are drawn as lines at the
+    /// zoom rather than as their images, which blur when zoomed in.
+    shapes_as_lines: bool,
 }
 
 /// Cache key of the offscreen render of the layers up to the last one in a blend mode.
@@ -307,6 +331,9 @@ impl Painting<'_> {
     /// Draws one layer or group under an inherited opacity.
     fn node(&mut self, node: &Node, opacity: f32) {
         match node {
+            Node::Layer(l) if l.visible && self.shapes_as_lines && l.shape.is_some() => {
+                paint_shape_lines(&self.painter, self.cam, self.rect, l, l.opacity * opacity);
+            }
             Node::Layer(l) if l.visible => match l.shown_texture() {
                 Some(tex) => paint_layer(
                     &self.painter,
@@ -692,6 +719,7 @@ pub(super) fn paint(
         painter.clone()
     };
     let mut painting = Painting {
+        shapes_as_lines: doc.edited_template.is_some(),
         painter: layers_painter,
         ctx: ui.ctx().clone(),
         cam,

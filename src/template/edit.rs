@@ -9,6 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::document::shape::{self, DashStyle, Shape, ShapeKind};
+use crate::document::variables::Field;
 use crate::document::{Document, Group, Layer, Node, Orientation, P2, PageSize};
 use crate::i18n::{tr, translate};
 use crate::template::geom::{self, Frame, Made};
@@ -23,7 +24,7 @@ const MARGIN_MM: f64 = 20.0;
 const NEW_PAGE_MM: P2 = [420.0, 297.0];
 /// Width of the lines shapes are drawn with in the editor, in mm (the compared source's
 /// too).
-pub const LINE_WIDTH_MM: f32 = 0.3;
+pub const LINE_WIDTH_MM: f32 = 0.05;
 
 /// What the editor's document holds of the template besides its shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -516,7 +517,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     new.variables = variables;
     new.bindings_origin = (!bindings.is_empty()).then_some(origin).flatten();
     new.bindings = bindings;
-    new.reference = save_reference(doc, config.reference.as_ref(), folder)?;
+    // The shapes' top-left corner in the frame: the frame's own once opened again.
+    let corner = origin.map_or([0.0; 2], |[ox, oy]| [ox - x, oy - y]);
+    new.reference = save_reference(doc, config.reference.as_ref(), folder, corner)?;
     // The guides, from the SVG's top-left corner: they stay where they are on the
     // template when it opens elsewhere on its page.
     new.guides = match origin {
@@ -701,12 +704,15 @@ pub fn set_reference(doc: &mut Document, mut layer: Layer) -> u64 {
 }
 
 /// Copies the reference's file into the template's folder, as `reference.<extension>`,
-/// and says where it lies (`doc` is in the template's frame). A reference whose file
-/// couldn't be read stays as it was (`old`).
+/// and says where it lies: from `corner`, the top-left corner of the saved shapes, which
+/// is the frame's when the template opens again (`doc` is in the frame it is edited in,
+/// which may be larger). A reference whose file couldn't be read stays as it was
+/// (`old`).
 fn save_reference(
     doc: &Document,
     old: Option<&template::ReferenceConfig>,
     folder: &Path,
+    corner: P2,
 ) -> Result<Option<template::ReferenceConfig>, String> {
     let Some(l) = reference_id(doc).and_then(|id| doc.layer(id)) else {
         return Ok(None);
@@ -729,9 +735,10 @@ fn save_reference(
         std::fs::copy(&l.source, &to)
             .map_err(|e| tr!("CANNOT_WRITE_FILE", path = to.display(), e = e))?;
     }
+    let [x, y] = l.transform.center;
     Ok(Some(template::ReferenceConfig {
         file,
-        center: l.transform.center,
+        center: [x - corner[0], y - corner[1]],
         size: l.size_mm(),
         rotation: l.transform.rotation_deg,
         opacity: l.opacity,
@@ -753,6 +760,434 @@ pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
     id
 }
 
+/// Line colors of the hole elements made by **Detect shapes**, in turn.
+const DETECTED_COLORS: [[u8; 3]; 6] = [
+    [0, 170, 255],
+    [255, 140, 0],
+    [0, 150, 70],
+    [130, 80, 255],
+    [200, 160, 0],
+    [0, 0, 0],
+];
+
+/// A shape layer for a shape found on the reference.
+fn placed_layer(doc: &mut Document, placed: &template::detect::Placed) -> Layer {
+    use template::detect::Placed;
+    match *placed {
+        Placed::Polygon { ref points } => {
+            let center = placed.center();
+            let mut s = Shape::new(ShapeKind::Polygon);
+            s.points = points
+                .iter()
+                .map(|p| [p[0] - center[0], p[1] - center[1]])
+                .collect();
+            let name = translate(ShapeKind::Polygon.name_key()).to_owned();
+            shape::new_shape_layer(doc.alloc_id(), name, s, center)
+        }
+        Placed::Ellipse { center, size, .. } if placed.is_circle() => made_layer(
+            doc,
+            Made::Circle {
+                center,
+                diameter: size[0],
+            },
+        ),
+        Placed::Ellipse {
+            center,
+            size,
+            rotation,
+        } => {
+            let mut s = Shape::new(ShapeKind::Ellipse);
+            s.size = size;
+            let name = translate(ShapeKind::Ellipse.name_key()).to_owned();
+            let mut layer = shape::new_shape_layer(doc.alloc_id(), name, s, center);
+            layer.transform.rotation_deg = rotation;
+            layer
+        }
+        Placed::Rect {
+            center,
+            size,
+            rotation,
+            radius,
+        } => made_layer(
+            doc,
+            Made::Rect {
+                center,
+                size,
+                rotation,
+                radius,
+            },
+        ),
+    }
+}
+
+/// What [add_detected] added.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Added {
+    /// Shapes added, the outline's included.
+    pub shapes: usize,
+    /// Hole elements added.
+    pub elements: usize,
+    /// The outline found was left out: the outline element already has shapes.
+    pub outline_kept: bool,
+    /// Regions found that no shape fits closely, left out.
+    pub unrecognized: usize,
+    /// Length variables made for the sizes of the shapes added.
+    pub variables: usize,
+}
+
+/// A name for variables made by **Detect shapes**: `pattern`, its `{shape}` (if it has
+/// one) filled with `shape`. In English whatever the app's language, so that they read the
+/// same, and are known again, in every language.
+fn variable_name(pattern: &str, shape: &str) -> String {
+    crate::i18n::fill(pattern, &[("shape", &shape)])
+}
+
+/// The sizes of detected shape `placed` that variables are made for: the fields each one
+/// links and its value. A circle's diameter (its width and height), an ellipse's or a
+/// rectangle's width and height, and a rounded rectangle's corner radius.
+fn sizes(placed: &template::detect::Placed, shape: &str) -> Vec<(Vec<Field>, String, f32)> {
+    use template::detect::Placed;
+    let diameter = || variable_name("{shape}_diameter", shape);
+    let width = || variable_name("{shape}_width", shape);
+    let height = || variable_name("{shape}_height", shape);
+    let radius = || variable_name("{shape}_radius", shape);
+    match *placed {
+        Placed::Ellipse { size, .. } if placed.is_circle() => {
+            vec![(vec![Field::Width, Field::Height], diameter(), size[0])]
+        }
+        Placed::Ellipse { size, .. } => vec![
+            (vec![Field::Width], width(), size[0]),
+            (vec![Field::Height], height(), size[1]),
+        ],
+        Placed::Polygon { .. } => Vec::new(),
+        Placed::Rect {
+            size, radius: r, ..
+        } => {
+            let mut out = vec![
+                (vec![Field::Width], width(), size[0]),
+                (vec![Field::Height], height(), size[1]),
+            ];
+            if r > 0.0 {
+                out.push((vec![Field::CornerRadius], radius(), r));
+            }
+            out
+        }
+    }
+}
+
+/// Makes length variables for the sizes of detected shapes `placed` (one of a group
+/// stands for them all) and links `layers`, made from them, to them. Their names start
+/// with `shape(n)`, for the first `n` from 1 that no variable's name starts with (then
+/// `_`). Returns how many were made.
+fn link_sizes(
+    doc: &mut Document,
+    layers: &mut [Layer],
+    placed: &template::detect::Placed,
+    shape: impl Fn(usize) -> String,
+) -> usize {
+    use crate::document::variables::{Value, Variable};
+    let taken = doc.all_variables();
+    let free = |prefix: &str| {
+        let start = format!("{prefix}_");
+        taken.iter().all(|v| !v.name.starts_with(&start))
+    };
+    let prefix = (1..)
+        .map(&shape)
+        .find(|p| free(p))
+        .expect("some number is free");
+    let mut sizes = sizes(placed, &prefix);
+    // A translation without `{shape}` in it could still give a name in use.
+    sizes.retain(|(_, name, _)| taken.iter().all(|v| v.name != *name));
+    for (fields, name, value) in &sizes {
+        doc.variables.push(Variable {
+            name: name.clone(),
+            value: Value::Length(*value),
+            formula: None,
+        });
+        for layer in layers.iter_mut() {
+            for &f in fields {
+                layer.bindings.insert(f, name.clone());
+            }
+        }
+    }
+    sizes.len()
+}
+
+/// What **Detect shapes** does with the shapes the template already has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectMode {
+    /// Keeps them: the shapes found are added to them.
+    Add,
+    /// Removes them first: the outline elements are emptied, the holes elements removed.
+    Replace,
+}
+
+/// The template's polygons (closed polygons and paths) that a rounded rectangle follows
+/// closely (see [template::detect::rounded_rect_of]), as choices between the polygon and
+/// the rectangle, each with its layer's id; top to bottom in the layer list.
+pub fn polygon_choices(doc: &Document) -> Vec<(u64, template::detect::Choice)> {
+    use template::detect::{Choice, Placed};
+    let mut out = Vec::new();
+    for g in doc.layers.iter().filter_map(Node::as_group) {
+        let Some(element) = g.element else {
+            continue;
+        };
+        for l in g.children.iter().filter_map(|n| match n {
+            Node::Layer(l) => Some(l),
+            _ => None,
+        }) {
+            let polygon = l
+                .shape
+                .as_deref()
+                .is_some_and(|s| matches!(s.kind, ShapeKind::Polygon | ShapeKind::Path));
+            let contours = shape::page_contours(l);
+            let [(points, true)] = contours.as_slice() else {
+                continue;
+            };
+            if !polygon {
+                continue;
+            }
+            if let Some(mut rect) = template::detect::rounded_rect_of(points) {
+                // A square with fully rounded corners is a circle, whichever way it turns.
+                if let Placed::Rect {
+                    center,
+                    size,
+                    radius,
+                    ..
+                } = rect
+                    && (size[0] - size[1]).abs() <= 0.03 * size[0].max(size[1])
+                    && radius >= 0.45 * size[0].min(size[1])
+                {
+                    let d = ((size[0] + size[1]) / 2.0 * 10.0).round() / 10.0;
+                    rect = Placed::Ellipse {
+                        center,
+                        size: [d, d],
+                        rotation: 0.0,
+                    };
+                }
+                out.push((
+                    l.id,
+                    Choice {
+                        outline: element.kind == ElementKind::Outline,
+                        options: vec![
+                            Placed::Polygon {
+                                points: points.clone(),
+                            },
+                            rect,
+                        ],
+                    },
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Makes layer `id`'s shape `placed` (a rounded rectangle offered for a polygon by
+/// [polygon_choices]), in its place: its id, name, colors and lines kept. Whether it was
+/// there.
+pub fn reshape(doc: &mut Document, id: u64, placed: &template::detect::Placed) -> bool {
+    let Some(old) = doc.layer(id).cloned() else {
+        return false;
+    };
+    let mut new = placed_layer(doc, placed);
+    let (Some(mut shape), Some(made)) = (old.shape.clone(), new.shape.take()) else {
+        return false;
+    };
+    shape.kind = made.kind;
+    shape.size = made.size;
+    shape.corner_radius = made.corner_radius;
+    shape.points = made.points;
+    shape.handles = made.handles;
+    shape.contours = made.contours;
+    shape.even_odd = made.even_odd;
+    let Some(layer) = doc.layer_mut(id) else {
+        return false;
+    };
+    layer.shape = Some(shape);
+    layer.transform = new.transform;
+    layer.size_px = new.size_px;
+    layer.shape_state = std::mem::take(&mut new.shape_state);
+    shape::layout(layer, false);
+    if layer.name == translate(ShapeKind::Polygon.name_key())
+        || layer.name == translate(ShapeKind::Path.name_key())
+    {
+        layer.name = new.name;
+    }
+    true
+}
+
+/// Whether one of the template's elements has shapes, which **Detect shapes** asks about.
+pub fn has_shapes(doc: &Document) -> bool {
+    doc.layers.iter().any(|n| {
+        n.as_group()
+            .is_some_and(|g| g.element.is_some() && !g.children.is_empty())
+    })
+}
+
+/// Whether `name` is one **Detect shapes** gives its variables: `holes2_width`,
+/// `outline_radius`... (see [link_sizes]).
+fn made_by_detection(name: &str) -> bool {
+    let sizes = [
+        "{shape}_diameter",
+        "{shape}_width",
+        "{shape}_height",
+        "{shape}_radius",
+    ];
+    // What a pattern with `{shape}` in it leaves of `text` for it.
+    fn hole<'a>(text: &'a str, pattern: &str) -> Option<&'a str> {
+        let (before, after) = pattern.split_once("{shape}")?;
+        text.strip_prefix(before)?.strip_suffix(after)
+    }
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    sizes.iter().filter_map(|p| hole(name, p)).any(|shape| {
+        hole(shape, "holes{shape}").is_some_and(|n| !n.is_empty() && digits(n))
+            || shape.strip_prefix("outline").is_some_and(digits)
+    })
+}
+
+/// Empties the outline elements and removes the holes elements, for
+/// [DetectMode::Replace], with the variables left unused: those only their shapes used,
+/// and those **Detect shapes** made (by their names) that nothing uses any more, the
+/// shapes they were made for deleted or unlinked since. The reference stays.
+fn clear_elements(doc: &mut Document) {
+    use crate::document::variables::use_count;
+    let names: Vec<String> = doc.variables.iter().map(|v| v.name.clone()).collect();
+    let used: Vec<String> = names
+        .into_iter()
+        .filter(|n| made_by_detection(n) || use_count(doc, n) > 0)
+        .collect();
+    doc.layers.retain(|n| {
+        n.as_group()
+            .and_then(|g| g.element)
+            .is_none_or(|t| t.kind == ElementKind::Outline)
+    });
+    for n in &mut doc.layers {
+        if let Some(g) = n.as_group_mut()
+            && g.element.is_some()
+        {
+            g.children.clear();
+        }
+    }
+    let unused: Vec<String> = used
+        .into_iter()
+        .filter(|n| use_count(doc, n) == 0)
+        .collect();
+    doc.variables.retain(|v| !unused.contains(&v.name));
+}
+
+/// Adds the shapes found (choices made, see [add_detected]), after removing those the
+/// template had when `mode` says so.
+pub fn add_found(doc: &mut Document, found: &template::detect::Shapes, mode: DetectMode) -> Added {
+    if mode == DetectMode::Replace {
+        clear_elements(doc);
+    }
+    add_detected(doc, found)
+}
+
+/// How a detected shape is described when the user chooses between two fits: "Circle
+/// Ø3.7 mm", "Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"...
+pub fn describe_detected(p: &template::detect::Placed) -> String {
+    use template::detect::Placed;
+    let mm = |v: f32| format!("{v:.1}");
+    match *p {
+        Placed::Ellipse { size, .. } if p.is_circle() => {
+            tr!("DETECTED_SHAPE_CIRCLE", d = mm(size[0]))
+        }
+        Placed::Ellipse { size, .. } => {
+            tr!("DETECTED_SHAPE_ELLIPSE", w = mm(size[0]), h = mm(size[1]))
+        }
+        Placed::Rect { size, radius, .. } if radius > 0.0 => tr!(
+            "DETECTED_SHAPE_ROUNDED_RECT",
+            w = mm(size[0]),
+            h = mm(size[1]),
+            r = mm(radius)
+        ),
+        Placed::Rect { size, .. } => {
+            tr!("DETECTED_SHAPE_RECT", w = mm(size[0]), h = mm(size[1]))
+        }
+        Placed::Polygon { ref points } => {
+            let s = p.dimensions_box();
+            tr!(
+                "DETECTED_SHAPE_POLYGON",
+                n = points.len(),
+                w = mm(s[0]),
+                h = mm(s[1])
+            )
+        }
+    }
+}
+
+/// Adds the shapes **Detect shapes** found: the outline into the outline element (made if
+/// there is none) when it is empty, and each group of holes as a holes element of its
+/// own, named after its size, at the top of the list.
+pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Added {
+    let mut added = Added {
+        unrecognized: found.unrecognized,
+        ..Added::default()
+    };
+    if let Some(outline) = &found.outline {
+        let at = doc.layers.iter().position(|n| {
+            n.as_group()
+                .is_some_and(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
+        });
+        let at = match at {
+            Some(i) => i,
+            None => {
+                add_element(doc, ElementKind::Outline);
+                doc.layers.len() - 1
+            }
+        };
+        let empty = doc.layers[at]
+            .as_group()
+            .is_some_and(|g| g.children.is_empty());
+        if empty {
+            let mut layer = placed_layer(doc, outline);
+            added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
+                let name = variable_name("outline", "");
+                if n == 1 { name } else { format!("{name}{n}") }
+            });
+            if let Some(g) = doc.layers[at].as_group_mut() {
+                g.children.push(Node::Layer(Box::new(layer)));
+            }
+            added.shapes += 1;
+        } else {
+            added.outline_kept = true;
+        }
+    }
+    for (i, holes) in found.groups.iter().enumerate() {
+        let Some(first) = holes.first() else {
+            continue;
+        };
+        let size = |v: f32| format!("{v:.1}");
+        let name = match first {
+            template::detect::Placed::Ellipse { size: s, .. } if first.is_circle() => {
+                tr!("DETECTED_ROUND_HOLES", d = size(s[0]))
+            }
+            template::detect::Placed::Ellipse { size: s, .. }
+            | template::detect::Placed::Rect { size: s, .. } => {
+                tr!("DETECTED_HOLES", w = size(s[0]), h = size(s[1]))
+            }
+            template::detect::Placed::Polygon { .. } => {
+                let s = first.dimensions_box();
+                tr!("DETECTED_POLYGON_HOLE", w = size(s[0]), h = size(s[1]))
+            }
+        };
+        let color = DETECTED_COLORS[i % DETECTED_COLORS.len()];
+        let mut g = element_group(doc, ElementKind::Holes, name, color);
+        let mut layers: Vec<Layer> = holes.iter().map(|p| placed_layer(doc, p)).collect();
+        added.variables += link_sizes(doc, &mut layers, first, |n| {
+            variable_name("holes{shape}", &n.to_string())
+        });
+        g.children
+            .extend(layers.into_iter().map(|l| Node::Layer(Box::new(l))));
+        added.shapes += holes.len();
+        added.elements += 1;
+        doc.layers.push(Node::Group(g));
+    }
+    added
+}
+
 /// The centers of a shape's closed outlines on the page, as a project's template gives
 /// them (images snap to them): crosses mark them in the editor.
 pub fn layer_centers(layer: &Layer) -> Vec<P2> {
@@ -768,6 +1203,44 @@ pub fn layer_centers(layer: &Layer) -> Vec<P2> {
 pub fn element_of(doc: &Document, id: u64) -> Option<ElementTag> {
     let path = doc.path_of(id)?;
     doc.layers.get(*path.first()?)?.as_group()?.element
+}
+
+/// The page area (mm, smallest corner then largest) the shapes of element `id` cover;
+/// none for a node that isn't an element, or an element without shapes.
+pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
+    fn collect(nodes: &[Node], out: &mut Vec<P2>) {
+        for n in nodes {
+            match n {
+                Node::Layer(l) => out.extend(l.corners()),
+                Node::Group(g) => collect(&g.children, out),
+            }
+        }
+    }
+    let g = doc.node(id)?.as_group().filter(|g| g.element.is_some())?;
+    let mut corners = Vec::new();
+    collect(&g.children, &mut corners);
+    bounds(corners)
+}
+
+/// The smallest and largest corners of the area `points` cover; none for no points.
+pub fn bounds(points: impl IntoIterator<Item = P2>) -> Option<(P2, P2)> {
+    let mut points = points.into_iter();
+    let first = points.next()?;
+    Some(points.fold((first, first), |(lo, hi), q| {
+        (
+            [lo[0].min(q[0]), lo[1].min(q[1])],
+            [hi[0].max(q[0]), hi[1].max(q[1])],
+        )
+    }))
+}
+
+/// **Detect shapes**: the shapes found on the reference image, with the choices left to
+/// the user (see [template::detect::Shapes::resolve]); fails with what makes the
+/// reference unfit.
+#[cfg(test)]
+pub fn find_shapes(doc: &Document) -> Result<template::detect::Shapes, template::detect::Problem> {
+    let reference = reference(doc).ok_or(template::detect::Problem::NotImage)?;
+    template::detect::detect_layer(reference)
 }
 
 #[cfg(test)]
@@ -875,6 +1348,32 @@ mod tests {
         );
         assert!(close(l.size_mm(), before.1));
         assert_eq!(l.opacity, 0.5);
+
+        // Shapes moved within the frame (a new template's frame is larger than its
+        // shapes): the reference stays where it is on them once opened again.
+        let mut again = again;
+        let id = reference(&again).unwrap().id;
+        again.for_each_layer_mut(|l| {
+            if l.id != id {
+                l.transform.center = [l.transform.center[0] + 7.0, l.transform.center[1] + 5.0];
+            }
+        });
+        let gap = |doc: &Document| {
+            let r = reference(doc).unwrap().transform.center;
+            let first = doc.leaves().into_iter().find(|l| l.layer.id != id).unwrap();
+            let s = first.layer.transform.center;
+            [r[0] - s[0], r[1] - s[1]]
+        };
+        let before = gap(&again);
+        save(&again, &folder).unwrap();
+        let entry = crate::template::read_entry(&folder).unwrap();
+        let reopened = open(&entry, entry.config.clone()).unwrap();
+        assert!(
+            close(gap(&reopened), before),
+            "{:?} {:?}",
+            gap(&reopened),
+            before
+        );
 
         // Removed: its file goes with the next save.
         let mut again = again;
@@ -988,6 +1487,7 @@ mod tests {
         let known = [
             "name",
             "vendor",
+            "description",
             "version",
             "source",
             "page",
@@ -1270,6 +1770,462 @@ mod tests {
         let [r, g, b] = doc.layers[0].as_group().unwrap().element.unwrap().color;
         assert_eq!(red(&doc, orphan), [r, g, b, 255]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// **Detect shapes** with the fit picked to start with wherever there is a choice.
+    fn detect_shapes(
+        doc: &mut Document,
+        mode: DetectMode,
+    ) -> Result<Added, template::detect::Problem> {
+        let found = find_shapes(doc)?;
+        Ok(add_found(doc, &found.resolve(&[], &[]), mode))
+    }
+
+    #[test]
+    fn detection_names_are_told_apart() {
+        for name in [
+            "holes1_diameter",
+            "holes12_width",
+            "holes3_height",
+            "holes2_radius",
+            "outline_width",
+            "outline2_radius",
+        ] {
+            assert!(made_by_detection(name), "{name}");
+        }
+        for name in [
+            "holes_width",
+            "holesX_width",
+            "outline_depth",
+            "button_diameter",
+            "holes1",
+            "margin",
+        ] {
+            assert!(!made_by_detection(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_polygon_close_to_a_rounded_rectangle_can_become_one() {
+        use template::detect::Placed;
+        let mut doc = new_document(TemplateConfig::default());
+        add_element(&mut doc, ElementKind::Outline);
+        // A rounded rectangle drawn as a polygon, and an L that is none.
+        let rect = Placed::Rect {
+            center: [100.0, 80.0],
+            size: [60.0, 30.0],
+            rotation: 0.0,
+            radius: 5.0,
+        };
+        let mut ring = rect.outline();
+        ring.pop();
+        let rounded = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let l = placed_layer(
+            &mut doc,
+            &Placed::Polygon {
+                points: vec![
+                    [0.0, 0.0],
+                    [10.0, 0.0],
+                    [10.0, 5.0],
+                    [5.0, 5.0],
+                    [5.0, 10.0],
+                    [0.0, 10.0],
+                ],
+            },
+        );
+        let (id, other) = (rounded.id, l.id);
+        if let Some(g) = doc.layers.last_mut().and_then(Node::as_group_mut) {
+            g.children.push(Node::Layer(Box::new(rounded)));
+            g.children.push(Node::Layer(Box::new(l)));
+        }
+        let choices = polygon_choices(&doc);
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        let (found, choice) = &choices[0];
+        assert_eq!(*found, id);
+        assert!(choice.outline);
+        assert!(choice.options[0].is_polygon());
+        assert_eq!(choice.default_pick(), 1);
+        assert!(reshape(&mut doc, id, &choice.options[1]));
+        let layer = doc.layer(id).unwrap();
+        let shape = layer.shape.as_deref().unwrap();
+        assert_eq!(shape.kind, ShapeKind::Rectangle);
+        assert!(
+            (shape.size[0] - 60.0).abs() < 0.2 && (shape.size[1] - 30.0).abs() < 0.2,
+            "{:?}",
+            shape.size
+        );
+        assert!(
+            (shape.corner_radius - 5.0).abs() < 0.3,
+            "{}",
+            shape.corner_radius
+        );
+        let c = layer.transform.center;
+        assert!(
+            (c[0] - 100.0).abs() < 0.2 && (c[1] - 80.0).abs() < 0.2,
+            "{c:?}"
+        );
+        assert!(doc.layer(other).is_some());
+        assert!(polygon_choices(&doc).is_empty());
+        // A round polygon: a circle.
+        let round = Placed::Ellipse {
+            center: [20.0, 20.0],
+            size: [3.6, 3.6],
+            rotation: 0.0,
+        };
+        let mut ring = round.outline();
+        ring.pop();
+        let hole = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let hole_id = hole.id;
+        if let Some(g) = doc.layers.last_mut().and_then(Node::as_group_mut) {
+            g.children.push(Node::Layer(Box::new(hole)));
+        }
+        let choices = polygon_choices(&doc);
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        assert!(choices[0].1.options[1].is_circle(), "{choices:?}");
+        assert!(reshape(&mut doc, hole_id, &choices[0].1.options[1]));
+        let kind = doc
+            .layer(hole_id)
+            .and_then(|l| l.shape.as_deref())
+            .map(|s| s.kind);
+        assert_eq!(kind, Some(ShapeKind::Ellipse));
+    }
+
+    #[test]
+    fn detected_shapes_are_described_for_a_choice() {
+        use crate::template::detect::Placed;
+        let rect = |radius: f32| Placed::Rect {
+            center: [0.0; 2],
+            size: [3.6, 3.84],
+            rotation: 0.0,
+            radius,
+        };
+        let ellipse = |h: f32| Placed::Ellipse {
+            center: [0.0; 2],
+            size: [3.7, h],
+            rotation: 0.0,
+        };
+        assert_eq!(describe_detected(&ellipse(3.7)), "Circle Ø3.7 mm");
+        assert_eq!(describe_detected(&ellipse(5.0)), "Ellipse 3.7 × 5.0 mm");
+        assert_eq!(
+            describe_detected(&rect(1.8)),
+            "Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"
+        );
+        assert_eq!(describe_detected(&rect(0.0)), "Rectangle 3.6 × 3.8 mm");
+    }
+
+    #[test]
+    fn detected_shapes_fill_the_empty_outline_and_add_hole_elements() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.0, 28.0],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 10.0,
+            }),
+            groups: vec![vec![circle(50.0), circle(90.0)]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(
+            added,
+            Added {
+                shapes: 3,
+                elements: 1,
+                outline_kept: false,
+                unrecognized: 0,
+                variables: 4,
+            }
+        );
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
+        assert_eq!(groups[0].children.len(), 1);
+        assert_eq!(groups[1].element.unwrap().kind, ElementKind::Holes);
+        assert_eq!(groups[1].children.len(), 2);
+        let l = groups[1].children[1].as_layer().unwrap();
+        let s = l.shape.as_deref().unwrap();
+        assert_eq!((s.kind, s.size), (ShapeKind::Ellipse, [28.0, 28.0]));
+        assert!((l.transform.center[0] - 90.0).abs() < 1e-3);
+        // Again: the outline element has its shape, so the outline found is left out.
+        let again = add_detected(&mut doc, &found);
+        assert!(again.outline_kept);
+        assert_eq!(again.shapes, 2);
+    }
+
+    #[test]
+    fn an_element_covers_its_shapes_and_an_empty_one_nothing() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.0, 28.0],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: None,
+            groups: vec![vec![circle(50.0), circle(90.0)]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        add_detected(&mut doc, &found);
+        let holes = doc
+            .layers
+            .iter()
+            .filter_map(Node::as_group)
+            .find(|g| g.element.is_some_and(|e| e.kind == ElementKind::Holes))
+            .unwrap();
+        let (holes, first) = (holes.id, holes.children[0].id());
+        let (lo, hi) = element_bounds(&doc, holes).unwrap();
+        for (got, want) in [lo, hi].concat().into_iter().zip([36.0, 36.0, 104.0, 64.0]) {
+            // Its outline's stroke included.
+            assert!((got - want).abs() <= 0.5, "{lo:?} {hi:?}");
+        }
+        // A shape is no element; an element without shapes covers nothing.
+        assert_eq!(element_bounds(&doc, first), None);
+        let empty = add_element(&mut doc, ElementKind::Holes);
+        assert_eq!(element_bounds(&doc, empty), None);
+    }
+
+    #[test]
+    fn detected_shapes_make_an_outline_element_when_there_is_none() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        doc.layers.clear();
+        let found = Shapes {
+            outline: Some(Placed::Ellipse {
+                center: [100.0; 2],
+                size: [200.0, 100.0],
+                rotation: 0.0,
+            }),
+            groups: vec![
+                vec![Placed::Ellipse {
+                    center: [80.0, 100.0],
+                    size: [10.0, 5.0],
+                    rotation: 15.0,
+                }],
+                vec![Placed::Rect {
+                    center: [120.0, 100.0],
+                    size: [24.0, 13.0],
+                    rotation: 0.0,
+                    radius: 2.0,
+                }],
+            ],
+            unrecognized: 2,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(
+            (added.shapes, added.elements, added.unrecognized),
+            (3, 2, 2)
+        );
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
+        assert_eq!(groups[1].name, "Holes 10.0 × 5.0 mm");
+        assert_eq!(groups[2].name, "Holes 24.0 × 13.0 mm");
+        assert_ne!(
+            groups[1].element.unwrap().color,
+            groups[2].element.unwrap().color
+        );
+        let ellipse = groups[1].children[0].as_layer().unwrap();
+        assert_eq!(ellipse.shape.as_deref().unwrap().size, [10.0, 5.0]);
+        assert_eq!(ellipse.transform.rotation_deg, 15.0);
+        let rect = groups[2].children[0]
+            .as_layer()
+            .unwrap()
+            .shape
+            .as_deref()
+            .unwrap();
+        assert_eq!((rect.kind, rect.corner_radius), (ShapeKind::Rectangle, 2.0));
+    }
+
+    #[test]
+    fn shapes_are_detected_on_the_reference_only_when_it_is_an_image() {
+        let mut doc = new_document(TemplateConfig::default());
+        assert_eq!(
+            detect_shapes(&mut doc, DetectMode::Add),
+            Err(template::detect::Problem::NotImage)
+        );
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(template::detect::sample_plate_png()));
+        layer.transform.scale = [0.25; 2];
+        set_reference(&mut doc, layer);
+        let added = detect_shapes(&mut doc, DetectMode::Add).unwrap();
+        assert_eq!((added.shapes, added.elements), (5, 3));
+        assert!(!added.outline_kept);
+    }
+
+    #[test]
+    fn replacing_detected_shapes_removes_those_the_template_had() {
+        let mut doc = new_document(TemplateConfig::default());
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(template::detect::sample_plate_png()));
+        layer.transform.scale = [0.25; 2];
+        let reference = set_reference(&mut doc, layer);
+        assert!(!has_shapes(&doc));
+        detect_shapes(&mut doc, DetectMode::Add).unwrap();
+        assert!(has_shapes(&doc));
+        let groups = |doc: &Document| doc.layers.iter().filter_map(Node::as_group).count();
+        assert_eq!(groups(&doc), 4);
+        // Added again: the outline is kept, the holes come twice.
+        let again = detect_shapes(&mut doc, DetectMode::Add).unwrap();
+        assert!(again.outline_kept);
+        assert_eq!(groups(&doc), 7);
+        // Replaced: as after the first time, the reference still there.
+        let outline = doc.layers[1].as_group().unwrap().id;
+        let replaced = detect_shapes(&mut doc, DetectMode::Replace).unwrap();
+        assert_eq!((replaced.shapes, replaced.elements), (5, 3));
+        assert!(!replaced.outline_kept);
+        // The variables of the shapes removed went with them: made again, same names.
+        assert_eq!(doc.variables.len(), replaced.variables);
+        assert_eq!(groups(&doc), 4);
+        assert_eq!(doc.layers[1].as_group().unwrap().id, outline);
+        assert_eq!(doc.layers[1].as_group().unwrap().children.len(), 1);
+        assert!(is_reference(&doc, reference));
+        assert!(doc.layer(reference).is_some());
+    }
+
+    #[test]
+    fn detected_groups_get_variables_for_their_sizes() {
+        use crate::document::variables::{self, Value, Variable};
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let circle = |x: f32| Placed::Ellipse {
+            center: [x, 50.0],
+            size: [28.5, 28.5],
+            rotation: 0.0,
+        };
+        let found = Shapes {
+            outline: Some(Placed::Ellipse {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+            }),
+            groups: vec![
+                vec![circle(50.0), circle(90.0)],
+                vec![Placed::Rect {
+                    center: [120.0, 100.0],
+                    size: [24.0, 13.0],
+                    rotation: 30.0,
+                    radius: 2.0,
+                }],
+                vec![Placed::Rect {
+                    center: [160.0, 100.0],
+                    size: [10.0, 8.0],
+                    rotation: 0.0,
+                    radius: 0.0,
+                }],
+            ],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert_eq!(added.variables, 8);
+        let value = |doc: &Document, name: &str| {
+            doc.variables
+                .iter()
+                .find(|v| v.name == name)
+                .map(|v| v.value.clone())
+        };
+        assert_eq!(value(&doc, "outline_width"), Some(Value::Length(296.0)));
+        assert_eq!(value(&doc, "outline_height"), Some(Value::Length(196.0)));
+        assert_eq!(value(&doc, "holes1_diameter"), Some(Value::Length(28.5)));
+        assert_eq!(value(&doc, "holes2_width"), Some(Value::Length(24.0)));
+        assert_eq!(value(&doc, "holes2_height"), Some(Value::Length(13.0)));
+        assert_eq!(value(&doc, "holes2_radius"), Some(Value::Length(2.0)));
+        assert_eq!(value(&doc, "holes3_width"), Some(Value::Length(10.0)));
+        assert_eq!(value(&doc, "holes3_radius"), None);
+        // Every circle of the group is linked to the diameter, both ways.
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        for c in &groups[1].children {
+            let b = &c.as_layer().unwrap().bindings;
+            assert_eq!(b[&Field::Width], "holes1_diameter");
+            assert_eq!(b[&Field::Height], "holes1_diameter");
+        }
+        let rect = &groups[2].children[0].as_layer().unwrap().bindings;
+        assert_eq!(rect[&Field::CornerRadius], "holes2_radius");
+        assert_eq!(rect.len(), 3);
+        // The links leave the shapes as they are, and a changed variable resizes them.
+        let before = serde_json::to_string(&doc.layers).unwrap();
+        let mut applied = variables::Applied::new();
+        variables::apply(&mut doc, &mut applied, &[]);
+        assert_eq!(serde_json::to_string(&doc.layers).unwrap(), before);
+        doc.variables
+            .iter_mut()
+            .find(|v| v.name == "holes1_diameter")
+            .unwrap()
+            .value = Value::Length(30.0);
+        variables::apply(&mut doc, &mut applied, &[]);
+        let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
+        let s = groups[1].children[1]
+            .as_layer()
+            .unwrap()
+            .shape
+            .as_deref()
+            .unwrap();
+        assert!(
+            s.size.iter().all(|v| (v - 30.0).abs() < 1e-3),
+            "{:?}",
+            s.size
+        );
+
+        // Added again: new names, the outline left out.
+        doc.variables.push(Variable {
+            name: "margin".into(),
+            value: Value::Length(5.0),
+            formula: None,
+        });
+        let again = add_detected(&mut doc, &found);
+        assert!(again.outline_kept);
+        assert_eq!(again.variables, 6);
+        assert!(value(&doc, "holes4_diameter").is_some());
+        assert!(value(&doc, "holes6_width").is_some());
+        // Replaced: the variables of the shapes removed go, the user's own stay, and so
+        // do detection's names still in use. Detection's left unused (their shapes
+        // deleted) go too.
+        let unused = |name: &str| Variable {
+            name: name.into(),
+            value: Value::Length(1.0),
+            formula: None,
+        };
+        doc.variables.push(unused("holes9_radius"));
+        doc.variables.push(unused("outline2_width"));
+        doc.variables.push(unused("holes_width"));
+        clear_elements(&mut doc);
+        let names: Vec<&str> = doc.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["margin", "holes_width"]);
+    }
+
+    #[test]
+    fn replacing_keeps_the_template_when_nothing_can_be_detected() {
+        let mut doc = new_document(TemplateConfig::default());
+        let found = template::detect::Shapes {
+            outline: None,
+            groups: vec![vec![template::detect::Placed::Ellipse {
+                center: [50.0; 2],
+                size: [10.0; 2],
+                rotation: 0.0,
+            }]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        add_detected(&mut doc, &found);
+        let mut layer = Layer::new(doc.alloc_id(), "ref".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(Vec::new()));
+        set_reference(&mut doc, layer);
+        let before = serde_json::to_string(&doc).unwrap();
+        assert!(detect_shapes(&mut doc, DetectMode::Replace).is_err());
+        assert_eq!(serde_json::to_string(&doc).unwrap(), before);
     }
 
     #[test]

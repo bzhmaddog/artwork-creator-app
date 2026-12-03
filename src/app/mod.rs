@@ -15,7 +15,7 @@ pub(crate) use dialogs::{
 };
 use dialogs::{menu_entry, padded, panel_grid};
 use file::modified_time;
-use project_template::problem_list;
+use project_template::checklist;
 pub(crate) use project_template::{origin_mark, template_selector};
 use template_edit::edited_name;
 
@@ -249,7 +249,12 @@ pub struct ArtworkApp {
 /// Labels of the rows of the Page, Template and Print panels: the first column of
 /// their grids is as wide as the widest, so that the fields line up within a panel and
 /// from one to the next.
-const PANEL_LABELS: [&str; 11] = [
+const PANEL_LABELS: [&str; 16] = [
+    tr_noop!("TEMPLATE_REFERENCE_FILE"),
+    tr_noop!("OPACITY"),
+    tr_noop!("LAYER_POSITION"),
+    tr_noop!("LAYER_SIZE"),
+    tr_noop!("LAYER_ROTATION"),
     tr_noop!("PAGE_BACKGROUND"),
     tr_noop!("EXPORT_RESOLUTION"),
     tr_noop!("EXPORT_MIN_IMAGE_DPI"),
@@ -293,6 +298,20 @@ struct TemplateEditing {
     selected: Option<u64>,
     /// Ending was asked with unsaved changes: ask whether to save them first.
     confirm_end: bool,
+    /// Detect shapes was asked while the template has shapes: ask whether to add to them
+    /// or replace them.
+    confirm_detect: bool,
+    /// How many of the opened template's polygons could be simplified, while the dialog
+    /// offering it is open (see `template_simplify_modal`); 0 otherwise.
+    offer_simplify: usize,
+    /// A reference chosen that doesn't say its real size: ask whether to import it.
+    reference_to_import: Option<Box<Layer>>,
+    /// Detect shapes found shapes that two fits suit about as well: ask which to use.
+    detect_choices: Option<template_edit::DetectChoices>,
+    /// Detect shapes running, on a thread of its own.
+    detecting: Option<template_edit::DetectJob>,
+    /// A new template: its name field in Template properties takes the focus.
+    name_first: bool,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
     /// it first.
     confirm_export: bool,
@@ -567,6 +586,12 @@ impl ArtworkApp {
         self.canvas.eyedropper = false;
         self.layers_panel.edit_points = None;
         self.layers_panel.template_mode = editing;
+        // What Reset puts a template's shape back to: as opened.
+        self.layers_panel.saved_shapes = if editing {
+            layers::saved_shapes(&self.doc)
+        } else {
+            Default::default()
+        };
         self.comparing = None;
         self.applied.clear();
         self.canvas.fit_pending = true;
@@ -731,6 +756,7 @@ impl eframe::App for ArtworkApp {
         self.layers_panel.keys = self.shortcuts.texts(&ctx);
         self.canvas.keys = self.layers_panel.keys.clone();
         self.poll_export(&ctx);
+        self.poll_detect(&ctx);
         self.watch_template(&ctx);
         // Undo, redo or a reload may have changed effects or images.
         self.sync_effects(&ctx);
@@ -817,6 +843,7 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
+        self.canvas.shape_kind = self.layers_panel.shape_kind;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.dirty |= canvas::show(
                 ui,
@@ -827,6 +854,12 @@ impl eframe::App for ArtworkApp {
             );
         });
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
+        // What the template editor's tool bar on the canvas asked for.
+        match self.canvas.request.take() {
+            Some(canvas::Request::DetectShapes) => self.detect_template_shapes(&ctx),
+            Some(canvas::Request::AddShape(kind)) => self.add_shape(&ctx, kind),
+            None => {}
+        }
         self.panels.drag_overlay(&ctx);
 
         // The preview both windows show, freed while neither is open.
@@ -838,6 +871,7 @@ impl eframe::App for ArtworkApp {
         self.export_window(&ctx);
         self.print_window(&ctx);
         self.export_progress_window(&ctx);
+        self.detect_progress_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);
         }
@@ -862,6 +896,10 @@ impl eframe::App for ArtworkApp {
         self.source_compare_bar(&ctx);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
+        self.template_detect_modal(&ctx);
+        self.template_simplify_modal(&ctx);
+        self.template_reference_size_modal(&ctx);
+        self.template_detect_choice_bar(&ctx);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);
         self.recovery_modal(&ctx);

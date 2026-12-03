@@ -41,6 +41,14 @@ struct Harness {
     cursor: egui::CursorIcon,
     /// A shape kind picked from the Shape button's menu.
     added_shape: Option<ShapeKind>,
+    /// Detect shapes was clicked in the reference's Properties.
+    detect_shapes: bool,
+    /// The Template properties panel's Reference section is drawn above the others.
+    reference_section: bool,
+    /// The Reference section's Choose button was clicked.
+    choose_reference: bool,
+    /// The rows the list said were selected in it, in order.
+    picked: Vec<u64>,
 }
 
 impl Harness {
@@ -57,6 +65,10 @@ impl Harness {
             fills: Vec::new(),
             cursor: egui::CursorIcon::Default,
             added_shape: None,
+            detect_shapes: false,
+            reference_section: false,
+            choose_reference: false,
+            picked: Vec::new(),
         };
         h.frame(vec![]);
         h.frame(vec![]);
@@ -73,20 +85,37 @@ impl Harness {
             ..Default::default()
         };
         let mut added = None;
+        let mut detect = false;
+        let mut choose = false;
+        let mut picked = None;
         let mut out = self.ctx.run_ui(input, |ui| {
+            if self.reference_section {
+                let grid = egui::Grid::new("reference").num_columns(2);
+                let out = reference_section(ui, &mut self.doc, &self.state, grid);
+                choose = out.choose_reference;
+                detect = out.detect_shapes;
+                ui.separator();
+            }
             // The Layers panel above the Properties panel, as docked by default.
-            added = show(ui, &mut self.doc, &mut self.selected, &mut self.state).add_shape;
+            let out = show(ui, &mut self.doc, &mut self.selected, &mut self.state);
+            added = out.add_shape;
+            // A frame can run twice: the pick is in the first.
+            picked = picked.or(out.picked);
             ui.separator();
-            properties_panel(
+            detect |= properties_panel(
                 ui,
                 &mut self.doc,
                 self.selected,
                 &mut self.state,
                 None,
                 &FontLibrary::builtin_only(),
-            );
+            )
+            .detect_shapes;
         });
         self.added_shape = self.added_shape.or(added);
+        self.detect_shapes |= detect;
+        self.choose_reference |= choose;
+        self.picked.extend(picked);
         out.textures_delta.clear();
         self.cursor = out.platform_output.cursor_icon;
         self.dots = out
@@ -189,6 +218,270 @@ impl Harness {
         self.pointer(to, Some(false));
         self.frame(vec![]);
     }
+}
+
+#[test]
+fn the_reference_is_set_in_its_section_not_among_the_elements() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut layer = Layer::new(
+        doc.alloc_id(),
+        "Reference: plate.png".into(),
+        "plate.png".into(),
+    );
+    layer.size_px = [600, 400];
+    let id = crate::template::edit::set_reference(&mut doc, layer);
+    // Not in the Elements list, nor stepped to with the arrow keys.
+    assert!(rows(&doc).iter().all(|r| r.id != id));
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.reference_section = true;
+    let labels = h.frame(vec![]);
+    // Its file in the section, not a row of the elements' list.
+    assert_eq!(
+        labels.iter().filter(|(t, _)| t == "plate.png").count(),
+        1,
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|(t, _)| t.starts_with("Reference:")),
+        "{labels:?}"
+    );
+    // Its size, kept in aspect: 600 × 400 px at 1 mm/px by default.
+    assert!(labels.iter().any(|(t, _)| t == "Size"));
+    let at = h.label("Choose...");
+    h.click(at);
+    assert!(h.choose_reference);
+    let at = h.label("Remove");
+    h.click(at);
+    assert!(crate::template::edit::reference(&h.doc).is_none());
+    let labels = h.frame(vec![]);
+    assert!(labels.iter().any(|(t, _)| t.starts_with("No reference")));
+    assert!(labels.iter().any(|(t, _)| t == "Choose..."));
+}
+
+#[test]
+fn the_reference_aligns_with_the_page_edges_and_middle() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+    layer.size_px = [600, 400];
+    crate::template::edit::set_reference(&mut doc, layer);
+    crate::template::edit::reference_mut(&mut doc)
+        .unwrap()
+        .transform
+        .center = [10.0, 20.0];
+    let page = doc.page_mm();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.reference_section = true;
+    let labels = h.frame(vec![]);
+    let row = labels.iter().find(|(t, _)| t == "Align").unwrap().1;
+    let x = labels.iter().find(|(t, _)| t == "x").unwrap().1.x;
+    let center = |h: &Harness| {
+        crate::template::edit::reference(&h.doc)
+            .unwrap()
+            .transform
+            .center
+    };
+    // The six buttons of the Align row, under the position's fields: left, middle and
+    // right, then top, middle and bottom. 600 × 400 mm, at 1 mm/px.
+    let mut seen = Vec::new();
+    for dx in (-12..240).step_by(4) {
+        let before = center(&h);
+        h.click(Pos2::new(x + dx as f32, row.y + 6.0));
+        let after = center(&h);
+        if after != before {
+            seen.push(after);
+        }
+    }
+    let (mid, right) = (page[0] / 2.0, page[0] - 300.0);
+    assert_eq!(
+        seen,
+        vec![
+            [300.0, 20.0],
+            [mid, 20.0],
+            [right, 20.0],
+            [right, 200.0],
+            [right, page[1] / 2.0],
+            [right, page[1] - 200.0],
+        ],
+        "page {page:?}"
+    );
+}
+
+#[test]
+fn a_shape_selected_elsewhere_is_shown_in_its_closed_element() {
+    let entry = crate::template::tests::t16();
+    let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+    // Every element closed.
+    for n in &mut doc.layers {
+        if let Node::Group(g) = n {
+            g.expanded = false;
+        }
+    }
+    let (element, shape) = doc
+        .layers
+        .iter()
+        .find_map(|n| {
+            let g = n.as_group()?;
+            Some((g.id, g.children.first()?.id()))
+        })
+        .unwrap();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.frame(vec![]);
+    assert!(!rows(&h.doc).iter().any(|r| r.id == shape));
+    // Picked on the canvas: its element opens, and it stays open once the user closes it.
+    h.selected = Some(shape);
+    h.frame(vec![]);
+    assert!(rows(&h.doc).iter().any(|r| r.id == shape));
+    if let Some(Node::Group(g)) = h.doc.node_mut(element) {
+        g.expanded = false;
+    }
+    h.frame(vec![]);
+    assert!(!rows(&h.doc).iter().any(|r| r.id == shape));
+}
+
+#[test]
+fn a_template_shape_has_no_3d_tilt_or_distortion() {
+    let entry = crate::template::tests::t16();
+    let doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+    let shape = doc
+        .leaves()
+        .iter()
+        .find(|l| l.layer.shape.is_some())
+        .map(|l| l.layer.id)
+        .unwrap();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.selected = Some(shape);
+    // Its element opens for it: the others folded, so Properties is in sight.
+    h.frame(vec![]);
+    let open = h.doc.path_of(shape).unwrap()[0];
+    for (i, n) in h.doc.layers.iter_mut().enumerate() {
+        if let Node::Group(g) = n {
+            g.expanded = i == open;
+        }
+    }
+    let labels = h.frame(vec![]);
+    let has = |t: &str| labels.iter().any(|(l, _)| l == t);
+    assert!(has("Rotation"), "{labels:?}");
+    for gone in [
+        "3D tilt",
+        "Perspective",
+        "Reset distortion",
+        "Reset 3D tilt",
+    ] {
+        assert!(!has(gone), "{gone}");
+    }
+}
+
+#[test]
+fn reset_puts_a_template_shape_back_as_last_saved() {
+    let entry = crate::template::tests::t16();
+    let doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+    let shape = doc
+        .leaves()
+        .iter()
+        .find(|l| l.layer.shape.is_some())
+        .map(|l| l.layer.id)
+        .unwrap();
+    let saved = doc.layer(shape).unwrap().clone();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.state.saved_shapes = saved_shapes(&h.doc);
+    h.selected = Some(shape);
+    h.frame(vec![]);
+    let open = h.doc.path_of(shape).unwrap()[0];
+    for (i, n) in h.doc.layers.iter_mut().enumerate() {
+        if let Node::Group(g) = n {
+            g.expanded = i == open;
+        }
+    }
+    // Moved, turned and resized since, and drawn in another color.
+    let l = h.doc.layer_mut(shape).unwrap();
+    l.shape.as_mut().unwrap().stroke_color = [1, 2, 3, 255];
+    l.transform.center[0] += 12.0;
+    l.transform.rotation_deg = 30.0;
+    l.shape.as_mut().unwrap().size[0] += 5.0;
+    let at = h.label("Reset");
+    h.click(at);
+    let l = h.doc.layer(shape).unwrap();
+    assert_eq!(l.transform, saved.transform);
+    let mut back = saved.shape.clone().unwrap();
+    back.stroke_color = [1, 2, 3, 255];
+    assert_eq!(
+        l.shape.as_deref(),
+        Some(&*back),
+        "its geometry back, its look kept"
+    );
+    // A shape added since has nothing to go back to: the button is grayed out.
+    let mut added = l.clone();
+    added.id = h.doc.alloc_id();
+    added.transform.center[0] += 3.0;
+    let new_id = added.id;
+    let path = crate::ui::layers::insertion_path(&mut h.doc, Some(shape));
+    h.doc.insert(&path, Node::Layer(Box::new(added)));
+    h.selected = Some(new_id);
+    h.frame(vec![]);
+    let before = h.doc.layer(new_id).unwrap().transform;
+    let at = h.label("Reset");
+    h.click(at);
+    assert_eq!(h.doc.layer(new_id).unwrap().transform, before);
+}
+
+#[test]
+fn delete_and_cut_leave_the_reference() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+    layer.size_px = [600, 400];
+    let id = crate::template::edit::set_reference(&mut doc, layer);
+    // Should it be selected, Delete and Cut do nothing to it.
+    let mut selected = Some(id);
+    assert!(!delete(&mut doc, &mut selected));
+    let mut clipboard = crate::document::clipboard::Clipboard::default();
+    assert!(clipboard.cut(&mut doc, &mut selected).is_none());
+    assert!(crate::template::edit::reference(&doc).is_some());
+    // Deleting the element next to it doesn't select it.
+    let outline = doc.layers.iter().map(Node::id).find(|&n| n != id).unwrap();
+    let mut selected = Some(outline);
+    assert!(delete(&mut doc, &mut selected));
+    assert_ne!(selected, Some(id));
+    assert!(crate::template::edit::reference(&doc).is_some());
+}
+
+/// Draws the Reference section, with and without a reference, to `REFERENCE_PREVIEW`.
+#[test]
+#[ignore]
+fn reference_section_preview() {
+    let Ok(path) = std::env::var("REFERENCE_PREVIEW") else {
+        return;
+    };
+    let mut doc = crate::template::edit::new_document(Default::default());
+    // A real image, its size from its file (96 DPI) not the one it has: Reset size on.
+    let file = std::env::temp_dir().join(format!("plate-{}.png", std::process::id()));
+    image::RgbaImage::new(600, 400).save(&file).unwrap();
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), file.clone());
+    layer.size_px = [600, 400];
+    layer.transform.scale = [0.5; 2];
+    layer.data = Some(std::sync::Arc::new(Vec::new()));
+    crate::template::edit::set_reference(&mut doc, layer);
+    let empty = crate::template::edit::new_document(Default::default());
+    let state = LayersPanel::default();
+    crate::ui::preview::render(&path, vec2(300.0, 330.0), |ui| {
+        let grid = |id: &str| {
+            egui::Grid::new(id.to_owned())
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+        };
+        ui.push_id("a", |ui| {
+            reference_section(ui, &mut doc.clone(), &state, grid("a"))
+        });
+        ui.add_space(20.0);
+        ui.push_id("b", |ui| {
+            reference_section(ui, &mut empty.clone(), &state, grid("b"))
+        });
+    });
+    let _ = std::fs::remove_file(&file);
 }
 
 #[test]
@@ -362,6 +655,18 @@ fn clicking_right_of_a_short_name_selects_the_layer() {
     let p = h.label("b");
     h.click(Pos2::new(380.0, p.y));
     assert_eq!(h.selected, Some(2));
+}
+
+#[test]
+fn a_row_selected_in_the_list_is_reported_not_one_selected_elsewhere() {
+    let mut h = Harness::new(doc_with(vec![named(1, "a"), named(2, "b")]));
+    let p = h.label("b");
+    h.click(p);
+    assert_eq!(h.picked, vec![2]);
+    // Selected on the canvas: nothing to bring into view.
+    h.selected = Some(1);
+    h.frame(vec![]);
+    assert_eq!(h.picked, vec![2]);
 }
 
 #[test]
@@ -1198,4 +1503,16 @@ fn a_wide_row_spans_the_grid_from_its_label_column_indented() {
     });
     out.textures_delta.clear();
     assert_eq!(wide.left(), label_x + crate::ui::tokens::INDENT);
+}
+
+/// Draws the Add element icon to `ADD_ELEMENT_PREVIEW`.
+#[test]
+#[ignore]
+fn add_element_icon_preview() {
+    let Ok(path) = std::env::var("ADD_ELEMENT_PREVIEW") else {
+        return;
+    };
+    crate::ui::preview::render(&path, vec2(60.0, 40.0), |ui| {
+        tool_icon(ui, Tool::AddElement, true, "");
+    });
 }

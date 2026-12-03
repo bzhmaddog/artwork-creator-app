@@ -23,11 +23,25 @@ struct Rendered {
     png: Vec<u8>,
     size_px: [u32; 2],
     size_mm: P2,
+    /// Its size is a guess: an image that doesn't say its resolution, taken at 96 DPI.
+    guessed: bool,
+}
+
+/// A reference loaded by [load]: its layer, and whether its size is a guess (an image
+/// that doesn't say its resolution, taken at 96 DPI): the user should then set it.
+pub struct Loaded {
+    pub layer: Layer,
+    pub size_guessed: bool,
 }
 
 /// The reference layer of the file at `path`, at its true size, centered on (0, 0). Its
 /// image is in its `data`, as a PNG, to be loaded as any image layer's.
 pub fn layer(id: u64, path: &Path) -> Result<Layer, String> {
+    load(id, path).map(|l| l.layer)
+}
+
+/// As [layer], saying also whether its size is a guess.
+pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
     let r = render(path)?;
     let file = path
         .file_name()
@@ -45,7 +59,16 @@ pub fn layer(id: u64, path: &Path) -> Result<Layer, String> {
         r.size_mm[0] / r.size_px[0] as f32,
         r.size_mm[1] / r.size_px[1] as f32,
     ];
-    Ok(l)
+    Ok(Loaded {
+        layer: l,
+        size_guessed: r.guessed,
+    })
+}
+
+/// The size of the file at `path` in mm, as [load] places it: its true size, or the guess
+/// for an image that doesn't say its resolution. None if it can't be read.
+pub fn file_size_mm(path: &Path) -> Option<P2> {
+    render(path).ok().map(|r| r.size_mm)
 }
 
 fn render(path: &Path) -> Result<Rendered, String> {
@@ -78,10 +101,12 @@ fn png(data: Vec<u8>) -> Result<Rendered, String> {
     let size_px = [info.width, info.height];
     let mm_per_px = match info.pixel_dims {
         Some(d) if d.unit == ::png::Unit::Meter && d.xppu > 0 && d.yppu > 0 => {
-            [1000.0 / d.xppu as f32, 1000.0 / d.yppu as f32]
+            Some([1000.0 / d.xppu as f32, 1000.0 / d.yppu as f32])
         }
-        _ => [25.4 / 96.0; 2],
+        _ => None,
     };
+    let guessed = mm_per_px.is_none();
+    let mm_per_px = mm_per_px.unwrap_or([25.4 / 96.0; 2]);
     Ok(Rendered {
         size_mm: [
             size_px[0] as f32 * mm_per_px[0],
@@ -89,12 +114,15 @@ fn png(data: Vec<u8>) -> Result<Rendered, String> {
         ],
         size_px,
         png: data,
+        guessed,
     })
 }
 
 /// Decoded, turned as its EXIF orientation says (a phone's photo comes upright), and
 /// made a PNG (no larger than `MAX_SIDE`); its size from its resolution, the JFIF header's
-/// or else the EXIF's, 96 DPI when neither says.
+/// or else the EXIF's, 96 DPI when neither says. The JFIF header holds whole numbers, so a
+/// resolution per centimeter is often rounded there (86 for 86.9): when the EXIF's is
+/// within that rounding, it is the same resolution, more precise, and wins.
 fn jpeg(data: &[u8]) -> Result<Rendered, String> {
     use image::ImageDecoder;
     use image::metadata::Orientation;
@@ -104,9 +132,14 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
     let exif = decoder.exif_metadata().ok().flatten();
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orientation);
-    let dpi = jfif_dpi(data)
-        .or_else(|| exif.as_deref().and_then(exif_dpi))
-        .unwrap_or([96.0; 2]);
+    let exif_dpi = exif.as_deref().and_then(exif_dpi);
+    let dpi = match (jfif_dpi(data), exif_dpi) {
+        (Some((j, step)), Some(e)) if (0..2).all(|i| (j[i] - e[i]).abs() < step) => Some(e),
+        (Some((j, _)), _) => Some(j),
+        (None, e) => e,
+    };
+    let guessed = dpi.is_none();
+    let dpi = dpi.unwrap_or([96.0; 2]);
     // Turned a quarter, its columns are its rows.
     let turned = matches!(
         orientation,
@@ -131,12 +164,14 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
         png,
         size_px: [img.width(), img.height()],
         size_mm,
+        guessed,
     })
 }
 
-/// The resolution a JPEG's JFIF header gives, in dots per inch (x, y); `None` when it
-/// has none, or gives only the pixels' proportions.
-fn jfif_dpi(data: &[u8]) -> Option<[f32; 2]> {
+/// The resolution a JPEG's JFIF header gives, in dots per inch (x, y), and the step of its
+/// whole numbers in dots per inch (1, or 2.54 for a resolution per centimeter); `None`
+/// when it has none, or gives only the pixels' proportions.
+fn jfif_dpi(data: &[u8]) -> Option<([f32; 2], f32)> {
     let mut i = 2;
     // Its segments, up to the image data.
     while i + 4 <= data.len() && data[i] == 0xFF {
@@ -154,7 +189,7 @@ fn jfif_dpi(data: &[u8]) -> Option<[f32; 2]> {
             };
             let x = u16::from_be_bytes([segment[8], segment[9]]) as f32;
             let y = u16::from_be_bytes([segment[10], segment[11]]) as f32;
-            return (x > 0.0 && y > 0.0).then_some([x * per_inch, y * per_inch]);
+            return (x > 0.0 && y > 0.0).then_some(([x * per_inch, y * per_inch], per_inch));
         }
         i += 2 + len;
     }
@@ -224,7 +259,7 @@ fn svg(data: &[u8]) -> Result<Rendered, String> {
         tiny_skia::Transform::from_scale(s, s),
         &mut pixmap.as_mut(),
     );
-    encode(pixmap, mm)
+    encode(pixmap, mm, !svg_has_real_size(data))
 }
 
 /// The first page, rendered with hayro; its size in points (72 to the inch).
@@ -257,12 +292,16 @@ fn pdf(data: Vec<u8>) -> Result<Rendered, String> {
         png,
         size_px: px,
         size_mm: [mm[0] as f32, mm[1] as f32],
+        guessed: false,
     })
 }
 
 /// Its lines drawn in black, with a margin of a line's width around them.
 fn dxf(path: &Path) -> Result<Rendered, String> {
     let items = crate::template::geom::read(path, None)?;
+    // A drawing without units is taken in inches (see `template::mm_per_unit`): a guess.
+    let guessed = dxf::Drawing::load_file(path)
+        .is_ok_and(|d| d.header.default_drawing_units == dxf::enums::Units::Unitless);
     let (lo, hi) = crate::template::geom::items_bounds(&items).ok_or("empty")?;
     let pad = DXF_LINE_MM;
     let mm = [hi[0] - lo[0] + 2.0 * pad, hi[1] - lo[1] + 2.0 * pad];
@@ -307,7 +346,7 @@ fn dxf(path: &Path) -> Result<Rendered, String> {
             );
         }
     }
-    encode(pixmap, mm)
+    encode(pixmap, mm, guessed)
 }
 
 /// Pixels for `mm` at `k` pixels per mm, at least one.
@@ -315,14 +354,54 @@ fn size_px(mm: [f64; 2], k: f64) -> [u32; 2] {
     mm.map(|v| ((v * k).round() as u32).max(1))
 }
 
-fn encode(pixmap: tiny_skia::Pixmap, mm: [f64; 2]) -> Result<Rendered, String> {
+fn encode(pixmap: tiny_skia::Pixmap, mm: [f64; 2], guessed: bool) -> Result<Rendered, String> {
     let size_px = [pixmap.width(), pixmap.height()];
     let png = pixmap.encode_png().map_err(|e| e.to_string())?;
     Ok(Rendered {
         png,
         size_px,
         size_mm: [mm[0] as f32, mm[1] as f32],
+        guessed,
     })
+}
+
+/// Whether an SVG says its size in real units: a `width` and a `height` in mm, cm, in,
+/// pt, pc or Q on its root. Without them (pixels, no unit, a percentage, or only a
+/// `viewBox`), it is sized at 96 CSS pixels to the inch, a guess.
+fn svg_has_real_size(data: &[u8]) -> bool {
+    let unzipped;
+    let data = if data.starts_with(&[0x1f, 0x8b]) {
+        match usvg::decompress_svgz(data) {
+            Ok(d) => {
+                unzipped = d;
+                &unzipped[..]
+            }
+            Err(_) => return false,
+        }
+    } else {
+        data
+    };
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let Ok(doc) = usvg::roxmltree::Document::parse(text) else {
+        return false;
+    };
+    let root = doc.root_element();
+    let real = |name: &str| {
+        root.attribute(name).is_some_and(|v| {
+            let unit = v.trim().trim_start_matches(|c: char| {
+                c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')
+            });
+            let number = &v.trim()[..v.trim().len() - unit.len()];
+            number.parse::<f64>().is_ok_and(|n| n > 0.0)
+                && matches!(
+                    unit.trim().to_ascii_lowercase().as_str(),
+                    "mm" | "cm" | "in" | "pt" | "pc" | "q"
+                )
+        })
+    };
+    real("width") && real("height")
 }
 
 #[cfg(test)]
@@ -360,16 +439,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A JPEG of `w` x `h` pixels, at `dpi` in its JFIF header if given, with `exif` (TIFF
-    /// data) if given.
-    fn small_jpeg(w: u32, h: u32, dpi: Option<u16>, exif: Option<Vec<u8>>) -> Vec<u8> {
+    /// A JPEG of `w` x `h` pixels, at `density` in its JFIF header if given, with `exif`
+    /// (TIFF data) if given.
+    fn small_jpeg(
+        w: u32,
+        h: u32,
+        density: Option<image::codecs::jpeg::PixelDensity>,
+        exif: Option<Vec<u8>>,
+    ) -> Vec<u8> {
         use image::ImageEncoder;
         use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
         let img = image::RgbImage::from_fn(w, h, |x, _| image::Rgb([(x % 256) as u8, 0, 0]));
         let mut out = Vec::new();
         let mut encoder = JpegEncoder::new(&mut out);
-        encoder.set_pixel_density(match dpi {
-            Some(d) => PixelDensity::dpi(d),
+        encoder.set_pixel_density(match density {
+            Some(d) => d,
             None => PixelDensity {
                 density: (1, 1),
                 unit: PixelDensityUnit::PixelAspectRatio,
@@ -385,8 +469,8 @@ mod tests {
     }
 
     /// Little-endian EXIF data with one directory: an orientation, and a resolution of
-    /// `res` per centimeter.
-    fn exif(orientation: u16, res: u32) -> Vec<u8> {
+    /// `num` / `den` per centimeter.
+    fn exif(orientation: u16, num: u32, den: u32) -> Vec<u8> {
         let mut t = b"II*\0".to_vec();
         t.extend(8u32.to_le_bytes());
         t.extend(4u16.to_le_bytes());
@@ -403,14 +487,15 @@ mod tests {
         entry(&mut t, 0x0128, 3, 3);
         t.extend(0u32.to_le_bytes());
         for _ in 0..2 {
-            t.extend(res.to_le_bytes());
-            t.extend(1u32.to_le_bytes());
+            t.extend(num.to_le_bytes());
+            t.extend(den.to_le_bytes());
         }
         t
     }
 
     #[test]
     fn a_jpeg_comes_at_its_resolution_and_upright() {
+        use image::codecs::jpeg::{PixelDensity, PixelDensityUnit};
         let dir =
             std::env::temp_dir().join(format!("artwork-reference-jpg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -423,17 +508,105 @@ mod tests {
         };
         let near = |[w, h]: P2, [ew, eh]: P2| (w - ew).abs() < 0.1 && (h - eh).abs() < 0.1;
         // 200 DPI in its JFIF header: 400 x 200 px are 50.8 x 25.4 mm.
-        let (mm, px) = size(small_jpeg(400, 200, Some(200), None), "a.jpg");
+        let (mm, px) = size(
+            small_jpeg(400, 200, Some(PixelDensity::dpi(200)), None),
+            "a.jpg",
+        );
         assert!(near(mm, [50.8, 25.4]), "{mm:?}");
         assert_eq!(px, [400, 200]);
-        // No resolution: 96 DPI.
+        assert!(!load(1, &dir.join("a.jpg")).unwrap().size_guessed);
+        // No resolution: 96 DPI, a guess.
         let (mm, _) = size(small_jpeg(96, 48, None, None), "b.jpeg");
         assert!(near(mm, [25.4, 12.7]), "{mm:?}");
+        assert!(load(1, &dir.join("b.jpeg")).unwrap().size_guessed);
         // Its EXIF's, 40 per cm (101.6 DPI), turned a quarter (6: 90° clockwise).
-        let (mm, px) = size(small_jpeg(400, 200, None, Some(exif(6, 40))), "c.JPG");
+        let (mm, px) = size(small_jpeg(400, 200, None, Some(exif(6, 40, 1))), "c.JPG");
         assert_eq!(px, [200, 400]);
         assert!(near(mm, [50.0, 100.0]), "{mm:?}");
+        // 86 per cm in its JFIF header, rounded from its EXIF's 86.9: 869 px are 100 mm,
+        // not 101 mm.
+        let per_cm = PixelDensity {
+            density: (86, 86),
+            unit: PixelDensityUnit::Centimeters,
+        };
+        let (mm, _) = size(
+            small_jpeg(869, 869, Some(per_cm), Some(exif(1, 869, 10))),
+            "d.jpg",
+        );
+        assert!(near(mm, [100.0, 100.0]), "{mm:?}");
+        // A JFIF header and an EXIF that disagree: the JFIF header's.
+        let (mm, _) = size(
+            small_jpeg(400, 200, Some(PixelDensity::dpi(200)), Some(exif(1, 40, 1))),
+            "e.jpg",
+        );
+        assert!(near(mm, [50.8, 25.4]), "{mm:?}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_png_without_resolution_is_a_guess() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-reference-png-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = |name: &str, per_meter: Option<u32>| {
+            let path = dir.join(name);
+            let mut out = Vec::new();
+            {
+                let mut e = ::png::Encoder::new(&mut out, 100, 50);
+                e.set_color(::png::ColorType::Grayscale);
+                e.set_pixel_dims(per_meter.map(|p| ::png::PixelDimensions {
+                    xppu: p,
+                    yppu: p,
+                    unit: ::png::Unit::Meter,
+                }));
+                let mut w = e.write_header().unwrap();
+                w.write_image_data(&[128; 100 * 50]).unwrap();
+            }
+            std::fs::write(&path, out).unwrap();
+            load(1, &path).unwrap()
+        };
+        // 10 px per mm: 10 x 5 mm, known.
+        let known = png("a.png", Some(10_000));
+        assert!(!known.size_guessed);
+        let [w, h] = known.layer.size_mm();
+        assert!(
+            (w - 10.0).abs() < 0.01 && (h - 5.0).abs() < 0.01,
+            "{w} x {h}"
+        );
+        // None: 96 DPI, a guess.
+        assert!(png("b.png", None).size_guessed);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_svg_or_dxf_without_real_units_is_a_guess() {
+        let size = |attrs: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {attrs}/>"#);
+            svg_has_real_size(svg.as_bytes())
+        };
+        assert!(size(r#"width="10mm" height="5mm""#));
+        assert!(size(r#"width=" 2.5in " height="1.2cm""#));
+        assert!(size(r#"width="72pt" height="6pc""#));
+        // Pixels, no unit, a percentage, only one, or only a viewBox: a guess.
+        assert!(!size(r#"width="100px" height="50px""#));
+        assert!(!size(r#"width="100" height="50""#));
+        assert!(!size(r#"width="100%" height="100%""#));
+        assert!(!size(r#"width="10mm""#));
+        assert!(!size(r#"viewBox="0 0 100 50""#));
+
+        // A DXF without units is taken in inches: a guess.
+        let dxf = crate::template::tests::fixture()
+            .sources
+            .iter()
+            .find(|s| s.path.extension().is_some_and(|x| x == "dxf"))
+            .map(|s| s.path.clone())
+            .unwrap();
+        let units = dxf::Drawing::load_file(&dxf)
+            .unwrap()
+            .header
+            .default_drawing_units;
+        let guessed = load(1, &dxf).unwrap().size_guessed;
+        assert_eq!(guessed, units == dxf::enums::Units::Unitless, "{units:?}");
     }
 
     /// A one-page PDF of `w` x `h` points with a black square, offsets and all.

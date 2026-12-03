@@ -37,10 +37,13 @@ pub const ICON_TOOL: f32 = 24.0;
 pub const ICON_PANEL: f32 = 20.0;
 /// Side of an icon in a list row (eye, lock) and of a color swatch.
 pub const ICON_ROW: f32 = 18.0;
-/// Side of an angle dial.
-pub const DIAL: f32 = 22.0;
+/// Side of an angle dial: a field's height (egui's `interact_size.y`), so it is no
+/// taller than the fields on its row.
+pub const DIAL: f32 = 20.0;
 /// Side of a layer thumbnail.
 pub const THUMB: f32 = 28.0;
+/// Height of a progress bar (`ui::progress`).
+pub const PROGRESS: f32 = 6.0;
 
 // Corner radii, in points.
 
@@ -48,6 +51,8 @@ pub const THUMB: f32 = 28.0;
 pub const RADIUS: f32 = 3.0;
 /// Callouts.
 pub const RADIUS_CALLOUT: u8 = 6;
+/// Progress bars: nearly square.
+pub const RADIUS_PROGRESS: f32 = 1.0;
 
 // Spacing, in points.
 

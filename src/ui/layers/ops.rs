@@ -187,15 +187,26 @@ pub fn duplicate(doc: &mut Document, selected: &mut Option<u64>) -> bool {
 /// Deletes the selected node and selects the one that took its place, the one below, or its
 /// group.
 pub fn delete(doc: &mut Document, selected: &mut Option<u64>) -> bool {
+    // The template's reference goes only by its Remove button, in Template properties.
+    let reference = |id: u64| crate::template::edit::is_reference(doc, id);
+    if selected.is_some_and(reference) {
+        return false;
+    }
     let Some((path, _)) = selected.and_then(|id| doc.remove(id)) else {
         return false;
     };
     let (&i, parent) = path.split_last().unwrap();
     let siblings = doc.list(parent).map(Vec::as_slice).unwrap_or_default();
-    // Next selection: the node that took its place, the one below, or the parent group.
+    // Next selection: the node that took its place, the one below, or the parent group;
+    // never the reference, which isn't selected.
+    let pickable = |n: &&Node| !crate::template::edit::is_reference(doc, n.id());
     *selected = siblings
         .get(i)
-        .or(i.checked_sub(1).and_then(|j| siblings.get(j)))
+        .filter(pickable)
+        .or(i
+            .checked_sub(1)
+            .and_then(|j| siblings.get(j))
+            .filter(pickable))
         .map(Node::id)
         .or_else(|| doc.node_at(parent).map(Node::id));
     true
@@ -268,6 +279,21 @@ pub fn layers_bounds(doc: &Document, ids: &[u64]) -> Option<(P2, P2)> {
         })
 }
 
+/// How far to move a box (min, max corners in page mm) for it to line up with `area` as
+/// `how` says.
+pub fn align_offset(bounds: (P2, P2), how: Align, area: (P2, P2)) -> P2 {
+    let ((lo, hi), (alo, ahi)) = (bounds, area);
+    let mid = |a: f32, b: f32| (a + b) / 2.0;
+    match how {
+        Align::Left => [alo[0] - lo[0], 0.0],
+        Align::CenterX => [mid(alo[0], ahi[0]) - mid(lo[0], hi[0]), 0.0],
+        Align::Right => [ahi[0] - hi[0], 0.0],
+        Align::Top => [0.0, alo[1] - lo[1]],
+        Align::CenterY => [0.0, mid(alo[1], ahi[1]) - mid(lo[1], hi[1])],
+        Align::Bottom => [0.0, ahi[1] - hi[1]],
+    }
+}
+
 /// Moves the selected layer, or the unlocked layers of the selected group as one block,
 /// so that its bounding box lines up with `area` (min, max corners in page mm).
 pub fn align(doc: &mut Document, selected: Option<u64>, how: Align, area: (P2, P2)) -> bool {
@@ -276,16 +302,7 @@ pub fn align(doc: &mut Document, selected: Option<u64>, how: Align, area: (P2, P
     let Some((lo, hi)) = layers_bounds(doc, &ids) else {
         return false;
     };
-    let (alo, ahi) = area;
-    let mid = |a: f32, b: f32| (a + b) / 2.0;
-    let d = match how {
-        Align::Left => [alo[0] - lo[0], 0.0],
-        Align::CenterX => [mid(alo[0], ahi[0]) - mid(lo[0], hi[0]), 0.0],
-        Align::Right => [ahi[0] - hi[0], 0.0],
-        Align::Top => [0.0, alo[1] - lo[1]],
-        Align::CenterY => [0.0, mid(alo[1], ahi[1]) - mid(lo[1], hi[1])],
-        Align::Bottom => [0.0, ahi[1] - hi[1]],
-    };
+    let d = align_offset((lo, hi), how, area);
     if d == [0.0, 0.0] {
         return false;
     }

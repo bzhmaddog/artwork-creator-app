@@ -14,8 +14,10 @@ impl ArtworkApp {
             ui.menu_button(tr!("MENU_FILE"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
-                // While a template is edited, only Save (it) and Quit.
+                // While a template is edited, only Save (it) and Quit; Save only when the
+                // template check finds no errors.
                 let editing = self.editing.is_some();
+                let check_fails = editing && self.edited_check_fails();
                 let item = |ui: &mut egui::Ui, label: &str, c: Command| {
                     let can = !editing || Self::works_while_editing(c);
                     ui.add_enabled(can, menu_entry(label, keys.get(&c)))
@@ -30,7 +32,13 @@ impl ArtworkApp {
                 ui.add_enabled_ui(!editing && !self.recent.paths().is_empty(), |ui| {
                     ui.menu_button(tr!("MENU_OPEN_RECENT"), |ui| self.recent_menu(ui));
                 });
-                if item(ui, tr!("SAVE"), Command::Save) {
+                let save = ui
+                    .add_enabled(
+                        !check_fails,
+                        menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
+                    )
+                    .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"));
+                if save.clicked() {
                     self.run_command(&ctx, Command::Save);
                 }
                 if item(ui, tr!("SAVE_PROJECT_AS"), Command::SaveAs) {
@@ -46,7 +54,11 @@ impl ArtworkApp {
                 } else {
                     tr!("EXPORT")
                 };
-                if item(ui, export, Command::Export) {
+                // Nor exported, as it can't be saved, while the check finds errors.
+                let export = ui
+                    .add_enabled(!check_fails, menu_entry(export, keys.get(&Command::Export)))
+                    .on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"));
+                if export.clicked() {
                     self.run_command(&ctx, Command::Export);
                 }
                 if item(ui, tr!("PRINT"), Command::Print) {
@@ -140,16 +152,8 @@ impl ArtworkApp {
                             free && self.template_to_edit().is_some(),
                         ),
                         (Command::DeleteTemplate, self.template_to_delete().is_some()),
-                        (
-                            Command::OpenTemplateFolder,
-                            self.edited_template_folder().is_some(),
-                        ),
-                        (Command::CheckTemplate, !idle),
-                        (Command::ChooseReference, !idle),
-                        (
-                            Command::ScaleReference,
-                            crate::template::edit::reference(&self.doc).is_some(),
-                        ),
+                        // Open template folder, Check template and the reference's
+                        // commands are in the template editor's panels, not here.
                         (
                             Command::CompareTemplateSource,
                             self.template_source_entry().is_some(),
@@ -247,7 +251,9 @@ impl ArtworkApp {
         }
         // The arrow keys nudge; they cannot be changed.
         let arrows = ctx.input(|i| {
-            let step = if i.modifiers.shift { 10.0 } else { 1.0 };
+            let Some(step) = crate::ui::shortcuts::nudge_step(i.modifiers) else {
+                return [0.0, 0.0];
+            };
             let mut d = [0.0f32, 0.0];
             for (key, v) in [
                 (Key::ArrowLeft, [-step, 0.0]),
@@ -261,11 +267,20 @@ impl ArtworkApp {
             }
             d
         });
+        // While Detect shapes asks which fit to use, they move the shape asked about.
+        if arrows != [0.0, 0.0] && self.nudge_detect_choice(arrows) {
+            ctx.request_repaint();
+            return;
+        }
         // The layer list clicked last: Up and Down select the row above or below.
         let mut arrows = arrows;
         if self.layers_panel.list_focused && !self.point_picked() && arrows[1] != 0.0 {
             if layers::step_selection(&self.doc, &mut self.selected, arrows[1] > 0.0) {
                 self.layers_panel.scroll_to_selected = true;
+                // As a click on the row: its element brought into view.
+                if let Some(id) = self.selected {
+                    self.reveal_element(id);
+                }
             }
             arrows[1] = 0.0;
         }
@@ -335,8 +350,20 @@ impl ArtworkApp {
         // While a template is edited: Save saves it; the commands about the project, its
         // template, images, texts and paint do nothing.
         if self.editing.is_some() {
+            // Not saved while the template check finds errors (File > Save is disabled):
+            // said, with what is wrong in sight.
             if command == Command::Save {
-                self.save_template_edit();
+                if self.edited_check_fails() {
+                    self.toasts.push(Toast::new(
+                        "template_not_saved",
+                        Intent::Error,
+                        tr!("TEMPLATE_NOT_SAVED"),
+                        tr!("TEMPLATE_SAVE_CHECK_FAILS"),
+                    ));
+                    self.show_template_check();
+                } else {
+                    self.save_template_edit();
+                }
                 return;
             }
             if matches!(command, Command::Export | Command::ExportTemplate) {
@@ -407,12 +434,7 @@ impl ArtworkApp {
             Command::LockGuides => self.canvas.lock_guides ^= true,
             Command::ClearGuides => self.dirty |= canvas::clear_guides(&mut self.doc),
             Command::KeyboardShortcuts => self.open_shortcuts(),
-            Command::NewTemplate => {
-                self.template_dialog = Some(crate::ui::template::Dialog::New {
-                    name: String::new(),
-                    vendor: String::new(),
-                });
-            }
+            Command::NewTemplate => self.new_template(),
             Command::ImportTemplate => self.pick_template_archive(ctx),
             Command::EditTemplate => self.edit_template(None),
             Command::ExportTemplate => self.ask_export_template(ctx),
@@ -422,10 +444,13 @@ impl ArtworkApp {
             Command::CompareTemplateSource => self.toggle_source_compare(),
             Command::ChooseReference => self.pick_template_reference(ctx),
             Command::ScaleReference => self.scale_template_reference(),
+            Command::DetectShapes => self.detect_template_shapes(ctx),
             Command::About => self.about = true,
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
                 self.canvas.eyedropper = false;
+                // As the template editor's Select button: stops setting the scale.
+                self.canvas.measure = None;
             }
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),

@@ -25,6 +25,32 @@ use super::rulers::ruler_step;
 use super::*;
 
 #[test]
+fn revealing_frames_what_is_asked_about_with_room_around_it() {
+    let mut state = CanvasState {
+        rect: Rect::from_min_size(pos2(100.0, 50.0), vec2(800.0, 600.0)),
+        ..Default::default()
+    };
+    let view = |s: &CanvasState, p: P2| s.camera.to_screen(s.rect, p);
+    // A 4 mm hole: zoomed in to 12 mm across the view, in its middle, above the bar.
+    state.reveal([100.0, 100.0], [104.0, 104.0], 150.0);
+    let (a, b) = (view(&state, [102.0, 102.0]), view(&state, [108.0, 102.0]));
+    assert!((a.x - 500.0).abs() < 0.5, "{a:?}");
+    assert!((a.y - (50.0 + (600.0 - 150.0) / 2.0)).abs() < 0.5, "{a:?}");
+    assert!(
+        (b.x - a.x - (600.0 - 150.0 - 80.0) / 2.0).abs() < 0.5,
+        "{a:?} {b:?}"
+    );
+    // A 28 mm hole: with 20 mm around it, 48 mm across the view.
+    state.reveal([0.0, 0.0], [28.0, 28.0], 150.0);
+    let (a, b) = (view(&state, [14.0, 14.0]), view(&state, [38.0, 14.0]));
+    assert!((b.x - a.x - 370.0 / 2.0).abs() < 0.5, "{a:?} {b:?}");
+    // Holes 300 mm apart: zoomed out to fit them all.
+    state.reveal([0.0, 0.0], [300.0, 20.0], 150.0);
+    assert!(view(&state, [0.0, 0.0]).x >= 140.0 - 0.5);
+    assert!(view(&state, [300.0, 20.0]).x <= 860.0 + 0.5);
+}
+
+#[test]
 fn safe_area_guide_is_inside_the_outline_and_around_holes() {
     use crate::template::Polyline;
     let rect_poly = |lo: P2, hi: P2| Polyline {
@@ -1119,6 +1145,8 @@ struct Canvas {
     time: f64,
     selected: Option<u64>,
     state: CanvasState,
+    /// The texts the last frame drew, and where.
+    texts: Vec<(String, Rect)>,
 }
 
 impl Canvas {
@@ -1128,6 +1156,7 @@ impl Canvas {
             time: 0.0,
             selected: Some(1),
             state: CanvasState::default(),
+            texts: Vec::new(),
         };
         c.frame(doc, Vec::new());
         c
@@ -1147,7 +1176,23 @@ impl Canvas {
             show(ui, doc, &[], selected, state);
         });
         out.textures_delta.clear();
+        self.texts = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect();
         out.platform_output.cursor_icon
+    }
+
+    /// The middle of the text `text` the last frame drew.
+    fn text_at(&self, text: &str) -> Option<Pos2> {
+        (self.texts.iter())
+            .find(|(t, _)| t == text)
+            .map(|(_, r)| r.center())
     }
 
     /// A page point on screen.
@@ -1332,12 +1377,24 @@ fn guides_are_saved_only_when_there_are_some() {
 
 #[test]
 fn ruler_marks_stay_apart_at_every_zoom() {
-    for zoom in [MIN_ZOOM, 0.5, 1.0, 3.0, 10.0, MAX_ZOOM] {
+    for zoom in [MIN_ZOOM, 0.5, 1.0, 3.0, 10.0, 80.0, 300.0, MAX_ZOOM] {
         let (step, parts) = ruler_step(zoom);
         assert!(step * zoom >= RULER_LABEL_SPACING, "{zoom}");
         assert!(step * zoom < RULER_LABEL_SPACING * 2.5, "{zoom}");
         assert!(step / parts as f32 * zoom >= 4.0, "{zoom}");
     }
+}
+
+#[test]
+fn ruler_numbers_have_the_decimals_of_their_step() {
+    use super::rulers::ruler_label;
+    assert_eq!(ruler_label(150.0, 50.0), "150");
+    assert_eq!(ruler_label(12.0, 1.0), "12");
+    assert_eq!(ruler_label(12.5, 0.5), "12.5");
+    assert_eq!(ruler_label(12.2, 0.2), "12.2");
+    assert_eq!(ruler_label(12.05, 0.05), "12.05");
+    assert_eq!(ruler_label(-0.0001, 0.1), "0.0");
+    assert_eq!(ruler_label(-1.5, 0.5), "-1.5");
 }
 
 /// A template element with only the given shape centers.
@@ -2362,6 +2419,7 @@ fn zoom_keeps_anchor_fixed() {
     let mut cam = Camera {
         zoom: 2.0,
         pan: vec2(30.0, 40.0),
+        ..Default::default()
     };
     let anchor = pos2(400.0, 300.0);
     let before = cam.to_mm(rect, anchor);
@@ -2371,11 +2429,37 @@ fn zoom_keeps_anchor_fixed() {
 }
 
 #[test]
+fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
+    let mut cam = Camera {
+        zoom: 1.0,
+        pan: Vec2::ZERO,
+        ..Default::default()
+    };
+    // A1 portrait: fits only below the farthest zoom.
+    cam.fit(rect, [594.0, 841.0]);
+    assert!(cam.zoom < MIN_ZOOM, "{}", cam.zoom);
+    let bottom = cam.to_screen(rect, [297.0, 841.0]);
+    assert!(bottom.y <= rect.max.y, "{bottom:?}");
+    // Zooming out stays there; zooming in goes on from it.
+    let zoom = cam.zoom;
+    cam.zoom_at(rect, rect.center(), 0.5);
+    assert_eq!(cam.zoom, zoom);
+    cam.zoom_at(rect, rect.center(), 1.1);
+    assert!(cam.zoom > zoom);
+    // And back out to the fit, still below the farthest zoom, not further.
+    cam.zoom_at(rect, rect.center(), 1.1);
+    cam.zoom_at(rect, rect.center(), 0.5);
+    assert!((cam.zoom - zoom).abs() < 1e-6, "{} {zoom}", cam.zoom);
+}
+
+#[test]
 fn fit_centers_page() {
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 500.0));
     let mut cam = Camera {
         zoom: 1.0,
         pan: Vec2::ZERO,
+        ..Default::default()
     };
     cam.fit(rect, [297.0, 210.0]);
     let c = cam.to_screen(rect, [148.5, 105.0]);
@@ -2818,6 +2902,72 @@ fn panning_from_empty_canvas_keeps_the_selection() {
 }
 
 #[test]
+fn the_reference_is_not_picked_on_the_canvas() {
+    // A template with no shapes yet, and its reference.
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+    l.size_px = [100, 50];
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let center = doc.layer(id).unwrap().transform.center;
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    // A click on it selects nothing; a drag doesn't move it.
+    let p = [center[0] + 10.0, center[1] + 5.0];
+    assert!(doc.layer(id).unwrap().contains(p));
+    assert_eq!(super::layer_to_select(&doc, p), None);
+    let (from, to) = (c.screen(p), c.screen([p[0] + 10.0, p[1]]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, None);
+    assert_eq!(doc.layer(id).unwrap().transform.center, center);
+}
+
+#[test]
+fn the_template_tools_are_in_the_canvas_tool_bar() {
+    for (source, offered) in [("plate.png", true), ("plate.dxf", false)] {
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let mut l = Layer::new(doc.alloc_id(), "r".into(), source.into());
+        l.size_px = [100, 50];
+        l.data = Some(std::sync::Arc::new(Vec::new()));
+        let id = crate::template::edit::set_reference(&mut doc, l);
+        let mut c = Canvas::new(&mut doc);
+        c.selected = None;
+        // Select, Scale, then the wand, 26 points apart from the bar's top left.
+        let button = |c: &Canvas, i: f32| c.state.rect.min + vec2(24.0 + 26.0 * i, 24.0);
+        let click = |c: &mut Canvas, doc: &mut Document, at: Pos2| {
+            c.frame(doc, vec![Event::PointerMoved(at)]);
+            c.frame(doc, vec![Canvas::button(at, true)]);
+            c.frame(doc, vec![Canvas::button(at, false)]);
+        };
+        let wand = button(&c, 2.0);
+        click(&mut c, &mut doc, wand);
+        let asked = c.state.request.take() == Some(super::Request::DetectShapes);
+        assert_eq!(asked, offered, "{source}");
+        // Scale starts setting the scale, by a distance at first, and opens its menu, as
+        // the brush's: what it measures, kept for the next time. Select stops it.
+        let kind = |c: &Canvas| c.state.measure.as_ref().map(|m| m.kind);
+        let ruler = button(&c, 1.0);
+        click(&mut c, &mut doc, ruler);
+        assert_eq!(c.state.measure.as_ref().map(|m| m.layer), Some(id));
+        assert_eq!(kind(&c), Some(MeasureKind::Distance));
+        c.frame(&mut doc, Vec::new());
+        let entry = c.text_at("By a diameter").expect("the Scale menu");
+        click(&mut c, &mut doc, entry);
+        assert_eq!(kind(&c), Some(MeasureKind::Diameter)); // Clicked again, it stays on.
+        click(&mut c, &mut doc, ruler);
+        assert_eq!(kind(&c), Some(MeasureKind::Diameter));
+        let select = button(&c, 0.0);
+        click(&mut c, &mut doc, select);
+        assert!(c.state.measure.is_none());
+        click(&mut c, &mut doc, ruler);
+        assert_eq!(kind(&c), Some(MeasureKind::Diameter));
+        let select = button(&c, 0.0);
+        click(&mut c, &mut doc, select);
+        assert!(c.state.measure.is_none());
+        assert_eq!(c.selected, None, "a click on the bar selects nothing");
+    }
+}
+
+#[test]
 fn the_reference_is_scaled_by_a_length_measured_on_it() {
     let entry = crate::template::tests::t16();
     let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
@@ -2827,7 +2977,7 @@ fn the_reference_is_scaled_by_a_length_measured_on_it() {
     let id = crate::template::edit::set_reference(&mut doc, l);
     let center = doc.layer(id).unwrap().transform.center;
     let mut c = Canvas::new(&mut doc);
-    c.state.measure = Some(Measure::new(id));
+    c.state.measure = Some(Measure::new(id, MeasureKind::Distance));
     // Two points 40 mm apart on it.
     let (a, b) = ([center[0] - 20.0, center[1]], [center[0] + 20.0, center[1]]);
     for p in [a, b] {
@@ -2866,6 +3016,155 @@ fn the_reference_is_scaled_by_a_length_measured_on_it() {
     );
 }
 
+/// Presses the left button at `from` (page mm), drags to `to` and lets go.
+fn drag_mm(c: &mut Canvas, doc: &mut Document, from: P2, to: P2) {
+    let (a, b) = (c.screen(from), c.screen(to));
+    c.frame(doc, vec![Event::PointerMoved(a)]);
+    c.frame(doc, vec![Canvas::button(a, true)]);
+    for i in 1..=4 {
+        let p = a + (b - a) * (i as f32 / 4.0);
+        c.frame(doc, vec![Event::PointerMoved(p)]);
+    }
+    c.frame(doc, vec![Canvas::button(b, false)]);
+}
+
+/// Clicks at the page points `points`.
+fn measure_with(c: &mut Canvas, doc: &mut Document, points: &[P2]) {
+    for &p in points {
+        let at = c.screen(p);
+        c.frame(doc, vec![Event::PointerMoved(at)]);
+        c.frame(doc, vec![Canvas::button(at, true)]);
+        c.frame(doc, vec![Canvas::button(at, false)]);
+    }
+}
+
+/// Types `length` in the measure's field, then Enter.
+fn type_length(c: &mut Canvas, doc: &mut Document, length: &str) {
+    c.frame(doc, Vec::new());
+    c.frame(doc, vec![Event::Text(length.into())]);
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    c.frame(doc, vec![enter]);
+}
+
+/// A 100 x 50 mm reference in the T16, and its center.
+fn reference_doc() -> (Document, u64, P2) {
+    let entry = crate::template::tests::t16();
+    let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+    l.size_px = [100, 50];
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let center = doc.layer(id).unwrap().transform.center;
+    (doc, id, center)
+}
+
+#[test]
+fn the_measured_line_is_adjusted_before_scaling() {
+    let (mut doc, id, center) = reference_doc();
+    let mut c = Canvas::new(&mut doc);
+    c.state.measure = Some(Measure::new(id, MeasureKind::Distance));
+    let (a, b) = ([center[0] - 20.0, center[1]], [center[0] + 20.0, center[1]]);
+    measure_with(&mut c, &mut doc, &[a, b]);
+    // Its second end dragged 10 mm further: 50 mm long.
+    let b2 = [b[0] + 10.0, b[1]];
+    drag_mm(&mut c, &mut doc, b, b2);
+    // The whole line dragged 5 mm down by its middle: the first point moves too.
+    drag_mm(
+        &mut c,
+        &mut doc,
+        [center[0], center[1]],
+        [center[0], center[1] + 5.0],
+    );
+    assert_eq!(doc.layer(id).unwrap().transform.center, center);
+    type_length(&mut c, &mut doc, "25");
+    assert!(c.state.measure.is_none());
+    let r = doc.layer(id).unwrap();
+    let [w, _] = r.size_mm();
+    assert!((w - 50.0).abs() < 0.5, "{w}");
+    // Scaled about the first point, moved down with the line.
+    let fixed = [a[0], a[1] + 5.0];
+    let expected = [
+        fixed[0] + (center[0] - fixed[0]) * 0.5,
+        fixed[1] + (center[1] - fixed[1]) * 0.5,
+    ];
+    let near = |p: P2, q: P2| (p[0] - q[0]).abs() < 0.3 && (p[1] - q[1]).abs() < 0.3;
+    assert!(
+        near(r.transform.center, expected),
+        "{:?}",
+        r.transform.center
+    );
+}
+
+#[test]
+fn enter_with_nothing_typed_keeps_the_scale() {
+    let (mut doc, id, center) = reference_doc();
+    let mut c = Canvas::new(&mut doc);
+    c.state.measure = Some(Measure::new(id, MeasureKind::Distance));
+    measure_with(&mut c, &mut doc, &[center, [center[0] + 20.0, center[1]]]);
+    let before = doc.layer(id).unwrap().transform;
+    type_length(&mut c, &mut doc, "");
+    assert!(c.state.measure.is_none(), "the length measured is taken");
+    assert_eq!(doc.layer(id).unwrap().transform, before);
+}
+
+#[test]
+fn the_measure_is_drawn_by_a_drag() {
+    for kind in [MeasureKind::Distance, MeasureKind::Diameter] {
+        let (mut doc, id, center) = reference_doc();
+        let mut c = Canvas::new(&mut doc);
+        c.state.measure = Some(Measure::new(id, kind));
+        // From the reference's center, 20 mm right: a 20 mm line, or a Ø40 circle.
+        drag_mm(&mut c, &mut doc, center, [center[0] + 20.0, center[1]]);
+        assert_eq!(doc.layer(id).unwrap().transform.center, center, "{kind:?}");
+        let real = match kind {
+            MeasureKind::Distance => "10",
+            MeasureKind::Diameter => "20",
+        };
+        type_length(&mut c, &mut doc, real);
+        assert!(c.state.measure.is_none(), "{kind:?}");
+        let [w, _] = doc.layer(id).unwrap().size_mm();
+        assert!((w - 50.0).abs() < 0.5, "{kind:?}: {w}");
+    }
+}
+
+#[test]
+fn the_reference_is_scaled_by_a_diameter_measured_on_it() {
+    let (mut doc, id, center) = reference_doc();
+    let mut c = Canvas::new(&mut doc);
+    c.state.measure = Some(Measure::new(id, MeasureKind::Diameter));
+    // Its center, then a point of its edge 10 mm away: Ø20.
+    measure_with(&mut c, &mut doc, &[center, [center[0] + 10.0, center[1]]]);
+    // Its edge dragged out to 15 mm from the center: Ø30, the center kept.
+    drag_mm(
+        &mut c,
+        &mut doc,
+        [center[0], center[1] - 10.0],
+        [center[0], center[1] - 15.0],
+    );
+    // Moved 4 mm right by its inside.
+    let inside = [center[0] + 3.0, center[1] + 3.0];
+    drag_mm(&mut c, &mut doc, inside, [inside[0] + 4.0, inside[1]]);
+    type_length(&mut c, &mut doc, "15");
+    assert!(c.state.measure.is_none());
+    let r = doc.layer(id).unwrap();
+    let [w, _] = r.size_mm();
+    assert!((w - 50.0).abs() < 0.5, "{w}");
+    // Scaled about the circle's center, 4 mm right of the reference's.
+    let fixed = [center[0] + 4.0, center[1]];
+    let expected = [fixed[0] + (center[0] - fixed[0]) * 0.5, center[1]];
+    let near = |p: P2, q: P2| (p[0] - q[0]).abs() < 0.3 && (p[1] - q[1]).abs() < 0.3;
+    assert!(
+        near(r.transform.center, expected),
+        "{:?}",
+        r.transform.center
+    );
+}
+
 #[test]
 fn a_measured_length_is_read_in_mm() {
     use super::measure::parse_length;
@@ -2873,4 +3172,52 @@ fn a_measured_length_is_read_in_mm() {
     assert_eq!(parse_length(" 30,5 mm "), Some(30.5));
     assert_eq!(parse_length("0"), None);
     assert_eq!(parse_length("abc"), None);
+}
+
+/// Draws the scale's labels, a diameter's then a distance's, to `MEASURE_LABEL_PREVIEW`
+/// (-diameter.png, -distance.png).
+#[test]
+#[ignore]
+fn measure_label_preview() {
+    let Ok(base) = std::env::var("MEASURE_LABEL_PREVIEW") else {
+        return;
+    };
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "plate.png".into());
+    l.size_px = [300, 200];
+    l.data = Some(std::sync::Arc::new(Vec::new()));
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let c = doc.layer(id).unwrap().transform.center;
+    for (name, kind) in [
+        ("diameter", MeasureKind::Diameter),
+        ("distance", MeasureKind::Distance),
+    ] {
+        let state = std::cell::RefCell::new(CanvasState::default());
+        let b = [c[0] + 14.0, c[1]];
+        state.borrow_mut().measure = Some(Measure::placed(id, kind, c, b));
+        crate::ui::preview::render(&format!("{base}-{name}.png"), vec2(420.0, 300.0), |ui| {
+            let mut sel = None;
+            super::show(ui, &mut doc.clone(), &[], &mut sel, &mut state.borrow_mut());
+        });
+    }
+}
+
+/// Draws the template editor's tool bar, an element selected, to `TEMPLATE_BAR_PREVIEW`.
+#[test]
+#[ignore]
+fn template_bar_preview() {
+    let Ok(path) = std::env::var("TEMPLATE_BAR_PREVIEW") else {
+        return;
+    };
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = Layer::new(doc.alloc_id(), "r".into(), "plate.png".into());
+    l.size_px = [100, 50];
+    l.data = Some(std::sync::Arc::new(Vec::new()));
+    crate::template::edit::set_reference(&mut doc, l);
+    let outline = doc.layers.iter().map(Node::id).next();
+    let state = std::cell::RefCell::new(CanvasState::default());
+    crate::ui::preview::render(&path, vec2(260.0, 60.0), |ui| {
+        let mut sel = outline;
+        super::show(ui, &mut doc.clone(), &[], &mut sel, &mut state.borrow_mut());
+    });
 }

@@ -462,15 +462,12 @@ pub(super) fn properties(
     // In the template editor: the element the selection is in.
     // A template's shapes, in an element or not, are plain lines.
     let plain = state.template_mode || crate::template::edit::element_of(doc, id).is_some();
-    // The template's reference: its place, size, turn, opacity and visibility, saved with
-    // the template; nothing it wouldn't keep (flips, distortion, effects).
+    // The template's reference, should it be selected (it isn't picked on the canvas: its
+    // settings are in Template properties): nothing it wouldn't keep (flips,
+    // distortion, effects).
     let reference = crate::template::edit::is_reference(doc, id);
     let can_clip = can_clip(doc, id);
     let clip_hint = state.hint(tr!("CLIP_TO_LAYER_BELOW_HINT"), Command::Clip);
-    let scale_hint = state.hint(
-        tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
-        Command::ScaleReference,
-    );
     // How the layer or group mixes with what lies below.
     let blend_row = |ui: &mut Ui, blend: &mut BlendMode| {
         ui.label(tr!("BLEND_MODE"));
@@ -761,9 +758,9 @@ pub(super) fn properties(
                         });
                         ui.end_row();
 
-                        // Turned in 3D: not for the template's reference, which keeps
-                        // only its place, size and turn.
-                        if !reference {
+                        // Turned in 3D: not for a template's shapes, plain lines, nor
+                        // its reference, which keeps only its place, size and turn.
+                        if !plain && !reference {
                             ui.label(tr!("LAYER_TILT"))
                                 .on_hover_text(tr!("LAYER_TILT_HINT"));
                             ui.add_enabled_ui(!locked, |ui| {
@@ -827,10 +824,44 @@ pub(super) fn properties(
                                 layer.fit_to(c, s, true);
                                 out.changed = true;
                             }
-                            if ui
-                                .button(tr!("RESET_LAYER_TRANSFORM"))
-                                .on_hover_text(tr!("RESET_LAYER_TRANSFORM_HINT"))
-                                .clicked()
+                            // In the template editor: back to the shape as last saved.
+                            if state.template_mode && !reference {
+                                // Its geometry as saved, in its look of now (its element's
+                                // color may have changed since).
+                                let restored = state.saved_shapes.get(&layer.id).map(|s| {
+                                    let mut shape = s.shape.clone();
+                                    if let Some(now) = layer.shape.as_deref() {
+                                        shape.stroke_color = now.stroke_color;
+                                        shape.stroke_width = now.stroke_width;
+                                    }
+                                    (s.transform, shape)
+                                });
+                                let differs = restored.as_ref().is_some_and(|(t, s)| {
+                                    *t != layer.transform || layer.shape.as_deref() != Some(s)
+                                });
+                                let saved = restored.is_some();
+                                let tip = if saved {
+                                    tr!("RESET_TEMPLATE_SHAPE_HINT")
+                                } else {
+                                    tr!("RESET_TEMPLATE_SHAPE_NEW")
+                                };
+                                if ui
+                                    .add_enabled(differs, Button::new(tr!("RESET_LAYER_TRANSFORM")))
+                                    .on_hover_text(tip)
+                                    .on_disabled_hover_text(tip)
+                                    .clicked()
+                                    && let Some((t, s)) = restored
+                                {
+                                    layer.transform = t;
+                                    layer.shape = Some(Box::new(s));
+                                    out.changed = true;
+                                }
+                            }
+                            if !(state.template_mode && !reference)
+                                && ui
+                                    .button(tr!("RESET_LAYER_TRANSFORM"))
+                                    .on_hover_text(tr!("RESET_LAYER_TRANSFORM_HINT"))
+                                    .clicked()
                             {
                                 layer.fit_to(page_center, page, false);
                                 layer.transform.flip_x = false;
@@ -842,11 +873,6 @@ pub(super) fn properties(
                                 out.changed = true;
                             }
                             if reference {
-                                // Scaled by a length measured on it.
-                                out.scale_reference |= ui
-                                    .button(tr!("SCALE_TEMPLATE_REFERENCE"))
-                                    .on_hover_text(&scale_hint)
-                                    .clicked();
                                 return;
                             }
                             if ui
@@ -868,8 +894,12 @@ pub(super) fn properties(
                         });
                     });
 
+                    // Nothing to reset where there is no distortion or tilt.
+                    if plain || reference {
+                        return;
+                    }
                     ui.add_space(4.0);
-                    ui.add_enabled_ui(!locked && !reference, |ui| {
+                    ui.add_enabled_ui(!locked, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                             if ui

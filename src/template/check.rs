@@ -6,7 +6,7 @@
 //! (`check_document`), each problem naming the layer to select.
 
 use crate::document::{Document, Layer, Node, Orientation};
-use crate::i18n::{tr, tr_n, translate};
+use crate::i18n::{tr, tr_n, tr_noop, translate};
 use crate::template::{self, ElementKind, TemplateConfig, TemplateEntry};
 
 /// How serious a problem is.
@@ -26,6 +26,51 @@ pub struct Problem {
     pub text: String,
     /// The layer it is about, in the template editor.
     pub layer: Option<u64>,
+    /// The item of the checklist it fails (see [Item]).
+    pub item: Item,
+}
+
+/// The items of the template editor's checklist, which the problems are sorted into.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Item {
+    /// The name, description and version, shown under their fields in Template
+    /// properties.
+    Properties,
+    /// One outline element, made of one closed shape.
+    Outline,
+    /// Only closed shapes, each in an element, and no empty element.
+    #[default]
+    Shapes,
+    /// The holes inside the outline, apart from each other.
+    Holes,
+    /// The template fits on its page.
+    Page,
+    /// No shape linked to a variable the template doesn't have.
+    Variables,
+}
+
+impl Item {
+    /// In the checklist's order.
+    pub const ALL: [Item; 6] = [
+        Item::Properties,
+        Item::Outline,
+        Item::Shapes,
+        Item::Holes,
+        Item::Page,
+        Item::Variables,
+    ];
+
+    /// Its name's translation key.
+    pub fn name_key(self) -> &'static str {
+        match self {
+            Item::Properties => tr_noop!("TEMPLATE_CHECK_ITEM_PROPERTIES"),
+            Item::Outline => tr_noop!("TEMPLATE_CHECK_ITEM_OUTLINE"),
+            Item::Shapes => tr_noop!("TEMPLATE_CHECK_ITEM_SHAPES"),
+            Item::Holes => tr_noop!("TEMPLATE_CHECK_ITEM_HOLES"),
+            Item::Page => tr_noop!("TEMPLATE_CHECK_ITEM_PAGE"),
+            Item::Variables => tr_noop!("TEMPLATE_CHECK_ITEM_VARIABLES"),
+        }
+    }
 }
 
 impl Problem {
@@ -34,6 +79,7 @@ impl Problem {
             severity: Severity::Error,
             text: text.into(),
             layer: None,
+            item: Item::default(),
         }
     }
 
@@ -42,11 +88,16 @@ impl Problem {
             severity: Severity::Warning,
             text: text.into(),
             layer: None,
+            item: Item::default(),
         }
     }
 
     fn on(self, layer: Option<u64>) -> Self {
         Self { layer, ..self }
+    }
+
+    fn of(self, item: Item) -> Self {
+        Self { item, ..self }
     }
 }
 
@@ -214,9 +265,13 @@ pub fn check_entry(entry: &TemplateEntry) -> Vec<Problem> {
 /// A version missing or not following the "x.y" convention.
 fn version_problem(config: &TemplateConfig, out: &mut Vec<Problem>) {
     match config.version.as_deref().map(str::trim) {
-        None | Some("") => out.push(Problem::error(tr!("TEMPLATE_VERSION_REQUIRED"))),
+        None | Some("") => {
+            out.push(Problem::error(tr!("TEMPLATE_VERSION_REQUIRED")).of(Item::Properties))
+        }
         Some(v) if !template::is_valid_version(v) => {
-            out.push(Problem::error(tr!("TEMPLATE_VERSION_INVALID", version = v)));
+            out.push(
+                Problem::error(tr!("TEMPLATE_VERSION_INVALID", version = v)).of(Item::Properties),
+            );
         }
         Some(_) => {}
     }
@@ -229,7 +284,14 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
         .cloned()
         .unwrap_or_default();
     if config.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
-        out.push(Problem::error(tr!("TEMPLATE_NAME_REQUIRED")));
+        out.push(Problem::error(tr!("TEMPLATE_NAME_REQUIRED")).of(Item::Properties));
+    }
+    if config
+        .description
+        .as_deref()
+        .is_none_or(|d| d.trim().is_empty())
+    {
+        out.push(Problem::error(tr!("TEMPLATE_DESCRIPTION_REQUIRED")).of(Item::Properties));
     }
     version_problem(&config, &mut out);
     // Fields linked to variables the template doesn't have.
@@ -243,7 +305,8 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
                     shape = l.name,
                     names = gone.join(", ")
                 ))
-                .on(Some(l.id)),
+                .on(Some(l.id))
+                .of(Item::Variables),
             );
         }
     }
@@ -416,15 +479,16 @@ fn check_geometry(elements: &[Element], config: &TemplateConfig, out: &mut Vec<P
         .filter(|e| e.kind == ElementKind::Outline)
         .collect();
     if outlines.is_empty() {
-        out.push(Problem::error(tr!("TEMPLATE_CHECK_NO_OUTLINE")));
+        out.push(Problem::error(tr!("TEMPLATE_CHECK_NO_OUTLINE")).of(Item::Outline));
     } else if outlines.len() > 1 {
-        out.push(Problem::error(tr_n!(
-            "TEMPLATE_CHECK_SEVERAL_OUTLINES",
-            outlines.len()
-        )));
+        out.push(
+            Problem::error(tr_n!("TEMPLATE_CHECK_SEVERAL_OUTLINES", outlines.len()))
+                .of(Item::Outline),
+        );
     }
     for e in elements {
-        if e.shapes.is_empty() {
+        // An empty outline element is no outline (said below).
+        if e.shapes.is_empty() && e.kind != ElementKind::Outline {
             out.push(Problem::warning(tr!(
                 "TEMPLATE_CHECK_EMPTY_ELEMENT",
                 element = e.name
@@ -437,15 +501,23 @@ fn check_geometry(elements: &[Element], config: &TemplateConfig, out: &mut Vec<P
                     element = e.name,
                     shape = s.name
                 ))
-                .on(s.layer),
+                .on(s.layer)
+                .of(if e.kind == ElementKind::Outline {
+                    Item::Outline
+                } else {
+                    Item::Shapes
+                }),
             );
         }
     }
     let outline_shapes: Vec<&Shape> = outlines.iter().flat_map(|e| &e.shapes).collect();
-    if outline_shapes.len() > 1 {
+    if !outlines.is_empty() && outline_shapes.is_empty() {
+        out.push(Problem::error(tr!("TEMPLATE_CHECK_OUTLINE_EMPTY")).of(Item::Outline));
+    } else if outline_shapes.len() > 1 {
         out.push(
             Problem::warning(tr_n!("TEMPLATE_CHECK_OUTLINE_SHAPES", outline_shapes.len()))
-                .on(outline_shapes.get(1).and_then(|s| s.layer)),
+                .on(outline_shapes.get(1).and_then(|s| s.layer))
+                .of(Item::Outline),
         );
     }
     // Holes: inside the outline, apart from each other.
@@ -481,7 +553,7 @@ fn check_geometry(elements: &[Element], config: &TemplateConfig, out: &mut Vec<P
                     shape = s.name
                 )
             };
-            out.push(Problem::error(key).on(s.layer));
+            out.push(Problem::error(key).on(s.layer).of(Item::Holes));
         }
     }
     for (i, (ea, a)) in holes.iter().enumerate() {
@@ -493,7 +565,8 @@ fn check_geometry(elements: &[Element], config: &TemplateConfig, out: &mut Vec<P
                         a = format!("{} ({})", a.name, ea.name),
                         b = format!("{} ({})", b.name, eb.name)
                     ))
-                    .on(a.layer.or(b.layer)),
+                    .on(a.layer.or(b.layer))
+                    .of(Item::Holes),
                 );
             }
         }
@@ -514,13 +587,16 @@ fn check_geometry(elements: &[Element], config: &TemplateConfig, out: &mut Vec<P
             .any(|p| size[0] <= p[0] + SLACK_MM && size[1] <= p[1] + SLACK_MM)
         {
             let [pw, ph] = pages[0];
-            out.push(Problem::error(tr!(
-                "TEMPLATE_CHECK_LARGER_THAN_PAGE",
-                w = format!("{:.1}", size[0]),
-                h = format!("{:.1}", size[1]),
-                pw = format!("{pw:.0}"),
-                ph = format!("{ph:.0}")
-            )));
+            out.push(
+                Problem::error(tr!(
+                    "TEMPLATE_CHECK_LARGER_THAN_PAGE",
+                    w = format!("{:.1}", size[0]),
+                    h = format!("{:.1}", size[1]),
+                    pw = format!("{pw:.0}"),
+                    ph = format!("{ph:.0}")
+                ))
+                .of(Item::Page),
+            );
         }
     }
 }
@@ -683,6 +759,37 @@ mod tests {
             "{text}"
         );
         assert!(has_errors(&found));
+    }
+
+    #[test]
+    fn an_empty_outline_element_is_no_outline() {
+        let mut doc = crate::template::edit::new_document(TemplateConfig {
+            name: Some("New".into()),
+            description: Some("A new one".into()),
+            version: Some("1.0".into()),
+            ..Default::default()
+        });
+        crate::template::edit::add_element(&mut doc, ElementKind::Outline);
+        let found = check_document(&doc);
+        let outline: Vec<&Problem> = found.iter().filter(|p| p.item == Item::Outline).collect();
+        assert!(
+            outline.iter().any(|p| p.severity == Severity::Error),
+            "{}",
+            summary(&found)
+        );
+        assert!(has_errors(&found));
+    }
+
+    #[test]
+    fn a_template_needs_a_description_to_be_saved() {
+        let entry = template::tests::fixture();
+        let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+        assert!(!has_errors(&check_document(&doc)));
+        if let Some(edited) = doc.edited_template.as_deref_mut() {
+            edited.config.description = None;
+        }
+        let found = check_document(&doc);
+        assert!(has_errors(&found), "{}", summary(&found));
     }
 
     #[test]

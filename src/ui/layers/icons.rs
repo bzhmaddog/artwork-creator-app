@@ -220,7 +220,7 @@ pub(super) fn expander(ui: &mut Ui, expanded: &mut bool) {
 #[derive(Clone, Copy)]
 pub enum Tool {
     Add,
-    /// A template element: an outline with a button in it, and a plus.
+    /// A template element: a folder with a plus, as Group (an element is a group).
     AddElement,
     AddImage,
     AddText,
@@ -249,6 +249,14 @@ pub enum Tool {
     Eyedropper,
     /// Emptying a shape of its paint: a frame with a stroke in it, crossed out.
     ClearPaint,
+    /// Setting a scale by a known length: a ruler.
+    Measure,
+    /// Measuring a distance: a line between two end ticks, an arrowhead at each end.
+    MeasureDistance,
+    /// Measuring a diameter: a circle crossed by its diameter (Ø).
+    MeasureDiameter,
+    /// Finding shapes on an image: the magic wand (as for a new random result).
+    DetectShapes,
     Align(Align),
 }
 
@@ -264,6 +272,16 @@ pub fn tool_button(ui: &mut Ui, tool: Tool, enabled: bool, tip: &str) -> bool {
 pub fn tool_icon(ui: &mut Ui, tool: Tool, enabled: bool, tip: &str) -> Response {
     let back = ui.visuals().panel_fill;
     flat_button(ui, vec2(TOOL, TOOL), enabled, tip, |p, rect, c| {
+        draw_tool(p, rect, tool, c, back);
+    })
+}
+
+/// [tool_icon] the height of a field (`interact_size.y`), for a row of fields: a tool
+/// button is taller, and a horizontal row grows down for it, so it would sit low.
+pub fn field_icon(ui: &mut Ui, tool: Tool, enabled: bool, tip: &str) -> Response {
+    let back = ui.visuals().panel_fill;
+    let side = ui.spacing().interact_size.y;
+    flat_button(ui, vec2(side, side), enabled, tip, |p, rect, c| {
         draw_tool(p, rect, tool, c, back);
     })
 }
@@ -393,19 +411,6 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             p.line_segment([at(-6.0, 0.0), at(6.0, 0.0)], s);
             p.line_segment([at(0.0, -6.0), at(0.0, 6.0)], s);
         }
-        Tool::AddElement => {
-            // A rounded outline with a button in it, and a plus at its corner.
-            p.rect_stroke(
-                Rect::from_min_size(at(-8.0, -7.0), vec2(13.0, 11.0)),
-                3.0,
-                s,
-                StrokeKind::Inside,
-            );
-            p.circle_stroke(at(-1.5, -1.5), 2.5, s);
-            p.circle_filled(at(5.0, 4.5), 5.0, back);
-            p.line_segment([at(1.5, 4.5), at(8.5, 4.5)], s);
-            p.line_segment([at(5.0, 1.0), at(5.0, 8.0)], s);
-        }
         Tool::AddImage => {
             // A framed picture: hills under a sun.
             p.rect_stroke(
@@ -464,7 +469,8 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                 Stroke::new(2.0, c),
             ));
         }
-        Tool::Group => {
+        // An element is a group of the template's shapes: the same folder with a plus.
+        Tool::Group | Tool::AddElement => {
             folder(-2.0);
             p.line_segment([at(4.0, 4.5), at(10.0, 4.5)], s);
             p.line_segment([at(7.0, 1.5), at(7.0, 7.5)], s);
@@ -667,6 +673,33 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             p.line_segment([at(2.0, 2.0), at(7.0, 7.0)], x);
             p.line_segment([at(7.0, 2.0), at(2.0, 7.0)], x);
         }
+        Tool::Measure => {
+            // A ruler across, its ticks along its top edge, long and short in turn.
+            let ruler = Rect::from_center_size(k, vec2(17.0, 7.0));
+            p.rect_stroke(ruler, 1.0, s, StrokeKind::Inside);
+            for (i, x) in [-5.5f32, -3.0, -0.5, 2.0, 4.5].into_iter().enumerate() {
+                let len = if i % 2 == 0 { 3.5 } else { 2.0 };
+                p.line_segment([at(x, -3.5), at(x, -3.5 + len)], s);
+            }
+        }
+        Tool::MeasureDistance => {
+            // |<->|
+            p.line_segment([at(-8.0, -5.0), at(-8.0, 5.0)], s);
+            p.line_segment([at(8.0, -5.0), at(8.0, 5.0)], s);
+            p.line_segment([at(-7.0, 0.0), at(7.0, 0.0)], s);
+            for x in [-1.0f32, 1.0] {
+                p.add(Shape::line(
+                    vec![at(x * 4.0, -3.0), at(x * 7.0, 0.0), at(x * 4.0, 3.0)],
+                    s,
+                ));
+            }
+        }
+        Tool::MeasureDiameter => {
+            // A circle crossed by its diameter, its ends past the edge: Ø.
+            p.circle_stroke(k, 6.5, s);
+            p.line_segment([at(-8.0, 8.0), at(8.0, -8.0)], s);
+        }
+        Tool::DetectShapes => crate::ui::effects::draw_wand(p, k, rect.height(), c),
         Tool::Eyedropper => {
             // Along the diagonal: the bulb at the top right, the collar across, then the
             // glass tube down to the tip at the bottom left.
@@ -720,7 +753,10 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                 Align::Bottom => (true, 1.0),
             };
             let pt = |x: f32, y: f32| if vertical { at(y, x) } else { at(x, y) };
-            let guide = pos * 8.0;
+            // The drawing runs from the guide (8 from the middle) to the end of the long
+            // bar (13.5 from the guide): moved back by half the difference so it is
+            // centered, as the middle ones are.
+            let guide = pos * 8.0 - pos * (8.0 - 13.5 / 2.0);
             p.line_segment([pt(guide, -8.0), pt(guide, 8.0)], s);
             for (y, len) in [(-3.0, 12.0), (3.0, 7.0)] {
                 let x0 = match pos {

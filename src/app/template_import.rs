@@ -689,6 +689,17 @@ impl ArtworkApp {
     pub(super) fn export_edited_template(&mut self, ctx: &egui::Context) {
         // A pick in the template manager whose export was canceled is no longer wanted.
         self.export_target = None;
+        // Not exported with errors: said, with what is wrong in sight.
+        if self.edited_check_fails() {
+            self.toasts.push(Toast::new(
+                "template_not_exported",
+                Intent::Error,
+                tr!("TEMPLATE_NOT_EXPORTED"),
+                tr!("TEMPLATE_EXPORT_CHECK_FAILS"),
+            ));
+            self.show_template_check();
+            return;
+        }
         if !self.dirty && self.template_to_export().is_some() {
             self.ask_export_template(ctx);
         } else if let Some(editing) = &mut self.editing {

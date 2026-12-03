@@ -69,7 +69,10 @@ impl Frame {
             rect,
             shift: ui.input(|i| i.modifiers.shift),
             alt,
-            distorting: ui.input(|i| i.modifiers.command) && !flip_paint,
+            // A template's shapes are plain lines: never distorted.
+            distorting: ui.input(|i| i.modifiers.command)
+                && !flip_paint
+                && doc.edited_template.is_none(),
             flip_paint,
             anchors,
             snap_reach,
@@ -283,14 +286,14 @@ fn start(
     origin: Pos2,
 ) {
     let m = f.to_mm(origin);
-    // Ctrl+drag on the selected layer turns it in 3D (not the template's reference,
-    // whose tilt isn't saved).
+    // Ctrl+drag on the selected layer turns it in 3D (not in the template editor, whose
+    // shapes are plain lines and whose reference keeps no tilt).
     let tilt = ui.input(|i| i.modifiers.command && !i.modifiers.alt);
     let tiltable = |id: u64| {
         doc.layer(id)
             .is_some_and(|l| !crate::document::background::is_fixed(l))
             && !doc.effectively_locked(id)
-            && !crate::template::edit::is_reference(doc, id)
+            && doc.edited_template.is_none()
     };
     let (mut ids, kind) = match f.handle_at(doc, *selected, origin) {
         Some((id, kind @ DragKind::RotateGroup(_))) => (layers::movable_layers(doc, id), kind),

@@ -20,7 +20,6 @@ const BAR: f32 = 3.0;
 
 /// What a toast says, which sets its color and icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Success not used yet; the gallery shows all.
 pub enum Intent {
     /// Something to know: blue, an "i" in a circle.
     Info,
