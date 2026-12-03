@@ -437,6 +437,8 @@ impl ArtworkApp {
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
                 self.canvas.eyedropper = false;
+                // As the template editor's Select button: stops setting the scale.
+                self.canvas.measure = None;
             }
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),

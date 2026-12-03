@@ -90,6 +90,19 @@ pub struct Camera {
     pub zoom: f32,
     /// Screen offset of the page's top-left corner from the canvas' top-left corner.
     pub pan: Vec2,
+    /// The farthest zoom out: [MIN_ZOOM], or the zoom last fitted below it (a page or what
+    /// is revealed too large for it), so a view fitted there can be zoomed in and back out.
+    pub floor: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            zoom: 2.0,
+            pan: Vec2::ZERO,
+            floor: MIN_ZOOM,
+        }
+    }
 }
 
 /// Draws shapes proposed but not added yet (see [`CanvasState::proposed`]): dotted in the
@@ -147,6 +160,7 @@ impl CanvasState {
         let fit = (view.width() / size.x).min(view.height() / size.y);
         // Below the farthest zoom if needed, so what is revealed shows whole.
         self.camera.zoom = fit.min(MAX_ZOOM);
+        self.camera.floor = MIN_ZOOM.min(self.camera.zoom);
         let middle = vec2((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
         self.camera.pan = view.center() - rect.min - middle * self.camera.zoom;
     }
@@ -173,8 +187,10 @@ impl Camera {
     /// Zooms by `factor`, keeping the point under `anchor` fixed.
     pub fn zoom_at(&mut self, rect: Rect, anchor: Pos2, factor: f32) {
         let mm = self.to_mm(rect, anchor);
-        // A view fitted below the farthest zoom can zoom in, not further out.
-        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM.min(self.zoom), MAX_ZOOM);
+        // A view fitted below the farthest zoom can zoom in and back out to the fit, not
+        // further out.
+        let floor = self.floor.min(MIN_ZOOM);
+        self.zoom = (self.zoom * factor).clamp(floor.min(self.zoom), MAX_ZOOM);
         self.pan = anchor - rect.min - vec2(mm[0], mm[1]) * self.zoom;
     }
 
@@ -186,6 +202,7 @@ impl Camera {
             .min(rect.height() / page[1])
             .min(MAX_ZOOM)
             * margin;
+        self.floor = MIN_ZOOM.min(self.zoom);
         self.pan = (rect.size() - vec2(page[0], page[1]) * self.zoom) / 2.0;
     }
 }
@@ -392,10 +409,7 @@ pub struct CanvasState {
 impl Default for CanvasState {
     fn default() -> Self {
         Self {
-            camera: Camera {
-                zoom: 2.0,
-                pan: Vec2::ZERO,
-            },
+            camera: Camera::default(),
             fit_pending: true,
             show_template: true,
             element_show: Vec::new(),

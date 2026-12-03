@@ -283,13 +283,25 @@ pub(super) fn import_mode_body(
 
 /// The popup asking to save the template `name` before exporting it: Cancel and Save and
 /// export at the right. Returns (save, cancel).
-pub(super) fn save_before_export_body(ui: &mut egui::Ui, name: &str) -> (bool, bool) {
+pub(super) fn save_before_export_body(
+    ui: &mut egui::Ui,
+    name: &str,
+    can_save: bool,
+) -> (bool, bool) {
     ui.set_max_width(420.0);
     ui.strong(tr!("CONFIRM_SAVE_BEFORE_EXPORT", name = name));
     ui.add_space(4.0);
     ui.label(tr!("TEMPLATE_EXPORT_SAVED_ONLY"));
     ui.add_space(8.0);
-    crate::app::dialog_buttons(ui, tr!("SAVE_AND_EXPORT"), true)
+    // Off, as File > Save is, while the template check finds errors.
+    dialog_button_row(ui, |ui| {
+        let save = ui
+            .add_enabled(can_save, egui::Button::new(tr!("SAVE_AND_EXPORT")))
+            .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"))
+            .clicked();
+        let cancel = ui.button(tr!("CANCEL")).clicked();
+        (save, cancel)
+    })
 }
 
 /// The popup about an import of a template already installed: both versions, Compare at
@@ -703,8 +715,9 @@ impl ArtworkApp {
             return;
         }
         let name = super::template_edit::edited_name(&self.doc);
+        let can_save = !self.edited_check_fails();
         let response = dialog(ctx, "confirm_export_template")
-            .show(ctx, |ui| save_before_export_body(ui, &name));
+            .show(ctx, |ui| save_before_export_body(ui, &name, can_save));
         let (save, cancel) = response.inner;
         if !(save || cancel || response.should_close()) {
             return;
@@ -975,7 +988,7 @@ mod tests {
     fn saving_before_an_export_is_asked_with_save_and_export() {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            assert_eq!(save_before_export_body(ui, "T16"), (false, false));
+            assert_eq!(save_before_export_body(ui, "T16", true), (false, false));
         });
         out.textures_delta.clear();
         let texts: Vec<String> = (out.shapes.iter())

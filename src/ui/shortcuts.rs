@@ -536,9 +536,15 @@ impl Shortcuts {
         for (id, keys) in saved {
             if let Some(c) = Command::from_id(&id).filter(|c| !c.is_fixed()) {
                 // A modifier alone, recorded before modifiers were skipped, is no shortcut.
+                // Nor one that a command keeping its keys has since taken (Ctrl+Arrow).
+                let taken: Vec<KeyboardShortcut> = Command::ALL
+                    .into_iter()
+                    .filter(|c| c.is_fixed())
+                    .flat_map(fixed)
+                    .collect();
                 let keys = keys
                     .into_iter()
-                    .filter(|s| !is_modifier(s.logical_key))
+                    .filter(|s| !is_modifier(s.logical_key) && !taken.contains(s))
                     .collect();
                 out.keys.insert(c, keys);
             }
@@ -1176,6 +1182,17 @@ mod tests {
         };
         assert_eq!(nudge_step(ctrl_shift), None);
         assert_eq!(nudge_step(Modifiers::ALT), None);
+    }
+
+    #[test]
+    fn saved_keys_since_taken_by_the_arrows_are_dropped() {
+        let mut saved = BTreeMap::new();
+        saved.insert(
+            Command::Quit.id().to_owned(),
+            vec![sc(CMD, Key::ArrowLeft), sc(CMD, Key::Q)],
+        );
+        let s = Shortcuts::from_saved(saved);
+        assert_eq!(s.get(Command::Quit), &[sc(CMD, Key::Q)]);
     }
 
     #[test]

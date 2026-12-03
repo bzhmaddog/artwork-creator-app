@@ -2419,6 +2419,7 @@ fn zoom_keeps_anchor_fixed() {
     let mut cam = Camera {
         zoom: 2.0,
         pan: vec2(30.0, 40.0),
+        ..Default::default()
     };
     let anchor = pos2(400.0, 300.0);
     let before = cam.to_mm(rect, anchor);
@@ -2433,6 +2434,7 @@ fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
     let mut cam = Camera {
         zoom: 1.0,
         pan: Vec2::ZERO,
+        ..Default::default()
     };
     // A1 portrait: fits only below the farthest zoom.
     cam.fit(rect, [594.0, 841.0]);
@@ -2445,6 +2447,10 @@ fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
     assert_eq!(cam.zoom, zoom);
     cam.zoom_at(rect, rect.center(), 1.1);
     assert!(cam.zoom > zoom);
+    // And back out to the fit, still below the farthest zoom, not further.
+    cam.zoom_at(rect, rect.center(), 1.1);
+    cam.zoom_at(rect, rect.center(), 0.5);
+    assert!((cam.zoom - zoom).abs() < 1e-6, "{} {zoom}", cam.zoom);
 }
 
 #[test]
@@ -2453,6 +2459,7 @@ fn fit_centers_page() {
     let mut cam = Camera {
         zoom: 1.0,
         pan: Vec2::ZERO,
+        ..Default::default()
     };
     cam.fit(rect, [297.0, 210.0]);
     let c = cam.to_screen(rect, [148.5, 105.0]);

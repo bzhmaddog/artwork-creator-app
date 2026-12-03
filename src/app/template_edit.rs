@@ -514,6 +514,7 @@ impl ArtworkApp {
             dims: DimFields::default(),
             typed: Vec::new(),
             reshaping: ids,
+            moved: Vec::new(),
         });
     }
 
@@ -1137,6 +1138,7 @@ impl ArtworkApp {
                         dims: DimFields::default(),
                         typed: Vec::new(),
                         reshaping: Vec::new(),
+                        moved: Vec::new(),
                     });
                 }
             }
@@ -1271,9 +1273,23 @@ impl ArtworkApp {
     /// picked for it.
     fn reshape_polygons(&mut self, ctx: &egui::Context, p: &DetectChoices) {
         let mut changed = false;
-        for ((id, choice), &pick) in p.reshaping.iter().zip(&p.found.choices).zip(&p.picks) {
-            if let Some(placed) = choice.options.get(pick).filter(|o| !o.is_polygon()) {
+        let picked = p.reshaping.iter().zip(&p.found.choices).zip(&p.picks);
+        for (i, ((id, choice), &pick)) in picked.enumerate() {
+            let Some(placed) = choice.options.get(pick) else {
+                continue;
+            };
+            if !placed.is_polygon() {
                 changed |= crate::template::edit::reshape(&mut self.doc, *id, placed);
+                continue;
+            }
+            // The polygon kept as it is, but where the arrow keys moved it.
+            let d = p.moved.get(i).copied().unwrap_or_default();
+            if d != [0.0, 0.0]
+                && let Some(layer) = self.doc.layer_mut(*id)
+            {
+                let c = &mut layer.transform.center;
+                *c = [c[0] + d[0], c[1] + d[1]];
+                changed = true;
             }
         }
         if changed {
@@ -1294,6 +1310,11 @@ impl ArtworkApp {
         };
         if let Some(choice) = p.found.choices.get_mut(p.step) {
             choice.translate(d);
+            if p.moved.len() <= p.step {
+                p.moved.resize(p.step + 1, [0.0, 0.0]);
+            }
+            let m = &mut p.moved[p.step];
+            *m = [m[0] + d[0], m[1] + d[1]];
         }
         true
     }
@@ -1515,6 +1536,9 @@ pub(super) struct DetectChoices {
     /// When a template was opened, not detecting: the layers of the polygons asked about,
     /// one per choice, each made the rounded rectangle picked for it, if it was.
     pub(super) reshaping: Vec<u64>,
+    /// How far each choice was moved with the arrow keys, in mm (none for those missing):
+    /// a polygon kept while reshaping is moved by it.
+    pub(super) moved: Vec<crate::document::P2>,
 }
 
 /// The texts of the fields showing a shape's sizes while **Detect shapes** asks about it
@@ -1661,6 +1685,7 @@ mod tests {
         let cam = crate::ui::canvas::Camera {
             zoom: 4.0,
             pan: egui::Vec2::ZERO,
+            ..Default::default()
         };
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let frame = |events: Vec<egui::Event>, placed: &mut Placed, fields: &mut DimFields| {
