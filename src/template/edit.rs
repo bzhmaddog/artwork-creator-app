@@ -1219,8 +1219,14 @@ pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
     let g = doc.node(id)?.as_group().filter(|g| g.element.is_some())?;
     let mut corners = Vec::new();
     collect(&g.children, &mut corners);
-    let first = *corners.first()?;
-    Some(corners.iter().fold((first, first), |(lo, hi), q| {
+    bounds(corners)
+}
+
+/// The smallest and largest corners of the area `points` cover; none for no points.
+pub fn bounds(points: impl IntoIterator<Item = P2>) -> Option<(P2, P2)> {
+    let mut points = points.into_iter();
+    let first = points.next()?;
+    Some(points.fold((first, first), |(lo, hi), q| {
         (
             [lo[0].min(q[0]), lo[1].min(q[1])],
             [hi[0].max(q[0]), hi[1].max(q[1])],

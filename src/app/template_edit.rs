@@ -1197,27 +1197,12 @@ impl ArtworkApp {
         };
         let (fraction, stage) = running.progress.get();
         let canceling = running.progress.is_canceled();
-        let elapsed = running.started.elapsed().as_secs_f32().floor();
+        let seconds = running.started.elapsed().as_secs_f32();
+        let title = tr!("DETECT_SHAPES_PROGRESS_TITLE");
         let mut cancel = false;
         crate::app::dialog(ctx, "detect-progress").show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.heading(tr!("DETECT_SHAPES_PROGRESS_TITLE"));
-            ui.add_space(4.0);
-            let stage = if canceling {
-                tr!("EXPORT_CANCELING")
-            } else {
-                stage.as_str()
-            };
-            crate::ui::progress::show(ui, stage, fraction);
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.weak(format!("{elapsed:.0} s"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    cancel = ui
-                        .add_enabled(!canceling, egui::Button::new(tr!("CANCEL")))
-                        .clicked();
-                });
-            });
+            let progress = (stage.as_str(), fraction);
+            cancel = crate::ui::progress::window(ui, title, progress, seconds, canceling);
         });
         if cancel {
             running.progress.cancel();
@@ -1330,15 +1315,11 @@ impl ArtworkApp {
         if p.revealed != Some(step) {
             p.revealed = Some(step);
             let pts = choice.options.iter().flat_map(|p| p.outline());
-            let (lo, hi) = pts.fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), q| {
-                (
-                    [lo[0].min(q[0]), lo[1].min(q[1])],
-                    [hi[0].max(q[0]), hi[1].max(q[1])],
-                )
-            });
-            self.canvas
-                .reveal(lo, hi, shown.response.rect.height() + 16.0);
-            ctx.request_repaint();
+            if let Some((lo, hi)) = crate::template::edit::bounds(pts) {
+                let clear = shown.response.rect.height() + 16.0;
+                self.canvas.reveal(lo, hi, clear);
+                ctx.request_repaint();
+            }
         }
         // The picked fit's sizes, in fields beside it, to set them.
         let pick = p.picks[step];
@@ -1385,27 +1366,7 @@ impl ArtworkApp {
     /// Makes each polygon asked about when the template was opened the rounded rectangle
     /// picked for it.
     fn reshape_polygons(&mut self, ctx: &egui::Context, p: &DetectChoices) {
-        let mut changed = false;
-        let picked = p.reshaping.iter().zip(&p.found.choices).zip(&p.picks);
-        for (i, ((id, choice), &pick)) in picked.enumerate() {
-            let Some(placed) = choice.options.get(pick) else {
-                continue;
-            };
-            if !placed.is_polygon() {
-                changed |= crate::template::edit::reshape(&mut self.doc, *id, placed);
-                continue;
-            }
-            // The polygon kept as it is, but where the arrow keys moved it.
-            let d = p.moved.get(i).copied().unwrap_or_default();
-            if d != [0.0, 0.0]
-                && let Some(layer) = self.doc.layer_mut(*id)
-            {
-                let c = &mut layer.transform.center;
-                *c = [c[0] + d[0], c[1] + d[1]];
-                changed = true;
-            }
-        }
-        if changed {
+        if p.reshape(&mut self.doc) {
             crate::document::shape::sync(ctx, &mut self.doc, true);
             self.dirty = true;
         }
@@ -1421,14 +1382,7 @@ impl ArtworkApp {
         else {
             return false;
         };
-        if let Some(choice) = p.found.choices.get_mut(p.step) {
-            choice.translate(d);
-            if p.moved.len() <= p.step {
-                p.moved.resize(p.step + 1, [0.0, 0.0]);
-            }
-            let m = &mut p.moved[p.step];
-            *m = [m[0] + d[0], m[1] + d[1]];
-        }
+        p.nudge(d);
         true
     }
 
@@ -1549,7 +1503,7 @@ impl ArtworkApp {
 
 /// What was asked in the bar of **Detect shapes**' choices.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ChoiceAct {
+pub(super) enum ChoiceAct {
     Back,
     Next,
     Cancel,
@@ -1558,7 +1512,7 @@ enum ChoiceAct {
 /// The bar of **Detect shapes**' choices: choice `step` of `n` (one shape), its fits
 /// (`pick` the one picked), Back, Next (Add the shapes for the last) and Cancel. Returns what
 /// was clicked and the fit under the pointer.
-fn choice_bar(
+pub(super) fn choice_bar(
     ui: &mut egui::Ui,
     choice: &crate::template::detect::Choice,
     step: usize,
@@ -1664,6 +1618,51 @@ pub(super) struct DetectJob {
 }
 
 type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
+
+impl DetectChoices {
+    /// Moves the shape asked about by `d` mm, in every fit (the arrow keys).
+    fn nudge(&mut self, d: crate::document::P2) {
+        let Some(choice) = self.found.choices.get_mut(self.step) else {
+            return;
+        };
+        choice.translate(d);
+        if self.moved.len() <= self.step {
+            self.moved.resize(self.step + 1, [0.0, 0.0]);
+        }
+        let m = &mut self.moved[self.step];
+        *m = [m[0] + d[0], m[1] + d[1]];
+    }
+
+    /// Makes each polygon asked about in `doc` the rounded rectangle picked for it, or
+    /// moves it as the arrow keys did when it is kept. Whether `doc` changed.
+    fn reshape(&self, doc: &mut crate::document::Document) -> bool {
+        let mut changed = false;
+        let picked = self
+            .reshaping
+            .iter()
+            .zip(&self.found.choices)
+            .zip(&self.picks);
+        for (i, ((id, choice), &pick)) in picked.enumerate() {
+            let Some(placed) = choice.options.get(pick) else {
+                continue;
+            };
+            if !placed.is_polygon() {
+                changed |= crate::template::edit::reshape(doc, *id, placed);
+                continue;
+            }
+            // The polygon kept as it is, but where the arrow keys moved it.
+            let d = self.moved.get(i).copied().unwrap_or_default();
+            if d != [0.0, 0.0]
+                && let Some(layer) = doc.layer_mut(*id)
+            {
+                let c = &mut layer.transform.center;
+                *c = [c[0] + d[0], c[1] + d[1]];
+                changed = true;
+            }
+        }
+        changed
+    }
+}
 
 impl Drop for DetectJob {
     fn drop(&mut self) {
@@ -2102,6 +2101,70 @@ mod tests {
         }
     }
 
+    /// A template with one polygon close to a rounded rectangle, asked about as when the
+    /// template is opened: the polygon kept (the first fit) at first.
+    fn reshaping_choices() -> (crate::document::Document, DetectChoices, u64) {
+        use crate::template::detect::{Placed, Shapes};
+        use crate::template::edit;
+        let mut doc = edit::new_document(Default::default());
+        let rounded = Placed::Rect {
+            center: [100.0, 80.0],
+            size: [60.0, 30.0],
+            rotation: 0.0,
+            radius: 5.0,
+        };
+        let mut ring = rounded.outline();
+        ring.pop();
+        let found = Shapes {
+            outline: None,
+            groups: vec![vec![Placed::Polygon { points: ring }]],
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        edit::add_detected(&mut doc, &found);
+        let (ids, choices): (Vec<u64>, Vec<_>) = edit::polygon_choices(&doc).into_iter().unzip();
+        assert_eq!(ids.len(), 1, "{choices:?}");
+        let p = DetectChoices {
+            found: Shapes { choices, ..found },
+            mode: edit::DetectMode::Replace,
+            picks: vec![0],
+            step: 0,
+            revealed: None,
+            dims: DimFields::default(),
+            typed: Vec::new(),
+            reshaping: ids.clone(),
+            moved: Vec::new(),
+        };
+        (doc, p, ids[0])
+    }
+
+    #[test]
+    fn a_polygon_kept_moves_as_the_arrow_keys_moved_it_and_one_reshaped_takes_its_fit() {
+        let (mut doc, mut p, id) = reshaping_choices();
+        let before = doc.layer(id).unwrap().transform.center;
+        let fit = p.found.choices[0].options[1].center();
+        // Untouched: nothing to do.
+        assert!(!p.reshape(&mut doc));
+        p.nudge([1.0, 0.0]);
+        p.nudge([1.0, -0.5]);
+        assert_eq!(p.moved, vec![[2.0, -0.5]]);
+        // Every fit moved with it.
+        let moved = p.found.choices[0].options[1].center();
+        assert!((moved[0] - fit[0] - 2.0).abs() < 1e-3 && (moved[1] - fit[1] + 0.5).abs() < 1e-3);
+        assert!(p.reshape(&mut doc));
+        let after = doc.layer(id).unwrap().transform.center;
+        assert_eq!(after, [before[0] + 2.0, before[1] - 0.5]);
+        // The rounded rectangle picked: the layer becomes one.
+        p.picks = vec![1];
+        assert!(p.reshape(&mut doc));
+        let shape = doc.layer(id).unwrap().shape.as_deref().unwrap().kind;
+        assert_eq!(shape, crate::document::shape::ShapeKind::Rectangle);
+        // Past the last choice: nothing to move.
+        p.step = 1;
+        p.nudge([1.0, 0.0]);
+        assert_eq!(p.moved, vec![[2.0, -0.5]]);
+    }
+
     /// Runs the choice bar for a frame with `events`: what was clicked, the fit under the
     /// pointer, and where each text was drawn.
     fn run_bar(
@@ -2176,86 +2239,6 @@ mod tests {
         // The last choice adds the shapes.
         let (_, _, texts) = run_bar(&ctx, 3, &mut pick, vec![]);
         assert!(texts.iter().any(|(s, _)| s == "Add the shapes"));
-    }
-
-    /// The canvas with a reference and the shapes of a choice drawn dotted, the bar over
-    /// it: `DETECT_CHOICE_PREVIEW=out.png DETECT_CHOICE_REFERENCE=<png or jpeg> cargo test
-    /// detect_choice_preview -- --ignored`. The first choice found on the reference, or its
-    /// first holes shown as one when there is none.
-    #[test]
-    #[ignore]
-    fn detect_choice_preview() {
-        use std::cell::RefCell;
-        let (Ok(path), Ok(file)) = (
-            std::env::var("DETECT_CHOICE_PREVIEW"),
-            std::env::var("DETECT_CHOICE_REFERENCE"),
-        ) else {
-            return;
-        };
-        let mut doc = crate::template::edit::new_document(Default::default());
-        let layer =
-            crate::template::reference::layer(doc.alloc_id(), std::path::Path::new(&file)).unwrap();
-        crate::template::edit::set_reference(&mut doc, layer);
-        let found = crate::template::edit::find_shapes(&doc).unwrap();
-        let choice = found.choices.first().cloned().unwrap_or_else(|| {
-            let hole = found.groups.first().and_then(|g| g.first()).cloned();
-            crate::template::detect::Choice {
-                outline: false,
-                options: hole.into_iter().collect(),
-            }
-        });
-        let n = found.choices.len().max(1);
-        let doc = RefCell::new(doc);
-        let state = RefCell::new(crate::ui::canvas::CanvasState::default());
-        let last: RefCell<Option<egui::Context>> = Default::default();
-        let revealed = RefCell::new(false);
-        crate::ui::preview::render(&path, egui::vec2(1000.0, 700.0), |ui| {
-            let mut doc = doc.borrow_mut();
-            let mut state = state.borrow_mut();
-            if last.borrow().as_ref() != Some(ui.ctx()) {
-                if let Some(l) = crate::template::edit::reference_mut(&mut doc) {
-                    let img = image::load_from_memory(l.data.as_ref().unwrap())
-                        .unwrap()
-                        .to_rgba8();
-                    let side = ui.input(|i| i.max_texture_side) as u32;
-                    let img = crate::render::downscale(&img, side);
-                    let size = [img.width() as usize, img.height() as usize];
-                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-                    l.texture = Some(ui.ctx().load_texture(
-                        "reference",
-                        color,
-                        egui::TextureOptions::LINEAR,
-                    ));
-                }
-                *state = crate::ui::canvas::CanvasState::default();
-                state.fit_pending = true;
-                *revealed.borrow_mut() = false;
-                *last.borrow_mut() = Some(ui.ctx().clone());
-            }
-            state.proposed = choice
-                .options
-                .first()
-                .map(|p| p.outline())
-                .into_iter()
-                .collect();
-            let mut sel = None;
-            crate::ui::canvas::show(ui, &mut doc, &[], &mut sel, &mut state);
-            // Framed as the app frames it, once the canvas knows its place.
-            if !*revealed.borrow() && state.rect.is_positive() {
-                let pts = state.proposed.iter().flatten();
-                let lo = pts
-                    .clone()
-                    .fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
-                let hi = pts.fold([f32::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
-                state.reveal(lo, hi, 190.0);
-                *revealed.borrow_mut() = true;
-            }
-            let rect = state.rect;
-            egui::Area::new(egui::Id::unique("detect_choice_preview_bar"))
-                .pivot(egui::Align2::CENTER_BOTTOM)
-                .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
-                .show(ui.ctx(), |ui| choice_bar(ui, &choice, 0, n, &mut 0, false));
-        });
     }
 
     #[test]

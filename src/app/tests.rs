@@ -321,3 +321,85 @@ fn each_origin_has_its_mark_and_none_an_empty_space_as_wide() {
         "{widths:?}"
     );
 }
+
+/// The canvas with a reference and the shapes of a choice drawn dotted, the bar over
+/// it: `DETECT_CHOICE_PREVIEW=out.png DETECT_CHOICE_REFERENCE=<png or jpeg> cargo test
+/// detect_choice_preview -- --ignored`. The first choice found on the reference, or its
+/// first holes shown as one when there is none.
+#[test]
+#[ignore]
+fn detect_choice_preview() {
+    use std::cell::RefCell;
+    let (Ok(path), Ok(file)) = (
+        std::env::var("DETECT_CHOICE_PREVIEW"),
+        std::env::var("DETECT_CHOICE_REFERENCE"),
+    ) else {
+        return;
+    };
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let layer =
+        crate::template::reference::layer(doc.alloc_id(), std::path::Path::new(&file)).unwrap();
+    crate::template::edit::set_reference(&mut doc, layer);
+    let found = crate::template::edit::find_shapes(&doc).unwrap();
+    let choice = found.choices.first().cloned().unwrap_or_else(|| {
+        let hole = found.groups.first().and_then(|g| g.first()).cloned();
+        crate::template::detect::Choice {
+            outline: false,
+            options: hole.into_iter().collect(),
+        }
+    });
+    let n = found.choices.len().max(1);
+    let doc = RefCell::new(doc);
+    let state = RefCell::new(crate::ui::canvas::CanvasState::default());
+    let last: RefCell<Option<egui::Context>> = Default::default();
+    let revealed = RefCell::new(false);
+    crate::ui::preview::render(&path, egui::vec2(1000.0, 700.0), |ui| {
+        let mut doc = doc.borrow_mut();
+        let mut state = state.borrow_mut();
+        if last.borrow().as_ref() != Some(ui.ctx()) {
+            if let Some(l) = crate::template::edit::reference_mut(&mut doc) {
+                let img = image::load_from_memory(l.data.as_ref().unwrap())
+                    .unwrap()
+                    .to_rgba8();
+                let side = ui.input(|i| i.max_texture_side) as u32;
+                let img = crate::render::downscale(&img, side);
+                let size = [img.width() as usize, img.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                l.texture = Some(ui.ctx().load_texture(
+                    "reference",
+                    color,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+            *state = crate::ui::canvas::CanvasState::default();
+            state.fit_pending = true;
+            *revealed.borrow_mut() = false;
+            *last.borrow_mut() = Some(ui.ctx().clone());
+        }
+        state.proposed = choice
+            .options
+            .first()
+            .map(|p| p.outline())
+            .into_iter()
+            .collect();
+        let mut sel = None;
+        crate::ui::canvas::show(ui, &mut doc, &[], &mut sel, &mut state);
+        // Framed as the app frames it, once the canvas knows its place.
+        if !*revealed.borrow() && state.rect.is_positive() {
+            let pts = state.proposed.iter().flatten();
+            let lo = pts
+                .clone()
+                .fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
+            let hi = pts.fold([f32::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
+            state.reveal(lo, hi, 190.0);
+            *revealed.borrow_mut() = true;
+        }
+        let rect = state.rect;
+        egui::Area::new(egui::Id::unique("detect_choice_preview_bar"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
+            .show(ui.ctx(), |ui| {
+                super::template_edit::choice_bar(ui, &choice, 0, n, &mut 0, false)
+            });
+    });
+}

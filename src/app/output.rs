@@ -194,35 +194,17 @@ impl ArtworkApp {
         }
         let (fraction, stage) = self.export_progress.get();
         let canceling = self.export_progress.is_canceled();
+        let title = if self.job_prints {
+            tr!("PRINT_PROGRESS_TITLE")
+        } else {
+            tr!("EXPORT_PROGRESS_TITLE")
+        };
+        let seconds = self.export_started.elapsed().as_secs_f32();
+        let progress = (stage.as_str(), fraction);
         dialog(ctx, "export-progress").show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.heading(if self.job_prints {
-                tr!("PRINT_PROGRESS_TITLE")
-            } else {
-                tr!("EXPORT_PROGRESS_TITLE")
-            });
-            ui.add_space(4.0);
-            let stage = if canceling {
-                tr!("EXPORT_CANCELING")
-            } else {
-                stage.as_str()
-            };
-            crate::ui::progress::show(ui, stage, fraction);
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.weak(format!(
-                    "{:.0} s",
-                    self.export_started.elapsed().as_secs_f32().floor()
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(!canceling, egui::Button::new(tr!("CANCEL")))
-                        .clicked()
-                    {
-                        self.export_progress.cancel();
-                    }
-                });
-            });
+            if crate::ui::progress::window(ui, title, progress, seconds, canceling) {
+                self.export_progress.cancel();
+            }
         });
     }
 
