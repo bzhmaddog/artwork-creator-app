@@ -55,9 +55,6 @@ fn asks_version(
     saved().is_some_and(|fp| fp != opened)
 }
 
-/// The popup asking whether to increase the version of the template `name`, changed
-/// and saved: Increase to `next` (the main button), Keep `current`, or Cancel (not
-/// saved).
 /// The warning about a reference of unknown size, for `file`: a triangle before its
 /// question, the explanation in a warning callout. Returns what was clicked: (import,
 /// cancel).
@@ -90,6 +87,9 @@ fn file_name(path: &Path) -> String {
     )
 }
 
+/// The popup asking whether to increase the version of the template `name`, changed
+/// and saved: Increase to `next` (the main button), Keep `current`, or Cancel (not
+/// saved).
 pub(super) fn template_version_body(
     ui: &mut egui::Ui,
     name: &str,
@@ -587,13 +587,6 @@ impl ArtworkApp {
     /// Writes the template being edited into its folder of the user's templates (a new
     /// one into a new folder, named after it).
     pub(super) fn save_template_edit(&mut self) {
-        // Changed without a new version: first asked whether to increase it.
-        if self.version_question_due() {
-            if let Some(editing) = &mut self.editing {
-                editing.version_question = Some(AfterSave::Nothing);
-            }
-            return;
-        }
         let Some(editing) = &self.editing else {
             return;
         };
@@ -622,6 +615,14 @@ impl ArtworkApp {
             self.messages
                 .push(tr!("TEMPLATE_SAVE_CHECK_FAILS").to_owned());
             self.show_template_check();
+            return;
+        }
+        // Changed without a new version: asked whether to increase it, once it can be
+        // saved.
+        if self.version_question_due() {
+            if let Some(editing) = &mut self.editing {
+                editing.version_question = Some(AfterSave::Nothing);
+            }
             return;
         }
         let Some(editing) = &self.editing else {

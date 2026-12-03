@@ -145,7 +145,8 @@ impl CanvasState {
         let room = shape.max_elem().min(MAX_ROOM_MM);
         let size = (shape + vec2(room, room)).max(vec2(MIN_FRAME_MM, MIN_FRAME_MM));
         let fit = (view.width() / size.x).min(view.height() / size.y);
-        self.camera.zoom = fit.clamp(MIN_ZOOM, MAX_ZOOM);
+        // Below the farthest zoom if needed, so what is revealed shows whole.
+        self.camera.zoom = fit.min(MAX_ZOOM);
         let middle = vec2((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
         self.camera.pan = view.center() - rect.min - middle * self.camera.zoom;
     }
@@ -172,16 +173,18 @@ impl Camera {
     /// Zooms by `factor`, keeping the point under `anchor` fixed.
     pub fn zoom_at(&mut self, rect: Rect, anchor: Pos2, factor: f32) {
         let mm = self.to_mm(rect, anchor);
-        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        // A view fitted below the farthest zoom can zoom in, not further out.
+        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM.min(self.zoom), MAX_ZOOM);
         self.pan = anchor - rect.min - vec2(mm[0], mm[1]) * self.zoom;
     }
 
-    /// Zooms and centers so the whole page fits, with a margin.
+    /// Zooms and centers so the whole page fits, with a margin: below the farthest zoom
+    /// for a page too large for it.
     pub fn fit(&mut self, rect: Rect, page: P2) {
         let margin = 0.92;
         self.zoom = (rect.width() / page[0])
             .min(rect.height() / page[1])
-            .clamp(MIN_ZOOM, MAX_ZOOM)
+            .min(MAX_ZOOM)
             * margin;
         self.pan = (rect.size() - vec2(page[0], page[1]) * self.zoom) / 2.0;
     }

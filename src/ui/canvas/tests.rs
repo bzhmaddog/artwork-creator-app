@@ -2428,6 +2428,26 @@ fn zoom_keeps_anchor_fixed() {
 }
 
 #[test]
+fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
+    let mut cam = Camera {
+        zoom: 1.0,
+        pan: Vec2::ZERO,
+    };
+    // A1 portrait: fits only below the farthest zoom.
+    cam.fit(rect, [594.0, 841.0]);
+    assert!(cam.zoom < MIN_ZOOM, "{}", cam.zoom);
+    let bottom = cam.to_screen(rect, [297.0, 841.0]);
+    assert!(bottom.y <= rect.max.y, "{bottom:?}");
+    // Zooming out stays there; zooming in goes on from it.
+    let zoom = cam.zoom;
+    cam.zoom_at(rect, rect.center(), 0.5);
+    assert_eq!(cam.zoom, zoom);
+    cam.zoom_at(rect, rect.center(), 1.1);
+    assert!(cam.zoom > zoom);
+}
+
+#[test]
 fn fit_centers_page() {
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 500.0));
     let mut cam = Camera {

@@ -318,8 +318,6 @@ pub(super) fn paint_dropper_sample(
     painter.galley(at, galley, Color32::PLACEHOLDER);
 }
 
-/// The brush button's corner mark, saying it has more kinds, and the menu of them
-/// below it, opened by a click (which also takes the brush): each kind's icon and name.
 /// The Scale button's menu, as the brush's (its corner marked): what it measures, a
 /// distance or a diameter, `current` standing out. Returns the one picked.
 fn measure_menu(
@@ -371,6 +369,8 @@ fn menu_mark(ui: &egui::Ui, button: &egui::Response) {
     ));
 }
 
+/// The brush button's corner mark, saying it has more kinds, and the menu of them
+/// below it, opened by a click (which also takes the brush): each kind's icon and name.
 pub(super) fn brush_menu(
     ui: &egui::Ui,
     button: &egui::Response,

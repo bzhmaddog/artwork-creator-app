@@ -734,8 +734,6 @@ pub fn show(
     out
 }
 
-/// The layer panel's own small widgets, one of each kind, for the widget gallery
-/// (`ui::gallery`).
 /// Opens the groups holding `id`, so its row is in the list.
 fn reveal(doc: &mut Document, id: Option<u64>) {
     let Some(path) = id.and_then(|id| doc.path_of(id)) else {
@@ -784,6 +782,8 @@ pub fn shape_entries(ui: &mut Ui, current: ShapeKind, key: Option<&String>) -> O
 pub use shape_properties::corner_icon;
 
 #[cfg(test)]
+/// The layer panel's own small widgets, one of each kind, for the widget gallery
+/// (`ui::gallery`).
 pub(crate) fn sample_widgets(ui: &mut egui::Ui) {
     use crate::document::paint::BrushKind;
     use crate::document::text::TextAlign;

@@ -456,9 +456,11 @@ pub fn detect_layer(layer: &Layer) -> Result<Shapes, Problem> {
         let center = m.apply([(at[0] - pad) * k[0], (at[1] - pad) * k[1]]);
         match fit {
             Fit::Ellipse { size } => {
+                // Round on the image, round on the page; a near-round one is left for
+                // the user to choose.
+                let round = size[0] == size[1];
                 let size = [size[0] * mm[0], size[1] * mm[1]];
-                // Round on the image, round on the page.
-                let size = if size_close(size[0], size[1]) {
+                let size = if round && size_close(size[0], size[1]) {
                     [(size[0] + size[1]) / 2.0; 2]
                 } else {
                     size

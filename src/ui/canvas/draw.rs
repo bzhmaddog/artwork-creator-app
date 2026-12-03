@@ -41,7 +41,8 @@ pub(super) fn paint_template(
         });
         let stroke = Stroke::new(1.2, color);
         let line = Stroke {
-            width: width_mm.map_or(stroke.width, |w| w * cam.zoom),
+            // As thin as the editor's own lines at the least (see `paint_shape_lines`).
+            width: width_mm.map_or(stroke.width, |w| (w * cam.zoom).max(stroke.width)),
             ..stroke
         };
         for poly in &e.polylines {

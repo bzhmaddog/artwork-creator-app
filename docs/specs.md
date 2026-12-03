@@ -1595,6 +1595,9 @@ The default keys:
 | End comparing the edited template with its source | Esc, or End comparison |
 | Stop setting the reference's scale | Esc, or Select |
 | Scale the reference by the length typed in the scale label | Enter |
+| Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
+| Detect shapes: add nothing | Esc, or Cancel |
+| Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
 | Keep the reference's scale line level or plumb | Shift while placing its second point or dragging a point |
 | Place the reference's scale line without snapping | Alt while placing its second point or dragging a point |
 | Draw the reference's scale line or circle | Two clicks, or a drag from the first point to the second |
