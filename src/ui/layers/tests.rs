@@ -488,20 +488,16 @@ fn reference_section_preview() {
 fn name_field_gives_up_focus_on_a_press_elsewhere() {
     let mut h = Harness::new(doc_with(vec![named(1, "alpha")]));
     let p = h.label("alpha");
-    // Double-clicking the name in the list doesn't edit it there.
-    h.click(p);
-    h.click(p);
+    // Double-clicking the name in the list makes it a field, focused.
+    h.double_click(p);
     h.frame(vec![]);
-    assert!(h.ctx.memory(|m| m.focused().is_none()));
-
-    // The Name field of the properties.
-    let field = h.label("Name") + vec2(150.0, 0.0);
-    h.click(field);
     assert!(h.ctx.memory(|m| m.focused().is_some()));
     // Press and drag on empty space below the panel, as when grabbing the canvas.
     let empty = Pos2::new(200.0, 780.0);
     h.drag(empty, empty + vec2(40.0, -20.0));
     assert!(h.ctx.memory(|m| m.focused().is_none()));
+    assert!(h.state.renaming.is_none());
+    assert_eq!(name_of(&h.doc, 1).as_deref(), Some("alpha"));
 }
 
 #[test]
@@ -596,8 +592,10 @@ fn text_cursor_only_over_what_can_be_edited() {
         h.frame(vec![]);
         assert_eq!(h.cursor, want, "over {label:?}");
     }
-    // The name field, right of its label.
-    let p = h.label("Name") + vec2(120.0, 0.0);
+    // The name being typed in the list.
+    let p = h.label("alpha") + vec2(40.0, 0.0);
+    h.state.rename(Some(1));
+    h.frame(vec![]);
     h.pointer(p, None);
     h.frame(vec![]);
     assert_eq!(h.cursor, egui::CursorIcon::Text, "over the name field");
@@ -647,6 +645,103 @@ fn hovered_row_is_highlighted_across_its_width() {
         .collect();
     assert_eq!(rows.len(), 1, "{:?}", h.fills);
     assert!(rows[0].y_range().contains(b.y));
+}
+
+fn group_of(id: u64, name: &str, children: Vec<Node>) -> Node {
+    Node::Group(Group {
+        id,
+        name: name.into(),
+        visible: true,
+        locked: false,
+        opacity: 1.0,
+        clip: false,
+        blend: crate::document::BlendMode::Normal,
+        expanded: true,
+        children,
+        element: None,
+    })
+}
+
+fn key_event(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    }
+}
+
+fn name_of(doc: &Document, id: u64) -> Option<String> {
+    doc.node(id).map(|n| match n {
+        Node::Group(g) => g.name.clone(),
+        Node::Layer(l) => l.name.clone(),
+    })
+}
+
+impl Harness {
+    fn double_click(&mut self, p: Pos2) {
+        self.click(p);
+        self.click(p);
+    }
+
+    /// Types `text` over the name being edited, then presses `key`.
+    fn type_name(&mut self, text: &str, key: egui::Key) {
+        self.frame(vec![egui::Event::Text(text.into())]);
+        self.frame(vec![key_event(key)]);
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_double_click_renames_a_group_or_a_layer_in_it_in_the_list() {
+    let doc = doc_with(vec![group_of(10, "group", vec![named(1, "inner")])]);
+    let mut h = Harness::new(doc);
+    let at = h.label("group");
+    h.double_click(at);
+    assert_eq!(h.selected, Some(10));
+    assert_eq!(h.state.renaming.as_ref().map(|r| r.id), Some(10));
+    // The name selected: typing replaces it, Enter keeps it.
+    h.frame(vec![]);
+    h.type_name("Buttons", egui::Key::Enter);
+    assert_eq!(name_of(&h.doc, 10).as_deref(), Some("Buttons"));
+    assert!(h.state.renaming.is_none());
+    let at = h.label("inner");
+    h.time += 1.0;
+    h.double_click(at);
+    assert_eq!(h.state.renaming.as_ref().map(|r| r.id), Some(1));
+    h.frame(vec![]);
+    h.type_name("A1", egui::Key::Enter);
+    assert_eq!(name_of(&h.doc, 1).as_deref(), Some("A1"));
+}
+
+#[test]
+fn esc_or_an_empty_name_keeps_the_old_one_and_f2_starts_renaming() {
+    let mut h = Harness::new(doc_with(vec![named(1, "a"), named(2, "b")]));
+    h.selected = Some(2);
+    // F2, as the app's command does.
+    h.state.rename(h.selected);
+    h.frame(vec![]);
+    h.type_name("zzz", egui::Key::Escape);
+    assert_eq!(name_of(&h.doc, 2).as_deref(), Some("b"));
+    assert!(h.state.renaming.is_none());
+    h.state.rename(h.selected);
+    h.frame(vec![]);
+    h.type_name(" ", egui::Key::Enter);
+    assert_eq!(name_of(&h.doc, 2).as_deref(), Some("b"));
+}
+
+#[test]
+fn renaming_a_row_not_in_the_list_stops_at_once() {
+    let mut group = group_of(10, "group", vec![named(1, "inner")]);
+    if let Node::Group(g) = &mut group {
+        g.expanded = false;
+    }
+    let mut h = Harness::new(doc_with(vec![group]));
+    h.selected = Some(1);
+    h.state.rename(h.selected);
+    h.frame(vec![]);
+    assert!(h.state.renaming.is_none());
 }
 
 #[test]
@@ -1515,4 +1610,57 @@ fn add_element_icon_preview() {
     crate::ui::preview::render(&path, vec2(60.0, 40.0), |ui| {
         tool_icon(ui, Tool::AddElement, true, "");
     });
+}
+
+#[test]
+fn ctrl_up_and_down_step_a_mm_field_by_a_tenth() {
+    let ctx = egui::Context::default();
+    let mut v = 10.0f32;
+    // A frame of the field given `keys` (Ctrl held when `ctrl`), the focus asked for
+    // when `focus`.
+    let frame = |v: &mut f32, keys: &[egui::Key], ctrl: bool, focus: bool| {
+        let modifiers = if ctrl {
+            egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::NONE
+        };
+        let input = egui::RawInput {
+            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(keys.iter().map(|&key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }))
+                .collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = mm_field(ui, |ui, fine| {
+                ui.add(mm_value(DragValue::new(v), f32::NEG_INFINITY, fine))
+            });
+            if focus {
+                r.request_focus();
+            }
+        });
+        out.textures_delta.clear();
+    };
+    frame(&mut v, &[], false, true);
+    frame(&mut v, &[], false, false);
+    frame(&mut v, &[egui::Key::ArrowUp], true, false);
+    frame(&mut v, &[], false, false);
+    assert!((v - 10.1).abs() < 1e-4, "{v}");
+    frame(
+        &mut v,
+        &[egui::Key::ArrowDown, egui::Key::ArrowDown],
+        true,
+        false,
+    );
+    frame(&mut v, &[], false, false);
+    assert!((v - 9.9).abs() < 1e-4, "{v}");
+    // Without Ctrl: 0.5 mm.
+    frame(&mut v, &[egui::Key::ArrowUp], false, false);
+    frame(&mut v, &[], false, false);
+    assert!((v - 10.4).abs() < 1e-4, "{v}");
 }

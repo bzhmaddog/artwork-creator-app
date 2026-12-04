@@ -348,7 +348,8 @@ show the panel. What is checked:
   understood, it has a version of the form x.y, each element names a group that
   `template.svg` has (or a DXF file that is there), no two elements name the same group,
   and no shape is in no element. A shape linked to a variable the template doesn't have is
-  a warning. An element with no shapes is a warning.
+  a warning. An element with no shapes is a warning that names it as a group (it is one in
+  the layer list): "The group "Holes 0.1 × 2.6 mm" has no shapes".
 - Outline: the template has one outline element (none or more than one is an error), made
   of one closed shape (no shape is an error, several a warning), and it fits on the page `page` asks for.
 - Holes: holes lie inside the outline without crossing it, and don't overlap each other.
@@ -381,7 +382,8 @@ show the panel. What is checked:
 
 Shown only while a template is edited:
 
-- **Name**, **Vendor** (optional), **Description** (one line, in English, shown
+- **Name**, **Vendor** (optional), **Model** (optional: the controller the template fits),
+  **Description** (one line, in English, shown
   under the name in a template repository's index and the Manage templates window; its
   box wraps it over a few lines, and a line break typed or pasted becomes a space),
   **Version** and **Page**. A template needs a name, a description
@@ -389,6 +391,22 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
+- **Vendor** and **Model** complete, while typed, with the vendors and models of the
+  controllers database the official templates repository publishes (`controllers.json`,
+  next to its index), inline: the first one starting with the text typed (in any case) is
+  put in the field, the part not typed selected, so typing goes on over it; a name typed
+  in full is left as it is, even when longer ones start with it. The models
+  are the vendor's when the vendor typed is one the database knows (by its name or another
+  it sells under), else all of them. **Tab** and **Shift+Tab** go through the others
+  starting with the text typed; with only one, Tab goes to the next field as usual.
+  Backspace or Delete takes the completion away, and so does Esc, staying in the field
+  (Esc again leaves it); a value completed is kept when the field is left. Anything else
+  can be typed. A ▾ button after each lists them all, in alphabetical order, to pick one
+  (the value held marked and in view): every vendor, and the vendor's models when the
+  vendor typed is one the database knows, else every model. The database loads in
+  the background once per session, when a template is edited or the Manage templates
+  window opens, and is saved: offline, the copy saved last is used; without one, the
+  fields suggest nothing.
 - A copy shows its **Source**, the template it was copied from ("Cosmox - T16 - v1.1"), and
   starts at its version. **Compare** (beside Source, or **Tools > Templates > Compare with
   source**) shows that source on the canvas left of a divider, the template being edited
@@ -430,7 +448,8 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 
 - The Layers panel, renamed **Elements** while a template is edited. Each element is a
   group (Outline, Action buttons...), its shapes inside. A group's Properties show its
-  element's **Kind** and set its color.
+  element's **Kind** and set its color. Elements and shapes are renamed in the list, as
+  layers are (double-click or F2).
 - The Element button (a folder with a plus) adds one (Outline is grayed out once the
   template has one: a template has a single outline). Shapes are added from the canvas'
   tool bar (see [Template tool bar](#template-tool-bar)).
@@ -481,7 +500,7 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 ### Reference
 
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
-Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page), shown at
+Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it), shown at
 its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered
@@ -494,7 +513,12 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   properties panel: its file (an eye that hides it, the file's name, its
   path in the tooltip), opacity, position (and under it, **Align**: six buttons lining it up,
   as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
-  middle down and bottom edge), size (its aspect kept; a circular arrow after it puts it
+  middle down and bottom edge; then **Center the panel**, which moves it so the panel
+  found on it lines up with the template's outline (the middle of the outline element's
+  shapes), or is in the middle of the page when there is no outline yet, whatever the
+  margins around the panel in the image; only moved, never scaled or turned: the middle of the box of the largest region of the panel's tone, found as Detect
+  shapes finds the outline, on the image reduced to 2048 px; any reference, an image or a
+  drawing as shown; Undo goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units; grayed out when it is at that size) and rotation, then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
@@ -531,7 +555,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
     circular arrow after its size in the Reference section puts it back at the size its
     file gives. Enter with nothing typed takes the length measured as it is: the scale
     stays, and setting it ends. Esc or Select stops at any time.
-- **Detect shapes** (a PNG or JPEG reference only) finds the panel's
+- **Detect shapes** (a PNG or JPEG reference, or a PDF whose first page draws an image,
+  such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
+  side; a PDF of paths and text only can't be read) finds the panel's
   outline and holes on the image and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
@@ -581,11 +607,19 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   round the shape's fields. An ellipse typed round keeps its w and h fields until the
   field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
   circle with its Ø field.
+  Under the fits, **Don't add it** dismisses the shape (a speck, a mark that is no
+  hole): nothing is drawn for it and it isn't added, nor counted in its group's sizes; a
+  fit picked again brings it back. When the outline is dismissed, no outline is added.
   **Next** (Enter) goes to the next
   choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
-  **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. A round hole
+  **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. Once it is
+  over (the shapes added, or the choices canceled), the view fits the page again, as
+  after the close-ups on the shapes asked about. A round hole
   with fully rounded corners is always a circle, without asking. The outline goes into
-  the outline element when it is empty (left out otherwise); the holes go into new holes elements, one per kind and size
+  the outline element when it is empty. When shapes are added to a template whose
+  outline element already has shapes, its outline is kept: the one found isn't asked
+  about nor added (the panel is still found, to look for the holes in it), and the toast
+  says so; to detect it again, replace the template's shapes. The holes go into new holes elements, one per kind and size
   ("Holes Ø28.7 mm"), each hole at the group's average size; a group with holes whose
   sizes were typed while choosing takes those sizes (their average) instead, so what was
   typed is kept. The sizes found (and their averages) are rounded to 0.1 mm, as close as
@@ -644,7 +678,7 @@ group's `id` (the app always writes its fields in the order shown below):
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
   with `holes`. An `anchors` element from an older version is ignored: the centers of the
   holes replace it.
-- `vendor`, `name`, `color` (`#rrggbb`) and `page` are optional. `name` defaults to the
+- `vendor`, `model`, `name`, `color` (`#rrggbb`) and `page` are optional. `name` defaults to the
   folder's name. An element's `color` is its line color on the canvas and in the export,
   always written by the template editor; one missing is magenta for the outline, orange for
   holes. A `placement` left by an older version is ignored.
@@ -711,6 +745,11 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 ### The list
 
 - Each row has a thumbnail, the name, an eye (show / hide) and a padlock (lock / unlock).
+- **Rename** a layer or group (also a group's layers, and in the template editor an
+  element or its shapes) in the list: double-click its name, press **F2** for the
+  selected row, or choose Rename in its right-click menu or the Edit menu. The name
+  becomes a field, its text selected; Enter or a click elsewhere keeps the name typed
+  (an empty one is ignored), Esc keeps the old one.
 - Rows are dragged to reorder or to move into or out of a group; the buttons move the
   selection up, down, to the top or the bottom of its group.
 - Marks on a row: a bent arrow for a layer clipped to the one below; ⚠ for an image that
@@ -755,7 +794,7 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 
 Shows the selected layer or group (or says to select one):
 
-- **General**: name, position (x, y), size (w, h) with an aspect-ratio lock, rotation with
+- **General**: position (x, y), size (w, h) with an aspect-ratio lock, rotation with
   its angle dial, 3D tilt and perspective, opacity, blend mode, clip to layer below, Flip H
   / Flip V, **Fit page** (cover the whole page), **Fit template** (cover the template
   outline), **Reset** (fit inside the page, no rotation), Reset distortion, Reset 3D tilt,
@@ -1032,7 +1071,9 @@ With a layer selected:
 ### In Properties
 
 - **Position**, **Size** (with the aspect-ratio lock) and **Rotation**, typed or linked to
-  variables.
+  variables. Dragged, the position and size fields move 0.5 mm a point; with **Ctrl**
+  held, 0.1 mm (Shift: ten times slower still). With the focus in one, Up and Down step it
+  by 0.5 mm, Ctrl+Up and Ctrl+Down by 0.1 mm.
 - **3D tilt** (under Rotation) turns a layer in 3D around its center: **x** takes its top
   away from you, **y** its right side (negative values bring them toward you), up to 85°.
   **Perspective** sets how strong the depth looks, from 0 (parallel lines stay parallel) to
@@ -1625,10 +1666,14 @@ The default keys:
 | Place a smooth point while drawing | Press and drag |
 | Cut / Copy / Paste layer | Ctrl+X / Ctrl+C / Ctrl+V |
 | Duplicate | Ctrl+D |
+| Rename the selected layer or group in the list | F2, or double-click its name |
 | Group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
+| Drag a position or size field in 0.1 mm steps (0.5 mm without Ctrl) | Ctrl+drag the field |
+| Step the position or size field being typed in by 0.1 mm (0.5 mm without Ctrl) | Ctrl+Up / Ctrl+Down |
+| Next / previous completion of Vendor or Model | Tab / Shift+Tab (while a completion is shown) |
 | Tilt the selected layer in 3D (Shift: 15° steps) | Ctrl+drag on it |
 | Distort the selected layer (move one corner) | Ctrl+drag a corner handle |
 | Select the layer above / below (the layer list clicked last) | Up / Down |

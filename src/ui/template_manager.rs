@@ -609,7 +609,8 @@ impl Manager {
             .filter(|t| !t.offered().is_empty())
             .filter(|t| {
                 let vendor = t.vendor.as_deref().unwrap_or_default();
-                [t.id.as_str(), &t.name, vendor, &t.description]
+                let model = t.model.as_deref().unwrap_or_default();
+                [t.id.as_str(), &t.name, vendor, model, &t.description]
                     .iter()
                     .any(|s| s.to_lowercase().contains(&filter))
             })
@@ -713,6 +714,11 @@ impl Manager {
                             .num_columns(2)
                             .spacing([12.0, 6.0])
                             .show(ui, |ui| {
+                                if let Some(model) = &t.model {
+                                    ui.label(tr!("TEMPLATE_MODEL"));
+                                    ui.label(model);
+                                    ui.end_row();
+                                }
                                 ui.label(tr!("TEMPLATE_VERSION_LABEL"));
                                 let shown = picked.as_ref().map(|v| v.version.clone());
                                 egui::ComboBox::from_id_salt("template_version")

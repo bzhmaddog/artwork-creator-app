@@ -1,6 +1,8 @@
 {
   "ALIGN_CENTER_HORIZONTALLY": "Centre horizontally",
   "ALIGN_CENTER_VERTICALLY": "Centre vertically",
+  "CENTER_TEMPLATE_PANEL_FAILED_TITLE": "Can't centre the panel",
+  "CENTER_TEMPLATE_PANEL_HINT": "Centre the panel: move the reference so the panel found on it lines up with the template's outline, middle on middle, or is in the middle of the page when there is no outline yet, whatever the margins around it in the image.",
   "BLEND_COLOR": "Colour",
   "BLEND_COLOR_BURN": "Colour burn",
   "BLEND_COLOR_DODGE": "Colour dodge",

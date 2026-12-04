@@ -299,6 +299,9 @@ impl ArtworkApp {
         if out.detect_shapes {
             self.detect_template_shapes(ctx);
         }
+        if out.center_panel {
+            self.center_template_panel();
+        }
     }
 
     /// Bottom bar: zoom, page size, cursor position and warnings.

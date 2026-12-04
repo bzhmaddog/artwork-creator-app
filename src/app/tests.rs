@@ -57,7 +57,7 @@ fn template_check_preview() {
         problem(
             Item::Shapes,
             Severity::Warning,
-            "Menu buttons: no shapes",
+            "The group \"Menu buttons\" has no shapes: delete it, or put shapes in it",
             None,
         ),
         problem(
@@ -399,7 +399,7 @@ fn detect_choice_preview() {
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
             .show(ui.ctx(), |ui| {
-                super::template_edit::choice_bar(ui, &choice, 0, n, &mut 0, false)
+                super::template_edit::choice_bar(ui, &choice, 0, n, &mut Some(0), false)
             });
     });
 }

@@ -7,7 +7,7 @@
 //!
 //! ```json
 //! {"format": 1, "name": "...", "templates": [{
-//!     "id": "cosmox-t16", "name": "T16", "vendor": "Cosmox",
+//!     "id": "cosmox-t16", "name": "T16", "vendor": "Cosmox", "model": "T16",
 //!     "description": "16-button arcade controller", "latest": "1.2",
 //!     "versions": [{"version": "1.2", "released": "2026-12-05", "changes": "...",
 //!         "engines": {"app": ">=0.24.0"},
@@ -65,6 +65,9 @@ pub struct Entry {
     pub name: String,
     #[serde(default)]
     pub vendor: Option<String>,
+    /// The controller model it fits, as `template.json` names it.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub description: String,
     /// The newest version released: none later is offered.
@@ -551,7 +554,7 @@ mod tests {
         let (zip_d, thumb_d) = (listed(String::new(), &zip), listed(String::new(), &thumb));
         let index = serde_json::json!({
             "format": 1, "name": "Local",
-            "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox", "latest": "1.0",
+            "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox", "model": "T16", "latest": "1.0",
                 "versions": [{"version": "1.0",
                     "thumbnail": {"url": "thumbnails/t16.png", "sha256": thumb_d.sha256, "size": thumb_d.size},
                     "file": {"url": "files/cosmox-t16-1.0.zip", "sha256": zip_d.sha256, "size": zip_d.size}}]}]
@@ -564,6 +567,7 @@ mod tests {
         let url = format!("{base}templates.json");
         let index = fetch(&url).unwrap();
         let entry = &index.templates[0];
+        assert_eq!(entry.model.as_deref(), Some("T16"));
         let v = entry.offered()[0];
         let picture = thumbnail(v.thumbnail.as_ref().unwrap()).unwrap();
         assert_eq!(picture.dimensions(), (4, 3));

@@ -107,6 +107,14 @@ impl ArtworkApp {
                 if ui.add_enabled(has, duplicate).clicked() {
                     self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
                 }
+                let rename = entry(tr_noop!("RENAME_LAYER"), Command::Rename);
+                // The template's reference has no row in the list to type its name in.
+                let listed = self
+                    .selected
+                    .is_some_and(|id| !crate::template::edit::is_reference(&self.doc, id));
+                if ui.add_enabled(has && listed, rename).clicked() {
+                    self.layers_panel.rename(self.selected);
+                }
                 if ui
                     .add_enabled(has, entry(tr_noop!("DELETE_LAYER"), Command::Delete))
                     .clicked()
@@ -397,6 +405,7 @@ impl ArtworkApp {
             Command::Duplicate => {
                 self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
             }
+            Command::Rename => self.layers_panel.rename(self.selected),
             Command::Delete => {
                 self.dirty |= if self.point_picked() {
                     points::delete_selected(&mut self.canvas.points, &mut self.doc)
@@ -620,6 +629,7 @@ impl ArtworkApp {
             return;
         }
         let mut keys = if self.template_manager.is_some() {
+            self.controllers.start(ctx);
             self.shortcuts.texts(ctx)
         } else {
             Default::default()

@@ -206,6 +206,9 @@ pub struct ArtworkApp {
     /// A template being downloaded to install, its manager closed: installed once
     /// downloaded, or the manager takes it back when opened again.
     template_download: Option<crate::ui::template_manager::Job>,
+    /// The controllers database, suggested in the Template properties panel: loaded when
+    /// the template manager opens or a template is edited.
+    controllers: crate::template::controllers::Loader,
     /// The plugin manager was opened at the start for Python plugins waiting to be
     /// allowed (once).
     plugins_offered: bool,
@@ -454,6 +457,7 @@ impl ArtworkApp {
             plugin_manager: None,
             template_manager: None,
             template_download: None,
+            controllers: Default::default(),
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,

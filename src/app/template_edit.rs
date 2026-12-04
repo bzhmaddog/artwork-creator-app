@@ -154,6 +154,8 @@ impl ArtworkApp {
         let compare = self
             .template_source_entry()
             .map(|_| self.editing.as_ref().is_some_and(|e| e.comparing.is_some()));
+        self.controllers.start(ui.ctx());
+        let controllers = self.controllers.get();
         let keys = self.shortcuts.texts(ui.ctx());
         let compare_hint = crate::ui::shortcuts::with_key(
             tr!("COMPARE_TEMPLATE_SOURCE_HINT"),
@@ -174,7 +176,8 @@ impl ArtworkApp {
             return;
         };
         form.focus_name |= std::mem::take(&mut editing.name_first);
-        let (config, compare_clicked) = form.show(ui, compare, &compare_hint);
+        let (config, compare_clicked) =
+            form.show(ui, compare, &compare_hint, controllers.as_deref());
         if let Some(config) = &config {
             *seen = config.clone();
         }
@@ -517,7 +520,7 @@ impl ArtworkApp {
             return;
         };
         editing.detect_choices = Some(DetectChoices {
-            picks: choices.iter().map(|c| c.default_pick()).collect(),
+            picks: choices.iter().map(|c| Some(c.default_pick())).collect(),
             found: crate::template::detect::Shapes {
                 choices,
                 ..Default::default()
@@ -1107,6 +1110,21 @@ impl ArtworkApp {
         self.canvas.measure = Some(crate::ui::canvas::Measure::new(id, kind));
     }
 
+    /// Moves the reference so the panel found on it lines up with the template's outline,
+    /// or the page's middle without one (see `template::edit::center_reference_panel`); a
+    /// toast says why when no panel is found.
+    pub(super) fn center_template_panel(&mut self) {
+        match crate::template::edit::center_reference_panel(&mut self.doc) {
+            Ok(moved) => self.dirty |= moved,
+            Err(problem) => self.toasts.push(Toast::new(
+                "center_panel",
+                Intent::Warning,
+                tr!("CENTER_TEMPLATE_PANEL_FAILED_TITLE"),
+                &problem.text(),
+            )),
+        }
+    }
+
     /// Adds the shapes found on the template's reference image (see `template::detect`):
     /// its outline and its holes, one element per kind and size. A toast says what was
     /// added, or why the image can't be read.
@@ -1224,22 +1242,38 @@ impl ArtworkApp {
                     .push(Toast::new("detect_shapes", Intent::Info, title, ""));
             }
             Err(problem) => self.toasts.push(detect_toast(&Err(problem))),
-            Ok(found) if found.choices.is_empty() => self.add_found_shapes(ctx, &found, mode),
-            Ok(found) => {
-                if let Some(editing) = &mut self.editing {
-                    editing.detect_choices = Some(DetectChoices {
-                        picks: found.choices.iter().map(|c| c.default_pick()).collect(),
-                        found,
-                        mode,
-                        step: 0,
-                        revealed: None,
-                        dims: DimFields::default(),
-                        typed: Vec::new(),
-                        reshaping: Vec::new(),
-                        moved: Vec::new(),
-                    });
-                }
+            Ok(mut found) => {
+                // The template's own outline kept: the one found isn't asked about.
+                crate::template::edit::drop_kept_outline(&self.doc, &mut found, mode);
+                self.found_shapes(ctx, found, mode);
             }
+        }
+    }
+
+    /// The shapes Detect shapes found: added, or first the choices left to the user.
+    fn found_shapes(
+        &mut self,
+        ctx: &egui::Context,
+        found: crate::template::detect::Shapes,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        if found.choices.is_empty() {
+            return self.add_found_shapes(ctx, &found, mode);
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.detect_choices = Some(DetectChoices {
+                picks: (found.choices.iter())
+                    .map(|c| Some(c.default_pick()))
+                    .collect(),
+                found,
+                mode,
+                step: 0,
+                revealed: None,
+                dims: DimFields::default(),
+                typed: Vec::new(),
+                reshaping: Vec::new(),
+                moved: Vec::new(),
+            });
         }
     }
 
@@ -1252,6 +1286,8 @@ impl ArtworkApp {
     ) {
         let added = crate::template::edit::add_found(&mut self.doc, found, mode);
         self.toasts.push(detect_toast(&Ok(added)));
+        // Done: the whole page in view again, after the choices' close-ups.
+        self.canvas.fit_pending = true;
         if added.shapes > 0 {
             crate::document::shape::sync(ctx, &mut self.doc, true);
             self.dirty = true;
@@ -1299,11 +1335,11 @@ impl ArtworkApp {
                 }
             });
         }
-        // The shapes asked about, in the fit under the pointer or else the one picked.
-        let fit = hovered.unwrap_or(p.picks[step]);
-        let proposed: Vec<Vec<crate::document::P2>> = choice
-            .options
-            .get(fit)
+        // The shapes asked about, in the fit under the pointer or else the one picked;
+        // none when dismissed.
+        let fit = hovered.or(p.picks[step]);
+        let proposed: Vec<Vec<crate::document::P2>> = fit
+            .and_then(|fit| choice.options.get(fit))
             .map(|p| p.outline())
             .into_iter()
             .collect();
@@ -1322,12 +1358,9 @@ impl ArtworkApp {
             }
         }
         // The picked fit's sizes, in fields beside it, to set them.
-        let pick = p.picks[step];
-        if let Some(placed) = p
-            .found
-            .choices
-            .get_mut(step)
-            .and_then(|c| c.options.get_mut(pick))
+        if let Some(pick) = p.picks[step]
+            && let Some(placed) =
+                (p.found.choices.get_mut(step)).and_then(|c| c.options.get_mut(pick))
         {
             let avoid = [self.canvas.bar_rect(), shown.response.rect];
             let (cam, key) = (self.canvas.camera, (step, pick));
@@ -1345,6 +1378,8 @@ impl ArtworkApp {
             Some(ChoiceAct::Next | ChoiceAct::Cancel) => {
                 let pending = self.editing.as_mut().and_then(|e| e.detect_choices.take());
                 self.canvas.proposed.clear();
+                // Over, the shapes added or not: the whole page in view again.
+                self.canvas.fit_pending = true;
                 if act == Some(ChoiceAct::Next)
                     && let Some(p) = &pending
                     && !p.reshaping.is_empty()
@@ -1354,7 +1389,7 @@ impl ArtworkApp {
                     && let Some(p) = pending
                 {
                     let typed: Vec<bool> = (p.picks.iter().enumerate())
-                        .map(|(i, &fit)| p.typed.contains(&(i, fit)))
+                        .map(|(i, fit)| fit.is_some_and(|fit| p.typed.contains(&(i, fit))))
                         .collect();
                     let found = p.found.resolve(&p.picks, &typed);
                     self.add_found_shapes(ctx, &found, p.mode);
@@ -1510,14 +1545,15 @@ pub(super) enum ChoiceAct {
 }
 
 /// The bar of **Detect shapes**' choices: choice `step` of `n` (one shape), its fits
-/// (`pick` the one picked), Back, Next (Add the shapes for the last) and Cancel. Returns what
-/// was clicked and the fit under the pointer.
+/// (`pick` the one picked), Don't add it (`pick` then `None`; not while `reshaping`
+/// the template's polygons), Back, Next (Add the shapes for the last) and Cancel. Returns
+/// what was clicked and the fit under the pointer.
 pub(super) fn choice_bar(
     ui: &mut egui::Ui,
     choice: &crate::template::detect::Choice,
     step: usize,
     n: usize,
-    pick: &mut usize,
+    pick: &mut Option<usize>,
     reshaping: bool,
 ) -> (Option<ChoiceAct>, Option<usize>) {
     let (mut act, mut hovered) = (None, None);
@@ -1544,9 +1580,14 @@ pub(super) fn choice_bar(
             ui.add_space(6.0);
             for (i, option) in choice.options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
-                if ui.radio_value(pick, i, text).hovered() {
+                if ui.radio_value(pick, Some(i), text).hovered() {
                     hovered = Some(i);
                 }
+            }
+            // Left out: a speck, a mark that is no hole.
+            if !reshaping {
+                ui.radio_value(pick, None, tr!("DETECT_SHAPES_DISMISS"))
+                    .on_hover_text(tr!("DETECT_SHAPES_DISMISS_HINT"));
             }
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
@@ -1589,8 +1630,9 @@ pub(super) struct DetectChoices {
     /// Added to the template's shapes or replacing them.
     pub(super) mode: crate::template::edit::DetectMode,
     /// The fit chosen for each of `found.choices`: an index in its options, 0 the closer;
-    /// at first [default_pick](crate::template::detect::Choice::default_pick).
-    pub(super) picks: Vec<usize>,
+    /// at first [default_pick](crate::template::detect::Choice::default_pick). `None` for
+    /// a shape dismissed: it isn't added.
+    pub(super) picks: Vec<Option<usize>>,
     /// The choice being asked about.
     pub(super) step: usize,
     /// The choice whose shapes were last brought into view.
@@ -1642,8 +1684,8 @@ impl DetectChoices {
             .iter()
             .zip(&self.found.choices)
             .zip(&self.picks);
-        for (i, ((id, choice), &pick)) in picked.enumerate() {
-            let Some(placed) = choice.options.get(pick) else {
+        for (i, ((id, choice), pick)) in picked.enumerate() {
+            let Some(placed) = pick.and_then(|pick| choice.options.get(pick)) else {
                 continue;
             };
             if !placed.is_polygon() {
@@ -2127,7 +2169,7 @@ mod tests {
         let p = DetectChoices {
             found: Shapes { choices, ..found },
             mode: edit::DetectMode::Replace,
-            picks: vec![0],
+            picks: vec![Some(0)],
             step: 0,
             revealed: None,
             dims: DimFields::default(),
@@ -2155,7 +2197,7 @@ mod tests {
         let after = doc.layer(id).unwrap().transform.center;
         assert_eq!(after, [before[0] + 2.0, before[1] - 0.5]);
         // The rounded rectangle picked: the layer becomes one.
-        p.picks = vec![1];
+        p.picks = vec![Some(1)];
         assert!(p.reshape(&mut doc));
         let shape = doc.layer(id).unwrap().shape.as_deref().unwrap().kind;
         assert_eq!(shape, crate::document::shape::ShapeKind::Rectangle);
@@ -2170,7 +2212,7 @@ mod tests {
     fn run_bar(
         ctx: &egui::Context,
         step: usize,
-        pick: &mut usize,
+        pick: &mut Option<usize>,
         events: Vec<egui::Event>,
     ) -> (Option<ChoiceAct>, Option<usize>, Vec<(String, egui::Pos2)>) {
         let choice = sample_choice();
@@ -2201,7 +2243,7 @@ mod tests {
     #[test]
     fn the_choice_bar_says_which_shapes_and_steps_through_them() {
         let ctx = egui::Context::default();
-        let mut pick = 0;
+        let mut pick = Some(0);
         let (_, _, texts) = run_bar(&ctx, 1, &mut pick, vec![]);
         let has = |t: &str| texts.iter().any(|(s, _)| s == t);
         assert!(has("Which shape? 2 of 4"), "{texts:?}");
@@ -2210,7 +2252,7 @@ mod tests {
         assert!(has("Circle Ø3.7 mm"));
         assert!(has("Next") && has("Back") && !has("Add the shapes"));
         let at = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1 + egui::vec2(4.0, 6.0);
-        let click = |ctx: &egui::Context, p: egui::Pos2, pick: &mut usize| {
+        let click = |ctx: &egui::Context, p: egui::Pos2, pick: &mut Option<usize>| {
             let mut got = (None, None);
             for pressed in [None, Some(true), Some(false)] {
                 let mut events = vec![egui::Event::PointerMoved(p)];
@@ -2229,7 +2271,11 @@ mod tests {
         };
         // Pointing at the circle previews it; clicking picks it.
         let (act, hovered) = click(&ctx, at("Circle Ø3.7 mm"), &mut pick);
-        assert_eq!((act, hovered, pick), (None, Some(1), 1));
+        assert_eq!((act, hovered, pick), (None, Some(1), Some(1)));
+        // Don't add it: dismissed.
+        assert!(has("Don't add it"));
+        click(&ctx, at("Don't add it"), &mut pick);
+        assert_eq!(pick, None);
         assert_eq!(click(&ctx, at("Back"), &mut pick).0, Some(ChoiceAct::Back));
         assert_eq!(click(&ctx, at("Next"), &mut pick).0, Some(ChoiceAct::Next));
         assert_eq!(
@@ -2312,7 +2358,7 @@ mod tests {
         assert_eq!(t.intent, Intent::Info);
         let lines: Vec<&str> = t.text.lines().collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(lines[1].contains("already has shapes"));
+        assert!(lines[1].contains("already has an outline"));
         assert!(lines[2].starts_with("1 region matched"));
     }
 

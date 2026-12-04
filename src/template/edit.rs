@@ -1079,10 +1079,29 @@ fn clear_elements(doc: &mut Document) {
 /// Adds the shapes found (choices made, see [add_detected]), after removing those the
 /// template had when `mode` says so.
 pub fn add_found(doc: &mut Document, found: &template::detect::Shapes, mode: DetectMode) -> Added {
+    let kept = keeps_outline(doc, mode);
     if mode == DetectMode::Replace {
         clear_elements(doc);
     }
-    add_detected(doc, found)
+    let mut added = add_detected(doc, found);
+    added.outline_kept |= kept;
+    added
+}
+
+/// Whether **Detect shapes** keeps the template's outline: adding to a template whose
+/// outline element has shapes.
+pub fn keeps_outline(doc: &Document, mode: DetectMode) -> bool {
+    mode == DetectMode::Add && outline_bounds(doc).is_some()
+}
+
+/// Takes the outline out of the shapes `found` when the template keeps its own (see
+/// [keeps_outline]): it would be left out, so it isn't asked about either. Only the holes
+/// are then chosen and added.
+pub fn drop_kept_outline(doc: &Document, found: &mut template::detect::Shapes, mode: DetectMode) {
+    if keeps_outline(doc, mode) {
+        found.outline = None;
+        found.choices.retain(|c| !c.outline);
+    }
 }
 
 /// How a detected shape is described when the user chooses between two fits: "Circle
@@ -1138,10 +1157,9 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
                 doc.layers.len() - 1
             }
         };
-        let empty = doc.layers[at]
-            .as_group()
-            .is_some_and(|g| g.children.is_empty());
-        if empty {
+        // Empty as [keeps_outline] sees it: no shape in it.
+        let id = doc.layers[at].id();
+        if element_bounds(doc, id).is_none() {
             let mut layer = placed_layer(doc, outline);
             added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
                 let name = variable_name("outline", "");
@@ -1220,6 +1238,42 @@ pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
     let mut corners = Vec::new();
     collect(&g.children, &mut corners);
     bounds(corners)
+}
+
+/// The page area (mm, smallest corner then largest) the outline element's shapes cover;
+/// none when there is no outline element, or it has no shapes.
+pub fn outline_bounds(doc: &Document) -> Option<(P2, P2)> {
+    let id = doc.layers.iter().find_map(|n| {
+        n.as_group()
+            .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
+            .map(|g| g.id)
+    })?;
+    element_bounds(doc, id)
+}
+
+/// **Center the panel**: moves the reference so the panel found on it (see
+/// [template::detect::panel_center]) lines up with the template's outline, middle on
+/// middle, or with the page's middle when there is no outline yet. Whether it moved;
+/// fails with why no panel was found.
+pub fn center_reference_panel(doc: &mut Document) -> Result<bool, template::detect::Problem> {
+    let target = match outline_bounds(doc) {
+        Some((lo, hi)) => [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
+        None => doc.page_mm().map(|v| v / 2.0),
+    };
+    let Some(id) = reference(doc).map(|l| l.id) else {
+        return Ok(false);
+    };
+    let Some(layer) = doc.layer_mut(id) else {
+        return Ok(false);
+    };
+    let c = template::detect::panel_center(layer)?;
+    let d = [target[0] - c[0], target[1] - c[1]];
+    if d[0].abs() <= 1e-3 && d[1].abs() <= 1e-3 {
+        return Ok(false);
+    }
+    let at = &mut layer.transform.center;
+    *at = [at[0] + d[0], at[1] + d[1]];
+    Ok(true)
 }
 
 /// The smallest and largest corners of the area `points` cover; none for no points.
@@ -1772,12 +1826,59 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn the_panel_is_centered_on_the_outline_or_else_the_page() {
+        // A reference of a dark square left of its middle: 600 × 400 px at 0.25 mm.
+        let img = image::GrayImage::from_fn(600, 400, |x, y| {
+            let inside = (50..250).contains(&x) && (100..300).contains(&y);
+            image::Luma([if inside { 20 } else { 235 }])
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut doc = new_document(Default::default());
+        let mut layer = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(png));
+        layer.transform.scale = [0.25; 2];
+        layer.transform.center = [30.0, 40.0];
+        set_reference(&mut doc, layer);
+        let panel =
+            |doc: &Document| template::detect::panel_center(reference(doc).unwrap()).unwrap();
+        let near = |a: P2, b: P2| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+        // No outline: the page's middle.
+        let middle = doc.page_mm().map(|v| v / 2.0);
+        assert!(center_reference_panel(&mut doc).unwrap());
+        assert!(near(panel(&doc), middle), "{:?}", panel(&doc));
+        // Already there: nothing moves.
+        assert!(!center_reference_panel(&mut doc).unwrap());
+        // An outline: lined up with its middle.
+        let found = template::detect::Shapes {
+            outline: Some(template::detect::Placed::Rect {
+                center: [80.0, 70.0],
+                size: [50.0, 50.0],
+                rotation: 0.0,
+                radius: 0.0,
+            }),
+            ..Default::default()
+        };
+        add_detected(&mut doc, &found);
+        let (lo, hi) = outline_bounds(&doc).unwrap();
+        assert!(near(
+            [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
+            [80.0, 70.0]
+        ));
+        assert!(center_reference_panel(&mut doc).unwrap());
+        assert!(near(panel(&doc), [80.0, 70.0]), "{:?}", panel(&doc));
+    }
+
     /// **Detect shapes** with the fit picked to start with wherever there is a choice.
     fn detect_shapes(
         doc: &mut Document,
         mode: DetectMode,
     ) -> Result<Added, template::detect::Problem> {
-        let found = find_shapes(doc)?;
+        let mut found = find_shapes(doc)?;
+        drop_kept_outline(doc, &mut found, mode);
         Ok(add_found(doc, &found.resolve(&[], &[]), mode))
     }
 
@@ -1961,6 +2062,44 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_element_holding_no_shape_takes_the_outline_found() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let id = add_element(&mut doc, ElementKind::Outline);
+        // Only an empty group in it: no outline yet, as keeps_outline sees it.
+        let empty = Group {
+            id: 9999,
+            name: "empty".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: Vec::new(),
+            element: None,
+        };
+        let outline = doc.node_mut(id).and_then(Node::as_group_mut).unwrap();
+        outline.children.push(Node::Group(empty));
+        assert!(!keeps_outline(&doc, DetectMode::Add));
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 10.0,
+            }),
+            groups: Vec::new(),
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert!(!added.outline_kept);
+        assert_eq!(added.shapes, 1);
+        assert!(keeps_outline(&doc, DetectMode::Add));
+    }
+
+    #[test]
     fn an_element_covers_its_shapes_and_an_empty_one_nothing() {
         use crate::template::detect::{Placed, Shapes};
         let mut doc = new_document(TemplateConfig::default());
@@ -2076,7 +2215,14 @@ mod tests {
         assert!(has_shapes(&doc));
         let groups = |doc: &Document| doc.layers.iter().filter_map(Node::as_group).count();
         assert_eq!(groups(&doc), 4);
-        // Added again: the outline is kept, the holes come twice.
+        // Added again: the outline is kept, not even asked about; the holes come twice.
+        let mut found = find_shapes(&doc).unwrap();
+        assert!(found.outline.is_some() || found.choices.iter().any(|c| c.outline));
+        drop_kept_outline(&doc, &mut found, DetectMode::Add);
+        assert!(found.outline.is_none() && !found.choices.iter().any(|c| c.outline));
+        let mut replacing = find_shapes(&doc).unwrap();
+        drop_kept_outline(&doc, &mut replacing, DetectMode::Replace);
+        assert!(replacing.outline.is_some() || replacing.choices.iter().any(|c| c.outline));
         let again = detect_shapes(&mut doc, DetectMode::Add).unwrap();
         assert!(again.outline_kept);
         assert_eq!(groups(&doc), 7);

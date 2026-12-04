@@ -42,6 +42,7 @@ pub enum Command {
     Copy,
     Paste,
     Duplicate,
+    Rename,
     Delete,
     Nudge,
     AddImages,
@@ -144,7 +145,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 59] = [
+    pub const ALL: [Command; 60] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -158,6 +159,7 @@ impl Command {
         Command::Copy,
         Command::Paste,
         Command::Duplicate,
+        Command::Rename,
         Command::Delete,
         Command::Nudge,
         Command::AddImages,
@@ -222,6 +224,7 @@ impl Command {
             Command::Copy => tr_noop!("COPY_LAYER"),
             Command::Paste => tr_noop!("PASTE_LAYER"),
             Command::Duplicate => tr_noop!("DUPLICATE_LAYER"),
+            Command::Rename => tr_noop!("RENAME_LAYER"),
             Command::Delete => tr_noop!("DELETE_LAYER"),
             Command::Nudge => tr_noop!("COMMAND_NUDGE"),
             Command::AddImages => tr_noop!("COMMAND_ADD_IMAGES"),
@@ -286,6 +289,7 @@ impl Command {
             | Command::Copy
             | Command::Paste
             | Command::Duplicate
+            | Command::Rename
             | Command::Delete
             | Command::Nudge => Group::Edit,
             Command::AddImages
@@ -346,6 +350,7 @@ impl Command {
             Command::Undo => vec![sc(CMD, Key::Z)],
             Command::Redo => vec![sc(CMD_SHIFT, Key::Z), sc(CMD, Key::Y)],
             Command::Duplicate => vec![sc(CMD, Key::D)],
+            Command::Rename => vec![sc(NONE, Key::F2)],
             Command::Delete => vec![sc(NONE, Key::Delete), sc(NONE, Key::Backspace)],
             Command::AddImages => vec![sc(CMD, Key::I)],
             Command::AddText => vec![sc(CMD, Key::T)],
@@ -397,6 +402,7 @@ impl Command {
             Command::Copy => "copy",
             Command::Paste => "paste",
             Command::Duplicate => "duplicate",
+            Command::Rename => "rename",
             Command::Delete => "delete",
             Command::Nudge => "nudge",
             Command::AddImages => "add_images",

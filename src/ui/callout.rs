@@ -245,14 +245,15 @@ pub fn field_error(
     error: Option<&str>,
     field: impl FnOnce(&mut Ui) -> Response,
 ) -> Response {
-    let Some(error) = error else {
-        return field(ui);
-    };
+    // Always in the same child Ui, error or not: the field's id, which comes from its
+    // Ui's, stays the same when an error comes or goes, and so does its focus.
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = FIELD_ERROR_GAP;
         let response = field(ui);
-        mark_field(ui, response.rect);
-        field_error_text(ui, error, response.rect.left(), response.rect.width());
+        if let Some(error) = error {
+            mark_field(ui, response.rect);
+            field_error_text(ui, error, response.rect.left(), response.rect.width());
+        }
         response
     })
     .inner
@@ -315,6 +316,23 @@ mod tests {
                 assert!(c[i + 1..].iter().all(|o| *o != c[i]));
             }
         }
+    }
+
+    #[test]
+    fn a_field_keeps_its_id_when_its_error_comes_and_goes() {
+        let ctx = egui::Context::default();
+        let mut ids = Vec::new();
+        for error in [None, Some("Wrong."), None] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut text = String::new();
+                let response = field_error(ui, error, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut text))
+                });
+                ids.push(response.id);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(ids.windows(2).all(|w| w[0] == w[1]), "{ids:?}");
     }
 
     /// Draws sample callouts in both themes to the PNG named by `CALLOUT_PREVIEW`, to

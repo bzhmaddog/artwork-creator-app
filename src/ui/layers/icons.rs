@@ -258,6 +258,9 @@ pub enum Tool {
     /// Finding shapes on an image: the magic wand (as for a new random result).
     DetectShapes,
     Align(Align),
+    /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
+    /// at a dot at its middle.
+    CenterPanel,
 }
 
 pub(super) const TOOL: f32 = crate::ui::tokens::ICON_TOOL;
@@ -740,6 +743,30 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
         Tool::Bottom => {
             p.line_segment([at(-6.0, 5.5), at(6.0, 5.5)], s);
             chevron(-1.5, false);
+        }
+        Tool::CenterPanel => {
+            // Its middle on a pixel's middle and the frame a whole number of pixels
+            // from it, the frame not rounded to the pixels on its own: frame, ticks and
+            // dot stay centered on each other at any scale.
+            let mid = egui::pos2(p.round_to_pixel_center(k.x), p.round_to_pixel_center(k.y));
+            let px = |v: f32| (v * p.pixels_per_point()).round() / p.pixels_per_point();
+            let (hw, hh) = (px(8.0), px(6.0));
+            let at = |x: f32, y: f32| mid + vec2(x, y);
+            let frame = Rect::from_center_size(mid, vec2(2.0 * hw, 2.0 * hh));
+            p.add(
+                egui::epaint::RectShape::stroke(frame, 2.5, s, StrokeKind::Middle)
+                    .with_round_to_pixels(false),
+            );
+            // Ticks from the middle of each side toward its middle, marked by a dot.
+            for (a, b) in [
+                ((-hw, 0.0), (-4.5, 0.0)),
+                ((hw, 0.0), (4.5, 0.0)),
+                ((0.0, -hh), (0.0, -3.5)),
+                ((0.0, hh), (0.0, 3.5)),
+            ] {
+                p.line_segment([at(a.0, a.1), at(b.0, b.1)], s);
+            }
+            p.circle_filled(mid, 1.8, c);
         }
         Tool::Align(a) => {
             // A guide line and two bars of different lengths lined up against it.

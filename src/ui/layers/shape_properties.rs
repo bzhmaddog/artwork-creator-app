@@ -12,10 +12,14 @@ pub(super) fn shape_size(ui: &mut Ui, layer: &mut Layer, state: &mut LayersPanel
     let b = &mut layer.bindings;
     let links = [Field::Width, Field::Height].map(|f| b.get(&f).cloned());
     let rw = prefixed(ui, tr!("LAYER_WIDTH_PREFIX"), |ui| {
-        variables_ui::field(ui, b, Field::Width, &mut w, |d| mm_value(d, 0.0))
+        mm_field(ui, |ui, fine| {
+            variables_ui::field(ui, b, Field::Width, &mut w, |d| mm_value(d, 0.0, fine))
+        })
     });
     let rh = prefixed(ui, tr!("LAYER_HEIGHT_PREFIX"), |ui| {
-        variables_ui::field(ui, b, Field::Height, &mut h, |d| mm_value(d, 0.0))
+        mm_field(ui, |ui, fine| {
+            variables_ui::field(ui, b, Field::Height, &mut h, |d| mm_value(d, 0.0, fine))
+        })
     });
     unit(ui, "mm");
     aspect_lock(ui, &mut state.free_aspect);
