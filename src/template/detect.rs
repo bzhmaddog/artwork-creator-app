@@ -69,7 +69,7 @@ pub const MAX_DETECT_SIDE: u32 = 4096;
 const READ_SHARE: f32 = 0.3;
 const REGIONS_SHARE: f32 = 0.4;
 
-/// Why shapes can't be detected on an image.
+/// Why shapes can't be detected on an image, or the panel found on it to center it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
     /// Not an image file (a DXF or SVG reference, a PDF of paths only), or not loaded.
@@ -85,6 +85,8 @@ pub enum Problem {
     Cropped,
     /// No region large enough to be the panel.
     NoPanel,
+    /// The reference's pixels can't be had: its file is missing or can't be decoded.
+    Unreadable,
     /// The user canceled it.
     Canceled,
 }
@@ -94,15 +96,16 @@ impl Problem {
     pub fn text(self) -> String {
         match self {
             Problem::NotImage => tr!("DETECT_SHAPES_NOT_IMAGE").to_owned(),
-            Problem::TooSmall => tr!("DETECT_SHAPES_TOO_SMALL", px = MIN_SIDE),
+            Problem::TooSmall => tr!("REFERENCE_IMAGE_TOO_SMALL", px = MIN_SIDE),
             Problem::LowResolution { px_per_mm } => tr!(
-                "DETECT_SHAPES_LOW_RESOLUTION",
+                "REFERENCE_IMAGE_LOW_RESOLUTION",
                 found = format!("{px_per_mm:.1}"),
                 min = MIN_PX_PER_MM
             ),
-            Problem::LowContrast => tr!("DETECT_SHAPES_LOW_CONTRAST").to_owned(),
-            Problem::Cropped => tr!("DETECT_SHAPES_CROPPED").to_owned(),
-            Problem::NoPanel => tr!("DETECT_SHAPES_NO_PANEL").to_owned(),
+            Problem::LowContrast => tr!("REFERENCE_IMAGE_LOW_CONTRAST").to_owned(),
+            Problem::Cropped => tr!("REFERENCE_IMAGE_CROPPED").to_owned(),
+            Problem::NoPanel => tr!("REFERENCE_IMAGE_NO_PANEL").to_owned(),
+            Problem::Unreadable => tr!("REFERENCE_IMAGE_UNREADABLE").to_owned(),
             Problem::Canceled => tr!("DETECT_SHAPES_CANCELED").to_owned(),
         }
     }
@@ -1336,8 +1339,8 @@ const CENTER_SIDE: u32 = 2048;
 pub fn panel_center(layer: &Layer) -> Result<P2, Problem> {
     let data = (layer.data.as_deref())
         .filter(|_| !layer.broken)
-        .ok_or(Problem::NoPanel)?;
-    let decoded = image::load_from_memory(data).map_err(|_| Problem::NoPanel)?;
+        .ok_or(Problem::Unreadable)?;
+    let decoded = image::load_from_memory(data).map_err(|_| Problem::Unreadable)?;
     let decoded = reduced_to(decoded, CENTER_SIDE);
     let (img, pad) = flatten(&decoded);
     drop(decoded);
@@ -2249,6 +2252,12 @@ mod tests {
             .unwrap();
         let flat = reference("b.png", flat, [600, 400], 0.25);
         assert_eq!(panel_center(&flat), Err(Problem::LowContrast));
+        // Missing or not an image: it can't be read, rather than no panel on it.
+        let mut broken = layer.clone();
+        broken.broken = true;
+        assert_eq!(panel_center(&broken), Err(Problem::Unreadable));
+        let junk = reference("a.png", b"not a png".to_vec(), [600, 400], 0.25);
+        assert_eq!(panel_center(&junk), Err(Problem::Unreadable));
     }
 
     #[test]
@@ -2260,6 +2269,7 @@ mod tests {
             Problem::LowContrast,
             Problem::Cropped,
             Problem::NoPanel,
+            Problem::Unreadable,
         ];
         for p in problems {
             let text = p.text();
