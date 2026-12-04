@@ -77,6 +77,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A color is a color button (`colors::button`, `linked_button` when it can be linked to
   a color variable): a square swatch, a chain drawn in it when linked.
 - Fields in a popup get their frames back with `layers::field_frames`.
+- A text field that suggests known values (a template's vendor and model) is
+  `suggest::suggest_field`: free text, the matching values listed under it while it has
+  the focus, as wide as the field; Up and Down pick, Enter or a click takes, Esc closes.
+  Not a drop-down, which would refuse other values.
 
 ## Layout
 

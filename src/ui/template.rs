@@ -8,7 +8,9 @@ use egui::Ui;
 use crate::app::{dialog, dialog_button_row};
 use crate::document::{CUSTOM_PAGE_RANGE_MM, Orientation, P2, PageSize};
 use crate::i18n::tr;
+use crate::template::controllers::Database;
 use crate::template::{PageConfig, PageSizeConfig, TemplateConfig, TemplateEntry};
+use crate::ui::suggest::suggest_field;
 
 /// Width of the dialogs' fields.
 const FIELD_WIDTH: f32 = 220.0;
@@ -62,6 +64,11 @@ impl Dialog {
             Dialog::EditCopy { name, copy, origin } => edit_copy_dialog(ctx, name, copy, *origin),
         }
     }
+}
+
+/// Suggestions as the suggestion fields take them.
+fn owned(names: Vec<&str>) -> Vec<String> {
+    names.into_iter().map(str::to_owned).collect()
 }
 
 /// `text` trimmed, `None` when nothing is left.
@@ -252,6 +259,7 @@ pub struct PropertiesForm {
     /// Its settings as read: what the form doesn't show is kept.
     config: TemplateConfig,
     vendor: String,
+    model: String,
     name: String,
     description: String,
     version: String,
@@ -286,6 +294,7 @@ impl PropertiesForm {
         };
         Self {
             vendor: config.vendor.clone().unwrap_or_default(),
+            model: config.model.clone().unwrap_or_default(),
             name: config.name.clone().unwrap_or_default(),
             description: config.description.clone().unwrap_or_default(),
             version: config.version.clone().unwrap_or_default(),
@@ -302,6 +311,7 @@ impl PropertiesForm {
     fn config(&self) -> TemplateConfig {
         let mut config = self.config.clone();
         config.vendor = non_empty(&self.vendor);
+        config.model = non_empty(&self.model);
         config.name = non_empty(&self.name);
         config.description = non_empty(&self.description);
         config.version = non_empty(&self.version);
@@ -388,13 +398,15 @@ impl PropertiesForm {
 impl PropertiesForm {
     /// The form's rows. `compare` is whether the template is being compared with its
     /// source, `None` when the source isn't installed; `compare_hint` the Compare
-    /// button's tooltip. Returns the settings when they were changed, and whether Compare
-    /// was clicked.
+    /// button's tooltip. The name, vendor and model fields suggest those of `controllers`
+    /// while typed, once it is loaded. Returns the settings when they were changed, and
+    /// whether Compare was clicked.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         compare: Option<bool>,
         compare_hint: &str,
+        controllers: Option<&Database>,
     ) -> (Option<TemplateConfig>, bool) {
         let mut compare_clicked = false;
         let before = self.config();
@@ -419,16 +431,34 @@ impl PropertiesForm {
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
+                let width = FIELD_WIDTH.min(ui.available_width());
+                // A model's names: those of the vendor typed, if the database knows it.
+                let vendor = self.vendor.clone();
+                let models = |text: &str| {
+                    controllers.map_or_else(Vec::new, |db| owned(db.models(&vendor, text)))
+                };
                 ui.label(tr!("TEMPLATE_NAME"));
                 let name = field_error(ui, name_error.as_deref(), |ui| {
-                    text_field(ui, &mut self.name, "")
+                    suggest_field(ui, "template_name", &mut self.name, "", width, models)
                 });
                 if std::mem::take(&mut self.focus_name) {
                     name.request_focus();
                 }
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VENDOR"));
-                text_field(ui, &mut self.vendor, tr!("TEMPLATE_VENDOR_HINT"));
+                let hint = tr!("TEMPLATE_VENDOR_HINT");
+                suggest_field(
+                    ui,
+                    "template_vendor",
+                    &mut self.vendor,
+                    hint,
+                    width,
+                    |text| controllers.map_or_else(Vec::new, |db| owned(db.vendors(text))),
+                );
+                ui.end_row();
+                ui.label(tr!("TEMPLATE_MODEL"));
+                let hint = tr!("TEMPLATE_MODEL_HINT");
+                suggest_field(ui, "template_model", &mut self.model, hint, width, models);
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_DESCRIPTION"));
                 field_error(ui, description_error.as_deref(), |ui| {
@@ -516,7 +546,7 @@ mod tests {
 
     #[test]
     fn form_keeps_what_it_does_not_show() {
-        let json = r#"{ "name": "T16", "units": "inch", "dxf": "a.dxf",
+        let json = r#"{ "name": "T16", "model": "T16", "units": "inch", "dxf": "a.dxf",
             "page": { "size": "A4", "orientation": "landscape" } }"#;
         let form = PropertiesForm::new(&config(json));
         assert_eq!(form.config(), serde_json::from_str(json).unwrap());
@@ -528,10 +558,12 @@ mod tests {
         form.page = Some(PageSize::Custom);
         form.custom_mm = [300.0, 200.0];
         form.vendor = "  ".into();
+        form.model = " Fighting Stick Alpha ".into();
         form.version = " 1.1 ".into();
         form.description = " 16-button arcade controller ".into();
         let config = form.config();
         assert_eq!(config.vendor, None);
+        assert_eq!(config.model.as_deref(), Some("Fighting Stick Alpha"));
         assert_eq!(
             config.description.as_deref(),
             Some("16-button arcade controller")
@@ -620,7 +652,7 @@ mod previews {
             egui::vec2(320.0, 330.0),
             |ui| {
                 ui.set_width(300.0);
-                form.borrow_mut().show(ui, Some(false), "");
+                form.borrow_mut().show(ui, Some(false), "", None);
             },
         );
     }

@@ -154,6 +154,8 @@ impl ArtworkApp {
         let compare = self
             .template_source_entry()
             .map(|_| self.editing.as_ref().is_some_and(|e| e.comparing.is_some()));
+        self.controllers.start(ui.ctx());
+        let controllers = self.controllers.get();
         let keys = self.shortcuts.texts(ui.ctx());
         let compare_hint = crate::ui::shortcuts::with_key(
             tr!("COMPARE_TEMPLATE_SOURCE_HINT"),
@@ -174,7 +176,8 @@ impl ArtworkApp {
             return;
         };
         form.focus_name |= std::mem::take(&mut editing.name_first);
-        let (config, compare_clicked) = form.show(ui, compare, &compare_hint);
+        let (config, compare_clicked) =
+            form.show(ui, compare, &compare_hint, controllers.as_deref());
         if let Some(config) = &config {
             *seen = config.clone();
         }

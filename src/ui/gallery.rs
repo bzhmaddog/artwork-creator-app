@@ -193,7 +193,7 @@ fn ui_tokens() {
 #[ignore = "draws docs/widgets.png"]
 fn widget_gallery() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/widgets.png");
-    crate::ui::preview::render(path, vec2(640.0, 1660.0), |ui| {
+    crate::ui::preview::render(path, vec2(640.0, 1775.0), |ui| {
         layers::field_frames(ui);
 
         section(ui, "egui widgets, as the app uses them");
@@ -258,6 +258,15 @@ fn widget_gallery() {
             egui::CollapsingHeader::new("Section")
                 .default_open(false)
                 .show(ui, |_| {});
+        });
+        row(ui, "Suggestions (ui::suggest)", |ui| {
+            let mut text = "stick".to_owned();
+            let id = ui.make_persistent_id("gallery_suggest");
+            ui.memory_mut(|m| m.request_focus(id));
+            crate::ui::suggest::suggest_field(ui, "gallery_suggest", &mut text, "", 200.0, |_| {
+                vec!["Fighting Stick Alpha".into(), "Flex Stick".into()]
+            });
+            ui.add_space(50.0);
         });
         row(ui, "Progress (ui::progress)", |ui| {
             ui.set_width(320.0);

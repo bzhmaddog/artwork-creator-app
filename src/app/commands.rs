@@ -620,6 +620,7 @@ impl ArtworkApp {
             return;
         }
         let mut keys = if self.template_manager.is_some() {
+            self.controllers.start(ctx);
             self.shortcuts.texts(ctx)
         } else {
             Default::default()

@@ -94,6 +94,13 @@ The index is read from GitHub Pages
 This avoids the raw.githubusercontent move the plugins index had to make
 (`OFFICIAL_BEFORE`).
 
+The index copies each template's `model` (the controller it fits, optional) along with its
+name, vendor and description; the Available tab's search matches it and a template's page
+shows it. Next to the index, the repository publishes its controllers database
+(`controllers.json`, `src/template/controllers.rs`): the app reads the vendors' names and
+aliases and their models' names, to suggest them in the Template properties panel. It is
+saved as the indexes are, and read from that copy when it can't be downloaded.
+
 ## In the app
 
 ### Manage templates

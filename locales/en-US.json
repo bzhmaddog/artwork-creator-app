@@ -956,6 +956,8 @@
   "TEMPLATE_VARIABLE_HINT": "From the project's template: usable in formulas (a project variable's fx button inherits from it), changed only in the template editor.",
   "TEMPLATE_VENDOR": "Vendor",
   "TEMPLATE_VENDOR_HINT": "Who makes the controller",
+  "TEMPLATE_MODEL": "Model",
+  "TEMPLATE_MODEL_HINT": "Which controller it fits",
   "TEMPLATE_VERSION": "Version",
   "TEMPLATE_VERSION_HINT": "such as 1.0",
   "TEMPLATE_VERSION_INVALID": "The version \"{version}\" is not of the form x.y, such as 1.0 or 2.13.",

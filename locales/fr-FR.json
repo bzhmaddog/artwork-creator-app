@@ -956,6 +956,8 @@
   "TEMPLATE_VARIABLE_HINT": "Vient du gabarit du projet : utilisable dans les formules (le bouton fx d'une variable du projet en hérite), modifiable seulement dans l'éditeur de gabarit.",
   "TEMPLATE_VENDOR": "Fabricant",
   "TEMPLATE_VENDOR_HINT": "Qui fabrique la manette",
+  "TEMPLATE_MODEL": "Modèle",
+  "TEMPLATE_MODEL_HINT": "La manette pour laquelle il est fait",
   "TEMPLATE_VERSION": "Version",
   "TEMPLATE_VERSION_HINT": "par exemple 1.0",
   "TEMPLATE_VERSION_INVALID": "La version \"{version}\" n'est pas de la forme x.y, par exemple 1.0 ou 2.13.",

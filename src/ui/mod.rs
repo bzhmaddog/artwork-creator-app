@@ -15,6 +15,7 @@ pub mod preview;
 pub mod progress;
 mod repositories;
 pub mod shortcuts;
+pub mod suggest;
 pub mod template;
 pub mod template_manager;
 pub mod text_links;

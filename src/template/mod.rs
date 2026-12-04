@@ -12,6 +12,7 @@
 
 pub mod archive;
 pub mod check;
+pub mod controllers;
 pub mod detect;
 pub mod edit;
 pub mod geom;
@@ -125,13 +126,16 @@ pub struct ElementConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TemplateConfig {
-    /// Display name, the model's when there is a vendor ("T16"). Defaults to the folder
-    /// name.
+    /// Display name ("T16", "T16 scan"), often the model's. Defaults to the folder name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Who makes the controller ("Cosmox"): the templates are listed by vendor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vendor: Option<String>,
+    /// The controller model the template fits ("T16"), as the controllers database names
+    /// it when it knows it (see `controllers`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// What the template is for, in one line of English ("16-button arcade controller"):
     /// shown under its name in a template repository's index.
     #[serde(skip_serializing_if = "Option::is_none")]

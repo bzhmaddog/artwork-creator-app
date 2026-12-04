@@ -381,7 +381,8 @@ show the panel. What is checked:
 
 Shown only while a template is edited:
 
-- **Name**, **Vendor** (optional), **Description** (one line, in English, shown
+- **Name**, **Vendor** (optional), **Model** (optional: the controller the template fits),
+  **Description** (one line, in English, shown
   under the name in a template repository's index and the Manage templates window; its
   box wraps it over a few lines, and a line break typed or pasted becomes a space),
   **Version** and **Page**. A template needs a name, a description
@@ -389,6 +390,15 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
+- **Name**, **Vendor** and **Model** suggest, while typed, the vendors and models of the
+  controllers database the official templates repository publishes (`controllers.json`,
+  next to its index): those holding the text typed, those starting with it first. The
+  models suggested are the vendor's when the vendor typed is one the database knows (by
+  its name or another it sells under), else all of them. Up and Down pick one, Enter or a
+  click takes it, Esc closes the list; anything else can be typed. The database loads in
+  the background once per session, when a template is edited or the Manage templates
+  window opens, and is saved: offline, the copy saved last is used; without one, the
+  fields suggest nothing.
 - A copy shows its **Source**, the template it was copied from ("Cosmox - T16 - v1.1"), and
   starts at its version. **Compare** (beside Source, or **Tools > Templates > Compare with
   source**) shows that source on the canvas left of a divider, the template being edited
@@ -644,7 +654,7 @@ group's `id` (the app always writes its fields in the order shown below):
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
   with `holes`. An `anchors` element from an older version is ignored: the centers of the
   holes replace it.
-- `vendor`, `name`, `color` (`#rrggbb`) and `page` are optional. `name` defaults to the
+- `vendor`, `model`, `name`, `color` (`#rrggbb`) and `page` are optional. `name` defaults to the
   folder's name. An element's `color` is its line color on the canvas and in the export,
   always written by the template editor; one missing is magenta for the outline, orange for
   holes. A `placement` left by an older version is ignored.
