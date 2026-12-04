@@ -44,7 +44,7 @@ const TRANSPARENT_PAD: u32 = 4;
 /// A panel filling at least this part of its box is solid (a silhouette), not lines.
 const SOLID_FILL: f32 = 0.3;
 /// Smallest hole kept, in mm across: smaller regions are text or dust.
-const MIN_HOLE_MM: f32 = 2.5;
+pub const MIN_HOLE_MM: f32 = 2.5;
 /// Pixels a fit may miss, as a part of the region's area, besides those along its edge.
 const FIT_TOLERANCE: f32 = 0.06;
 /// How far a traced polygon may stray from the region's outline, as a share of its
@@ -72,7 +72,8 @@ const REGIONS_SHARE: f32 = 0.4;
 /// Why shapes can't be detected on an image, or the panel found on it to center it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
-    /// Not an image file (a DXF or SVG reference, a PDF of paths only), or not loaded.
+    /// Not an image file (a DXF, an SVG, a PDF of paths only: drawings are read by
+    /// `template::import`), or not loaded.
     NotImage,
     /// Fewer than [MIN_SIDE] pixels wide or high.
     TooSmall,
@@ -178,8 +179,11 @@ pub enum Placed {
         radius: f32,
     },
     /// A region no ellipse or rectangle fits, traced: its corners, clockwise on the page.
+    /// An imported path's corners have Bezier handles: each corner's in and out, from the
+    /// corner, as a path shape has them; none (empty) for straight sides.
     Polygon {
         points: Vec<P2>,
+        handles: Vec<[P2; 2]>,
     },
 }
 
@@ -187,8 +191,8 @@ impl Placed {
     fn size(&self) -> P2 {
         match self {
             Placed::Ellipse { size, .. } | Placed::Rect { size, .. } => *size,
-            Placed::Polygon { points } => {
-                let (lo, hi) = bounds_of(points);
+            Placed::Polygon { .. } => {
+                let (lo, hi) = self.polygon_bounds();
                 [hi[0] - lo[0], hi[1] - lo[1]]
             }
         }
@@ -198,10 +202,18 @@ impl Placed {
     pub fn center(&self) -> P2 {
         match self {
             Placed::Ellipse { center, .. } | Placed::Rect { center, .. } => *center,
-            Placed::Polygon { points } => {
-                let (lo, hi) = bounds_of(points);
+            Placed::Polygon { .. } => {
+                let (lo, hi) = self.polygon_bounds();
                 [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]
             }
+        }
+    }
+
+    /// A polygon's bounds, curves and all: its corners alone when its sides are straight.
+    fn polygon_bounds(&self) -> (P2, P2) {
+        match self {
+            Placed::Polygon { points, handles } if handles.is_empty() => bounds_of(points),
+            _ => bounds_of(&self.outline()),
         }
     }
 
@@ -229,7 +241,7 @@ impl Placed {
             Placed::Ellipse { center, .. } | Placed::Rect { center, .. } => {
                 *center = [center[0] + d[0], center[1] + d[1]];
             }
-            Placed::Polygon { points } => {
+            Placed::Polygon { points, .. } => {
                 for p in points {
                     *p = [p[0] + d[0], p[1] + d[1]];
                 }
@@ -275,6 +287,50 @@ impl Placed {
         }
     }
 
+    /// How far `p` (on the page, mm) is from its edge: along the line from its center
+    /// for an ellipse (close to the true distance near its edge).
+    pub fn edge_distance(&self, p: P2) -> f32 {
+        let local = |center: P2, rotation: f32| {
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let d = [p[0] - center[0], p[1] - center[1]];
+            [d[0] * cos + d[1] * sin, -d[0] * sin + d[1] * cos]
+        };
+        match *self {
+            Placed::Ellipse {
+                center,
+                size,
+                rotation,
+            } => {
+                let [x, y] = local(center, rotation);
+                let (a, b) = (size[0] / 2.0, size[1] / 2.0);
+                let r = x.hypot(y);
+                if r < 1e-6 || a <= 0.0 || b <= 0.0 {
+                    return a.min(b);
+                }
+                let q = ((x / a).powi(2) + (y / b).powi(2)).sqrt();
+                (r - r / q).abs()
+            }
+            Placed::Rect {
+                center,
+                size,
+                rotation,
+                radius,
+            } => {
+                let [x, y] = local(center, rotation);
+                let r = radius.clamp(0.0, size[0].min(size[1]) / 2.0);
+                let q = [x.abs() - (size[0] / 2.0 - r), y.abs() - (size[1] / 2.0 - r)];
+                let out = q[0].max(0.0).hypot(q[1].max(0.0));
+                (out + q[0].max(q[1]).min(0.0) - r).abs()
+            }
+            Placed::Polygon { .. } => {
+                let ring = self.outline();
+                ring.windows(2)
+                    .map(|w| off_segment(p, w[0], w[1]))
+                    .fold(f32::MAX, f32::min)
+            }
+        }
+    }
+
     /// A round ellipse.
     pub fn is_circle(&self) -> bool {
         matches!(self, Placed::Ellipse { size, .. } if size[0] == size[1])
@@ -284,8 +340,34 @@ impl Placed {
     /// the first): to draw it before it is added.
     pub fn outline(&self) -> Vec<P2> {
         let (center, rotation, local): (P2, f32, Vec<P2>) = match *self {
-            Placed::Polygon { ref points } => {
-                let mut ring = points.clone();
+            Placed::Polygon {
+                ref points,
+                ref handles,
+            } => {
+                let n = points.len();
+                let mut ring = Vec::new();
+                for i in 0..n {
+                    let (a, b) = (points[i], points[(i + 1) % n]);
+                    let handle = |j: usize, k: usize| handles.get(j).map_or([0.0; 2], |h| h[k]);
+                    let (out, into) = (handle(i, 1), handle((i + 1) % n, 0));
+                    ring.push(a);
+                    if out == [0.0; 2] && into == [0.0; 2] {
+                        continue;
+                    }
+                    // The curve to the next corner, in short lines.
+                    let c = [
+                        a,
+                        [a[0] + out[0], a[1] + out[1]],
+                        [b[0] + into[0], b[1] + into[1]],
+                        b,
+                    ];
+                    for s in 1..16 {
+                        let t = s as f32 / 16.0;
+                        let u = 1.0 - t;
+                        let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                        ring.push([0, 1].map(|k| (0..4).map(|j| w[j] * c[j][k]).sum()));
+                    }
+                }
                 ring.extend(points.first());
                 return ring;
             }
@@ -346,6 +428,9 @@ pub struct Shapes {
     pub groups: Vec<Vec<Placed>>,
     /// Regions large enough to be holes that no shape fits closely.
     pub unrecognized: usize,
+    /// Paths of an imported file left out: lines that don't close, shapes outside the
+    /// outline or inside a hole (see `template::import`).
+    pub ignored: usize,
     /// Shapes two fits suit about as well, for the user to choose (see [Shapes::resolve]).
     pub choices: Vec<Choice>,
 }
@@ -419,6 +504,7 @@ impl Shapes {
             outline,
             groups: group_typed(holes),
             unrecognized: self.unrecognized,
+            ignored: self.ignored,
             choices: Vec::new(),
         }
     }
@@ -443,9 +529,16 @@ fn alike(a: &Placed, b: &Placed) -> bool {
         && size_close(a.size()[1], b.size()[1])
 }
 
-/// Whether shapes can be detected on the reference `layer`: a PNG or JPEG, or a PDF
-/// drawing an image (a scan; its page as rendered is read), loaded.
+/// Whether shapes can be detected on the reference `layer`: an image [reads_as_image],
+/// or a drawing whose paths are read (an SVG, a PDF of paths: see
+/// `template::import::is_drawing`).
 pub fn can_detect(layer: &Layer) -> bool {
+    reads_as_image(layer) || crate::template::import::is_drawing(layer)
+}
+
+/// Whether shapes are detected on the reference `layer`'s image ([detect_layer]): a PNG
+/// or JPEG, or a PDF drawing an image (a scan; its page as rendered is read), loaded.
+pub fn reads_as_image(layer: &Layer) -> bool {
     let ext = layer
         .source
         .extension()
@@ -459,7 +552,7 @@ pub fn can_detect(layer: &Layer) -> bool {
 /// unfit. Says how far it is in `progress`, and stops (with [Problem::Canceled]) once it
 /// is canceled there: it runs on a thread of its own.
 pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, Problem> {
-    if !can_detect(layer) {
+    if !reads_as_image(layer) {
         return Err(Problem::NotImage);
     }
     let data = layer.data.as_deref().ok_or(Problem::NotImage)?;
@@ -526,7 +619,11 @@ pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, P
             .collect();
         let mut rect = place(t.center, t.rect);
         round_sizes(&mut rect);
-        vec![Placed::Polygon { points }, rect]
+        let polygon = Placed::Polygon {
+            points,
+            handles: Vec::new(),
+        };
+        vec![polygon, rect]
     };
     // The fits of a shape, the closer first, and a circle after a near-round ellipse.
     let options = |f: &Found| {
@@ -678,18 +775,67 @@ pub fn group(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
     group_typed(holes.into_iter().map(|p| (p, false)).collect())
 }
 
-/// As [group], each hole saying whether the user typed its sizes: a group with such
-/// holes gets their average size instead, the sizes typed kept as they are.
-pub fn group_typed(mut holes: Vec<(Placed, bool)>) -> Vec<Vec<Placed>> {
-    let area = |p: &Placed| p.size()[0] * p.size()[1];
-    holes.sort_by(|(a, _), (b, _)| kind(a).cmp(&kind(b)).then(area(b).total_cmp(&area(a))));
-    let mut groups: Vec<Vec<(Placed, bool)>> = Vec::new();
-    for h in holes {
+/// Holes of the same kind and size (within [EXACT_SIZE_MM]) in groups, the largest
+/// first, their sizes kept as they are: for shapes read from a drawing, whose sizes are
+/// exact, unlike those measured on an image.
+pub fn group_exact(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
+    let same = |a: f32, b: f32| (a - b).abs() <= EXACT_SIZE_MM;
+    let mut groups: Vec<Vec<Placed>> = by_kind_and_size(
+        holes,
+        |p| p,
+        |a, b| {
+            !a.is_polygon()
+                && kind(a) == kind(b)
+                && same(a.size()[0], b.size()[0])
+                && same(a.size()[1], b.size()[1])
+                && same(radius_of(a), radius_of(b))
+        },
+    );
+    groups.sort_by(|a, b| area(&b[0]).total_cmp(&area(&a[0])));
+    groups
+}
+
+/// Sizes read from a drawing this close (mm) are one size.
+const EXACT_SIZE_MM: f32 = 0.01;
+
+/// A shape's area as its bounds have it.
+fn area(p: &Placed) -> f32 {
+    p.size()[0] * p.size()[1]
+}
+
+/// A rectangle's corner radius; 0 for other shapes.
+fn radius_of(p: &Placed) -> f32 {
+    match p {
+        Placed::Rect { radius, .. } => *radius,
+        Placed::Ellipse { .. } | Placed::Polygon { .. } => 0.0,
+    }
+}
+
+/// `items` (their shapes `shape` gives) sorted by kind, then the largest first, and cut
+/// where two in a row aren't `alike`.
+fn by_kind_and_size<T>(
+    mut items: Vec<T>,
+    shape: impl Fn(&T) -> &Placed,
+    alike: impl Fn(&Placed, &Placed) -> bool,
+) -> Vec<Vec<T>> {
+    items.sort_by(|a, b| {
+        let (a, b) = (shape(a), shape(b));
+        kind(a).cmp(&kind(b)).then(area(b).total_cmp(&area(a)))
+    });
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    for h in items {
         match groups.last_mut() {
-            Some(g) if alike(&g[0].0, &h.0) => g.push(h),
+            Some(g) if alike(shape(&g[0]), shape(&h)) => g.push(h),
             _ => groups.push(vec![h]),
         }
     }
+    groups
+}
+
+/// As [group], each hole saying whether the user typed its sizes: a group with such
+/// holes gets their average size instead, the sizes typed kept as they are.
+pub fn group_typed(holes: Vec<(Placed, bool)>) -> Vec<Vec<Placed>> {
+    let groups = by_kind_and_size(holes, |(p, _)| p, alike);
     let mut groups: Vec<Vec<Placed>> = groups
         .into_iter()
         .map(|g| {
@@ -811,6 +957,101 @@ pub fn rounded_rect_of(points: &[P2]) -> Option<Placed> {
     best.map(|(_, r)| r)
 }
 
+/// The ellipse (a circle when round), turned as needed, that closed outline `points`
+/// (on the page, mm, y down) follows closely, if there is one, within the tolerances of
+/// [rounded_rect_of]. Its axes lie along the outline's main directions (or the page's).
+pub fn ellipse_of(points: &[P2]) -> Option<Placed> {
+    let mut ring = points.to_vec();
+    if ring.first() == ring.last() {
+        ring.pop();
+    }
+    if ring.len() < 4 {
+        return None;
+    }
+    let n = ring.len();
+    // Each side and its middle, so a straight side far from the ellipse is seen.
+    let samples: Vec<P2> = (0..n)
+        .flat_map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            [a, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]]
+        })
+        .collect();
+    let area = (0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f32>()
+        .abs()
+        / 2.0;
+    let mean = [0, 1].map(|k| ring.iter().map(|p| p[k]).sum::<f32>() / n as f32);
+    let moment = |i: usize, j: usize| {
+        ring.iter()
+            .map(|p| (p[i] - mean[i]) * (p[j] - mean[j]))
+            .sum::<f32>()
+    };
+    let main = 0.5 * (2.0 * moment(0, 1)).atan2(moment(0, 0) - moment(1, 1));
+    let worst = |e: &Placed| {
+        samples
+            .iter()
+            .map(|p| e.edge_distance(*p))
+            .fold(0.0f32, f32::max)
+    };
+    let mut best: Option<(f32, Placed)> = None;
+    for angle in [0.0, main] {
+        let (sin, cos) = angle.sin_cos();
+        let local: Vec<P2> = samples
+            .iter()
+            .map(|p| [p[0] * cos + p[1] * sin, -p[0] * sin + p[1] * cos])
+            .collect();
+        let (lo, hi) = bounds_of(&local);
+        let size = [hi[0] - lo[0], hi[1] - lo[1]];
+        if size[0].min(size[1]) <= 1e-3 {
+            continue;
+        }
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let center = [mid[0] * cos - mid[1] * sin, mid[0] * sin + mid[1] * cos];
+        let tolerance = (RECT_OF_POLYGON_SHARE * size[0].min(size[1])).max(RECT_OF_POLYGON_MM);
+        let mut e = Placed::Ellipse {
+            center,
+            size,
+            rotation: angle.to_degrees(),
+        };
+        // Round within the tolerance: a circle.
+        if (size[0] - size[1]).abs() <= tolerance {
+            let d = (size[0] + size[1]) / 2.0;
+            e = Placed::Ellipse {
+                center,
+                size: [d, d],
+                rotation: 0.0,
+            };
+        }
+        let s = e.size();
+        let e_area = PI * s[0] * s[1] / 4.0;
+        let w = worst(&e);
+        if w > tolerance || (area - e_area).abs() > 2.0 * RECT_OF_POLYGON_SHARE * e_area {
+            continue;
+        }
+        if best.as_ref().is_some_and(|(b, _)| *b <= w) {
+            continue;
+        }
+        best = Some((w, e));
+    }
+    best.map(|(_, e)| e)
+}
+
+/// How far `p` is from the segment from `a` to `b`.
+fn off_segment(p: P2, a: P2, b: P2) -> f32 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l2 = d[0] * d[0] + d[1] * d[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1])
+}
+
 /// The smallest and largest coordinates of `points`.
 fn bounds_of(points: &[P2]) -> (P2, P2) {
     points
@@ -843,14 +1084,7 @@ fn even_out(g: &mut [Placed], by: &[Placed]) {
     {
         let mean = |i: usize| by.iter().map(|p| p.size()[i]).sum::<f32>() / n;
         let size = [mean(0), mean(1)];
-        let radius = by
-            .iter()
-            .map(|p| match p {
-                Placed::Rect { radius, .. } => *radius,
-                Placed::Ellipse { .. } | Placed::Polygon { .. } => 0.0,
-            })
-            .sum::<f32>()
-            / n;
+        let radius = by.iter().map(radius_of).sum::<f32>() / n;
         for p in g.iter_mut() {
             p.set_size(size);
             if let Placed::Rect { radius: r, .. } = p {
@@ -1479,6 +1713,59 @@ pub(crate) fn sample_plate_png() -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_curved_polygon_is_drawn_along_its_curves_and_measured_from_its_edge() {
+        // A square whose right side bulges out: a curve from (10, 0) to (10, 10).
+        let flat = [0.0, 0.0];
+        let d = Placed::Polygon {
+            points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            handles: vec![
+                [flat, flat],
+                [flat, [5.0, 0.0]],
+                [[5.0, 0.0], flat],
+                [flat, flat],
+            ],
+        };
+        let ring = d.outline();
+        // Four corners, the curve in 15 more points, and the first again.
+        assert_eq!(ring.len(), 4 + 15 + 1);
+        let right = ring.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        assert!((right - 13.75).abs() < 0.01, "{right}");
+        assert!(d.edge_distance([13.75, 5.0]) < 0.05);
+        assert!((d.edge_distance([5.0, 5.0]) - 5.0).abs() < 1e-4);
+        // Its bounds follow the curve: 13.75 wide, its middle right of the corners'.
+        let size = d.dimensions_box();
+        assert!(
+            (size[0] - 13.75).abs() < 0.01 && (size[1] - 10.0).abs() < 1e-4,
+            "{size:?}"
+        );
+        let c = d.center();
+        assert!(
+            (c[0] - 6.875).abs() < 0.01 && (c[1] - 5.0).abs() < 1e-4,
+            "{c:?}"
+        );
+        // A corner given twice: a side of no length, as far as its point.
+        let twice = Placed::Polygon {
+            points: vec![[0.0, 0.0], [0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+            handles: Vec::new(),
+        };
+        assert!((twice.edge_distance([-3.0, -4.0]) - 5.0).abs() < 1e-4);
+        // An ellipse's middle: as far as its nearer side.
+        let e = Placed::Ellipse {
+            center: [0.0, 0.0],
+            size: [10.0, 6.0],
+            rotation: 0.0,
+        };
+        assert_eq!(e.edge_distance([0.0, 0.0]), 3.0);
+    }
+
+    #[test]
+    fn no_ellipse_follows_a_few_points_or_a_line() {
+        assert!(ellipse_of(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]).is_none());
+        let line: Vec<P2> = (0..8).map(|i| [i as f32, 0.0]).collect();
+        assert!(ellipse_of(&line).is_none());
+    }
+
     const DARK: u8 = 20;
     const LIGHT: u8 = 235;
 
@@ -1729,6 +2016,7 @@ mod tests {
             outline: None,
             groups: vec![vec![circle(0.0, 3.7)], vec![circle(5.0, 10.0)]],
             unrecognized: 0,
+            ignored: 0,
             choices: vec![
                 Choice {
                     outline: false,
@@ -1865,6 +2153,7 @@ mod tests {
         // A rounded rectangle over a polygon.
         let polygon = Placed::Polygon {
             points: vec![[0.0, 0.0], [7.2, 0.0], [0.0, 7.8]],
+            handles: Vec::new(),
         };
         assert_eq!(choice(vec![polygon, slot]).default_pick(), 1);
     }
@@ -2196,17 +2485,21 @@ mod tests {
     }
 
     #[test]
-    fn only_png_jpeg_and_scanned_pdf_references_are_read() {
+    fn png_jpeg_and_pdf_references_are_read_and_svg_dxf_not_as_images() {
         let png = || sample_plate_png();
         assert!(can_detect(&reference("a.PNG", png(), [600, 400], 0.25)));
         assert!(can_detect(&reference("a.jpeg", png(), [600, 400], 0.25)));
         let dxf = reference("a.dxf", png(), [600, 400], 0.25);
         assert!(!can_detect(&dxf));
-        // A PDF only when it draws an image.
+        // A PDF's image only when it draws one; its paths otherwise (see
+        // `template::import`), as an SVG's.
         let mut pdf = reference("a.pdf", png(), [600, 400], 0.25);
-        assert!(!can_detect(&pdf));
+        assert!(can_detect(&pdf) && !reads_as_image(&pdf));
+        assert_eq!(detect_layer(&pdf), Err(Problem::NotImage));
+        let svg = reference("a.svg", png(), [600, 400], 0.25);
+        assert!(can_detect(&svg) && !reads_as_image(&svg));
         pdf.pdf_image = true;
-        assert!(can_detect(&pdf));
+        assert!(can_detect(&pdf) && reads_as_image(&pdf));
         assert!(detect_layer(&pdf).is_ok());
         assert_eq!(detect_layer(&dxf), Err(Problem::NotImage));
         let mut broken = reference("a.png", png(), [600, 400], 0.25);
@@ -2310,6 +2603,30 @@ mod tests {
         };
         assert!(!e.is_circle());
         assert_eq!(group(vec![e.clone(), e]).len(), 1);
+    }
+
+    #[test]
+    fn holes_read_from_a_drawing_keep_their_exact_sizes() {
+        let circle = |x: f32, d: f32| Placed::Ellipse {
+            center: [x, 0.0],
+            size: [d, d],
+            rotation: 0.0,
+        };
+        // Ø22 and Ø23 are alike for sizes measured on an image, not for exact ones.
+        let groups = group_exact(vec![
+            circle(0.0, 22.0),
+            circle(30.0, 23.0),
+            circle(60.0, 7.056),
+        ]);
+        let sizes: Vec<Vec<f32>> = (groups.iter())
+            .map(|g| g.iter().map(|p| p.size()[0]).collect())
+            .collect();
+        assert_eq!(sizes, vec![vec![23.0], vec![22.0], vec![7.056]]);
+        // The same size, within a hundredth: one group, each its own size.
+        let groups = group_exact(vec![circle(0.0, 10.0), circle(30.0, 10.005)]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0][1].size()[0], 10.0);
+        assert_eq!(group(vec![circle(0.0, 22.0), circle(30.0, 23.0)]).len(), 1);
     }
 
     #[test]

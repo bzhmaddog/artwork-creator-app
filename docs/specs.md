@@ -435,14 +435,15 @@ tools, in place of the paint tools and the Eyedropper:
   without a reference. As the brush's, its button opens a menu (a small triangle in its
   corner) of what it measures: **By a distance** (a line between two end ticks) or **By a
   diameter** (Ø); the one picked stays picked the next time.
-- **Detect shapes** (a magic wand): finds the outline and holes on the reference image.
-  Grayed out without a reference, or for one that isn't a PNG or JPEG (its tooltip says
-  why).
 - **Add shape**, after a line: its menu of kinds (and a path from an SVG file) adds a shape
   into the selected element; grayed out until an element, or a shape of one, is selected.
+  Only closed kinds are offered, as an outline and holes must be: Rectangle, Ellipse,
+  Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the kind
+  added last, a rectangle when that was one a template doesn't offer.
 
 Each says its name, its key and what it does in its tooltip. The elements themselves
-(Outline, holes, buttons...) are added in the Elements panel.
+(Outline, holes, buttons...) are added in the Elements panel, and Detect shapes and
+Import shapes are there too.
 
 ### Elements panel
 
@@ -453,6 +454,11 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 - The Element button (a folder with a plus) adds one (Outline is grayed out once the
   template has one: a template has a single outline). Shapes are added from the canvas'
   tool bar (see [Template tool bar](#template-tool-bar)).
+- Beside it, **Detect shapes** (a magic wand) finds the outline and holes on the
+  reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
+  without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
+  (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG or a
+  PDF of paths, and needs no reference. See [Reference](#reference) for both.
 - There are no canvases, groups or stacking order: Group, Ungroup and the move buttons are
   left out.
 - A click on the canvas selects the smallest shape under it, so clicking inside a button
@@ -466,9 +472,10 @@ Each says its name, its key and what it does in its tooltip. The elements themse
   list: its element opens if it was closed, and the list scrolls to its row. An element
   closed by hand afterward stays closed until another shape is selected.
 - An element selected in the list (a click on its row, or the arrow keys) is brought
-  into view on the canvas, its shapes centered and filling about half of it: zoomed in on
-  a small one, out for one larger than the view. An element without shapes leaves the
-  view as it is.
+  into view on the canvas, the zoom kept unless it must change: the view stays as it is
+  when its shapes are already in sight, moves to center them when they fit at the
+  current zoom, and zooms out only for one larger than the view. An element without
+  shapes leaves the view as it is.
 - Every shape belongs to an element: a shape can be dragged from an element to another,
   never out of them, and pasted only into one. Shapes the SVG draws in no element (drawn
   outside its layers in Inkscape, say) are listed at the top in red, with an error mark
@@ -522,8 +529,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units; grayed out when it is at that size) and rotation, then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
-  Choose... button when there is none. **Set scale** and **Detect shapes** are in the canvas'
-  tool bar (see [Template tool bar](#template-tool-bar)). It is
+  Choose... button when there is none. **Set scale** is in the canvas' tool bar (see
+  [Template tool bar](#template-tool-bar)), **Detect shapes** and **Import shapes** in the
+  Elements panel's (see [Elements panel](#elements-panel)). It is
   not in the Elements panel and is drawn under every element.
 - It isn't picked on the canvas: a click or a drag on it selects or moves nothing there,
   so the elements over it can be worked on freely. Only **Remove** takes it away: Delete
@@ -557,7 +565,7 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
     stays, and setting it ends. Esc or Select stops at any time.
 - **Detect shapes** (a PNG or JPEG reference, or a PDF whose first page draws an image,
   such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
-  side; a PDF of paths and text only can't be read) finds the panel's
+  side; a PDF of paths is read as a drawing, below) finds the panel's
   outline and holes on the image and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
@@ -635,6 +643,39 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   made, known by their names, that nothing uses any more; then the shapes found added;
   nothing is removed if the image can't be read). A toast says what was added; Undo
   removes it all.
+- **Detect shapes** on a drawing (an SVG reference, or a PDF whose first page draws no
+  image) reads its paths as **Import shapes** does (below): the outline asked about first
+  when several paths could be it, small paths and those inside a hole left out, exact
+  shapes and close fits; but the shapes go where the reference shows them, at its place,
+  size and turn, rather than in the middle of the template, and the toast says "Shapes
+  detected". There is no image to check, nor a progress window: reading is quick.
+- **Import shapes...** reads the shapes from a drawing of the panel rather than finding
+  them on an image: an SVG (at its true size: its units, `px` at 96 per inch), or a PDF
+  made of paths (its first page, 72 points to the inch, as a vendor or a CAD program
+  exports a panel; a PDF holding a scan is a reference for Detect shapes). It needs no
+  reference. Its closed paths are read, filled or stroked; lines that don't close, text
+  and images are left out, and a path drawn twice (filled, then stroked) counts once.
+  When the drawing has several closed paths, a bar at the bottom of the canvas first
+  asks "Which shape is the panel's outline?" among the five largest, the one enclosing
+  the most others picked to start with; the one picked, or the one under the pointer,
+  is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
+  (Esc) adds nothing. The holes are the paths inside the outline; those outside it,
+  those inside a hole (a button's cap drawn in it), and those under 2.5 mm across (text
+  drawn as paths), as Detect shapes leaves them out, are left out, and the toast counts
+  them. Each shape is made what it draws when it is exactly a circle or a rectangle
+  (rounded or not); otherwise an ellipse (or circle) or a rounded rectangle that follows
+  it within 0.02 mm is taken without asking (a circle another program drew with its own
+  Beziers); one that follows it less closely, within the tolerance of polygons offered as
+  rectangles (2 % of its shorter side, 0.1 mm at least), is asked about in Detect shapes'
+  choices bar, against the path as it is drawn; a path nothing follows (a D-shaped hole)
+  is kept as it is, its curves too, in a holes element of its own. The rest is as Detect
+  shapes: the outline goes into the outline element when it is empty, the holes into one
+  holes element per kind and size with size variables, the template's shapes added to or
+  replaced (the same question, asked before the file dialog opens when the template
+  already has shapes), and a toast ("Shapes imported") says what was
+  added. The outline's middle is put in the middle of the template's frame, or on the
+  template's outline when it is kept, so the holes fall in place on it. Undo removes it
+  all.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.
@@ -1657,6 +1698,8 @@ The default keys:
 | Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
 | Detect shapes: add nothing | Esc, or Cancel |
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
+| Import shapes: go on with the outline picked | Enter, or Next |
+| Import shapes: add nothing | Esc, or Cancel |
 | Keep the reference's scale line level or plumb | Shift while placing its second point or dragging a point |
 | Place the reference's scale line without snapping | Alt while placing its second point or dragging a point |
 | Draw the reference's scale line or circle | Two clicks, or a drag from the first point to the second |

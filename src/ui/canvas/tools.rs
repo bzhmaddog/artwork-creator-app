@@ -117,9 +117,9 @@ pub(super) fn tool_bar(
 
 /// The template editor's tool bar at the canvas' top left: Select; Scale, the ruler,
 /// setting the reference's scale by a known length (on while it is set; its menu, as the
-/// brush's, picks what it measures: a distance or a diameter); the wand, detecting
-/// shapes on the reference image; then Add shape, its menu of kinds, into the element
-/// selected. What the app must do is left in `state.request`.
+/// brush's, picks what it measures: a distance or a diameter); then Add shape, its menu
+/// of kinds, into the element selected. Detect shapes and Import shapes are beside the
+/// Elements panel's Element button. What the app must do is left in `state.request`.
 pub(super) fn template_bar(
     ui: &egui::Ui,
     doc: &Document,
@@ -130,7 +130,6 @@ pub(super) fn template_bar(
     use crate::ui::layers::Tool as Icon;
     use crate::ui::shortcuts::Command;
     let reference = crate::template::edit::reference(doc);
-    let can_detect = reference.is_some_and(crate::template::detect::can_detect);
     let can_add = selected.is_some_and(|id| crate::template::edit::element_of(doc, id).is_some());
     let hint = |c: Command, text: &str| {
         let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
@@ -143,10 +142,6 @@ pub(super) fn template_bar(
             crate::i18n::tr!("SCALE_TEMPLATE_REFERENCE_HINT"),
         ),
         crate::i18n::tr!("SCALE_KIND_HINT")
-    );
-    let detect_tip = hint(
-        Command::DetectShapes,
-        crate::i18n::tr!("DETECT_TEMPLATE_SHAPES_HINT"),
     );
     let add_tip = match (can_add, state.keys.get(&Command::AddShape)) {
         (false, _) => crate::i18n::tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned(),
@@ -189,26 +184,18 @@ pub(super) fn template_bar(
                                 state.measure = Some(Measure::new(r.id, kind));
                             }
                         }
-                        // Shapes found on an image (PNG or JPEG) only.
-                        let tip = if can_detect {
-                            detect_tip.as_str()
-                        } else if reference.is_some() {
-                            crate::i18n::tr!("DETECT_SHAPES_NOT_IMAGE")
-                        } else {
-                            crate::i18n::tr!("NO_TEMPLATE_REFERENCE")
-                        };
-                        if crate::ui::layers::tool_button(ui, Icon::DetectShapes, can_detect, tip) {
-                            state.request = Some(Request::DetectShapes);
-                        }
                         ui.separator();
                         let button =
                             crate::ui::layers::tool_icon(ui, Icon::AddShape, can_add, &add_tip);
                         let key = state.keys.get(&Command::AddShape).cloned();
                         let current = state.shape_kind;
                         egui::Popup::menu(&button).show(|ui| {
-                            if let Some(kind) =
-                                crate::ui::layers::shape_entries(ui, current, key.as_ref())
-                            {
+                            if let Some(kind) = crate::ui::layers::shape_entries(
+                                ui,
+                                &crate::document::shape::ShapeKind::TEMPLATE,
+                                current,
+                                key.as_ref(),
+                            ) {
                                 state.request = Some(Request::AddShape(kind));
                                 ui.close();
                             }

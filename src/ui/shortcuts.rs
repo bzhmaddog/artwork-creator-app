@@ -80,6 +80,7 @@ pub enum Command {
     ChooseReference,
     ScaleReference,
     DetectShapes,
+    ImportShapes,
     SelectTool,
     PencilTool,
     BrushTool,
@@ -145,7 +146,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 60] = [
+    pub const ALL: [Command; 61] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -197,6 +198,7 @@ impl Command {
         Command::ChooseReference,
         Command::ScaleReference,
         Command::DetectShapes,
+        Command::ImportShapes,
         Command::SelectTool,
         Command::PencilTool,
         Command::BrushTool,
@@ -262,6 +264,7 @@ impl Command {
             Command::ChooseReference => tr_noop!("CHOOSE_TEMPLATE_REFERENCE"),
             Command::ScaleReference => tr_noop!("SCALE_TEMPLATE_REFERENCE"),
             Command::DetectShapes => tr_noop!("DETECT_TEMPLATE_SHAPES"),
+            Command::ImportShapes => tr_noop!("IMPORT_TEMPLATE_SHAPES"),
             Command::SelectTool => tr_noop!("TOOL_SELECT"),
             Command::PencilTool => tr_noop!("TOOL_PENCIL"),
             Command::BrushTool => tr_noop!("TOOL_BRUSH"),
@@ -327,6 +330,7 @@ impl Command {
             | Command::ChooseReference
             | Command::ScaleReference
             | Command::DetectShapes
+            | Command::ImportShapes
             | Command::ManageTemplates => Group::Templates,
             Command::SelectTool
             | Command::PencilTool
@@ -441,6 +445,7 @@ impl Command {
             Command::ChooseReference => "choose_template_reference",
             Command::ScaleReference => "scale_template_reference",
             Command::DetectShapes => "detect_template_shapes",
+            Command::ImportShapes => "import_template_shapes",
             Command::SelectTool => "select_tool",
             Command::PencilTool => "pencil_tool",
             Command::BrushTool => "brush_tool",

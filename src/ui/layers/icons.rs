@@ -257,6 +257,8 @@ pub enum Tool {
     MeasureDiameter,
     /// Finding shapes on an image: the magic wand (as for a new random result).
     DetectShapes,
+    /// Importing shapes from a drawing: a sheet, its corner folded, a hole drawn on it.
+    ImportShapes,
     Align(Align),
     /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
     /// at a dot at its middle.
@@ -703,6 +705,24 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             p.line_segment([at(-8.0, 8.0), at(8.0, -8.0)], s);
         }
         Tool::DetectShapes => crate::ui::effects::draw_wand(p, k, rect.height(), c),
+        Tool::ImportShapes => {
+            // A sheet, its top right corner folded, with a round hole drawn on it.
+            p.add(Shape::closed_line(
+                vec![
+                    at(-6.0, -8.0),
+                    at(2.5, -8.0),
+                    at(6.0, -4.5),
+                    at(6.0, 8.0),
+                    at(-6.0, 8.0),
+                ],
+                s,
+            ));
+            p.add(Shape::line(
+                vec![at(2.5, -8.0), at(2.5, -4.5), at(6.0, -4.5)],
+                s,
+            ));
+            p.circle_stroke(at(0.0, 2.0), 3.0, s);
+        }
         Tool::Eyedropper => {
             // Along the diagonal: the bulb at the top right, the collar across, then the
             // glass tube down to the tip at the bottom left.

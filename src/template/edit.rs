@@ -746,6 +746,19 @@ fn save_reference(
     }))
 }
 
+/// Points the reference layer at its copy in the template folder `folder`, which [save]
+/// wrote and `config` (what it saved) names: read from there from now on (by **Detect
+/// shapes** on a drawing), as when the template is opened again, whatever becomes of the
+/// file it was chosen from.
+pub fn use_saved_reference(doc: &mut Document, folder: &Path, config: &TemplateConfig) {
+    if let Some(r) = &config.reference
+        && let Some(l) = reference_mut(doc)
+        && !l.broken
+    {
+        l.source = folder.join(&r.file);
+    }
+}
+
 /// Adds an element of `kind` at the top of the layer list, named after its kind, and
 /// returns its id.
 pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
@@ -774,13 +787,17 @@ const DETECTED_COLORS: [[u8; 3]; 6] = [
 fn placed_layer(doc: &mut Document, placed: &template::detect::Placed) -> Layer {
     use template::detect::Placed;
     match *placed {
-        Placed::Polygon { ref points } => {
+        Placed::Polygon {
+            ref points,
+            ref handles,
+        } => {
             let center = placed.center();
             let mut s = Shape::new(ShapeKind::Polygon);
             s.points = points
                 .iter()
                 .map(|p| [p[0] - center[0], p[1] - center[1]])
                 .collect();
+            s.handles.clone_from(handles);
             let name = translate(ShapeKind::Polygon.name_key()).to_owned();
             shape::new_shape_layer(doc.alloc_id(), name, s, center)
         }
@@ -831,6 +848,8 @@ pub struct Added {
     pub outline_kept: bool,
     /// Regions found that no shape fits closely, left out.
     pub unrecognized: usize,
+    /// Paths of an imported file left out (see [template::detect::Shapes::ignored]).
+    pub ignored: usize,
     /// Length variables made for the sizes of the shapes added.
     pub variables: usize,
 }
@@ -972,6 +991,7 @@ pub fn polygon_choices(doc: &Document) -> Vec<(u64, template::detect::Choice)> {
                         options: vec![
                             Placed::Polygon {
                                 points: points.clone(),
+                                handles: Vec::new(),
                             },
                             rect,
                         ],
@@ -1088,6 +1108,20 @@ pub fn add_found(doc: &mut Document, found: &template::detect::Shapes, mode: Det
     added
 }
 
+/// Where **Import shapes** puts the middle of the outline it imports: on the template's
+/// outline when it keeps it (see [keeps_outline]), so that the holes fall in place,
+/// otherwise in the middle of the template's frame, where a reference goes.
+pub fn import_center(doc: &Document, mode: DetectMode) -> P2 {
+    if keeps_outline(doc, mode)
+        && let Some((lo, hi)) = outline_bounds(doc)
+    {
+        return [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    }
+    let size = doc.edited_template.as_ref().map_or([0.0; 2], |e| e.size_mm);
+    let [x, y] = frame_origin(doc);
+    [x + size[0] / 2.0, y + size[1] / 2.0]
+}
+
 /// Whether **Detect shapes** keeps the template's outline: adding to a template whose
 /// outline element has shapes.
 pub fn keeps_outline(doc: &Document, mode: DetectMode) -> bool {
@@ -1125,7 +1159,7 @@ pub fn describe_detected(p: &template::detect::Placed) -> String {
         Placed::Rect { size, .. } => {
             tr!("DETECTED_SHAPE_RECT", w = mm(size[0]), h = mm(size[1]))
         }
-        Placed::Polygon { ref points } => {
+        Placed::Polygon { ref points, .. } => {
             let s = p.dimensions_box();
             tr!(
                 "DETECTED_SHAPE_POLYGON",
@@ -1143,6 +1177,7 @@ pub fn describe_detected(p: &template::detect::Placed) -> String {
 pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Added {
     let mut added = Added {
         unrecognized: found.unrecognized,
+        ignored: found.ignored,
         ..Added::default()
     };
     if let Some(outline) = &found.outline {
@@ -1389,6 +1424,14 @@ mod tests {
         assert_eq!(r.file, "reference.svg");
         assert!(folder.join("reference.svg").is_file());
         assert_eq!((r.rotation, r.opacity, r.visible), (30.0, 0.5, true));
+        // Read from the template's copy from now on, not from the file chosen.
+        let mut kept = doc.clone();
+        use_saved_reference(&mut kept, &folder, &saved);
+        assert_eq!(
+            reference(&kept).unwrap().source,
+            folder.join("reference.svg")
+        );
+        assert_eq!(reference(&doc).unwrap().source, file);
 
         let entry = crate::template::read_entry(&folder).unwrap();
         let again = open(&entry, entry.config.clone()).unwrap();
@@ -1920,7 +1963,13 @@ mod tests {
         };
         let mut ring = rect.outline();
         ring.pop();
-        let rounded = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let rounded = placed_layer(
+            &mut doc,
+            &Placed::Polygon {
+                points: ring,
+                handles: Vec::new(),
+            },
+        );
         let l = placed_layer(
             &mut doc,
             &Placed::Polygon {
@@ -1932,6 +1981,7 @@ mod tests {
                     [5.0, 10.0],
                     [0.0, 10.0],
                 ],
+                handles: Vec::new(),
             },
         );
         let (id, other) = (rounded.id, l.id);
@@ -1975,7 +2025,13 @@ mod tests {
         };
         let mut ring = round.outline();
         ring.pop();
-        let hole = placed_layer(&mut doc, &Placed::Polygon { points: ring });
+        let hole = placed_layer(
+            &mut doc,
+            &Placed::Polygon {
+                points: ring,
+                handles: Vec::new(),
+            },
+        );
         let hole_id = hole.id;
         if let Some(g) = doc.layers.last_mut().and_then(Node::as_group_mut) {
             g.children.push(Node::Layer(Box::new(hole)));
@@ -2032,6 +2088,7 @@ mod tests {
             }),
             groups: vec![vec![circle(50.0), circle(90.0)]],
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
@@ -2042,6 +2099,7 @@ mod tests {
                 elements: 1,
                 outline_kept: false,
                 unrecognized: 0,
+                ignored: 0,
                 variables: 4,
             }
         );
@@ -2091,6 +2149,7 @@ mod tests {
             }),
             groups: Vec::new(),
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
@@ -2112,6 +2171,7 @@ mod tests {
             outline: None,
             groups: vec![vec![circle(50.0), circle(90.0)]],
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         add_detected(&mut doc, &found);
@@ -2158,6 +2218,7 @@ mod tests {
                 }],
             ],
             unrecognized: 2,
+            ignored: 0,
             choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
@@ -2272,6 +2333,7 @@ mod tests {
                 }],
             ],
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         let added = add_detected(&mut doc, &found);
@@ -2362,6 +2424,7 @@ mod tests {
                 rotation: 0.0,
             }]],
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         add_detected(&mut doc, &found);

@@ -86,7 +86,15 @@ impl ArtworkApp {
         {
             return;
         }
-        self.layers_panel.shape_kind = kind;
+        // A kind a template doesn't offer (the one added last in a project, by its
+        // shortcut): a rectangle instead, the project's last kind kept for it.
+        let offered = self.editing.is_none()
+            || kind == ShapeKind::Path
+            || ShapeKind::TEMPLATE.contains(&kind);
+        let kind = if offered { kind } else { ShapeKind::Rectangle };
+        if offered {
+            self.layers_panel.shape_kind = kind;
+        }
         if kind == ShapeKind::Path {
             self.pick_svg(ctx);
             return;

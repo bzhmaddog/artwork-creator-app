@@ -170,6 +170,16 @@ pub fn read_with_ids(path: &Path, id: Option<&str>) -> Result<Vec<(Option<String
     Ok(out)
 }
 
+/// The size of the SVG at `path`'s canvas, in mm (its units, `px` at 96 per inch): what
+/// [read] measures from.
+pub fn size_mm(path: &Path) -> Result<[f64; 2], String> {
+    let size = parse(path)?.size();
+    Ok([
+        f64::from(size.width()) * MM_PER_PX,
+        f64::from(size.height()) * MM_PER_PX,
+    ])
+}
+
 /// Whether the SVG at `path` has a group of id `id`.
 pub fn has_group(path: &Path, id: &str) -> Result<bool, String> {
     Ok(find(parse(path)?.root(), id).is_some())

@@ -16,6 +16,8 @@ pub enum Purpose {
     ImportSvg,
     /// The template's reference: a drawing, photo or PDF to draw it over.
     TemplateReference,
+    /// A drawing (SVG or PDF) whose shapes are imported into the template.
+    TemplateShapes,
     /// The image of a pattern fill.
     Pattern(crate::document::pattern::Target),
     OpenProject,

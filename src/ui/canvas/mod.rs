@@ -135,6 +135,31 @@ impl CanvasState {
         self.bar_rect
     }
 
+    /// Brings the page area from `lo` to `hi` (mm) into view, the zoom kept unless it must
+    /// change: left as it is when it is already in sight (clear of the canvas' edges),
+    /// moved to the middle when it fits at this zoom, else zoomed out to fit it (as
+    /// [Self::reveal] frames it).
+    pub fn bring_into_view(&mut self, lo: P2, hi: P2) {
+        let rect = self.rect;
+        let margin = 40.0;
+        let view = rect.shrink(margin);
+        if !view.is_positive() {
+            return;
+        }
+        let shown = Rect::from_two_pos(
+            self.camera.to_screen(rect, lo),
+            self.camera.to_screen(rect, hi),
+        );
+        if view.contains_rect(shown) {
+            return;
+        }
+        if shown.width() <= view.width() && shown.height() <= view.height() {
+            self.camera.pan += view.center() - shown.center();
+            return;
+        }
+        self.reveal(lo, hi, 0.0);
+    }
+
     /// Frames the page area from `lo` to `hi` (mm) for something the user is asked about,
     /// clear of `bottom` points along the canvas' bottom edge (a bar over it): centered,
     /// zoomed in close: it fills about half the view (with up to `MAX_ROOM_MM` around it,
@@ -276,8 +301,6 @@ const HATCH_COLOR: [u8; 4] = [120, 120, 120, 200];
 /// What the template editor's tool bar on the canvas asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
-    /// Detect shapes on the reference.
-    DetectShapes,
     /// Add a shape of this kind to the element selected.
     AddShape(crate::document::shape::ShapeKind),
 }

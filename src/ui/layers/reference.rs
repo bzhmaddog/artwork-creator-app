@@ -8,8 +8,8 @@ use super::*;
 /// buttons lining it up with the page's edges and middle, and one centering the panel
 /// found on it),
 /// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
-/// with a Choose button when there is none. Set scale and Detect shapes are in the canvas'
-/// tool bar.
+/// with a Choose button when there is none. Set scale is in the canvas' tool bar, Detect
+/// shapes and Import shapes beside the Elements panel's Element button.
 pub fn reference_section(
     ui: &mut Ui,
     doc: &mut Document,

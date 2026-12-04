@@ -377,7 +377,7 @@ impl ArtworkApp {
             return;
         }
         if let Some((lo, hi)) = crate::template::edit::element_bounds(&self.doc, id) {
-            self.canvas.reveal(lo, hi, 0.0);
+            self.canvas.bring_into_view(lo, hi);
         }
     }
 
@@ -526,6 +526,7 @@ impl ArtworkApp {
                 ..Default::default()
             },
             mode: crate::template::edit::DetectMode::Add,
+            imported: false,
             step: 0,
             revealed: None,
             dims: DimFields::default(),
@@ -590,6 +591,9 @@ impl ArtworkApp {
             reference_to_import: None,
             detect_choices: None,
             detecting: None,
+            import_asked: false,
+            import_mode: None,
+            import_outline: None,
             name_first: false,
             confirm_export: false,
             then_quit: false,
@@ -671,6 +675,8 @@ impl ArtworkApp {
             .map_or(id, |f| f.to_string_lossy().into_owned());
         match crate::template::edit::save(&self.doc, &folder) {
             Ok(saved) => {
+                // The reference read from the template's copy, not the file chosen.
+                crate::template::edit::use_saved_reference(&mut self.doc, &folder, &saved.config);
                 // The files it lists now: the next save deletes those it no longer does.
                 // Its shapes keep their ids.
                 if let Some(e) = &mut self.doc.edited_template {
@@ -876,8 +882,8 @@ impl ArtworkApp {
         }
     }
 
-    /// The question asked by **Detect shapes** when the template already has shapes: add
-    /// the shapes found to them, replace them all, or cancel.
+    /// The question asked by **Detect shapes** and **Import shapes** when the template
+    /// already has shapes: add the shapes found to them, replace them all, or cancel.
     pub(super) fn template_detect_modal(&mut self, ctx: &egui::Context) {
         if !self.editing.as_ref().is_some_and(|e| e.confirm_detect) {
             return;
@@ -903,14 +909,23 @@ impl ArtworkApp {
         if !(add || replace || cancel) {
             return;
         }
+        let mut importing = false;
         if let Some(editing) = &mut self.editing {
             editing.confirm_detect = false;
+            importing = std::mem::take(&mut editing.import_asked);
         }
         use crate::template::edit::DetectMode;
-        if add {
-            self.detect_template_shapes_now(ctx, DetectMode::Add);
+        let mode = if add {
+            DetectMode::Add
         } else if replace {
-            self.detect_template_shapes_now(ctx, DetectMode::Replace);
+            DetectMode::Replace
+        } else {
+            return;
+        };
+        if importing {
+            self.open_shapes_dialog(ctx, mode);
+        } else {
+            self.detect_template_shapes_now(ctx, mode);
         }
     }
 
@@ -1132,11 +1147,7 @@ impl ArtworkApp {
     /// them (see [Self::template_detect_modal]). Not while the choices of the last
     /// detection are being made.
     pub(super) fn detect_template_shapes(&mut self, ctx: &egui::Context) {
-        let choosing = self
-            .editing
-            .as_ref()
-            .is_some_and(|e| e.detect_choices.is_some() || e.detecting.is_some());
-        if crate::template::edit::reference(&self.doc).is_none() || choosing {
+        if crate::template::edit::reference(&self.doc).is_none() || self.shapes_busy() {
             return;
         }
         if crate::template::edit::has_shapes(&self.doc) {
@@ -1158,8 +1169,27 @@ impl ArtworkApp {
     ) {
         use crate::template::detect::Problem;
         let Some(reference) = crate::template::edit::reference(&self.doc).cloned() else {
-            return self.toasts.push(detect_toast(&Err(Problem::NotImage)));
+            return self
+                .toasts
+                .push(detect_toast(&Err(Problem::NotImage), false));
         };
+        // A drawing (an SVG, a PDF of paths): its paths read, as Import shapes reads them,
+        // where the reference lies.
+        if crate::template::import::is_drawing(&reference) {
+            let title = tr!("DETECT_SHAPES_FAILED_TITLE");
+            return match crate::template::import::on_reference(&reference) {
+                Ok(imported) if imported.candidates.is_empty() => {
+                    let text = tr!("IMPORT_SHAPES_NO_CLOSED_PATH");
+                    self.toasts
+                        .push(Toast::new("detect_shapes", Intent::Warning, title, text));
+                }
+                Ok(imported) => self.import_shapes_now(ctx, imported, mode),
+                Err(e) => {
+                    self.toasts
+                        .push(Toast::new("detect_shapes", Intent::Error, title, &e));
+                }
+            };
+        }
         let Some(editing) = &mut self.editing else {
             return;
         };
@@ -1241,24 +1271,26 @@ impl ArtworkApp {
                 self.toasts
                     .push(Toast::new("detect_shapes", Intent::Info, title, ""));
             }
-            Err(problem) => self.toasts.push(detect_toast(&Err(problem))),
+            Err(problem) => self.toasts.push(detect_toast(&Err(problem), false)),
             Ok(mut found) => {
                 // The template's own outline kept: the one found isn't asked about.
                 crate::template::edit::drop_kept_outline(&self.doc, &mut found, mode);
-                self.found_shapes(ctx, found, mode);
+                self.found_shapes(ctx, found, mode, false);
             }
         }
     }
 
-    /// The shapes Detect shapes found: added, or first the choices left to the user.
+    /// The shapes Detect shapes found, or Import shapes read (`imported`): added, or first
+    /// the choices left to the user.
     fn found_shapes(
         &mut self,
         ctx: &egui::Context,
         found: crate::template::detect::Shapes,
         mode: crate::template::edit::DetectMode,
+        imported: bool,
     ) {
         if found.choices.is_empty() {
-            return self.add_found_shapes(ctx, &found, mode);
+            return self.add_found_shapes(ctx, &found, mode, imported);
         }
         if let Some(editing) = &mut self.editing {
             editing.detect_choices = Some(DetectChoices {
@@ -1267,6 +1299,7 @@ impl ArtworkApp {
                     .collect(),
                 found,
                 mode,
+                imported,
                 step: 0,
                 revealed: None,
                 dims: DimFields::default(),
@@ -1283,9 +1316,10 @@ impl ArtworkApp {
         ctx: &egui::Context,
         found: &crate::template::detect::Shapes,
         mode: crate::template::edit::DetectMode,
+        imported: bool,
     ) {
         let added = crate::template::edit::add_found(&mut self.doc, found, mode);
-        self.toasts.push(detect_toast(&Ok(added)));
+        self.toasts.push(detect_toast(&Ok(added), imported));
         // Done: the whole page in view again, after the choices' close-ups.
         self.canvas.fit_pending = true;
         if added.shapes > 0 {
@@ -1305,7 +1339,14 @@ impl ArtworkApp {
             .as_mut()
             .and_then(|e| e.detect_choices.as_mut())
         else {
-            self.canvas.proposed.clear();
+            // The outline asked about by Import shapes is drawn by its own bar.
+            if self
+                .editing
+                .as_ref()
+                .is_none_or(|e| e.import_outline.is_none())
+            {
+                self.canvas.proposed.clear();
+            }
             return;
         };
         let n = p.found.choices.len();
@@ -1392,7 +1433,7 @@ impl ArtworkApp {
                         .map(|(i, fit)| fit.is_some_and(|fit| p.typed.contains(&(i, fit))))
                         .collect();
                     let found = p.found.resolve(&p.picks, &typed);
-                    self.add_found_shapes(ctx, &found, p.mode);
+                    self.add_found_shapes(ctx, &found, p.mode, p.imported);
                 }
             }
         }
@@ -1419,6 +1460,132 @@ impl ArtworkApp {
         };
         p.nudge(d);
         true
+    }
+
+    /// Whether **Detect shapes** or **Import shapes** is under way: running, asking a
+    /// question, or waiting for the user's choices. Neither starts again meanwhile.
+    fn shapes_busy(&self) -> bool {
+        self.editing.as_ref().is_some_and(|e| {
+            e.detect_choices.is_some()
+                || e.detecting.is_some()
+                || e.import_outline.is_some()
+                || e.confirm_detect
+        })
+    }
+
+    /// Opens the dialog to choose the drawing (SVG or PDF) **Import shapes** reads.
+    /// When the template already has shapes, asks first whether to add the shapes read to
+    /// them or replace them (see [Self::template_detect_modal]), as Detect shapes does.
+    pub(super) fn pick_template_shapes(&mut self, ctx: &egui::Context) {
+        if self.editing.is_none() || self.shapes_busy() {
+            return;
+        }
+        if crate::template::edit::has_shapes(&self.doc) {
+            if let Some(editing) = &mut self.editing {
+                editing.import_asked = true;
+                editing.confirm_detect = true;
+            }
+            return;
+        }
+        self.open_shapes_dialog(ctx, crate::template::edit::DetectMode::Add);
+    }
+
+    /// Opens Import shapes' file dialog, the drawing chosen to be added as `mode` says.
+    fn open_shapes_dialog(&mut self, ctx: &egui::Context, mode: crate::template::edit::DetectMode) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        editing.import_mode = Some(mode);
+        self.request_file(
+            ctx,
+            Request {
+                purpose: Purpose::TemplateShapes,
+                title: tr!("IMPORT_TEMPLATE_SHAPES_DIALOG_TITLE"),
+                save: false,
+                multiple: false,
+                filters: SHAPES_FILTERS,
+                default_name: String::new(),
+            },
+        );
+    }
+
+    /// **Import shapes** from the drawing at `path`: its paths read, its outline confirmed
+    /// (see [Self::template_import_outline_bar]), and its shapes added to the template's
+    /// or replacing them, as answered before the file dialog opened, as Detect shapes
+    /// adds what it finds.
+    pub(super) fn import_template_shapes(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.shapes_busy() {
+            return;
+        }
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let mode = (editing.import_mode.take()).unwrap_or(crate::template::edit::DetectMode::Add);
+        match read_drawing(path) {
+            Ok(imported) => self.import_shapes_now(ctx, imported, mode),
+            Err(toast) => self.toasts.push(toast),
+        }
+    }
+
+    /// Asks which path is the outline, when there are several to choose from; else goes
+    /// on with the one there is.
+    fn import_shapes_now(
+        &mut self,
+        ctx: &egui::Context,
+        imported: crate::template::import::Imported,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        match OutlinePick::new(&self.doc, imported, mode) {
+            Ok((imported, only)) => self.import_with_outline(ctx, &imported, only, mode),
+            Err(pick) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.import_outline = Some(*pick);
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// The imported drawing's shapes, path `outline` its outline: added, or first the
+    /// choices left to the user, as Detect shapes' (see [Self::template_detect_choice_bar]).
+    fn import_with_outline(
+        &mut self,
+        ctx: &egui::Context,
+        imported: &crate::template::import::Imported,
+        outline: usize,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        let at = crate::template::edit::import_center(&self.doc, mode);
+        let mut found = imported.shapes(outline, at);
+        // The template's own outline kept: the one read isn't asked about.
+        crate::template::edit::drop_kept_outline(&self.doc, &mut found, mode);
+        // Read on the reference: detected, as far as the user is told.
+        self.found_shapes(ctx, found, mode, !imported.in_place);
+    }
+
+    /// The question **Import shapes** asks first, when the drawing has several paths that
+    /// could be the panel's outline: which one is, in a bar at the bottom of the canvas as
+    /// Detect shapes' choices, the one picked (or under the pointer) drawn dotted. Next
+    /// (Enter) goes on with the holes inside it; Cancel (Esc) adds nothing.
+    pub(super) fn template_import_outline_bar(&mut self, ctx: &egui::Context) {
+        let Some(p) = self
+            .editing
+            .as_mut()
+            .and_then(|e| e.import_outline.as_mut())
+        else {
+            return;
+        };
+        let Some(act) = outline_step(ctx, p, &mut self.canvas) else {
+            return;
+        };
+        let Some(p) = self.editing.as_mut().and_then(|e| e.import_outline.take()) else {
+            return;
+        };
+        if act == ChoiceAct::Next
+            && let Some(&(outline, _)) = p.options.get(p.pick)
+        {
+            self.import_with_outline(ctx, &p.imported, outline, p.mode);
+        }
     }
 
     /// Opens the dialog to choose the reference of the template being edited.
@@ -1623,12 +1790,165 @@ pub(super) fn choice_bar(
     (act, hovered)
 }
 
+/// The drawing at `path` read for **Import shapes**, its paths prepared; or the toast
+/// saying why there is nothing to import (unreadable, or no closed path).
+pub(super) fn read_drawing(path: &Path) -> Result<crate::template::import::Imported, Toast> {
+    let key = "import_shapes";
+    let title = tr!("IMPORT_SHAPES_FAILED_TITLE");
+    let imported = match crate::template::import::read(path) {
+        Ok(items) => crate::template::import::prepare(items),
+        Err(e) => return Err(Toast::new(key, Intent::Error, title, &e)),
+    };
+    if imported.candidates.is_empty() {
+        let text = tr!("IMPORT_SHAPES_NO_CLOSED_PATH");
+        return Err(Toast::new(key, Intent::Warning, title, text));
+    }
+    Ok(imported)
+}
+
+/// One frame of **Import shapes**' outline question over `canvas`: its bar (see
+/// [outline_bar]) at the bottom, the path picked (or under the pointer) drawn dotted, and
+/// every path offered brought into view the first time. Returns the answer: Next (Enter)
+/// or Cancel (Esc); once answered, nothing is proposed on the canvas any more and the
+/// page is fitted again.
+pub(super) fn outline_step(
+    ctx: &egui::Context,
+    p: &mut OutlinePick,
+    canvas: &mut crate::ui::canvas::CanvasState,
+) -> Option<ChoiceAct> {
+    let mut act = None;
+    let mut hovered = None;
+    let rect = canvas.rect;
+    let shown = egui::Area::new(egui::Id::unique("import_outline_bar"))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            (act, hovered) = outline_bar(ui, &p.options, &mut p.pick);
+        });
+    if act.is_none() && !ctx.egui_wants_keyboard_input() {
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                act = Some(ChoiceAct::Cancel);
+            } else if i.key_pressed(egui::Key::Enter) {
+                act = Some(ChoiceAct::Next);
+            }
+        });
+    }
+    if act.is_some() {
+        canvas.proposed.clear();
+        canvas.fit_pending = true;
+        return act;
+    }
+    let shown_fit = hovered.unwrap_or(p.pick);
+    let proposed: Vec<Vec<crate::document::P2>> = (p.options.get(shown_fit))
+        .map(|(_, placed)| placed.outline())
+        .into_iter()
+        .collect();
+    if proposed != canvas.proposed {
+        canvas.proposed = proposed;
+        ctx.request_repaint();
+    }
+    // Every path offered brought into view once, clear of the bar.
+    if !p.revealed {
+        p.revealed = true;
+        let pts = p.options.iter().flat_map(|(_, placed)| placed.outline());
+        if let Some((lo, hi)) = crate::template::edit::bounds(pts) {
+            let clear = shown.response.rect.height() + 16.0;
+            canvas.reveal(lo, hi, clear);
+            ctx.request_repaint();
+        }
+    }
+    None
+}
+
+/// The bar of **Import shapes**' question: which of `options` (the paths that could be the
+/// outline, as shapes) is the panel's outline, `pick` the one picked; Next and Cancel.
+/// Returns what was clicked and the option under the pointer.
+pub(super) fn outline_bar(
+    ui: &mut egui::Ui,
+    options: &[(usize, crate::template::detect::Placed)],
+    pick: &mut usize,
+) -> (Option<ChoiceAct>, Option<usize>) {
+    let (mut act, mut hovered) = (None, None);
+    let accent = ui.visuals().selection.bg_fill;
+    egui::Frame::popup(ui.style())
+        .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
+        .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
+        .show(ui, |ui| {
+            ui.set_max_width(520.0);
+            ui.strong(tr!("IMPORT_SHAPES_OUTLINE_QUESTION"));
+            ui.label(tr!("IMPORT_SHAPES_OUTLINE_TEXT"));
+            ui.add_space(6.0);
+            for (i, (_, option)) in options.iter().enumerate() {
+                let text = crate::template::edit::describe_detected(option);
+                if ui.radio_value(pick, i, text).hovered() {
+                    hovered = Some(i);
+                }
+            }
+            ui.add_space(8.0);
+            dialog_button_row(ui, |ui| {
+                if ui.button(tr!("DETECT_SHAPES_NEXT")).clicked() {
+                    act = Some(ChoiceAct::Next);
+                }
+                at_left_edge(ui, |ui| {
+                    let hint = crate::ui::shortcuts::with_key(
+                        tr!("IMPORT_SHAPES_CANCEL_HINT"),
+                        Some(&"Esc".to_owned()),
+                    );
+                    if ui.button(tr!("CANCEL")).on_hover_text(hint).clicked() {
+                        act = Some(ChoiceAct::Cancel);
+                    }
+                });
+            });
+        });
+    (act, hovered)
+}
+
+/// **Import shapes** waiting for the user to say which path is the outline.
+pub(super) struct OutlinePick {
+    pub(super) imported: crate::template::import::Imported,
+    /// The paths offered, as indexes in `imported.items`, each as the shape it makes.
+    pub(super) options: Vec<(usize, crate::template::detect::Placed)>,
+    /// The one picked, in `options`.
+    pub(super) pick: usize,
+    pub(super) mode: crate::template::edit::DetectMode,
+    /// The paths offered were brought into view.
+    pub(super) revealed: bool,
+}
+
+impl OutlinePick {
+    /// The question which of `imported`'s paths is the outline, its shapes placed as they
+    /// will be added to `doc` (see `edit::import_center`); or, when only one path can be,
+    /// `imported` back with that path, nothing to ask.
+    pub(super) fn new(
+        doc: &crate::document::Document,
+        imported: crate::template::import::Imported,
+        mode: crate::template::edit::DetectMode,
+    ) -> Result<(crate::template::import::Imported, usize), Box<Self>> {
+        if let [only] = imported.candidates[..] {
+            return Ok((imported, only));
+        }
+        let at = crate::template::edit::import_center(doc, mode);
+        let options = imported.candidate_shapes(at);
+        Err(Box::new(Self {
+            imported,
+            options,
+            pick: 0,
+            mode,
+            revealed: false,
+        }))
+    }
+}
+
 /// Shapes **Detect shapes** found, waiting for the user to choose between two fits for
 /// some of them.
 pub(super) struct DetectChoices {
     pub(super) found: crate::template::detect::Shapes,
     /// Added to the template's shapes or replacing them.
     pub(super) mode: crate::template::edit::DetectMode,
+    /// Read from a file by **Import shapes**, not detected on the reference.
+    pub(super) imported: bool,
     /// The fit chosen for each of `found.choices`: an index in its options, 0 the closer;
     /// at first [default_pick](crate::template::detect::Choice::default_pick). `None` for
     /// a shape dismissed: it isn't added.
@@ -1851,6 +2171,7 @@ fn dimension_fields(
 /// The toast saying what **Detect shapes** added, or why it couldn't.
 fn detect_toast(
     result: &Result<crate::template::edit::Added, crate::template::detect::Problem>,
+    imported: bool,
 ) -> Toast {
     let key = "detect_shapes";
     let added = match result {
@@ -1874,12 +2195,19 @@ fn detect_toast(
     if added.unrecognized > 0 {
         lines.push(tr_n!("DETECTED_UNRECOGNIZED", added.unrecognized));
     }
+    if added.ignored > 0 {
+        lines.push(tr_n!("IMPORTED_IGNORED", added.ignored));
+    }
     let intent = if added.shapes > 0 {
         Intent::Success
     } else {
         Intent::Info
     };
-    let title = tr!("DETECT_TEMPLATE_SHAPES_TITLE");
+    let title = if imported {
+        tr!("IMPORT_TEMPLATE_SHAPES_TITLE")
+    } else {
+        tr!("DETECT_TEMPLATE_SHAPES_TITLE")
+    };
     Toast::new(key, intent, title, &lines.join("\n"))
 }
 
@@ -2159,8 +2487,12 @@ mod tests {
         ring.pop();
         let found = Shapes {
             outline: None,
-            groups: vec![vec![Placed::Polygon { points: ring }]],
+            groups: vec![vec![Placed::Polygon {
+                points: ring,
+                handles: Vec::new(),
+            }]],
             unrecognized: 0,
+            ignored: 0,
             choices: Vec::new(),
         };
         edit::add_detected(&mut doc, &found);
@@ -2169,6 +2501,7 @@ mod tests {
         let p = DetectChoices {
             found: Shapes { choices, ..found },
             mode: edit::DetectMode::Replace,
+            imported: false,
             picks: vec![Some(0)],
             step: 0,
             revealed: None,
@@ -2332,34 +2665,169 @@ mod tests {
     fn the_detect_toast_says_what_was_added_or_why_not() {
         use crate::template::detect::Problem;
         use crate::template::edit::Added;
-        let t = detect_toast(&Err(Problem::LowContrast));
+        let t = detect_toast(&Err(Problem::LowContrast), false);
         assert_eq!(t.intent, Intent::Warning);
         assert_eq!(t.title, "Shapes not detected");
         assert!(t.text.contains("two clear tones"), "{}", t.text);
-        let t = detect_toast(&Ok(Added {
-            shapes: 31,
-            elements: 4,
-            outline_kept: false,
-            unrecognized: 0,
-            variables: 6,
-        }));
+        let t = detect_toast(
+            &Ok(Added {
+                shapes: 31,
+                elements: 4,
+                outline_kept: false,
+                unrecognized: 0,
+                ignored: 0,
+                variables: 6,
+            }),
+            false,
+        );
         assert_eq!(t.intent, Intent::Success);
         assert_eq!(
             t.text,
             "Added 31 shapes. New hole elements: 4.\nMade 6 variables for their sizes."
         );
-        let t = detect_toast(&Ok(Added {
-            shapes: 0,
-            elements: 0,
-            outline_kept: true,
-            unrecognized: 1,
-            variables: 0,
-        }));
+        let t = detect_toast(
+            &Ok(Added {
+                shapes: 0,
+                elements: 0,
+                outline_kept: true,
+                unrecognized: 1,
+                ignored: 0,
+                variables: 0,
+            }),
+            false,
+        );
         assert_eq!(t.intent, Intent::Info);
         let lines: Vec<&str> = t.text.lines().collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[1].contains("already has an outline"));
         assert!(lines[2].starts_with("1 region matched"));
+    }
+
+    #[test]
+    fn the_import_toast_says_it_imported_and_what_was_left_out() {
+        let t = detect_toast(
+            &Ok(crate::template::edit::Added {
+                shapes: 3,
+                elements: 1,
+                outline_kept: false,
+                unrecognized: 0,
+                ignored: 2,
+                variables: 1,
+            }),
+            true,
+        );
+        assert_eq!(t.title, tr!("IMPORT_TEMPLATE_SHAPES_TITLE"));
+        assert!(t.text.contains("2 paths were left out"), "{}", t.text);
+    }
+
+    /// `svg` written into a file of the tests' temporary folder.
+    fn drawing(name: &str, svg: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("artwork-import-flow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, svg).unwrap();
+        path
+    }
+
+    const SVG_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="80mm" viewBox="0 0 120 80">"#;
+
+    #[test]
+    fn import_shapes_reads_the_drawing_or_says_why_not() {
+        let t = read_drawing(&drawing("missing.svg", "")).unwrap_err();
+        assert_eq!(t.intent, Intent::Error);
+        assert_eq!(t.title, tr!("IMPORT_SHAPES_FAILED_TITLE"));
+        let lines =
+            format!(r#"{SVG_HEAD}<line x1="0" y1="0" x2="50" y2="0" stroke="black"/></svg>"#);
+        let t = read_drawing(&drawing("lines.svg", &lines)).unwrap_err();
+        assert_eq!(t.intent, Intent::Warning);
+        assert_eq!(t.text, tr!("IMPORT_SHAPES_NO_CLOSED_PATH"));
+        // One closed path: it is the outline, nothing to ask.
+        let one = format!(r#"{SVG_HEAD}<rect x="0" y="0" width="100" height="60"/></svg>"#);
+        let doc = crate::template::edit::new_document(Default::default());
+        let add = crate::template::edit::DetectMode::Add;
+        let imported = read_drawing(&drawing("one.svg", &one)).unwrap();
+        let (_, only) = OutlinePick::new(&doc, imported, add).ok().unwrap();
+        assert_eq!(only, 0);
+    }
+
+    #[test]
+    fn the_outline_question_shows_the_paths_and_takes_the_answer() {
+        use crate::ui::canvas::CanvasState;
+        let svg = format!(
+            r#"{SVG_HEAD}<rect x="0" y="0" width="100" height="60"/>
+              <rect x="10" y="10" width="30" height="20"/><circle cx="70" cy="30" r="8"/></svg>"#
+        );
+        let doc = crate::template::edit::new_document(Default::default());
+        let imported = read_drawing(&drawing("panel.svg", &svg)).unwrap();
+        let mode = crate::template::edit::DetectMode::Add;
+        let Err(mut pick) = OutlinePick::new(&doc, imported, mode) else {
+            panic!("asked")
+        };
+        assert_eq!(pick.options.len(), 3);
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut canvas = CanvasState::default();
+        canvas.rect = screen;
+        let frame = |pick: &mut OutlinePick, canvas: &mut CanvasState, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut act = None;
+            let mut out = ctx.run_ui(input, |ui| act = outline_step(ui.ctx(), pick, canvas));
+            out.textures_delta.clear();
+            let texts: Vec<(String, egui::Pos2)> = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
+                    _ => None,
+                })
+                .collect();
+            (act, texts)
+        };
+        // Twice: an area is sized on its first frame.
+        frame(&mut pick, &mut canvas, Vec::new());
+        let (act, texts) = frame(&mut pick, &mut canvas, Vec::new());
+        assert!(act.is_none());
+        let question = tr!("IMPORT_SHAPES_OUTLINE_QUESTION");
+        assert!(texts.iter().any(|(t, _)| t == question), "{texts:?}");
+        // The one picked drawn dotted, all brought into view.
+        assert_eq!(canvas.proposed.len(), 1);
+        assert!(pick.revealed);
+        // Another one clicked: picked.
+        let second = crate::template::edit::describe_detected(&pick.options[1].1);
+        let at = (texts.iter().find(|(t, _)| *t == second))
+            .unwrap_or_else(|| panic!("{second} in {texts:?}"))
+            .1
+            + egui::vec2(4.0, 6.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut pick,
+            &mut canvas,
+            vec![egui::Event::PointerMoved(at), button(true)],
+        );
+        frame(&mut pick, &mut canvas, vec![button(false)]);
+        assert_eq!(pick.pick, 1);
+        // Esc cancels, Enter goes on; then nothing is proposed and the page is fitted.
+        let (act, _) = frame(
+            &mut pick,
+            &mut canvas,
+            vec![key(egui::Key::Escape, Default::default())],
+        );
+        assert_eq!(act, Some(ChoiceAct::Cancel));
+        let (act, _) = frame(
+            &mut pick,
+            &mut canvas,
+            vec![key(egui::Key::Enter, Default::default())],
+        );
+        assert_eq!(act, Some(ChoiceAct::Next));
+        assert!(canvas.proposed.is_empty());
+        assert!(canvas.fit_pending);
     }
 
     #[test]

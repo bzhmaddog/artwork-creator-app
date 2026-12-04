@@ -72,6 +72,16 @@ impl ShapeKind {
         ShapeKind::Star,
     ];
 
+    /// The kinds offered while a template is edited: closed shapes only, as its outline
+    /// and holes must be (a line, a polyline or a star would only be a check error, or of
+    /// no use for a cut).
+    pub const TEMPLATE: [ShapeKind; 4] = [
+        ShapeKind::Rectangle,
+        ShapeKind::Ellipse,
+        ShapeKind::Polygon,
+        ShapeKind::RegularPolygon,
+    ];
+
     /// Translation key of its name, also the name of a new layer of this kind.
     pub fn name_key(self) -> &'static str {
         match self {
