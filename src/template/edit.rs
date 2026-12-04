@@ -746,6 +746,19 @@ fn save_reference(
     }))
 }
 
+/// Points the reference layer at its copy in the template folder `folder`, which [save]
+/// wrote and `config` (what it saved) names: read from there from now on (by **Detect
+/// shapes** on a drawing), as when the template is opened again, whatever becomes of the
+/// file it was chosen from.
+pub fn use_saved_reference(doc: &mut Document, folder: &Path, config: &TemplateConfig) {
+    if let Some(r) = &config.reference
+        && let Some(l) = reference_mut(doc)
+        && !l.broken
+    {
+        l.source = folder.join(&r.file);
+    }
+}
+
 /// Adds an element of `kind` at the top of the layer list, named after its kind, and
 /// returns its id.
 pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
@@ -1411,6 +1424,14 @@ mod tests {
         assert_eq!(r.file, "reference.svg");
         assert!(folder.join("reference.svg").is_file());
         assert_eq!((r.rotation, r.opacity, r.visible), (30.0, 0.5, true));
+        // Read from the template's copy from now on, not from the file chosen.
+        let mut kept = doc.clone();
+        use_saved_reference(&mut kept, &folder, &saved);
+        assert_eq!(
+            reference(&kept).unwrap().source,
+            folder.join("reference.svg")
+        );
+        assert_eq!(reference(&doc).unwrap().source, file);
 
         let entry = crate::template::read_entry(&folder).unwrap();
         let again = open(&entry, entry.config.clone()).unwrap();

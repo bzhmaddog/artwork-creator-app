@@ -675,6 +675,8 @@ impl ArtworkApp {
             .map_or(id, |f| f.to_string_lossy().into_owned());
         match crate::template::edit::save(&self.doc, &folder) {
             Ok(saved) => {
+                // The reference read from the template's copy, not the file chosen.
+                crate::template::edit::use_saved_reference(&mut self.doc, &folder, &saved.config);
                 // The files it lists now: the next save deletes those it no longer does.
                 // Its shapes keep their ids.
                 if let Some(e) = &mut self.doc.edited_template {
