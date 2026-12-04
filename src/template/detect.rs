@@ -1285,9 +1285,6 @@ fn grow_traced(mut t: Traced, d: f32) -> Traced {
     t
 }
 
-/// The shapes on a grayscale image at `px_per_mm`, in pixels; fails with what makes it
-/// unfit (see the module's description). Says how far it is in `progress` (from
-/// [READ_SHARE] to 1), and stops once it is canceled there.
 /// Which pixels of `img` are of the panel's tone: the image split in two tones, the
 /// background the tone of most of its edges. Fails when it has no two clear tones, or
 /// its edges aren't plain background.
@@ -1364,6 +1361,9 @@ pub fn panel_center(layer: &Layer) -> Result<P2, Problem> {
     Ok(layer.affine().apply([mid[0] * k[0], mid[1] * k[1]]))
 }
 
+/// The shapes on a grayscale image at `px_per_mm`, in pixels; fails with what makes it
+/// unfit (see the module's description). Says how far it is in `progress` (from
+/// [READ_SHARE] to 1), and stops once it is canceled there.
 fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<Detection, Problem> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     if w.min(h) < MIN_SIDE {

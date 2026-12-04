@@ -108,7 +108,11 @@ impl ArtworkApp {
                     self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
                 }
                 let rename = entry(tr_noop!("RENAME_LAYER"), Command::Rename);
-                if ui.add_enabled(has, rename).clicked() {
+                // The template's reference has no row in the list to type its name in.
+                let listed = self
+                    .selected
+                    .is_some_and(|id| !crate::template::edit::is_reference(&self.doc, id));
+                if ui.add_enabled(has && listed, rename).clicked() {
                     self.layers_panel.rename(self.selected);
                 }
                 if ui

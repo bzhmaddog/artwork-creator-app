@@ -1110,12 +1110,6 @@ impl ArtworkApp {
         self.canvas.measure = Some(crate::ui::canvas::Measure::new(id, kind));
     }
 
-    /// Adds the shapes found on the template's reference image (see `template::detect`):
-    /// its outline and its holes, one element per kind and size. A toast says what was
-    /// added, or why the image can't be read.
-    /// When the template already has shapes, asks first whether to add to them or replace
-    /// them (see [Self::template_detect_modal]). Not while the choices of the last
-    /// detection are being made.
     /// Moves the reference so the panel found on it lines up with the template's outline,
     /// or the page's middle without one (see `template::edit::center_reference_panel`); a
     /// toast says why when no panel is found.
@@ -1131,6 +1125,12 @@ impl ArtworkApp {
         }
     }
 
+    /// Adds the shapes found on the template's reference image (see `template::detect`):
+    /// its outline and its holes, one element per kind and size. A toast says what was
+    /// added, or why the image can't be read.
+    /// When the template already has shapes, asks first whether to add to them or replace
+    /// them (see [Self::template_detect_modal]). Not while the choices of the last
+    /// detection are being made.
     pub(super) fn detect_template_shapes(&mut self, ctx: &egui::Context) {
         let choosing = self
             .editing

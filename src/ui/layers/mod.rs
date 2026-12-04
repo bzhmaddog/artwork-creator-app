@@ -303,7 +303,6 @@ fn rows(doc: &Document) -> Vec<Row> {
     out
 }
 
-/// The Layers panel: the list of layers and groups, and its toolbar.
 /// The field a row's name is typed in, in place of the name: Enter or a click elsewhere
 /// keeps the name typed (unless empty), Esc keeps the old one. True when `name` changed.
 fn rename_field(ui: &mut Ui, rn: &mut Renaming, name: &mut String, stop: &mut bool) -> bool {
@@ -357,6 +356,7 @@ fn rename_field(ui: &mut Ui, rn: &mut Renaming, name: &mut String, stop: &mut bo
     false
 }
 
+/// The Layers panel: the list of layers and groups, and its toolbar.
 pub fn show(
     ui: &mut Ui,
     doc: &mut Document,
@@ -827,11 +827,12 @@ pub fn show(
     if let Some(id) = start_renaming {
         state.rename(Some(id));
     }
-    // A row renamed that is gone (deleted, undone): nothing to type.
+    // A row renamed that is gone (deleted, undone) or not in the list (the template's
+    // reference, a row of a collapsed group): nothing to type.
     if state
         .renaming
         .as_ref()
-        .is_some_and(|rn| doc.path_of(rn.id).is_none())
+        .is_some_and(|rn| !rows(doc).iter().any(|r| r.id == rn.id))
     {
         state.renaming = None;
     }

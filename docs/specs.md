@@ -394,7 +394,8 @@ Shown only while a template is edited:
 - **Vendor** and **Model** complete, while typed, with the vendors and models of the
   controllers database the official templates repository publishes (`controllers.json`,
   next to its index), inline: the first one starting with the text typed (in any case) is
-  put in the field, the part not typed selected, so typing goes on over it. The models
+  put in the field, the part not typed selected, so typing goes on over it; a name typed
+  in full is left as it is, even when longer ones start with it. The models
   are the vendor's when the vendor typed is one the database knows (by its name or another
   it sells under), else all of them. **Tab** and **Shift+Tab** go through the others
   starting with the text typed; with only one, Tab goes to the next field as usual.

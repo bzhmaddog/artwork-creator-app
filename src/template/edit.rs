@@ -1157,10 +1157,9 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
                 doc.layers.len() - 1
             }
         };
-        let empty = doc.layers[at]
-            .as_group()
-            .is_some_and(|g| g.children.is_empty());
-        if empty {
+        // Empty as [keeps_outline] sees it: no shape in it.
+        let id = doc.layers[at].id();
+        if element_bounds(doc, id).is_none() {
             let mut layer = placed_layer(doc, outline);
             added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
                 let name = variable_name("outline", "");
@@ -2060,6 +2059,44 @@ mod tests {
         let again = add_detected(&mut doc, &found);
         assert!(again.outline_kept);
         assert_eq!(again.shapes, 2);
+    }
+
+    #[test]
+    fn an_outline_element_holding_no_shape_takes_the_outline_found() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let id = add_element(&mut doc, ElementKind::Outline);
+        // Only an empty group in it: no outline yet, as keeps_outline sees it.
+        let empty = Group {
+            id: 9999,
+            name: "empty".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: Vec::new(),
+            element: None,
+        };
+        let outline = doc.node_mut(id).and_then(Node::as_group_mut).unwrap();
+        outline.children.push(Node::Group(empty));
+        assert!(!keeps_outline(&doc, DetectMode::Add));
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 10.0,
+            }),
+            groups: Vec::new(),
+            unrecognized: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert!(!added.outline_kept);
+        assert_eq!(added.shapes, 1);
+        assert!(keeps_outline(&doc, DetectMode::Add));
     }
 
     #[test]

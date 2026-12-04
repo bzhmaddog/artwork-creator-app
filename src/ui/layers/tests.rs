@@ -732,6 +732,19 @@ fn esc_or_an_empty_name_keeps_the_old_one_and_f2_starts_renaming() {
 }
 
 #[test]
+fn renaming_a_row_not_in_the_list_stops_at_once() {
+    let mut group = group_of(10, "group", vec![named(1, "inner")]);
+    if let Node::Group(g) = &mut group {
+        g.expanded = false;
+    }
+    let mut h = Harness::new(doc_with(vec![group]));
+    h.selected = Some(1);
+    h.state.rename(h.selected);
+    h.frame(vec![]);
+    assert!(h.state.renaming.is_none());
+}
+
+#[test]
 fn clicking_right_of_a_short_name_selects_the_layer() {
     let mut h = Harness::new(doc_with(vec![named(1, "a"), named(2, "b")]));
     let p = h.label("b");

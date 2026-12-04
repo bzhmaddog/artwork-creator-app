@@ -1,6 +1,6 @@
 //! A text field completing what is typed in it with a known value, inline: the first
 //! value starting with the text typed (in any case) is put in, the part not typed
-//! selected, so typing goes on over it. Tab and Shift+Tab go through the other values
+//! selected, so typing goes on over it; a value typed in full is left as it is. Tab and Shift+Tab go through the other values
 //! starting with it; with only one, Tab leaves the field as usual. Backspace or Delete
 //! takes the completion away (and it stays away until more is typed), and so does Esc,
 //! the field kept (Esc again leaves it). The value completed is kept when the field is
@@ -94,7 +94,9 @@ fn list_button(
         egui::Stroke::NONE,
     ));
     let mut picked = None;
-    egui::Popup::menu(&button)
+    // Whether this opening of the list has scrolled to the value held yet.
+    let scrolled = button.id.with("scrolled");
+    let open = egui::Popup::menu(&button)
         .width(width)
         .align(egui::RectAlign::BOTTOM_END)
         .show(|ui| {
@@ -113,9 +115,9 @@ fn list_button(
                         let item = ui.selectable_label(selected, &v);
                         if selected && item.rect.is_positive() {
                             // Once, as the list opens: the value held is in view.
-                            if ui.memory(|m| !m.data.get_temp::<bool>(item.id).unwrap_or(false)) {
+                            if ui.memory(|m| !m.data.get_temp::<bool>(scrolled).unwrap_or(false)) {
                                 item.scroll_to_me(Some(egui::Align::Center));
-                                ui.memory_mut(|m| m.data.insert_temp(item.id, true));
+                                ui.memory_mut(|m| m.data.insert_temp(scrolled, true));
                             }
                         }
                         if item.clicked() {
@@ -123,7 +125,11 @@ fn list_button(
                         }
                     }
                 });
-        });
+        })
+        .is_some();
+    if !open {
+        ui.memory_mut(|m| m.data.remove::<bool>(scrolled));
+    }
     picked
 }
 
@@ -184,10 +190,13 @@ fn field(
             .is_some_and(|r| r.sorted_cursors() == [CCursor::new(text.chars().count()); 2]);
         if !deleting && at_end && !text.is_empty() {
             let typed = text.to_lowercase();
-            state.matches = suggest(text)
-                .into_iter()
-                .filter(|v| v.to_lowercase().starts_with(&typed) && v.to_lowercase() != typed)
-                .collect();
+            let values = suggest(text);
+            // A value typed in full stays as typed, even if longer ones start with it.
+            if !values.iter().any(|v| v.to_lowercase() == typed) {
+                state.matches = (values.into_iter())
+                    .filter(|v| v.to_lowercase().starts_with(&typed))
+                    .collect();
+            }
             if let Some(first) = state.matches.first() {
                 *text = first.clone();
                 select(&ctx, id, completion(&state.typed, text));
@@ -229,7 +238,13 @@ fn select(ctx: &egui::Context, id: egui::Id, [start, end]: [CCursor; 2]) {
 mod tests {
     use super::*;
 
-    const NAMES: [&str; 3] = ["Fighting Edge", "Fighting Stick Alpha", "Flex Stick"];
+    const NAMES: [&str; 5] = [
+        "Fighting Edge",
+        "Fighting Stick Alpha",
+        "Flex Stick",
+        "Stick",
+        "Stick Pro",
+    ];
 
     /// A frame of a field holding `text`, given `events`, suggesting the names holding
     /// what it holds, listing them all; the focus asked for when `focus`. Returns
@@ -399,6 +414,20 @@ mod tests {
         );
         frame(&ctx, &mut text, vec![], false);
         assert_eq!(text, "Fighting S");
+    }
+
+    #[test]
+    fn a_value_typed_in_full_is_not_completed_with_a_longer_one() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        frame(&ctx, &mut text, vec![], true);
+        frame(&ctx, &mut text, vec![], false);
+        typed(&ctx, &mut text, "stick");
+        assert_eq!(text, "stick");
+        // Left: kept as typed.
+        frame(&ctx, &mut text, vec![key(Key::Tab, Modifiers::NONE)], false);
+        frame(&ctx, &mut text, vec![], false);
+        assert_eq!(text, "stick");
     }
 
     #[test]
