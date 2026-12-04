@@ -1286,6 +1286,8 @@ impl ArtworkApp {
     ) {
         let added = crate::template::edit::add_found(&mut self.doc, found, mode);
         self.toasts.push(detect_toast(&Ok(added)));
+        // Done: the whole page in view again, after the choices' close-ups.
+        self.canvas.fit_pending = true;
         if added.shapes > 0 {
             crate::document::shape::sync(ctx, &mut self.doc, true);
             self.dirty = true;
@@ -1376,6 +1378,8 @@ impl ArtworkApp {
             Some(ChoiceAct::Next | ChoiceAct::Cancel) => {
                 let pending = self.editing.as_mut().and_then(|e| e.detect_choices.take());
                 self.canvas.proposed.clear();
+                // Over, the shapes added or not: the whole page in view again.
+                self.canvas.fit_pending = true;
                 if act == Some(ChoiceAct::Next)
                     && let Some(p) = &pending
                     && !p.reshaping.is_empty()

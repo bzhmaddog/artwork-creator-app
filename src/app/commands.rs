@@ -107,6 +107,10 @@ impl ArtworkApp {
                 if ui.add_enabled(has, duplicate).clicked() {
                     self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
                 }
+                let rename = entry(tr_noop!("RENAME_LAYER"), Command::Rename);
+                if ui.add_enabled(has, rename).clicked() {
+                    self.layers_panel.rename(self.selected);
+                }
                 if ui
                     .add_enabled(has, entry(tr_noop!("DELETE_LAYER"), Command::Delete))
                     .clicked()
@@ -397,6 +401,7 @@ impl ArtworkApp {
             Command::Duplicate => {
                 self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
             }
+            Command::Rename => self.layers_panel.rename(self.selected),
             Command::Delete => {
                 self.dirty |= if self.point_picked() {
                     points::delete_selected(&mut self.canvas.points, &mut self.doc)

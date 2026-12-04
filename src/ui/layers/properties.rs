@@ -8,8 +8,7 @@ pub(super) const PROP_ROW_GAP: f32 = crate::ui::tokens::PROP_ROW_GAP;
 
 /// Labels on the left of the property grids: the label column is as wide as the longest,
 /// so the controls line up from one section to the next, in every language.
-pub(super) const PROP_LABELS: [&str; 30] = [
-    tr_noop!("LAYER_NAME"),
+pub(super) const PROP_LABELS: [&str; 29] = [
     tr_noop!("OPACITY"),
     tr_noop!("LAYER_POSITION"),
     tr_noop!("LAYER_SIZE"),
@@ -549,10 +548,6 @@ pub(super) fn properties(
                 |_| false,
                 |ui| {
                     prop_grid(ui, "group_props").show(ui, |ui| {
-                        ui.label(tr!("LAYER_NAME"));
-                        out.changed |= ui.text_edit_singleline(&mut g.name).changed();
-                        ui.end_row();
-
                         // A template element: its kind and line color.
                         if let Some(tag) = &mut g.element {
                             ui.label(tr!("ELEMENT_KIND"));
@@ -658,10 +653,6 @@ pub(super) fn properties(
                 |_| false,
                 |ui| {
                     prop_grid(ui, "layer_props").show(ui, |ui| {
-                        ui.label(tr!("LAYER_NAME"));
-                        out.changed |= ui.text_edit_singleline(&mut layer.name).changed();
-                        ui.end_row();
-
                         if !plain || reference {
                             ui.label(tr!("OPACITY"));
                             out.changed |= ui

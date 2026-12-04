@@ -93,6 +93,31 @@ pub struct LayersPanel {
     /// In the template editor, each shape as the template was last saved (or opened),
     /// by layer id: Reset puts a shape back to it. Set by the app.
     pub saved_shapes: HashMap<u64, SavedShape>,
+    /// The row whose name is being typed in the list, and the name typed.
+    pub renaming: Option<Renaming>,
+}
+
+/// A row's name being typed in the list (double-click or F2).
+#[derive(Clone, Debug)]
+pub struct Renaming {
+    pub id: u64,
+    pub text: String,
+    /// Just started: the field takes the focus, its text selected.
+    pub new: bool,
+}
+
+impl LayersPanel {
+    /// Starts typing the name of `id` in the list.
+    pub fn rename(&mut self, id: Option<u64>) {
+        if let Some(id) = id {
+            self.renaming = Some(Renaming {
+                id,
+                text: String::new(),
+                new: true,
+            });
+            self.scroll_to_selected = true;
+        }
+    }
 }
 
 /// A template shape's place and size as last saved: what Reset puts back.
@@ -279,6 +304,59 @@ fn rows(doc: &Document) -> Vec<Row> {
 }
 
 /// The Layers panel: the list of layers and groups, and its toolbar.
+/// The field a row's name is typed in, in place of the name: Enter or a click elsewhere
+/// keeps the name typed (unless empty), Esc keeps the old one. True when `name` changed.
+fn rename_field(ui: &mut Ui, rn: &mut Renaming, name: &mut String, stop: &mut bool) -> bool {
+    let id = egui::Id::unique(("layer_rename", rn.id));
+    let first = std::mem::take(&mut rn.new);
+    if first {
+        rn.text = name.clone();
+    }
+    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let r = ui.add_sized(
+        size,
+        egui::TextEdit::singleline(&mut rn.text)
+            .id(id)
+            .margin(vec2(2.0, 1.0)),
+    );
+    if first {
+        r.request_focus();
+        let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        edit.cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(rn.text.chars().count()),
+            )));
+        edit.store(ui.ctx(), id);
+        return false;
+    }
+    // Esc stays with the field, so that nothing else (ending a comparison) takes it.
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                escape: true,
+                ..Default::default()
+            },
+        )
+    });
+    if r.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        r.surrender_focus();
+        *stop = true;
+        return false;
+    }
+    if r.has_focus() {
+        return false;
+    }
+    *stop = true;
+    let typed = rn.text.trim();
+    if r.lost_focus() && !typed.is_empty() && typed != name.as_str() {
+        *name = typed.to_owned();
+        return true;
+    }
+    false
+}
+
 pub fn show(
     ui: &mut Ui,
     doc: &mut Document,
@@ -434,6 +512,8 @@ pub fn show(
     // Layer list, top of the stack first.
     let mut pending_drop = None;
     let mut pending_duplicate = None;
+    let mut start_renaming = None;
+    let mut stop_renaming = false;
     let mut pending_edit = None;
     let mut pending_clip = None;
     // The list takes the rest of the panel's height.
@@ -519,7 +599,9 @@ pub fn show(
                     let broken = node.as_layer().filter(|l| l.broken);
                     let missing = broken.map(|l| l.source.display().to_string());
                     let name = name_mut(node);
-                    {
+                    if let Some(rn) = state.renaming.as_mut().filter(|rn| rn.id == row.id) {
+                        out.changed |= rename_field(ui, rn, name, &mut stop_renaming);
+                    } else {
                         let mut text = RichText::new(name.as_str());
                         if missing.is_some() || orphan {
                             text = text.color(ui.visuals().error_fg_color);
@@ -530,7 +612,7 @@ pub fn show(
                         let label = name.clone();
                         // The name takes the rest of the row, so short names are as easy to
                         // click (and drag) as long ones. No frame of its own: the whole row
-                        // shows hover and selection. Renaming is done in Properties.
+                        // shows hover and selection. A double-click or F2 renames it in place.
                         // Linked to variables that no longer exist (a group: inside it): a
                         // badge at the right end of the row, after the name.
                         let gone = broken_links.get(&row.id);
@@ -591,6 +673,13 @@ pub fn show(
                             {
                                 pending_duplicate = Some(row.id);
                             }
+                            if ui
+                                .add(entry(tr_noop!("RENAME_LAYER"), Command::Rename))
+                                .clicked()
+                            {
+                                *selected = Some(row.id);
+                                start_renaming = Some(row.id);
+                            }
                             // A template has no stacking order to clip with.
                             if !state.template_mode {
                                 let clip = entry(tr_noop!("CLIP_TO_LAYER_BELOW"), Command::Clip)
@@ -622,6 +711,10 @@ pub fn show(
                         };
                         if r.clicked() {
                             *selected = Some(row.id);
+                        }
+                        if r.double_clicked() {
+                            *selected = Some(row.id);
+                            start_renaming = Some(row.id);
                         }
                     }
                 });
@@ -727,6 +820,20 @@ pub fn show(
     // A press in the list gives it the arrow keys, a press anywhere else takes them back.
     if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin())) {
         state.list_focused = p.is_some_and(|p| list.inner_rect.contains(p));
+    }
+    if stop_renaming {
+        state.renaming = None;
+    }
+    if let Some(id) = start_renaming {
+        state.rename(Some(id));
+    }
+    // A row renamed that is gone (deleted, undone): nothing to type.
+    if state
+        .renaming
+        .as_ref()
+        .is_some_and(|rn| doc.path_of(rn.id).is_none())
+    {
+        state.renaming = None;
     }
     if let Some((id, target)) = pending_drop {
         out.changed |= drop_node(doc, id, target);

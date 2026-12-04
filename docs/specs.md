@@ -447,7 +447,8 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 
 - The Layers panel, renamed **Elements** while a template is edited. Each element is a
   group (Outline, Action buttons...), its shapes inside. A group's Properties show its
-  element's **Kind** and set its color.
+  element's **Kind** and set its color. Elements and shapes are renamed in the list, as
+  layers are (double-click or F2).
 - The Element button (a folder with a plus) adds one (Outline is grayed out once the
   template has one: a template has a single outline). Shapes are added from the canvas'
   tool bar (see [Template tool bar](#template-tool-bar)).
@@ -610,7 +611,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   fit picked again brings it back. When the outline is dismissed, no outline is added.
   **Next** (Enter) goes to the next
   choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
-  **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. A round hole
+  **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. Once it is
+  over (the shapes added, or the choices canceled), the view fits the page again, as
+  after the close-ups on the shapes asked about. A round hole
   with fully rounded corners is always a circle, without asking. The outline goes into
   the outline element when it is empty. When shapes are added to a template whose
   outline element already has shapes, its outline is kept: the one found isn't asked
@@ -741,6 +744,11 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 ### The list
 
 - Each row has a thumbnail, the name, an eye (show / hide) and a padlock (lock / unlock).
+- **Rename** a layer or group (also a group's layers, and in the template editor an
+  element or its shapes) in the list: double-click its name, press **F2** for the
+  selected row, or choose Rename in its right-click menu or the Edit menu. The name
+  becomes a field, its text selected; Enter or a click elsewhere keeps the name typed
+  (an empty one is ignored), Esc keeps the old one.
 - Rows are dragged to reorder or to move into or out of a group; the buttons move the
   selection up, down, to the top or the bottom of its group.
 - Marks on a row: a bent arrow for a layer clipped to the one below; ⚠ for an image that
@@ -785,7 +793,7 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 
 Shows the selected layer or group (or says to select one):
 
-- **General**: name, position (x, y), size (w, h) with an aspect-ratio lock, rotation with
+- **General**: position (x, y), size (w, h) with an aspect-ratio lock, rotation with
   its angle dial, 3D tilt and perspective, opacity, blend mode, clip to layer below, Flip H
   / Flip V, **Fit page** (cover the whole page), **Fit template** (cover the template
   outline), **Reset** (fit inside the page, no rotation), Reset distortion, Reset 3D tilt,
@@ -1657,6 +1665,7 @@ The default keys:
 | Place a smooth point while drawing | Press and drag |
 | Cut / Copy / Paste layer | Ctrl+X / Ctrl+C / Ctrl+V |
 | Duplicate | Ctrl+D |
+| Rename the selected layer or group in the list | F2, or double-click its name |
 | Group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
