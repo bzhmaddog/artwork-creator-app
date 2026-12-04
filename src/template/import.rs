@@ -385,8 +385,16 @@ fn holes_of(rings: &[Vec<V>], outline: usize) -> (Vec<usize>, usize) {
 /// outline. Lines that don't close and specks are counted as left out; a path drawn twice
 /// is kept once.
 pub fn prepare(items: Vec<Item>) -> Imported {
+    /// A path kept, with its ring, area and bounds.
+    struct Kept {
+        item: Item,
+        ring: Vec<V>,
+        area: f64,
+        lo: V,
+        hi: V,
+    }
     let mut ignored = 0;
-    let mut kept: Vec<(Item, Vec<V>, f64)> = Vec::new();
+    let mut kept: Vec<Kept> = Vec::new();
     for item in items {
         match &item {
             Item::Point(_) => continue,
@@ -403,19 +411,26 @@ pub fn prepare(items: Vec<Item>) -> Imported {
             continue;
         }
         let a = area(&ring);
-        let twice = kept.iter().any(|(_, r, b)| {
-            let (klo, khi) = bounds(r);
+        let twice = kept.iter().any(|k| {
             let close = |p: V, q: V| {
                 (p[0] - q[0]).abs() <= SAME_PATH_MM && (p[1] - q[1]).abs() <= SAME_PATH_MM
             };
-            close(lo, klo) && close(hi, khi) && (a - b).abs() <= SAME_AREA * a.max(*b) + 1e-6
+            close(lo, k.lo)
+                && close(hi, k.hi)
+                && (a - k.area).abs() <= SAME_AREA * a.max(k.area) + 1e-6
         });
         if !twice {
-            kept.push((item, ring, a));
+            kept.push(Kept {
+                item,
+                ring,
+                area: a,
+                lo,
+                hi,
+            });
         }
     }
-    kept.sort_by(|a, b| b.2.total_cmp(&a.2));
-    let rings: Vec<Vec<V>> = kept.iter().map(|k| k.1.clone()).collect();
+    kept.sort_by(|a, b| b.area.total_cmp(&a.area));
+    let rings: Vec<Vec<V>> = kept.iter().map(|k| k.ring.clone()).collect();
     let mut candidates: Vec<(usize, usize)> = (0..kept.len().min(MAX_CANDIDATES))
         .map(|i| {
             let inside = (0..rings.len())
@@ -427,7 +442,7 @@ pub fn prepare(items: Vec<Item>) -> Imported {
     // The most enclosed first; the larger among those enclosing as many.
     candidates.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     Imported {
-        items: kept.into_iter().map(|k| k.0).collect(),
+        items: kept.into_iter().map(|k| k.item).collect(),
         rings,
         candidates: candidates.into_iter().map(|c| c.0).collect(),
         ignored,
@@ -448,15 +463,11 @@ impl Imported {
         }
     }
 
-    /// Each path offered as the outline, as it would be made, the first placed with its
-    /// middle at `at` and the others where they lie from it: what the user chooses from.
+    /// Each path offered as the outline, as it would be made, placed where [Self::shapes]
+    /// puts it once chosen (its middle at `at`): what the user chooses from.
     pub fn candidate_shapes(&self, at: P2) -> Vec<(usize, Placed)> {
-        let Some(&first) = self.candidates.first() else {
-            return Vec::new();
-        };
-        let frame = self.frame(first, at);
         (self.candidates.iter())
-            .filter_map(|&i| Some((i, self.fits(i, frame).into_iter().next()?)))
+            .filter_map(|&i| Some((i, self.fits(i, self.frame(i, at)).into_iter().next()?)))
             .collect()
     }
 
@@ -501,7 +512,7 @@ impl Imported {
         });
         asked.extend(asked_holes);
         shapes.choices = asked;
-        shapes.groups = detect::group(sure);
+        shapes.groups = detect::group_exact(sure);
         shapes
     }
 
@@ -745,6 +756,9 @@ mod tests {
         );
         let groups = sizes(&shapes);
         assert_eq!(groups, vec![(1, "Circle Ø7.1 mm".to_owned())]);
+        // Its exact size, 20 points, not rounded.
+        let d = shapes.groups[0][0].dimensions_box()[0];
+        assert!((d - 20.0 * 25.4 / 72.0).abs() < 1e-3, "{d}");
         // Right of the middle by 2.5 points, y down on the page.
         let c = shapes.groups[0][0].center();
         assert!(
@@ -893,17 +907,17 @@ mod tests {
         assert_eq!(imported.candidates.len(), 2);
         let options = imported.candidate_shapes([100.0, 100.0]);
         assert_eq!(options.len(), 2);
-        // The larger first, its middle where asked; the other where it lies from it.
+        // The larger first; each with its middle where asked, where it goes once chosen.
         assert!(options[0].1.is_circle());
-        let (a, b) = (options[0].1.center(), options[1].1.center());
-        assert!(
-            (a[0] - 100.0).abs() < 0.01 && (a[1] - 100.0).abs() < 0.01,
-            "{a:?}"
-        );
-        assert!(
-            (b[0] - 110.0).abs() < 0.01 && (b[1] - 100.0).abs() < 0.01,
-            "{b:?}"
-        );
+        for (i, option) in &options {
+            let c = option.center();
+            assert!(
+                (c[0] - 100.0).abs() < 0.01 && (c[1] - 100.0).abs() < 0.01,
+                "{c:?}"
+            );
+            let chosen = imported.shapes(*i, [100.0, 100.0]).outline;
+            assert_eq!(chosen.as_ref(), Some(option));
+        }
         // Nothing to offer without a closed path; no shapes for a path that isn't there.
         assert!(prepare(Vec::new()).candidate_shapes([0.0; 2]).is_empty());
         let none = imported.shapes(99, [0.0; 2]);

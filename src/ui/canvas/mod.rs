@@ -135,9 +135,6 @@ impl CanvasState {
         self.bar_rect
     }
 
-    /// Frames the page area from `lo` to `hi` (mm) for something the user is asked about,
-    /// clear of `bottom` points along the canvas' bottom edge (a bar over it): centered,
-    /// zoomed in close: it fills about half the view (with up to `MAX_ROOM_MM` around it,
     /// Brings the page area from `lo` to `hi` (mm) into view, the zoom kept unless it must
     /// change: left as it is when it is already in sight (clear of the canvas' edges),
     /// moved to the middle when it fits at this zoom, else zoomed out to fit it (as

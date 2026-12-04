@@ -412,6 +412,8 @@ pub fn show(
                 state.hint(tr!("DETECT_TEMPLATE_SHAPES"), Command::DetectShapes)
                     + "\n"
                     + tr!("DETECT_TEMPLATE_SHAPES_HINT")
+            } else if reference.is_some_and(|r| r.broken) {
+                tr!("REFERENCE_IMAGE_UNREADABLE").to_owned()
             } else if reference.is_some() {
                 tr!("DETECT_SHAPES_NOT_IMAGE").to_owned()
             } else {

@@ -191,8 +191,8 @@ impl Placed {
     fn size(&self) -> P2 {
         match self {
             Placed::Ellipse { size, .. } | Placed::Rect { size, .. } => *size,
-            Placed::Polygon { points, .. } => {
-                let (lo, hi) = bounds_of(points);
+            Placed::Polygon { .. } => {
+                let (lo, hi) = self.polygon_bounds();
                 [hi[0] - lo[0], hi[1] - lo[1]]
             }
         }
@@ -202,10 +202,18 @@ impl Placed {
     pub fn center(&self) -> P2 {
         match self {
             Placed::Ellipse { center, .. } | Placed::Rect { center, .. } => *center,
-            Placed::Polygon { points, .. } => {
-                let (lo, hi) = bounds_of(points);
+            Placed::Polygon { .. } => {
+                let (lo, hi) = self.polygon_bounds();
                 [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]
             }
+        }
+    }
+
+    /// A polygon's bounds, curves and all: its corners alone when its sides are straight.
+    fn polygon_bounds(&self) -> (P2, P2) {
+        match self {
+            Placed::Polygon { points, handles } if handles.is_empty() => bounds_of(points),
+            _ => bounds_of(&self.outline()),
         }
     }
 
@@ -767,18 +775,67 @@ pub fn group(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
     group_typed(holes.into_iter().map(|p| (p, false)).collect())
 }
 
-/// As [group], each hole saying whether the user typed its sizes: a group with such
-/// holes gets their average size instead, the sizes typed kept as they are.
-pub fn group_typed(mut holes: Vec<(Placed, bool)>) -> Vec<Vec<Placed>> {
-    let area = |p: &Placed| p.size()[0] * p.size()[1];
-    holes.sort_by(|(a, _), (b, _)| kind(a).cmp(&kind(b)).then(area(b).total_cmp(&area(a))));
-    let mut groups: Vec<Vec<(Placed, bool)>> = Vec::new();
-    for h in holes {
+/// Holes of the same kind and size (within [EXACT_SIZE_MM]) in groups, the largest
+/// first, their sizes kept as they are: for shapes read from a drawing, whose sizes are
+/// exact, unlike those measured on an image.
+pub fn group_exact(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
+    let same = |a: f32, b: f32| (a - b).abs() <= EXACT_SIZE_MM;
+    let mut groups: Vec<Vec<Placed>> = by_kind_and_size(
+        holes,
+        |p| p,
+        |a, b| {
+            !a.is_polygon()
+                && kind(a) == kind(b)
+                && same(a.size()[0], b.size()[0])
+                && same(a.size()[1], b.size()[1])
+                && same(radius_of(a), radius_of(b))
+        },
+    );
+    groups.sort_by(|a, b| area(&b[0]).total_cmp(&area(&a[0])));
+    groups
+}
+
+/// Sizes read from a drawing this close (mm) are one size.
+const EXACT_SIZE_MM: f32 = 0.01;
+
+/// A shape's area as its bounds have it.
+fn area(p: &Placed) -> f32 {
+    p.size()[0] * p.size()[1]
+}
+
+/// A rectangle's corner radius; 0 for other shapes.
+fn radius_of(p: &Placed) -> f32 {
+    match p {
+        Placed::Rect { radius, .. } => *radius,
+        Placed::Ellipse { .. } | Placed::Polygon { .. } => 0.0,
+    }
+}
+
+/// `items` (their shapes `shape` gives) sorted by kind, then the largest first, and cut
+/// where two in a row aren't `alike`.
+fn by_kind_and_size<T>(
+    mut items: Vec<T>,
+    shape: impl Fn(&T) -> &Placed,
+    alike: impl Fn(&Placed, &Placed) -> bool,
+) -> Vec<Vec<T>> {
+    items.sort_by(|a, b| {
+        let (a, b) = (shape(a), shape(b));
+        kind(a).cmp(&kind(b)).then(area(b).total_cmp(&area(a)))
+    });
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    for h in items {
         match groups.last_mut() {
-            Some(g) if alike(&g[0].0, &h.0) => g.push(h),
+            Some(g) if alike(shape(&g[0]), shape(&h)) => g.push(h),
             _ => groups.push(vec![h]),
         }
     }
+    groups
+}
+
+/// As [group], each hole saying whether the user typed its sizes: a group with such
+/// holes gets their average size instead, the sizes typed kept as they are.
+pub fn group_typed(holes: Vec<(Placed, bool)>) -> Vec<Vec<Placed>> {
+    let groups = by_kind_and_size(holes, |(p, _)| p, alike);
     let mut groups: Vec<Vec<Placed>> = groups
         .into_iter()
         .map(|g| {
@@ -1027,14 +1084,7 @@ fn even_out(g: &mut [Placed], by: &[Placed]) {
     {
         let mean = |i: usize| by.iter().map(|p| p.size()[i]).sum::<f32>() / n;
         let size = [mean(0), mean(1)];
-        let radius = by
-            .iter()
-            .map(|p| match p {
-                Placed::Rect { radius, .. } => *radius,
-                Placed::Ellipse { .. } | Placed::Polygon { .. } => 0.0,
-            })
-            .sum::<f32>()
-            / n;
+        let radius = by.iter().map(radius_of).sum::<f32>() / n;
         for p in g.iter_mut() {
             p.set_size(size);
             if let Placed::Rect { radius: r, .. } = p {
@@ -1683,6 +1733,17 @@ mod tests {
         assert!((right - 13.75).abs() < 0.01, "{right}");
         assert!(d.edge_distance([13.75, 5.0]) < 0.05);
         assert!((d.edge_distance([5.0, 5.0]) - 5.0).abs() < 1e-4);
+        // Its bounds follow the curve: 13.75 wide, its middle right of the corners'.
+        let size = d.dimensions_box();
+        assert!(
+            (size[0] - 13.75).abs() < 0.01 && (size[1] - 10.0).abs() < 1e-4,
+            "{size:?}"
+        );
+        let c = d.center();
+        assert!(
+            (c[0] - 6.875).abs() < 0.01 && (c[1] - 5.0).abs() < 1e-4,
+            "{c:?}"
+        );
         // A corner given twice: a side of no length, as far as its point.
         let twice = Placed::Polygon {
             points: vec![[0.0, 0.0], [0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
@@ -2542,6 +2603,30 @@ mod tests {
         };
         assert!(!e.is_circle());
         assert_eq!(group(vec![e.clone(), e]).len(), 1);
+    }
+
+    #[test]
+    fn holes_read_from_a_drawing_keep_their_exact_sizes() {
+        let circle = |x: f32, d: f32| Placed::Ellipse {
+            center: [x, 0.0],
+            size: [d, d],
+            rotation: 0.0,
+        };
+        // Ø22 and Ø23 are alike for sizes measured on an image, not for exact ones.
+        let groups = group_exact(vec![
+            circle(0.0, 22.0),
+            circle(30.0, 23.0),
+            circle(60.0, 7.056),
+        ]);
+        let sizes: Vec<Vec<f32>> = (groups.iter())
+            .map(|g| g.iter().map(|p| p.size()[0]).collect())
+            .collect();
+        assert_eq!(sizes, vec![vec![23.0], vec![22.0], vec![7.056]]);
+        // The same size, within a hundredth: one group, each its own size.
+        let groups = group_exact(vec![circle(0.0, 10.0), circle(30.0, 10.005)]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0][1].size()[0], 10.0);
+        assert_eq!(group(vec![circle(0.0, 22.0), circle(30.0, 23.0)]).len(), 1);
     }
 
     #[test]
