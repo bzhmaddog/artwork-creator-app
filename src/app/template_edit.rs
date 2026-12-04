@@ -451,6 +451,8 @@ impl ArtworkApp {
                     .filter(|v| template::is_valid_version(v))
                     .unwrap_or_else(|| template::FIRST_VERSION.to_owned()),
             );
+            // The same files at the same version: verified if its source is.
+            config.verified = entry.verified();
             (None, Some(entry.clone()))
         };
         let doc = match crate::template::edit::open(entry, config) {

@@ -263,6 +263,9 @@ pub struct PropertiesForm {
     name: String,
     description: String,
     version: String,
+    /// Printed and checked on the controller, at this version: cleared when the version
+    /// is changed.
+    verified: bool,
     /// The page it is made for; `None` leaves the project's as it is.
     page: Option<PageSize>,
     /// For a custom page: width and height as given, in mm.
@@ -298,6 +301,7 @@ impl PropertiesForm {
             name: config.name.clone().unwrap_or_default(),
             description: config.description.clone().unwrap_or_default(),
             version: config.version.clone().unwrap_or_default(),
+            verified: config.verified,
             page,
             custom_mm,
             orientation,
@@ -315,6 +319,7 @@ impl PropertiesForm {
         config.name = non_empty(&self.name);
         config.description = non_empty(&self.description);
         config.version = non_empty(&self.version);
+        config.verified = self.verified;
         if self.page_error.is_none() {
             let size = self.page.map(|p| match p {
                 PageSize::Custom => PageSizeConfig::Mm(self.custom_mm),
@@ -486,9 +491,17 @@ impl PropertiesForm {
                 });
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VERSION"));
-                field_error(ui, version_error.as_deref(), |ui| {
+                let version = field_error(ui, version_error.as_deref(), |ui| {
                     text_field(ui, &mut self.version, tr!("TEMPLATE_VERSION_HINT"))
                 });
+                // Verified at the version it had: another version isn't, until checked.
+                if version.changed() {
+                    self.verified = false;
+                }
+                ui.end_row();
+                ui.label(tr!("TEMPLATE_VERIFIED"));
+                ui.checkbox(&mut self.verified, tr!("TEMPLATE_VERIFIED_CHECKBOX"))
+                    .on_hover_text(tr!("TEMPLATE_VERIFIED_FORM_HINT"));
                 ui.end_row();
                 // A copy: the template it was made from, kept as it is.
                 if let Some(source) = &self.config.source {
@@ -592,6 +605,48 @@ mod tests {
             config.page.unwrap().size,
             Some(PageSizeConfig::Mm([300.0, 200.0]))
         );
+    }
+
+    #[test]
+    fn changing_the_version_unticks_verified() {
+        let ctx = egui::Context::default();
+        let mut form = PropertiesForm::new(&config(
+            r#"{ "name": "X", "description": "D", "version": "1.0", "verified": true }"#,
+        ));
+        assert!(form.config().verified);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        // A frame with `events`: the settings changed, and where "1.0" is drawn.
+        let run = |form: &mut PropertiesForm, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut changed = None;
+            let mut out = ctx.run_ui(input, |ui| changed = form.show(ui, None, "", None).0);
+            out.textures_delta.clear();
+            let at = (out.shapes.iter()).find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "1.0" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            (changed, at)
+        };
+        let (_, at) = run(&mut form, Vec::new());
+        let at = at.expect("the version field");
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(&mut form, vec![egui::Event::PointerMoved(at), button(true)]);
+        run(&mut form, vec![button(false)]);
+        let (changed, _) = run(&mut form, vec![egui::Event::Text("1".into())]);
+        let changed = changed.expect("the version typed");
+        assert_ne!(changed.version.as_deref(), Some("1.0"));
+        assert!(!changed.verified);
     }
 
     #[test]

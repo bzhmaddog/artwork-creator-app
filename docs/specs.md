@@ -269,7 +269,9 @@ built-in file browser, a message or a dialog is shown.
   preview drawn from the template itself (its page in white, its elements in their colors
   centered on it as a project places them, the outline on top), its name after the mark of
   its origin as the template list shows it (the app's icon for a provided template, a
-  padlock for a read-only one, a person for yours; told in full on hover), its version, **Export...**
+  padlock for a read-only one, a person for yours; told in full on hover), its version
+  (followed by **Verified**, a check in the tip color, when it was printed and checked on
+  the controller: see `verified` in [Template file format](#template-file-format)), **Export...**
   (writes it into a zip file, see [Importing and exporting
   templates](#importing-and-exporting-templates)) and **Delete...** (not for a provided
   template, which the app never changes: grayed out, its tooltip says why): it asks first, as **Delete template...** does, and when the open project uses the template,
@@ -278,12 +280,14 @@ built-in file browser, a message or a dialog is shown.
   are listed again.
 - **Available** shows the templates of one repository at a time, picked in its drop-down
   (the official one by default), as cards grouped by vendor (those without one first):
-  thumbnail, name, description, latest version, and "Installed" when a template of the same
+  thumbnail, name, description, latest version (with **Verified** when the index marks it
+  so, `"verified": true`), and "Installed" when a template of the same
   vendor and name, or this one, is installed read-only or provided (not one of yours, such
   as an editable copy). The search box matches the id, name, vendor
   and description. A card opens the template's page: its thumbnail large, the version to
   install (the latest by default; a drop-down lists those that work in this version of the
-  app), the installed version, what changed in each version, and **Install**.
+  app; **Verified** beside it when the one picked is), the installed version, what changed
+  in each version (each verified one marked so), and **Install**.
 - **Install** downloads the zip, checks its size and SHA-256 against the index, and imports
   it as **Import template...** does (see above), into a folder named by its id in the
   repository (`cosmox-t16`): checked first, read-only or as an editable copy as chosen in
@@ -291,8 +295,9 @@ built-in file browser, a message or a dialog is shown.
   is installed. The window stays open; closing it during the download doesn't stop the
   install (opened again, it shows the download going on). It is hidden while
   **Compare** shows both on the canvas. The template's folder gets a `source.json`: the
-  repository's address, its id and version, and a fingerprint of its files as installed
-  (one kept beside another under a copy's name gets none).
+  repository's address, its id and version, whether the index said that version was
+  verified (`"verified": true`, written only then), and a fingerprint of its files as
+  installed (one kept beside another under a copy's name gets none).
 - **Repositories** lists the repositories (name, address, number of templates); type a
   template list's address and **Add repository** (it must be readable), or **Remove** one,
   the official one too; its templates stay installed. The list is kept in
@@ -391,6 +396,10 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
+- **Verified**: a checkbox, "Printed and checked on the controller", ticked once this
+  version was printed and fits. Changing the version clears it, as a new version isn't
+  verified until printed again. A copy made to edit a template keeps it, being the same
+  files at the same version. Saved as `verified` in `template.json`.
 - **Vendor** and **Model** complete, while typed, with the vendors and models of the
   controllers database the official templates repository publishes (`controllers.json`,
   next to its index), inline: the first one starting with the text typed (in any case) is
@@ -699,6 +708,7 @@ group's `id` (the app always writes its fields in the order shown below):
   "vendor": "Cosmox",
   "description": "16-button arcade controller",
   "version": "1.1",
+  "verified": true,
   "page": { "size": "A4", "orientation": "landscape" },
   "elements": [
     { "kind": "outline", "id": "outline", "name": "Outline", "color": "#ff00ff" },
@@ -728,6 +738,12 @@ group's `id` (the app always writes its fields in the order shown below):
   `orientation` is `landscape` or `portrait`.
 - `version` (such as `"1.2"`) tells versions of a template apart for people; the app tells
   them apart by their files' contents in any case.
+- `verified`: `true` when this version was printed and checked on the controller (it
+  fits); absent (the app writes nothing then) or `false` when not. It belongs to the
+  version: the Template properties panel clears it when the version changes. A template
+  repository's release copies it into its index; a template installed read-only from a
+  repository is also verified when the index said so (its `source.json`), as a version
+  can be marked there after its release.
 - `description`, `texts` and `engines` are optional in a `template.json`, for template
   repositories (see [docs/template-repository.md](template-repository.md)); the editor
   only saves a template with a description. `description` is one line in English

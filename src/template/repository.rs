@@ -10,7 +10,7 @@
 //!     "id": "cosmox-t16", "name": "T16", "vendor": "Cosmox", "model": "T16",
 //!     "description": "16-button arcade controller", "latest": "1.2",
 //!     "versions": [{"version": "1.2", "released": "2026-12-05", "changes": "...",
-//!         "engines": {"app": ">=0.24.0"},
+//!         "verified": true, "engines": {"app": ">=0.24.0"},
 //!         "thumbnail": {"url": "https://...", "sha256": "...", "size": 24000},
 //!         "file": {"url": "https://.../cosmox-t16.zip", "sha256": "...", "size": 6789}}]
 //! }]}
@@ -87,6 +87,9 @@ pub struct Version {
     /// What changed in it.
     #[serde(default)]
     pub changes: String,
+    /// It was printed and checked on the controller: it fits. Not verified when absent.
+    #[serde(default)]
+    pub verified: bool,
     #[serde(default)]
     pub engines: Engines,
     /// A picture of it; one that can't be read is left out, the version kept.
@@ -349,6 +352,7 @@ pub fn download(
         id: entry.id.clone(),
         version: version.version.clone(),
         fingerprint: String::new(),
+        verified: version.verified,
     });
     Ok(imported)
 }
@@ -364,6 +368,10 @@ pub struct Source {
     /// `TemplateFiles::fingerprint` of its files as installed: they changed since if it
     /// differs.
     pub fingerprint: String,
+    /// The repository said the version installed was verified (printed and checked on the
+    /// controller) when it was installed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verified: bool,
 }
 
 impl Source {
@@ -462,6 +470,34 @@ mod tests {
             "thumbnail": {"url": "thumbnails/t.jpg", "sha256": SHA, "size": 10},
             "file": {"url": file, "sha256": SHA, "size": 10}
         })
+    }
+
+    #[test]
+    fn a_version_is_verified_only_when_the_index_says_so() {
+        let mut checked = version("1.1", "files/a.zip");
+        checked["verified"] = true.into();
+        let json = serde_json::json!({
+            "format": 1, "name": "Test",
+            "templates": [{"id": "a", "name": "A", "latest": "1.1",
+                "versions": [version("1.0", "files/a.zip"), checked]}]
+        });
+        let index = parse(&json.to_string(), "http://127.0.0.1/templates.json").unwrap();
+        let verified: Vec<(&str, bool)> = (index.templates[0].offered().iter())
+            .map(|v| (v.version.as_str(), v.verified))
+            .collect();
+        assert_eq!(verified, [("1.1", true), ("1.0", false)]);
+        // source.json says so only when it was.
+        let mut source = Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "a".into(),
+            version: "1.0".into(),
+            fingerprint: String::new(),
+            verified: false,
+        };
+        assert!(!serde_json::to_string(&source).unwrap().contains("verified"));
+        source.verified = true;
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(serde_json::from_str::<Source>(&json).unwrap().verified);
     }
 
     #[test]

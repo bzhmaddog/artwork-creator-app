@@ -133,6 +133,9 @@ pub struct Manager {
     /// The previews of the installed templates, by folder, read in the background the
     /// first time they are shown.
     previews: HashMap<std::path::PathBuf, Preview>,
+    /// The folders of the installed templates whose version is verified (see
+    /// `TemplateEntry::verified`), read when they are listed.
+    verified: std::collections::HashSet<std::path::PathBuf>,
     /// The template whose Delete... was clicked, by folder.
     delete: Option<String>,
     /// The template whose Export... was clicked, by folder.
@@ -200,6 +203,7 @@ impl Manager {
             templates: Vec::new(),
             installed_filter: String::new(),
             previews: HashMap::new(),
+            verified: Default::default(),
             delete: None,
             export: None,
             import_key: None,
@@ -214,6 +218,10 @@ impl Manager {
             .cloned()
             .collect();
         self.previews.clear();
+        self.verified = (self.templates.iter())
+            .filter(|t| t.verified())
+            .map(|t| t.folder.clone())
+            .collect();
         let lower = |s: &str| s.trim().to_lowercase();
         self.installed = (templates.iter())
             .filter(|t| matches!(t.origin, Origin::Installed | Origin::Provided))
@@ -493,6 +501,7 @@ impl Manager {
     /// clicked.
     fn installed_card(&mut self, ui: &mut Ui, t: &TemplateEntry) -> Option<CardAction> {
         let mut action = None;
+        let verified = self.verified.contains(&t.folder);
         let preview = self.preview(t);
         let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
         let hint = match t.origin {
@@ -513,6 +522,9 @@ impl Manager {
                 ui.horizontal(|ui| {
                     if let Some(v) = &t.version {
                         ui.weak(v);
+                    }
+                    if verified {
+                        verified_mark(ui);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // Not one provided with the app: the app never changes those.
@@ -667,6 +679,9 @@ impl Manager {
                 ui.horizontal(|ui| {
                     if let Some(v) = &version {
                         ui.weak(&v.version);
+                        if v.verified {
+                            verified_mark(ui);
+                        }
                     }
                     if installed.is_some() {
                         ui.weak(tr!("TEMPLATE_INSTALLED_MARK"));
@@ -721,17 +736,22 @@ impl Manager {
                                 }
                                 ui.label(tr!("TEMPLATE_VERSION_LABEL"));
                                 let shown = picked.as_ref().map(|v| v.version.clone());
-                                egui::ComboBox::from_id_salt("template_version")
-                                    .width(VERSION_WIDTH)
-                                    .selected_text(shown.clone().unwrap_or_default())
-                                    .show_ui(ui, |ui| {
-                                        for v in t.offered() {
-                                            let on = shown.as_deref() == Some(&v.version);
-                                            if ui.selectable_label(on, &v.version).clicked() {
-                                                pick = Some(v.version.clone());
+                                ui.horizontal(|ui| {
+                                    egui::ComboBox::from_id_salt("template_version")
+                                        .width(VERSION_WIDTH)
+                                        .selected_text(shown.clone().unwrap_or_default())
+                                        .show_ui(ui, |ui| {
+                                            for v in t.offered() {
+                                                let on = shown.as_deref() == Some(&v.version);
+                                                if ui.selectable_label(on, &v.version).clicked() {
+                                                    pick = Some(v.version.clone());
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                    if picked.as_ref().is_some_and(|v| v.verified) {
+                                        verified_mark(ui);
+                                    }
+                                });
                                 ui.end_row();
                                 if let Some(installed) = &installed {
                                     ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
@@ -763,6 +783,9 @@ impl Manager {
                         ui.strong(&v.version);
                         if !v.released.is_empty() {
                             ui.weak(&v.released);
+                        }
+                        if v.verified {
+                            verified_mark(ui);
                         }
                     });
                     if !v.changes.is_empty() {
@@ -942,6 +965,23 @@ fn fit(image: egui::Vec2, room: egui::Vec2) -> egui::Vec2 {
     image * (room.x / image.x).min(room.y / image.y)
 }
 
+/// The mark of a version printed and checked on the controller: a check and "Verified",
+/// in the tip color, saying on hover what it means.
+pub fn verified_mark(ui: &mut Ui) -> egui::Response {
+    let color = crate::ui::tokens::tip(ui.visuals());
+    let size = ui.text_style_height(&egui::TextStyle::Body);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let p = |x: f32, y: f32| rect.min + egui::vec2(x, y) * size;
+        let stroke = egui::Stroke::new(crate::ui::tokens::STROKE, color);
+        (ui.painter()).line(vec![p(0.2, 0.55), p(0.42, 0.76), p(0.82, 0.28)], stroke);
+        ui.label(egui::RichText::new(tr!("TEMPLATE_VERIFIED")).color(color));
+    })
+    .response
+    .on_hover_text(tr!("TEMPLATE_VERIFIED_HINT"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,7 +1151,7 @@ mod tests {
             "format": 1, "name": "Local",
             "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox",
                 "description": "16-button arcade controller",
-                "versions": [{"version": "1.0", "changes": "First release",
+                "versions": [{"version": "1.0", "changes": "First release", "verified": true,
                     "file": {"url": "t16.zip", "sha256": d.sha256, "size": d.size}}]}]
         });
         let base = serve(vec![
@@ -1147,6 +1187,8 @@ mod tests {
         ));
         assert!(find(&texts, "Cosmox").is_some());
         assert!(find(&texts, tr!("TEMPLATE_INSTALLED_MARK")).is_some());
+        // The version is verified: the card says so.
+        assert!(find(&texts, tr!("TEMPLATE_VERIFIED")).is_some());
         // Searching for something else hides it.
         m.filter = "nothing like it".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
@@ -1174,7 +1216,9 @@ mod tests {
             panic!("not installed")
         };
         assert_eq!(imported.id, "cosmox-t16");
-        assert_eq!(imported.source.unwrap().repository, url);
+        let source = imported.source.unwrap();
+        assert_eq!(source.repository, url);
+        assert!(source.verified);
     }
     #[test]
     fn the_repositories_tab_lines_up_its_remove_buttons() {

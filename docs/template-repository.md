@@ -112,7 +112,8 @@ three tabs:
   repository it came from), version and problems. The actions are those the roadmap
   lists, plus an update icon when the repository has a later version that works here.
 - **Available**: the template explorer. The templates of one repository as a grid of
-  cards (thumbnail, vendor and name, description, version), grouped by vendor, with a search
+  cards (thumbnail, vendor and name, description, version, and **Verified** when the index
+  marks that version `"verified": true`: printed and checked on the controller), grouped by vendor, with a search
   box, like the repository's web page. Thumbnails are downloaded
   with the index (a few KB each), checked against their SHA-256, cached by hash in the
   app's cache folder, and decoded with `image`, which the app already has. Selecting a card
@@ -134,8 +135,10 @@ be read, `engines`; the format is in the templates repository's design) is share
    the limits on size and file count, and the **Replace / Keep both / Compare** popup
    when a template with the same folder, or the same vendor and name, is installed.
 3. Write `source.json` into the template's folder:
-   `{"repository": "<index url>", "id": "cosmox-t16", "version": "1.2", "fingerprint": "..."}`.
-   The fingerprint is `TemplateFiles::fingerprint` of the files as installed.
+   `{"repository": "<index url>", "id": "cosmox-t16", "version": "1.2", "fingerprint": "...", "verified": true}`.
+   The fingerprint is `TemplateFiles::fingerprint` of the files as installed; `verified`,
+   written only when true, is the index's for that version when it was installed, which
+   the Installed tab shows.
 
 **Read-only or editable.** Each import (a zip or a repository template) asks first,
 **Editable copy** preselected. **Read-only** installs it into the installed templates folder (`installed-templates` in
