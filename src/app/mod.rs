@@ -69,6 +69,11 @@ const REFERENCE_FILTERS: &[Filter] = &[Filter::new(
     tr_noop!("FILTER_TEMPLATE_REFERENCE"),
     crate::template::reference::EXTENSIONS,
 )];
+/// The drawings Import shapes reads.
+const SHAPES_FILTERS: &[Filter] = &[Filter::new(
+    tr_noop!("FILTER_TEMPLATE_SHAPES"),
+    crate::template::import::EXTENSIONS,
+)];
 const EXPORT_FILTERS: &[Filter] = &[Filter::new("PNG / PDF / SVG", &["png", "pdf", "svg"])];
 /// Template archives, to import and export.
 const TEMPLATE_ARCHIVE_FILTERS: &[Filter] = &[Filter::new(
@@ -313,6 +318,14 @@ struct TemplateEditing {
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
     detecting: Option<template_edit::DetectJob>,
+    /// The question whether to add to the template's shapes or replace them
+    /// (`confirm_detect`) was asked by Import shapes: the answer opens its file dialog.
+    import_asked: bool,
+    /// Import shapes' file dialog is open: the drawing chosen is added to the template's
+    /// shapes or replaces them, as answered (added when the template had none).
+    import_mode: Option<crate::template::edit::DetectMode>,
+    /// Import shapes asks which of the drawing's paths is the outline.
+    import_outline: Option<template_edit::OutlinePick>,
     /// A new template: its name field in Template properties takes the focus.
     name_first: bool,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
@@ -860,7 +873,6 @@ impl eframe::App for ArtworkApp {
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
         // What the template editor's tool bar on the canvas asked for.
         match self.canvas.request.take() {
-            Some(canvas::Request::DetectShapes) => self.detect_template_shapes(&ctx),
             Some(canvas::Request::AddShape(kind)) => self.add_shape(&ctx, kind),
             None => {}
         }
@@ -904,6 +916,7 @@ impl eframe::App for ArtworkApp {
         self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
         self.template_detect_choice_bar(&ctx);
+        self.template_import_outline_bar(&ctx);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);
         self.recovery_modal(&ctx);

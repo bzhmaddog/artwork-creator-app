@@ -16,6 +16,7 @@ pub mod controllers;
 pub mod detect;
 pub mod edit;
 pub mod geom;
+pub mod import;
 pub mod reference;
 pub mod repository;
 pub mod svg;

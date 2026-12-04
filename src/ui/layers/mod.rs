@@ -218,8 +218,11 @@ pub struct LayersOutput {
     /// Set scale... was clicked in the reference's Properties: measure a known length on
     /// it.
     pub scale_reference: bool,
-    /// Detect shapes was clicked in the reference's Properties: add the shapes found on it.
+    /// Detect shapes was clicked (beside the Element button): add the shapes found on the
+    /// reference.
     pub detect_shapes: bool,
+    /// Import shapes was clicked (beside the Element button): read them from a drawing.
+    pub import_shapes: bool,
     /// Center the panel was clicked in the Reference section: move the reference so the
     /// panel on it is in the middle of the page.
     pub center_panel: bool,
@@ -402,6 +405,24 @@ pub fn show(
                     }
                 }
             });
+            // Shapes found on the reference, an image or a drawing (not a DXF).
+            let reference = crate::template::edit::reference(doc);
+            let can_detect = reference.is_some_and(crate::template::detect::can_detect);
+            let tip = if can_detect {
+                state.hint(tr!("DETECT_TEMPLATE_SHAPES"), Command::DetectShapes)
+                    + "\n"
+                    + tr!("DETECT_TEMPLATE_SHAPES_HINT")
+            } else if reference.is_some() {
+                tr!("DETECT_SHAPES_NOT_IMAGE").to_owned()
+            } else {
+                tr!("NO_TEMPLATE_REFERENCE").to_owned()
+            };
+            out.detect_shapes |= tool_button(ui, Tool::DetectShapes, can_detect, &tip);
+            // Shapes read from a drawing: needs no reference.
+            let tip = state.hint(tr!("IMPORT_TEMPLATE_SHAPES"), Command::ImportShapes)
+                + "\n"
+                + tr!("IMPORT_TEMPLATE_SHAPES_HINT");
+            out.import_shapes |= tool_button(ui, Tool::ImportShapes, true, &tip);
         } else {
             let hint = state.hint(tr!("ADD_IMAGE_LAYERS"), Command::AddImages);
             if tool_button(ui, Tool::AddImage, true, &hint) {
@@ -421,7 +442,7 @@ pub fn show(
             let button = tool_icon(ui, Tool::AddShape, true, &hint);
             egui::Popup::menu(&button).show(|ui| {
                 let key = state.keys.get(&Command::AddShape);
-                if let Some(kind) = shape_entries(ui, state.shape_kind, key) {
+                if let Some(kind) = shape_entries(ui, &ShapeKind::ALL, state.shape_kind, key) {
                     out.add_shape = Some(kind);
                     ui.close();
                 }
@@ -866,10 +887,15 @@ fn reveal(doc: &mut Document, id: Option<u64>) {
     }
 }
 
-/// The entries of an Add shape menu: each kind of shape, a separator, then a path from an
-/// SVG file (a dialog asks for it); `current` (the kind added last) shows `key`, the
+/// The entries of an Add shape menu: each of `kinds` (all, or a template's: see
+/// `ShapeKind::TEMPLATE`), a separator, then a path from an SVG file (a dialog asks for it); `current` (the kind added last) shows `key`, the
 /// shortcut adding it again. Returns the kind clicked.
-pub fn shape_entries(ui: &mut Ui, current: ShapeKind, key: Option<&String>) -> Option<ShapeKind> {
+pub fn shape_entries(
+    ui: &mut Ui,
+    kinds: &[ShapeKind],
+    current: ShapeKind,
+    key: Option<&String>,
+) -> Option<ShapeKind> {
     let mut picked = None;
     let entry = |kind: ShapeKind, text: &str| {
         let mut b = Button::new(text);
@@ -880,7 +906,7 @@ pub fn shape_entries(ui: &mut Ui, current: ShapeKind, key: Option<&String>) -> O
         }
         b
     };
-    for kind in ShapeKind::ALL {
+    for &kind in kinds {
         if ui.add(entry(kind, translate(kind.name_key()))).clicked() {
             picked = Some(kind);
         }

@@ -41,8 +41,11 @@ struct Harness {
     cursor: egui::CursorIcon,
     /// A shape kind picked from the Shape button's menu.
     added_shape: Option<ShapeKind>,
-    /// Detect shapes was clicked in the reference's Properties.
+    /// Detect shapes was clicked (beside the Element button, or in the reference's
+    /// Properties).
     detect_shapes: bool,
+    /// Import shapes was clicked, beside the Element button.
+    import_shapes: bool,
     /// The Template properties panel's Reference section is drawn above the others.
     reference_section: bool,
     /// The Reference section's Choose button was clicked.
@@ -66,6 +69,7 @@ impl Harness {
             cursor: egui::CursorIcon::Default,
             added_shape: None,
             detect_shapes: false,
+            import_shapes: false,
             reference_section: false,
             choose_reference: false,
             picked: Vec::new(),
@@ -86,6 +90,7 @@ impl Harness {
         };
         let mut added = None;
         let mut detect = false;
+        let mut import = false;
         let mut choose = false;
         let mut picked = None;
         let mut out = self.ctx.run_ui(input, |ui| {
@@ -99,6 +104,8 @@ impl Harness {
             // The Layers panel above the Properties panel, as docked by default.
             let out = show(ui, &mut self.doc, &mut self.selected, &mut self.state);
             added = out.add_shape;
+            detect |= out.detect_shapes;
+            import |= out.import_shapes;
             // A frame can run twice: the pick is in the first.
             picked = picked.or(out.picked);
             ui.separator();
@@ -114,6 +121,7 @@ impl Harness {
         });
         self.added_shape = self.added_shape.or(added);
         self.detect_shapes |= detect;
+        self.import_shapes |= import;
         self.choose_reference |= choose;
         self.picked.extend(picked);
         out.textures_delta.clear();
@@ -1663,4 +1671,36 @@ fn ctrl_up_and_down_step_a_mm_field_by_a_tenth() {
     frame(&mut v, &[egui::Key::ArrowUp], false, false);
     frame(&mut v, &[], false, false);
     assert!((v - 10.4).abs() < 1e-4, "{v}");
+}
+
+#[test]
+fn detect_and_import_shapes_are_beside_the_element_button() {
+    for (source, detects) in [
+        ("plate.png", true),
+        ("plate.svg", true),
+        ("plate.dxf", false),
+    ] {
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let mut layer = Layer::new(doc.alloc_id(), source.into(), source.into());
+        layer.size_px = [600, 400];
+        layer.data = Some(std::sync::Arc::new(Vec::new()));
+        crate::template::edit::set_reference(&mut doc, layer);
+        let mut h = Harness::new(doc);
+        h.state.template_mode = true;
+        h.frame(vec![]);
+        // Element, then Detect shapes, then Import shapes, in the toolbar at the top.
+        let button = |i: f32| Pos2::new(i * (TOOL + 2.0) + TOOL / 2.0, 0.0);
+        let mut row = None;
+        for y in (2..60).step_by(2) {
+            let at = Pos2::new(button(2.0).x, y as f32);
+            h.click(at);
+            if h.import_shapes {
+                row = Some(y as f32);
+                break;
+            }
+        }
+        let y = row.expect("Import shapes in the toolbar");
+        h.click(Pos2::new(button(1.0).x, y));
+        assert_eq!(h.detect_shapes, detects, "{source}");
+    }
 }

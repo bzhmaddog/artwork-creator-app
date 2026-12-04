@@ -51,6 +51,73 @@ fn revealing_frames_what_is_asked_about_with_room_around_it() {
 }
 
 #[test]
+fn a_templates_add_shape_menu_offers_closed_kinds_only() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let outline =
+        crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+    let mut c = Canvas::new(&mut doc);
+    c.selected = Some(outline);
+    c.frame(&mut doc, Vec::new());
+    // The Add shape button, after Select, Scale and a separator: found along the bar.
+    let mut opened = false;
+    for dx in (20..160).step_by(4) {
+        let at = c.state.rect.min + vec2(dx as f32, 24.0);
+        c.frame(&mut doc, vec![Event::PointerMoved(at)]);
+        c.frame(&mut doc, vec![Canvas::button(at, true)]);
+        c.frame(&mut doc, vec![Canvas::button(at, false)]);
+        c.frame(&mut doc, Vec::new());
+        if c.text_at("Rectangle").is_some() {
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "the Add shape menu");
+    for kind in ["Ellipse", "Polygon", "Path..."] {
+        assert!(c.text_at(kind).is_some(), "{kind}");
+    }
+    for kind in ["Line", "Polyline", "Star"] {
+        assert!(c.text_at(kind).is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn bringing_into_view_keeps_the_zoom_unless_it_must_change() {
+    let mut state = CanvasState {
+        rect: Rect::from_min_size(pos2(100.0, 50.0), vec2(800.0, 600.0)),
+        ..Default::default()
+    };
+    state.camera.zoom = 2.0;
+    state.camera.pan = vec2(0.0, 0.0);
+    let before = state.camera;
+    // A canvas too small to show anything: left as it is.
+    let rect = state.rect;
+    state.rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(50.0, 50.0));
+    state.bring_into_view([1000.0, 1000.0], [1010.0, 1010.0]);
+    assert_eq!(state.camera.pan, before.pan);
+    state.rect = rect;
+    // In sight: nothing moves.
+    state.bring_into_view([50.0, 50.0], [100.0, 100.0]);
+    assert_eq!(state.camera.zoom, before.zoom);
+    assert_eq!(state.camera.pan, before.pan);
+    // Out of sight but fitting at this zoom: moved to the middle, the zoom kept.
+    state.bring_into_view([1000.0, 1000.0], [1010.0, 1010.0]);
+    assert_eq!(state.camera.zoom, 2.0);
+    let middle = state.camera.to_screen(state.rect, [1005.0, 1005.0]);
+    assert!((middle - state.rect.center()).length() < 0.5, "{middle:?}");
+    // Too large at this zoom: zoomed out until it fits.
+    state.bring_into_view([0.0, 0.0], [1000.0, 100.0]);
+    assert!(state.camera.zoom < 2.0);
+    let (a, b) = (
+        state.camera.to_screen(state.rect, [0.0, 0.0]),
+        state.camera.to_screen(state.rect, [1000.0, 100.0]),
+    );
+    assert!(
+        state.rect.contains(a) && state.rect.contains(b),
+        "{a:?} {b:?}"
+    );
+}
+
+#[test]
 fn safe_area_guide_is_inside_the_outline_and_around_holes() {
     use crate::template::Polyline;
     let rect_poly = |lo: P2, hi: P2| Polyline {
@@ -2923,7 +2990,7 @@ fn the_reference_is_not_picked_on_the_canvas() {
 
 #[test]
 fn the_template_tools_are_in_the_canvas_tool_bar() {
-    for (source, offered) in [("plate.png", true), ("plate.dxf", false)] {
+    for source in ["plate.png", "plate.dxf"] {
         let mut doc = crate::template::edit::new_document(Default::default());
         let mut l = Layer::new(doc.alloc_id(), "r".into(), source.into());
         l.size_px = [100, 50];
@@ -2931,17 +2998,13 @@ fn the_template_tools_are_in_the_canvas_tool_bar() {
         let id = crate::template::edit::set_reference(&mut doc, l);
         let mut c = Canvas::new(&mut doc);
         c.selected = None;
-        // Select, Scale, then the wand, 26 points apart from the bar's top left.
+        // Select, then Scale, 26 points apart from the bar's top left.
         let button = |c: &Canvas, i: f32| c.state.rect.min + vec2(24.0 + 26.0 * i, 24.0);
         let click = |c: &mut Canvas, doc: &mut Document, at: Pos2| {
             c.frame(doc, vec![Event::PointerMoved(at)]);
             c.frame(doc, vec![Canvas::button(at, true)]);
             c.frame(doc, vec![Canvas::button(at, false)]);
         };
-        let wand = button(&c, 2.0);
-        click(&mut c, &mut doc, wand);
-        let asked = c.state.request.take() == Some(super::Request::DetectShapes);
-        assert_eq!(asked, offered, "{source}");
         // Scale starts setting the scale, by a distance at first, and opens its menu, as
         // the brush's: what it measures, kept for the next time. Select stops it.
         let kind = |c: &Canvas| c.state.measure.as_ref().map(|m| m.kind);

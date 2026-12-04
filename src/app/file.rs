@@ -78,6 +78,7 @@ impl ArtworkApp {
                 return;
             }
             Purpose::TemplateReference => return self.set_template_reference(ctx, &chosen),
+            Purpose::TemplateShapes => return self.import_template_shapes(ctx, &chosen),
             Purpose::Pattern(target) => return self.set_pattern(target, chosen),
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),
@@ -118,6 +119,7 @@ impl ArtworkApp {
             Purpose::AddImages
             | Purpose::ImportSvg
             | Purpose::TemplateReference
+            | Purpose::TemplateShapes
             | Purpose::Pattern(_)
             | Purpose::OpenProject
             | Purpose::ImportTemplate => {}

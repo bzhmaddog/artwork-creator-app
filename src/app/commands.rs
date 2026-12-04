@@ -454,6 +454,7 @@ impl ArtworkApp {
             Command::ChooseReference => self.pick_template_reference(ctx),
             Command::ScaleReference => self.scale_template_reference(),
             Command::DetectShapes => self.detect_template_shapes(ctx),
+            Command::ImportShapes => self.pick_template_shapes(ctx),
             Command::About => self.about = true,
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
