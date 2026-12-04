@@ -25,6 +25,8 @@ struct Rendered {
     size_mm: P2,
     /// Its size is a guess: an image that doesn't say its resolution, taken at 96 DPI.
     guessed: bool,
+    /// A PDF whose page draws an image (a scan): shapes can be detected on it.
+    pdf_image: bool,
 }
 
 /// A reference loaded by [load]: its layer, and whether its size is a guess (an image
@@ -54,6 +56,7 @@ pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
     );
     l.size_px = r.size_px;
     l.data = Some(Arc::new(r.png));
+    l.pdf_image = r.pdf_image;
     l.transform.center = [0.0, 0.0];
     l.transform.scale = [
         r.size_mm[0] / r.size_px[0] as f32,
@@ -115,6 +118,7 @@ fn png(data: Vec<u8>) -> Result<Rendered, String> {
         size_px,
         png: data,
         guessed,
+        pdf_image: false,
     })
 }
 
@@ -165,6 +169,7 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
         size_px: [img.width(), img.height()],
         size_mm,
         guessed,
+        pdf_image: false,
     })
 }
 
@@ -262,18 +267,22 @@ fn svg(data: &[u8]) -> Result<Rendered, String> {
     encode(pixmap, mm, !svg_has_real_size(data))
 }
 
-/// The first page, rendered with hayro; its size in points (72 to the inch).
+/// The first page, rendered with hayro on white paper; its size in points (72 to the
+/// inch).
 fn pdf(data: Vec<u8>) -> Result<Rendered, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|e| format!("{e:?}"))?;
     let page = pdf.pages().first().ok_or("no page")?;
+    let pdf_image = draws_image(page);
     let (w, h) = page.render_dimensions();
     let mm = [w as f64 * 25.4 / 72.0, h as f64 * 25.4 / 72.0];
     let k = (px_per_mm(mm) * 25.4 / 72.0) as f32;
+    // On white, as the page is shown: unpainted, it is paper, not a cutout (a scan
+    // placed with margins would otherwise be taken as the panel when centering).
     let settings = hayro::PixmapSettings {
         x_scale: k,
         y_scale: k,
-        ..Default::default()
+        bg_color: hayro::vello_cpu::color::palette::css::WHITE,
     };
     let rendered = hayro::render(
         page,
@@ -293,7 +302,43 @@ fn pdf(data: Vec<u8>) -> Result<Rendered, String> {
         size_px: px,
         size_mm: [mm[0] as f32, mm[1] as f32],
         guessed: false,
+        pdf_image,
     })
+}
+
+/// Whether `page` draws an image (a scan, a photo), not only paths and text.
+fn draws_image(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
+    use hayro::hayro_interpret::font::GlyphRun;
+    use hayro::hayro_interpret::kurbo::{Affine, BezPath, Rect};
+    use hayro::hayro_interpret::{
+        BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
+        InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
+    };
+    /// Draws nothing; notes an image drawn.
+    struct Spy(bool);
+    impl Device<'_> for Spy {
+        fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
+        fn push_clip_path(&mut self, _: &ClipPath) {}
+        fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode) {}
+        fn draw_glyph_run(&mut self, _: &GlyphRun<'_, '_>, _: DrawProps<'_>, _: &DrawMode) {}
+        fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {
+            self.0 = true;
+        }
+        fn pop_clip(&mut self) {}
+        fn pop_transparency_group(&mut self) {}
+    }
+    let (w, h) = page.render_dimensions();
+    let cache = InterpreterCache::new();
+    let mut context = Context::new(
+        Affine::IDENTITY,
+        Rect::new(0.0, 0.0, w as f64, h as f64),
+        &cache,
+        page.xref(),
+        InterpreterSettings::default(),
+    );
+    let mut spy = Spy(false);
+    interpret_page(page, &mut context, &mut spy);
+    spy.0
 }
 
 /// Its lines drawn in black, with a margin of a line's width around them.
@@ -362,6 +407,7 @@ fn encode(pixmap: tiny_skia::Pixmap, mm: [f64; 2], guessed: bool) -> Result<Rend
         size_px,
         size_mm: [mm[0] as f32, mm[1] as f32],
         guessed,
+        pdf_image: false,
     })
 }
 
@@ -609,9 +655,8 @@ mod tests {
         assert_eq!(guessed, units == dxf::enums::Units::Unitless, "{units:?}");
     }
 
-    /// A one-page PDF of `w` x `h` points with a black square, offsets and all.
-    fn small_pdf(w: u32, h: u32) -> Vec<u8> {
-        let content = "0 0 0 rg 10 10 50 50 re f";
+    /// A one-page PDF of `w` x `h` points drawing `content`, offsets and all.
+    fn small_pdf(w: u32, h: u32, content: &str) -> Vec<u8> {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -649,7 +694,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let pdf = dir.join("r.pdf");
         // 100 x 50 mm.
-        std::fs::write(&pdf, small_pdf(283, 142)).unwrap();
+        std::fs::write(&pdf, small_pdf(283, 142, SQUARE)).unwrap();
         let l = layer(1, &pdf).unwrap();
         let [w, h] = l.size_mm();
         assert!(
@@ -661,6 +706,68 @@ mod tests {
             .to_rgba8();
         // The square is drawn: some pixel is opaque black.
         assert!(img.pixels().any(|p| p.0 == [0, 0, 0, 255]));
+        // Paths only: no image to detect shapes on.
+        assert!(!l.pdf_image);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A black square, as a path.
+    const SQUARE: &str = "0 0 0 rg 10 10 50 50 re f";
+
+    #[test]
+    fn the_panel_on_a_pdf_is_found_on_its_white_page() {
+        let dir = std::env::temp_dir().join(format!(
+            "artwork-reference-pdf-center-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("page.pdf");
+        // A white page (as an exported drawing or a scan fills it), a black square off its
+        // middle: from 20 to 100 pt across, 30 to 130 pt up from the bottom of 142.
+        let content = "1 1 1 rg 0 0 283 142 re f 0 0 0 rg 20 30 80 100 re f";
+        std::fs::write(&pdf, small_pdf(283, 142, content)).unwrap();
+        let l = layer(1, &pdf).unwrap();
+        let c = crate::template::detect::panel_center(&l).unwrap();
+        // The page centered on (0, 0): its middle 141.5 pt across and 71 pt down.
+        let mm = |pt: f32| pt * 25.4 / 72.0;
+        let expected = [mm(60.0 - 141.5), mm(62.0 - 71.0)];
+        assert!(
+            (c[0] - expected[0]).abs() < 0.3 && (c[1] - expected[1]).abs() < 0.3,
+            "{c:?} instead of {expected:?}"
+        );
+        // A scan placed with margins, nothing painted around it: an 8 × 4 px light image,
+        // 240 × 120 pt from (20, 10) pt, a dark block on its pixels 1 to 4 across and 1
+        // to 2 down (50 to 170 pt across, 42 to 102 pt down).
+        let light = "E6".repeat(8);
+        let row = format!("E6{}{}", "14".repeat(4), "E6".repeat(3));
+        let hex = format!("{light}{row}{row}{light}");
+        let content =
+            format!("q 240 0 0 120 20 10 cm BI /W 8 /H 4 /CS /G /BPC 8 /F /AHx ID {hex}> EI Q");
+        std::fs::write(&pdf, small_pdf(283, 142, &content)).unwrap();
+        let l = layer(1, &pdf).unwrap();
+        let c = crate::template::detect::panel_center(&l).unwrap();
+        let expected = [mm(110.0 - 141.5), mm(72.0 - 71.0)];
+        assert!(
+            (c[0] - expected[0]).abs() < 0.3 && (c[1] - expected[1]).abs() < 0.3,
+            "{c:?} instead of {expected:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_pdf_drawing_an_image_says_so() {
+        let dir = std::env::temp_dir().join(format!(
+            "artwork-reference-pdf-image-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("scan.pdf");
+        // A 2 x 2 gray image, inline, over the page.
+        let image = "q 283 0 0 142 0 0 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /AHx ID 00FFFF00> EI Q";
+        std::fs::write(&pdf, small_pdf(283, 142, image)).unwrap();
+        let l = layer(1, &pdf).unwrap();
+        assert!(l.pdf_image);
+        assert!(crate::template::detect::can_detect(&l));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

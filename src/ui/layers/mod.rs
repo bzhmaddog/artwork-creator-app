@@ -18,7 +18,9 @@ pub use ops::{
     movable_layers, move_step, move_to_end, name_copy, nudge, random_name, rotate_group,
     step_selection, toggle_clip, turned_about, ungroup,
 };
-use properties::{PROP_ROW_GAP, StyleIcon, choice, mm_value, prop_grid, style_toggle, wide_row};
+use properties::{
+    PROP_ROW_GAP, StyleIcon, choice, mm_field, mm_value, prop_grid, style_toggle, wide_row,
+};
 pub use properties::{field_frames, prefixed, prefixed_icon, properties_panel, section, unit};
 pub use reference::reference_section;
 use shape_properties::{shape_section, shape_size};
@@ -193,6 +195,9 @@ pub struct LayersOutput {
     pub scale_reference: bool,
     /// Detect shapes was clicked in the reference's Properties: add the shapes found on it.
     pub detect_shapes: bool,
+    /// Center the panel was clicked in the Reference section: move the reference so the
+    /// panel on it is in the middle of the page.
+    pub center_panel: bool,
     /// The height the layer list and its toolbar would take without a limit.
     pub natural_height: f32,
     /// A row was clicked in the list, selecting it: the template editor brings its

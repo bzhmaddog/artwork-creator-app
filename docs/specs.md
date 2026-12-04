@@ -348,7 +348,8 @@ show the panel. What is checked:
   understood, it has a version of the form x.y, each element names a group that
   `template.svg` has (or a DXF file that is there), no two elements name the same group,
   and no shape is in no element. A shape linked to a variable the template doesn't have is
-  a warning. An element with no shapes is a warning.
+  a warning. An element with no shapes is a warning that names it as a group (it is one in
+  the layer list): "The group "Holes 0.1 × 2.6 mm" has no shapes".
 - Outline: the template has one outline element (none or more than one is an error), made
   of one closed shape (no shape is an error, several a warning), and it fits on the page `page` asks for.
 - Holes: holes lie inside the outline without crossing it, and don't overlap each other.
@@ -390,7 +391,7 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
-- **Name**, **Vendor** and **Model** suggest, while typed, the vendors and models of the
+- **Vendor** and **Model** suggest, while typed, the vendors and models of the
   controllers database the official templates repository publishes (`controllers.json`,
   next to its index): those holding the text typed, those starting with it first. The
   models suggested are the vendor's when the vendor typed is one the database knows (by
@@ -491,7 +492,7 @@ Each says its name, its key and what it does in its tooltip. The elements themse
 ### Reference
 
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
-Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page), shown at
+Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it), shown at
 its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered
@@ -504,7 +505,12 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   properties panel: its file (an eye that hides it, the file's name, its
   path in the tooltip), opacity, position (and under it, **Align**: six buttons lining it up,
   as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
-  middle down and bottom edge), size (its aspect kept; a circular arrow after it puts it
+  middle down and bottom edge; then **Center the panel**, which moves it so the panel
+  found on it lines up with the template's outline (the middle of the outline element's
+  shapes), or is in the middle of the page when there is no outline yet, whatever the
+  margins around the panel in the image; only moved, never scaled or turned: the middle of the box of the largest region of the panel's tone, found as Detect
+  shapes finds the outline, on the image reduced to 2048 px; any reference, an image or a
+  drawing as shown; Undo goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units; grayed out when it is at that size) and rotation, then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
@@ -541,7 +547,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
     circular arrow after its size in the Reference section puts it back at the size its
     file gives. Enter with nothing typed takes the length measured as it is: the scale
     stays, and setting it ends. Esc or Select stops at any time.
-- **Detect shapes** (a PNG or JPEG reference only) finds the panel's
+- **Detect shapes** (a PNG or JPEG reference, or a PDF whose first page draws an image,
+  such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
+  side; a PDF of paths and text only can't be read) finds the panel's
   outline and holes on the image and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
@@ -591,11 +599,17 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   round the shape's fields. An ellipse typed round keeps its w and h fields until the
   field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
   circle with its Ø field.
+  Under the fits, **Don't add it** dismisses the shape (a speck, a mark that is no
+  hole): nothing is drawn for it and it isn't added, nor counted in its group's sizes; a
+  fit picked again brings it back. When the outline is dismissed, no outline is added.
   **Next** (Enter) goes to the next
   choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
   **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. A round hole
   with fully rounded corners is always a circle, without asking. The outline goes into
-  the outline element when it is empty (left out otherwise); the holes go into new holes elements, one per kind and size
+  the outline element when it is empty. When shapes are added to a template whose
+  outline element already has shapes, its outline is kept: the one found isn't asked
+  about nor added (the panel is still found, to look for the holes in it), and the toast
+  says so; to detect it again, replace the template's shapes. The holes go into new holes elements, one per kind and size
   ("Holes Ø28.7 mm"), each hole at the group's average size; a group with holes whose
   sizes were typed while choosing takes those sizes (their average) instead, so what was
   typed is kept. The sizes found (and their averages) are rounded to 0.1 mm, as close as
@@ -1042,7 +1056,9 @@ With a layer selected:
 ### In Properties
 
 - **Position**, **Size** (with the aspect-ratio lock) and **Rotation**, typed or linked to
-  variables.
+  variables. Dragged, the position and size fields move 0.5 mm a point; with **Ctrl**
+  held, 0.1 mm (Shift: ten times slower still). With the focus in one, Up and Down step it
+  by 0.5 mm, Ctrl+Up and Ctrl+Down by 0.1 mm.
 - **3D tilt** (under Rotation) turns a layer in 3D around its center: **x** takes its top
   away from you, **y** its right side (negative values bring them toward you), up to 85°.
   **Perspective** sets how strong the depth looks, from 0 (parallel lines stay parallel) to
@@ -1639,6 +1655,8 @@ The default keys:
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
+| Drag a position or size field in 0.1 mm steps (0.5 mm without Ctrl) | Ctrl+drag the field |
+| Step the position or size field being typed in by 0.1 mm (0.5 mm without Ctrl) | Ctrl+Up / Ctrl+Down |
 | Tilt the selected layer in 3D (Shift: 15° steps) | Ctrl+drag on it |
 | Distort the selected layer (move one corner) | Ctrl+drag a corner handle |
 | Select the layer above / below (the layer list clicked last) | Up / Down |

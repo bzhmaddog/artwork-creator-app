@@ -530,6 +530,10 @@ pub struct Layer {
     /// The image file couldn't be loaded; for text, the font wasn't found.
     #[serde(skip)]
     pub broken: bool,
+    /// A template's reference read from a PDF whose page draws an image (a scan): shapes
+    /// can be detected on it (see `template::detect::can_detect`).
+    #[serde(skip)]
+    pub pdf_image: bool,
     /// The image with its effects applied, for the screen. Kept up to date by
     /// `EffectCache`; not kept in undo snapshots.
     #[serde(skip)]
@@ -587,6 +591,7 @@ impl Layer {
             preview: None,
             texture: None,
             broken: false,
+            pdf_image: false,
             fx: None,
             parts: None,
         }

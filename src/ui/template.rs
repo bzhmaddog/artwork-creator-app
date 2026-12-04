@@ -398,7 +398,7 @@ impl PropertiesForm {
 impl PropertiesForm {
     /// The form's rows. `compare` is whether the template is being compared with its
     /// source, `None` when the source isn't installed; `compare_hint` the Compare
-    /// button's tooltip. The name, vendor and model fields suggest those of `controllers`
+    /// button's tooltip. The vendor and model fields suggest those of `controllers`
     /// while typed, once it is loaded. Returns the settings when they were changed, and
     /// whether Compare was clicked.
     pub fn show(
@@ -431,7 +431,8 @@ impl PropertiesForm {
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                let width = FIELD_WIDTH.min(ui.available_width());
+                // A field's width, taken in its own cell (the label's is narrower).
+                let width = |ui: &Ui| FIELD_WIDTH.min(ui.available_width());
                 // A model's names: those of the vendor typed, if the database knows it.
                 let vendor = self.vendor.clone();
                 let models = |text: &str| {
@@ -439,7 +440,7 @@ impl PropertiesForm {
                 };
                 ui.label(tr!("TEMPLATE_NAME"));
                 let name = field_error(ui, name_error.as_deref(), |ui| {
-                    suggest_field(ui, "template_name", &mut self.name, "", width, models)
+                    text_field(ui, &mut self.name, "")
                 });
                 if std::mem::take(&mut self.focus_name) {
                     name.request_focus();
@@ -447,20 +448,22 @@ impl PropertiesForm {
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VENDOR"));
                 let hint = tr!("TEMPLATE_VENDOR_HINT");
-                suggest_field(
-                    ui,
-                    "template_vendor",
-                    &mut self.vendor,
-                    hint,
-                    width,
-                    |text| controllers.map_or_else(Vec::new, |db| owned(db.vendors(text))),
-                );
+                let w = width(ui);
+                suggest_field(ui, "template_vendor", &mut self.vendor, hint, w, |text| {
+                    controllers.map_or_else(Vec::new, |db| owned(db.vendors(text)))
+                });
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_MODEL"));
                 let hint = tr!("TEMPLATE_MODEL_HINT");
-                suggest_field(ui, "template_model", &mut self.model, hint, width, models);
+                let w = width(ui);
+                suggest_field(ui, "template_model", &mut self.model, hint, w, models);
                 ui.end_row();
-                ui.label(tr!("TEMPLATE_DESCRIPTION"));
+                // At the top of its box of a few lines, level with its first line.
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    // The field's inner margin (egui's 2 points) above its text.
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(tr!("TEMPLATE_DESCRIPTION")).extend());
+                });
                 field_error(ui, description_error.as_deref(), |ui| {
                     description_field(ui, &mut self.description)
                         .on_hover_text(tr!("TEMPLATE_DESCRIPTION_TOOLTIP"))

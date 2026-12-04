@@ -314,14 +314,47 @@ pub fn section(
 }
 
 /// A position or size field in mm, from `min` (up to 5000 mm for a size); named by a
-/// prefix (see [`prefixed`]), its row ending with the unit (see [`unit`]).
-pub(super) fn mm_value(d: DragValue<'_>, min: f32) -> DragValue<'_> {
-    let d = d.fixed_decimals(1).speed(0.5);
+/// prefix (see [`prefixed`]), its row ending with the unit (see [`unit`]). Dragged, it
+/// moves 0.5 mm a point, 0.1 mm when `fine` (see [`mm_field`]).
+pub(super) fn mm_value(d: DragValue<'_>, min: f32, fine: bool) -> DragValue<'_> {
+    let d = d.fixed_decimals(1).speed(if fine { 0.1 } else { 0.5 });
     if min.is_finite() {
         d.range(min..=5000.0)
     } else {
         d
     }
+}
+
+/// A [`mm_value`] field, added by `add`, told whether to step finely: with Ctrl (Cmd on
+/// macOS) held it is dragged in 0.1 mm steps, and while it has the focus Ctrl+Up and
+/// Ctrl+Down step it by 0.1 mm (Up and Down by 0.5 mm), as Ctrl does for the arrow keys
+/// on the canvas.
+pub(super) fn mm_field(ui: &mut Ui, add: impl FnOnce(&mut Ui, bool) -> Response) -> Response {
+    let fine = ui.input(|i| i.modifiers.command);
+    // The mm field that had the focus last frame: egui steps a field by its speed on Up
+    // and Down without modifiers only, so Ctrl+Up and Ctrl+Down become those for it.
+    let key = egui::Id::unique("mm_field_focused");
+    let focused = ui.ctx().memory(|m| m.focused());
+    if focused.is_some() && ui.data(|d| d.get_temp::<egui::Id>(key)) == focused {
+        ui.input_mut(|i| {
+            for e in &mut i.events {
+                if let egui::Event::Key {
+                    key: egui::Key::ArrowUp | egui::Key::ArrowDown,
+                    modifiers,
+                    ..
+                } = e
+                    && modifiers.command_only()
+                {
+                    *modifiers = egui::Modifiers::NONE;
+                }
+            }
+        });
+    }
+    let response = add(ui, fine);
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(key, response.id));
+    }
+    response
 }
 
 /// A drop-down list of a shape setting's values, named by their translation keys.
@@ -647,14 +680,18 @@ pub(super) fn properties(
                                 let (t, b) = (&mut layer.transform, &mut layer.bindings);
                                 let [x, y] = &mut t.center;
                                 out.changed |= prefixed(ui, "x", |ui| {
-                                    variables_ui::field(ui, b, Field::X, x, |d| {
-                                        mm_value(d, f32::NEG_INFINITY)
+                                    mm_field(ui, |ui, fine| {
+                                        variables_ui::field(ui, b, Field::X, x, |d| {
+                                            mm_value(d, f32::NEG_INFINITY, fine)
+                                        })
                                     })
                                 })
                                 .changed();
                                 out.changed |= prefixed(ui, "y", |ui| {
-                                    variables_ui::field(ui, b, Field::Y, y, |d| {
-                                        mm_value(d, f32::NEG_INFINITY)
+                                    mm_field(ui, |ui, fine| {
+                                        variables_ui::field(ui, b, Field::Y, y, |d| {
+                                            mm_value(d, f32::NEG_INFINITY, fine)
+                                        })
                                     })
                                 })
                                 .changed();
@@ -677,13 +714,17 @@ pub(super) fn properties(
                                 let links =
                                     [Field::Width, Field::Height].map(|f| b.get(&f).cloned());
                                 let rw = prefixed(ui, tr!("LAYER_WIDTH_PREFIX"), |ui| {
-                                    variables_ui::field(ui, b, Field::Width, &mut w, |d| {
-                                        mm_value(d, 0.01)
+                                    mm_field(ui, |ui, fine| {
+                                        variables_ui::field(ui, b, Field::Width, &mut w, |d| {
+                                            mm_value(d, 0.01, fine)
+                                        })
                                     })
                                 });
                                 let rh = prefixed(ui, tr!("LAYER_HEIGHT_PREFIX"), |ui| {
-                                    variables_ui::field(ui, b, Field::Height, &mut h, |d| {
-                                        mm_value(d, 0.01)
+                                    mm_field(ui, |ui, fine| {
+                                        variables_ui::field(ui, b, Field::Height, &mut h, |d| {
+                                            mm_value(d, 0.01, fine)
+                                        })
                                     })
                                 });
                                 unit(ui, "mm");

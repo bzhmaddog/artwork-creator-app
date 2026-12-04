@@ -5,7 +5,8 @@
 use super::*;
 
 /// The Reference section: the reference's file (eye, name), opacity, position (then
-/// buttons lining it up with the page's edges and middle),
+/// buttons lining it up with the page's edges and middle, and one centering the panel
+/// found on it),
 /// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
 /// with a Choose button when there is none. Set scale and Detect shapes are in the canvas'
 /// tool bar.
@@ -79,7 +80,9 @@ pub fn reference_section(
                     let [x, y] = &mut layer.transform.center;
                     for (prefix, v) in [("x", x), ("y", y)] {
                         out.changed |= prefixed(ui, prefix, |ui| {
-                            ui.add(mm_value(DragValue::new(v), f32::NEG_INFINITY))
+                            mm_field(ui, |ui, fine| {
+                                ui.add(mm_value(DragValue::new(v), f32::NEG_INFINITY, fine))
+                            })
                         })
                         .changed();
                     }
@@ -96,6 +99,11 @@ pub fn reference_section(
                             out.changed |= align_reference(layer, a, page);
                         }
                     }
+                    // By the panel found on it, not the image's edges: an image whose
+                    // margins around the panel differ.
+                    ui.separator();
+                    let hint = tr!("CENTER_TEMPLATE_PANEL_HINT");
+                    out.center_panel |= tool_button(ui, Tool::CenterPanel, !layer.broken, hint);
                 });
                 ui.end_row();
 
@@ -105,10 +113,14 @@ pub fn reference_section(
                     let [px_w, px_h] = layer.size_px.map(|v| v.max(1) as f32);
                     let [mut w, mut h] = layer.size_mm();
                     let rw = prefixed(ui, tr!("LAYER_WIDTH_PREFIX"), |ui| {
-                        ui.add(mm_value(DragValue::new(&mut w), 0.01))
+                        mm_field(ui, |ui, fine| {
+                            ui.add(mm_value(DragValue::new(&mut w), 0.01, fine))
+                        })
                     });
                     let rh = prefixed(ui, tr!("LAYER_HEIGHT_PREFIX"), |ui| {
-                        ui.add(mm_value(DragValue::new(&mut h), 0.01))
+                        mm_field(ui, |ui, fine| {
+                            ui.add(mm_value(DragValue::new(&mut h), 0.01, fine))
+                        })
                     });
                     unit(ui, "mm");
                     // Back to the size the file gives (after Set scale, or a size typed).

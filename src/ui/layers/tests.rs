@@ -1516,3 +1516,56 @@ fn add_element_icon_preview() {
         tool_icon(ui, Tool::AddElement, true, "");
     });
 }
+
+#[test]
+fn ctrl_up_and_down_step_a_mm_field_by_a_tenth() {
+    let ctx = egui::Context::default();
+    let mut v = 10.0f32;
+    // A frame of the field given `keys` (Ctrl held when `ctrl`), the focus asked for
+    // when `focus`.
+    let frame = |v: &mut f32, keys: &[egui::Key], ctrl: bool, focus: bool| {
+        let modifiers = if ctrl {
+            egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::NONE
+        };
+        let input = egui::RawInput {
+            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(keys.iter().map(|&key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }))
+                .collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = mm_field(ui, |ui, fine| {
+                ui.add(mm_value(DragValue::new(v), f32::NEG_INFINITY, fine))
+            });
+            if focus {
+                r.request_focus();
+            }
+        });
+        out.textures_delta.clear();
+    };
+    frame(&mut v, &[], false, true);
+    frame(&mut v, &[], false, false);
+    frame(&mut v, &[egui::Key::ArrowUp], true, false);
+    frame(&mut v, &[], false, false);
+    assert!((v - 10.1).abs() < 1e-4, "{v}");
+    frame(
+        &mut v,
+        &[egui::Key::ArrowDown, egui::Key::ArrowDown],
+        true,
+        false,
+    );
+    frame(&mut v, &[], false, false);
+    assert!((v - 9.9).abs() < 1e-4, "{v}");
+    // Without Ctrl: 0.5 mm.
+    frame(&mut v, &[egui::Key::ArrowUp], false, false);
+    frame(&mut v, &[], false, false);
+    assert!((v - 10.4).abs() < 1e-4, "{v}");
+}

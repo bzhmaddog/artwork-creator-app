@@ -72,7 +72,7 @@ const REGIONS_SHARE: f32 = 0.4;
 /// Why shapes can't be detected on an image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
-    /// Not an image file (a DXF, SVG or PDF reference), or not loaded.
+    /// Not an image file (a DXF or SVG reference, a PDF of paths only), or not loaded.
     NotImage,
     /// Fewer than [MIN_SIDE] pixels wide or high.
     TooSmall,
@@ -384,11 +384,12 @@ impl Choice {
 
 impl Shapes {
     /// The shapes with the user's choices made: `picks` holds the fit chosen for each of
-    /// the `choices` ([Choice::default_pick] for those it lacks). The holes are grouped again,
+    /// the `choices` ([Choice::default_pick] for those it lacks), `None` for one the user
+    /// dismissed, which is left out. The holes are grouped again,
     /// `typed` saying for each of the `choices` whether the user typed the fit's sizes:
     /// a group with such a hole takes its sizes, not the group's average (see
     /// [group_typed]).
-    pub fn resolve(&self, picks: &[usize], typed: &[bool]) -> Shapes {
+    pub fn resolve(&self, picks: &[Option<usize>], typed: &[bool]) -> Shapes {
         let mut outline = self.outline.clone();
         let mut holes: Vec<(Placed, bool)> = self
             .groups
@@ -397,7 +398,11 @@ impl Shapes {
             .map(|p| (p.clone(), false))
             .collect();
         for (i, c) in self.choices.iter().enumerate() {
-            let pick = picks.get(i).copied().unwrap_or_else(|| c.default_pick());
+            let pick = match picks.get(i) {
+                Some(Some(pick)) => *pick,
+                Some(None) => continue,
+                None => c.default_pick(),
+            };
             let Some(p) = c.options.get(pick).or(c.options.first()).cloned() else {
                 continue;
             };
@@ -435,14 +440,16 @@ fn alike(a: &Placed, b: &Placed) -> bool {
         && size_close(a.size()[1], b.size()[1])
 }
 
-/// Whether shapes can be detected on the reference `layer`: a PNG or JPEG, loaded.
+/// Whether shapes can be detected on the reference `layer`: a PNG or JPEG, or a PDF
+/// drawing an image (a scan; its page as rendered is read), loaded.
 pub fn can_detect(layer: &Layer) -> bool {
     let ext = layer
         .source
         .extension()
         .map(|x| x.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    IMAGE_EXTENSIONS.contains(&ext.as_str()) && !layer.broken && layer.data.is_some()
+    let image = IMAGE_EXTENSIONS.contains(&ext.as_str()) || (ext == "pdf" && layer.pdf_image);
+    image && !layer.broken && layer.data.is_some()
 }
 
 /// The shapes on the reference `layer`, on the page; fails with what makes its image
@@ -602,11 +609,16 @@ fn check(progress: &Progress, fraction: f32) -> Result<(), Problem> {
 /// `img`, reduced to at most [MAX_DETECT_SIDE] pixels across if larger, keeping its
 /// proportions.
 fn reduced(img: image::DynamicImage) -> image::DynamicImage {
+    reduced_to(img, MAX_DETECT_SIDE)
+}
+
+/// `img`, reduced to at most `max` pixels across if larger, keeping its proportions.
+fn reduced_to(img: image::DynamicImage, max: u32) -> image::DynamicImage {
     let side = img.width().max(img.height());
-    if side <= MAX_DETECT_SIDE {
+    if side <= max {
         return img;
     }
-    let k = MAX_DETECT_SIDE as f64 / side as f64;
+    let k = max as f64 / side as f64;
     let w = ((img.width() as f64 * k).round() as u32).max(1);
     let h = ((img.height() as f64 * k).round() as u32).max(1);
     // Averaging each block of pixels: as good as a finer filter for edges at this
@@ -1276,14 +1288,11 @@ fn grow_traced(mut t: Traced, d: f32) -> Traced {
 /// The shapes on a grayscale image at `px_per_mm`, in pixels; fails with what makes it
 /// unfit (see the module's description). Says how far it is in `progress` (from
 /// [READ_SHARE] to 1), and stops once it is canceled there.
-fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<Detection, Problem> {
+/// Which pixels of `img` are of the panel's tone: the image split in two tones, the
+/// background the tone of most of its edges. Fails when it has no two clear tones, or
+/// its edges aren't plain background.
+fn foreground(img: &GrayImage) -> Result<Vec<bool>, Problem> {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    if w.min(h) < MIN_SIDE {
-        return Err(Problem::TooSmall);
-    }
-    if px_per_mm < MIN_PX_PER_MM {
-        return Err(Problem::LowResolution { px_per_mm });
-    }
     let px = img.as_raw();
     let (t, separability) = otsu(px);
     if separability < MIN_SEPARABILITY {
@@ -1304,19 +1313,73 @@ fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<D
     if (agree as f32) < MIN_BORDER_AGREEMENT * edge.len() as f32 {
         return Err(Problem::Cropped);
     }
-    let fg: Vec<bool> = px.iter().map(|&v| (v <= t) != bg_dark).collect();
+    Ok(px.iter().map(|&v| (v <= t) != bg_dark).collect())
+}
+
+/// The panel among the `regions` of a `w` × `h` image: the largest of its tone, its box
+/// covering at least [MIN_PANEL_AREA] of the image.
+fn panel_of(regions: &[Region], w: usize, h: usize) -> Result<&Region, Problem> {
+    let min_panel = (MIN_PANEL_AREA * (w * h) as f32) as usize;
+    regions
+        .iter()
+        .filter(|r| r.fg)
+        .max_by_key(|r| r.n)
+        .filter(|r| r.box_area() >= min_panel)
+        .ok_or(Problem::NoPanel)
+}
+
+/// Largest width or height of the image the panel is centered by (see [panel_center]):
+/// quick enough to run at a click, a pixel under 0.15 mm across 300 mm.
+const CENTER_SIDE: u32 = 2048;
+
+/// The middle of the panel on the reference `layer`, on the page: the middle of the box
+/// of the panel found as [detect_layer_with] finds it (a drawing's outer line, a scan's
+/// plate), wherever it lies in the image. Read from any loaded reference: an image, or a
+/// drawing as rendered.
+pub fn panel_center(layer: &Layer) -> Result<P2, Problem> {
+    let data = (layer.data.as_deref())
+        .filter(|_| !layer.broken)
+        .ok_or(Problem::NoPanel)?;
+    let decoded = image::load_from_memory(data).map_err(|_| Problem::NoPanel)?;
+    let decoded = reduced_to(decoded, CENTER_SIDE);
+    let (img, pad) = flatten(&decoded);
+    drop(decoded);
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w.min(h) < MIN_SIDE {
+        return Err(Problem::TooSmall);
+    }
+    let fg = foreground(&img)?;
+    let (_, regions) = regions(&fg, w, h, |_| Ok(()))?;
+    let b = panel_of(&regions, w, h)?.bbox;
+    // The layer's pixels may be the image's at another size.
+    let k = [
+        layer.size_px[0] as f32 / (img.width() - 2 * pad).max(1) as f32,
+        layer.size_px[1] as f32 / (img.height() - 2 * pad).max(1) as f32,
+    ];
+    // Pixel b[0] spans b[0] to b[0] + 1: the box's middle.
+    let mid = [
+        (b[0] + b[2] + 1) as f32 / 2.0 - pad as f32,
+        (b[1] + b[3] + 1) as f32 / 2.0 - pad as f32,
+    ];
+    Ok(layer.affine().apply([mid[0] * k[0], mid[1] * k[1]]))
+}
+
+fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<Detection, Problem> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w.min(h) < MIN_SIDE {
+        return Err(Problem::TooSmall);
+    }
+    if px_per_mm < MIN_PX_PER_MM {
+        return Err(Problem::LowResolution { px_per_mm });
+    }
+    let fg = foreground(img)?;
     progress.set(tr!("DETECT_STEP_REGIONS"), READ_SHARE);
     let (label, regions) = regions(&fg, w, h, |done| {
         check(progress, READ_SHARE + REGIONS_SHARE * done)
     })?;
     progress.set(tr!("DETECT_STEP_FITTING"), READ_SHARE + REGIONS_SHARE);
     let min_panel = (MIN_PANEL_AREA * (w * h) as f32) as usize;
-    let panel = regions
-        .iter()
-        .filter(|r| r.fg)
-        .max_by_key(|r| r.n)
-        .filter(|r| r.box_area() >= min_panel)
-        .ok_or(Problem::NoPanel)?;
+    let panel = panel_of(&regions, w, h)?;
     let solid = panel.n as f32 >= SOLID_FILL * panel.box_area() as f32;
     // Background regions the panel closes in: holes, and a drawing's inside.
     let mut closed: Vec<(usize, &Region)> = regions
@@ -1675,10 +1738,24 @@ mod tests {
             ],
         };
         // A circle for the first, the closer fit (the slot) for the other.
-        let r = shapes.resolve(&[1], &[]);
+        let r = shapes.resolve(&[Some(1)], &[]);
         assert!(r.choices.is_empty());
         let sizes: Vec<(usize, u8)> = r.groups.iter().map(|g| (g.len(), kind(&g[0]))).collect();
         assert_eq!(sizes, [(1, 0), (2, 0), (1, 2)]);
+        // The first dismissed: left out, the other as picked.
+        let r = shapes.resolve(&[None, Some(1)], &[]);
+        let sizes: Vec<(usize, u8)> = r.groups.iter().map(|g| (g.len(), kind(&g[0]))).collect();
+        assert_eq!(sizes, [(1, 0), (2, 0)]);
+        // The outline dismissed: none.
+        let outline = Shapes {
+            choices: vec![Choice {
+                outline: true,
+                options: vec![slot(0.0)],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(outline.resolve(&[None], &[]).outline, None);
+        assert!(outline.resolve(&[Some(0)], &[]).outline.is_some());
     }
 
     #[test]
@@ -2116,12 +2193,18 @@ mod tests {
     }
 
     #[test]
-    fn only_png_and_jpeg_references_are_read() {
+    fn only_png_jpeg_and_scanned_pdf_references_are_read() {
         let png = || sample_plate_png();
         assert!(can_detect(&reference("a.PNG", png(), [600, 400], 0.25)));
         assert!(can_detect(&reference("a.jpeg", png(), [600, 400], 0.25)));
         let dxf = reference("a.dxf", png(), [600, 400], 0.25);
         assert!(!can_detect(&dxf));
+        // A PDF only when it draws an image.
+        let mut pdf = reference("a.pdf", png(), [600, 400], 0.25);
+        assert!(!can_detect(&pdf));
+        pdf.pdf_image = true;
+        assert!(can_detect(&pdf));
+        assert!(detect_layer(&pdf).is_ok());
         assert_eq!(detect_layer(&dxf), Err(Problem::NotImage));
         let mut broken = reference("a.png", png(), [600, 400], 0.25);
         broken.broken = true;
@@ -2129,6 +2212,43 @@ mod tests {
         // Not an image after all.
         let junk = reference("a.png", b"not a png".to_vec(), [600, 400], 0.25);
         assert_eq!(detect_layer(&junk), Err(Problem::NotImage));
+    }
+
+    #[test]
+    fn the_panel_is_centered_by_its_box_wherever_it_lies_in_the_image() {
+        // A dark square on white, left of the image's middle: 600 × 400 px at 0.25 mm,
+        // the image's middle at (100, 100) mm.
+        let img = GrayImage::from_fn(600, 400, |x, y| {
+            let inside = (50..250).contains(&x) && (100..300).contains(&y);
+            image::Luma([if inside { 20 } else { 235 }])
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let layer = reference("a.png", png, [600, 400], 0.25);
+        let c = panel_center(&layer).unwrap();
+        assert!(
+            (c[0] - 62.5).abs() < 0.01 && (c[1] - 100.0).abs() < 0.01,
+            "{c:?}"
+        );
+        // Turned a quarter about its middle: the square is above it.
+        let mut turned = layer.clone();
+        turned.transform.rotation_deg = 90.0;
+        let c = panel_center(&turned).unwrap();
+        assert!(
+            (c[0] - 100.0).abs() < 0.01 && (c[1] - 62.5).abs() < 0.01,
+            "{c:?}"
+        );
+        // One tone: nothing to center.
+        let mut flat = Vec::new();
+        GrayImage::from_pixel(600, 400, image::Luma([200]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut flat),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let flat = reference("b.png", flat, [600, 400], 0.25);
+        assert_eq!(panel_center(&flat), Err(Problem::LowContrast));
     }
 
     #[test]
