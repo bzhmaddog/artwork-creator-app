@@ -1,27 +1,48 @@
-//! A text field suggesting values while it is typed in: those that match what it holds,
-//! listed under it while it has the focus. Up and Down pick one, Enter or a click takes
-//! it, Esc closes the list (and leaves the field) until the text changes. Anything can
-//! still be typed.
+//! A text field completing what is typed in it with a known value, inline: the first
+//! value starting with the text typed (in any case) is put in, the part not typed
+//! selected, so typing goes on over it. Tab and Shift+Tab go through the other values
+//! starting with it; with only one, Tab leaves the field as usual. Backspace or Delete
+//! takes the completion away (and it stays away until more is typed), and so does Esc,
+//! the field kept (Esc again leaves it). The value completed is kept when the field is
+//! left. Anything else can be typed. A ▾ button after it lists every value, to pick one.
 
-use egui::{Key, Modifiers, Ui};
+use egui::text::{CCursor, CCursorRange};
+use egui::{EventFilter, Key, Modifiers, Ui};
 
 /// What the field keeps from one frame to the next.
 #[derive(Clone, Default)]
 struct State {
-    /// The suggestions shown.
-    shown: Vec<String>,
-    /// The one highlighted, by Up and Down.
-    highlight: Option<usize>,
-    /// The text when the list was closed (a suggestion taken, or Esc): it stays closed
-    /// until the text changes.
-    closed_at: Option<String>,
-    /// Where the list was.
-    rect: Option<egui::Rect>,
+    /// What was typed, before the completion.
+    typed: String,
+    /// The values starting with `typed`, the one put in at `index`.
+    matches: Vec<String>,
+    index: usize,
 }
 
-/// A one-line field `width` wide, showing `hint` while empty, listing under it the
-/// suggestions `suggest` makes for its text while it has the focus. The response is
-/// changed when a suggestion is taken.
+impl State {
+    /// The value put in, if the field still holds it with its completion selected.
+    fn completing(&self, ctx: &egui::Context, id: egui::Id, text: &str) -> bool {
+        let Some(value) = self.matches.get(self.index).filter(|v| *v == text) else {
+            return false;
+        };
+        let range = egui::TextEdit::load_state(ctx, id).and_then(|s| s.cursor.char_range());
+        let [start, end] = completion(&self.typed, value);
+        range.is_some_and(|r| r.sorted_cursors() == [start, end])
+    }
+}
+
+/// The ends of the completion of `typed` by `value`: from after the text typed to the end.
+fn completion(typed: &str, value: &str) -> [CCursor; 2] {
+    [
+        CCursor::new(typed.chars().count()),
+        CCursor::new(value.chars().count()),
+    ]
+}
+
+/// A one-line field showing `hint` while empty, completing what is typed with the
+/// values `suggest` gives for it that start with it (see the module), then a ▾ button
+/// opening the list `list` gives, to pick one from; both `width` wide. The response is
+/// the field's, changed when a completion is put in or taken away, or a value picked.
 pub fn suggest_field(
     ui: &mut Ui,
     id_salt: &str,
@@ -29,120 +50,178 @@ pub fn suggest_field(
     hint: &str,
     width: f32,
     suggest: impl FnOnce(&str) -> Vec<String>,
+    list: impl FnOnce() -> Vec<String>,
 ) -> egui::Response {
+    // The field's id, from the Ui it is asked in, not the row made for it.
     let id = ui.make_persistent_id(id_salt);
+    ui.horizontal(|ui| {
+        let gap = 2.0;
+        ui.spacing_mut().item_spacing.x = gap;
+        let side = ui.spacing().interact_size.y;
+        let mut response = field(ui, id, text, hint, width - side - gap, suggest);
+        if let Some(picked) = list_button(ui, side, width, text, list) {
+            *text = picked;
+            ui.data_mut(|d| d.remove::<State>(id));
+            response.mark_changed();
+        }
+        response
+    })
+    .inner
+}
+
+/// The ▾ button, `side` wide and high, opening the values `list` gives in a list
+/// `width` wide, `text` marked in it: the value picked.
+fn list_button(
+    ui: &mut Ui,
+    side: f32,
+    width: f32,
+    text: &str,
+    list: impl FnOnce() -> Vec<String>,
+) -> Option<String> {
+    let button = ui
+        .add(egui::Button::new("").min_size(egui::vec2(side, side)))
+        .on_hover_text(crate::i18n::tr!("SUGGEST_LIST_HINT"));
+    // A triangle pointing down, as a drop-down's.
+    let c = button.rect.center();
+    let color = ui.style().interact(&button).fg_stroke.color;
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            c + egui::vec2(-3.5, -1.75),
+            c + egui::vec2(3.5, -1.75),
+            c + egui::vec2(0.0, 2.25),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
+    let mut picked = None;
+    egui::Popup::menu(&button)
+        .width(width)
+        .align(egui::RectAlign::BOTTOM_END)
+        .show(|ui| {
+            let values = list();
+            if values.is_empty() {
+                ui.weak(crate::i18n::tr!("SUGGEST_LIST_EMPTY"));
+                return;
+            }
+            let current = text.trim().to_lowercase();
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    ui.set_min_width(width - ui.spacing().menu_margin.sum().x);
+                    for v in values {
+                        let selected = v.to_lowercase() == current;
+                        let item = ui.selectable_label(selected, &v);
+                        if selected && item.rect.is_positive() {
+                            // Once, as the list opens: the value held is in view.
+                            if ui.memory(|m| !m.data.get_temp::<bool>(item.id).unwrap_or(false)) {
+                                item.scroll_to_me(Some(egui::Align::Center));
+                                ui.memory_mut(|m| m.data.insert_temp(item.id, true));
+                            }
+                        }
+                        if item.clicked() {
+                            picked = Some(v);
+                        }
+                    }
+                });
+        });
+    picked
+}
+
+/// The field itself, `id`, `width` wide, completing inline.
+fn field(
+    ui: &mut Ui,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    suggest: impl FnOnce(&str) -> Vec<String>,
+) -> egui::Response {
     let ctx = ui.ctx().clone();
     let mut state: State = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let focused = ctx.memory(|m| m.has_focus(id));
-    let mut taken = None;
-    let mut picked = false;
-    // The keys moving in the list, taken before the field sees them.
-    if focused && !state.shown.is_empty() {
-        let count = state.shown.len();
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        if key(Key::ArrowDown) {
-            state.highlight = Some(state.highlight.map_or(0, |h| (h + 1) % count));
-        } else if key(Key::ArrowUp) {
-            state.highlight = Some(
-                state
-                    .highlight
-                    .map_or(count - 1, |h| (h + count - 1) % count),
-            );
-        } else if let Some(h) = state.highlight
-            && key(Key::Enter)
-        {
-            taken = state.shown.get(h).cloned();
-        } else if key(Key::Escape) {
-            state.closed_at = Some(text.clone());
+    let mut put = false;
+    if focused && state.completing(&ctx, id, text) {
+        let n = state.matches.len();
+        let tab = |m| ui.input_mut(|i| i.consume_key(m, Key::Tab));
+        let step = if n < 2 {
+            None
+        } else if tab(Modifiers::NONE) {
+            Some(1)
+        } else if tab(Modifiers::SHIFT) {
+            Some(n - 1)
+        } else {
+            None
+        };
+        if let Some(step) = step {
+            state.index = (state.index + step) % n;
+            *text = state.matches[state.index].clone();
+            select(&ctx, id, completion(&state.typed, text));
+            put = true;
+        } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            *text = state.typed.clone();
+            state.matches.clear();
+            select(&ctx, id, [CCursor::new(text.chars().count()); 2]);
+            put = true;
         }
     }
-    if let Some(t) = taken {
-        take(&ctx, id, text, t, &mut state);
-        picked = true;
-    }
+    // Backspace and Delete take a completion away rather than complete again.
+    let deleting = ui.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete));
     let mut response = ui.add(
         egui::TextEdit::singleline(text)
             .id(id)
             .hint_text(hint)
             .desired_width(width),
     );
-    if response.changed() {
-        state.highlight = None;
-    }
-    // A press on the list takes the focus from the field: the list stays until the
-    // click ends, for the click to take its suggestion.
-    let on_list = ctx.input(|i| {
-        let pressing = i.pointer.any_down() || i.pointer.any_released();
-        let pos = i.pointer.interact_pos();
-        pressing && pos.zip(state.rect).is_some_and(|(p, r)| r.contains(p))
-    });
-    let list = suggest(text);
-    let open = !list.is_empty()
-        && state.closed_at.as_deref() != Some(text.as_str())
-        && (response.has_focus() || on_list);
-    if open {
-        let field_width = response.rect.width();
-        state.highlight = state.highlight.filter(|&h| h < list.len());
-        let shown = egui::Popup::new(
-            id.with("suggestions"),
-            ctx.clone(),
-            &response,
-            response.layer_id,
-        )
-        .open(true)
-        .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
-        .width(field_width)
-        .layout(egui::Layout::top_down_justified(egui::Align::Min))
-        .show(|ui| {
-            // As wide as the field, its frame included.
-            let margin = ui.spacing().menu_margin.sum().x;
-            ui.set_min_width(field_width - margin);
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            let mut clicked = None;
-            for (i, s) in list.iter().enumerate() {
-                if ui.selectable_label(state.highlight == Some(i), s).clicked() {
-                    clicked = Some(s.clone());
-                }
-            }
-            clicked
-        });
-        state.rect = shown.as_ref().map(|s| s.response.rect);
-        if let Some(t) = shown.and_then(|s| s.inner) {
-            take(&ctx, id, text, t, &mut state);
-            ctx.memory_mut(|m| m.request_focus(id));
-            picked = true;
-        }
-        state.shown = list;
-    } else {
+    if !response.has_focus() {
+        state = State::default();
+    } else if response.changed() && !put {
         state = State {
-            closed_at: state.closed_at,
+            typed: text.clone(),
             ..State::default()
         };
+        let at_end = egui::TextEdit::load_state(&ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .is_some_and(|r| r.sorted_cursors() == [CCursor::new(text.chars().count()); 2]);
+        if !deleting && at_end && !text.is_empty() {
+            let typed = text.to_lowercase();
+            state.matches = suggest(text)
+                .into_iter()
+                .filter(|v| v.to_lowercase().starts_with(&typed) && v.to_lowercase() != typed)
+                .collect();
+            if let Some(first) = state.matches.first() {
+                *text = first.clone();
+                select(&ctx, id, completion(&state.typed, text));
+            }
+        }
     }
-    if picked {
-        state.shown.clear();
+    // While a completion is in, Esc takes it away, and Tab goes through the values while
+    // there are several; else they leave the field.
+    if response.has_focus() {
+        let completing = state.completing(&ctx, id, text);
+        ctx.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                EventFilter {
+                    tab: completing && state.matches.len() > 1,
+                    escape: completing,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                },
+            );
+        });
+    }
+    if put {
         response.mark_changed();
     }
     ctx.data_mut(|d| d.insert_temp(id, state));
     response
 }
 
-/// Puts `suggestion` in the field `id` holding `text`, the cursor at its end, and closes
-/// the list.
-fn take(
-    ctx: &egui::Context,
-    id: egui::Id,
-    text: &mut String,
-    suggestion: String,
-    state: &mut State,
-) {
-    *text = suggestion;
-    state.closed_at = Some(text.clone());
-    state.highlight = None;
+/// Selects `[start, end]` in the field `id`, the cursor at `end`.
+fn select(ctx: &egui::Context, id: egui::Id, [start, end]: [CCursor; 2]) {
     let mut edit = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-    let end = egui::text::CCursor::new(text.chars().count());
     edit.cursor
-        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+        .set_char_range(Some(CCursorRange::two(start, end)));
     edit.store(ctx, id);
 }
 
@@ -153,31 +232,43 @@ mod tests {
     const NAMES: [&str; 3] = ["Fighting Edge", "Fighting Stick Alpha", "Flex Stick"];
 
     /// A frame of a field holding `text`, given `events`, suggesting the names holding
-    /// what it holds; the focus asked for when `focus`. Returns whether it changed and the
-    /// texts drawn.
-    fn frame(
+    /// what it holds, listing them all; the focus asked for when `focus`. Returns
+    /// whether it changed, its row's right end, and where each text was drawn.
+    fn frame_at(
         ctx: &egui::Context,
         text: &mut String,
         events: Vec<egui::Event>,
         focus: bool,
-    ) -> (bool, Vec<String>) {
+    ) -> (bool, egui::Pos2, Vec<(String, egui::Pos2)>) {
         let input = egui::RawInput {
             events,
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(400.0, 300.0),
+                egui::vec2(400.0, 400.0),
             )),
             ..Default::default()
         };
         let mut changed = false;
+        let mut end = egui::Pos2::ZERO;
         let mut out = ctx.run_ui(input, |ui| {
-            let response = suggest_field(ui, "field", text, "", 200.0, |t| {
-                let t = t.to_lowercase();
-                (NAMES.iter())
-                    .filter(|n| !t.is_empty() && n.to_lowercase().contains(&t) && **n != t)
-                    .map(|n| n.to_string())
-                    .collect()
-            });
+            let names = || NAMES.map(String::from).to_vec();
+            let response = suggest_field(
+                ui,
+                "field",
+                text,
+                "",
+                200.0,
+                |t| {
+                    let t = t.to_lowercase();
+                    (names().into_iter())
+                        .filter(|n| n.to_lowercase().contains(&t))
+                        .collect()
+                },
+                names,
+            );
+            end = egui::pos2(response.rect.left() + 200.0, response.rect.center().y);
+            // Another field, for Tab to go to.
+            ui.text_edit_singleline(&mut String::new());
             if focus {
                 response.request_focus();
             }
@@ -186,78 +277,168 @@ mod tests {
         out.textures_delta.clear();
         let texts = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
                 _ => None,
             })
             .collect();
+        (changed, end, texts)
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        text: &mut String,
+        events: Vec<egui::Event>,
+        focus: bool,
+    ) -> bool {
+        frame_at(ctx, text, events, focus).0
+    }
+
+    /// A click at `p`, over three frames: whether it changed the field, and the texts
+    /// drawn after.
+    fn click(
+        ctx: &egui::Context,
+        text: &mut String,
+        p: egui::Pos2,
+    ) -> (bool, Vec<(String, egui::Pos2)>) {
+        let mut changed = false;
+        for pressed in [None, Some(true), Some(false)] {
+            let mut events = vec![egui::Event::PointerMoved(p)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                });
+            }
+            changed |= frame(ctx, text, events, false);
+        }
+        let (_, _, texts) = frame_at(ctx, text, vec![], false);
         (changed, texts)
     }
 
-    fn key(key: Key) -> egui::Event {
+    #[test]
+    fn the_button_lists_every_value_to_pick_one() {
+        let ctx = egui::Context::default();
+        let mut text = "anything".to_owned();
+        let (_, end, texts) = frame_at(&ctx, &mut text, vec![], false);
+        assert!(!texts.iter().any(|(t, _)| t == "Flex Stick"));
+        // The ▾ button at the row's right end: the list opens, every value in it.
+        let (_, texts) = click(&ctx, &mut text, end - egui::vec2(6.0, 0.0));
+        for name in NAMES {
+            assert!(texts.iter().any(|(t, _)| t == name), "{texts:?}");
+        }
+        // A value clicked: in the field, the list closed.
+        let at = texts.iter().find(|(t, _)| t == "Flex Stick").unwrap().1;
+        let (changed, texts) = click(&ctx, &mut text, at + egui::vec2(4.0, 4.0));
+        assert!(changed);
+        assert_eq!(text, "Flex Stick");
+        assert!(
+            !texts.iter().any(|(t, _)| t == "Fighting Edge"),
+            "{texts:?}"
+        );
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> egui::Event {
         egui::Event::Key {
             key,
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::NONE,
+            modifiers,
         }
     }
 
-    #[test]
-    fn typing_lists_the_suggestions_and_enter_takes_one() {
-        let ctx = egui::Context::default();
-        let mut text = String::new();
-        frame(&ctx, &mut text, vec![], true);
-        let (_, texts) = frame(
-            &ctx,
-            &mut text,
-            vec![egui::Event::Text("stick".into())],
-            false,
-        );
-        assert_eq!(text, "stick");
-        let (_, texts) = if texts.iter().any(|t| t == "Flex Stick") {
-            (false, texts)
-        } else {
-            frame(&ctx, &mut text, vec![], false)
-        };
-        assert!(
-            texts.iter().any(|t| t == "Fighting Stick Alpha"),
-            "{texts:?}"
-        );
-        assert!(texts.iter().any(|t| t == "Flex Stick"), "{texts:?}");
-        assert!(!texts.iter().any(|t| t == "Fighting Edge"), "{texts:?}");
-        // Down twice: the second one.
-        frame(&ctx, &mut text, vec![key(Key::ArrowDown)], false);
-        frame(&ctx, &mut text, vec![key(Key::ArrowDown)], false);
-        let (changed, _) = frame(&ctx, &mut text, vec![key(Key::Enter)], false);
-        assert!(changed);
-        assert_eq!(text, "Flex Stick");
-        // Taken: the list is closed, the field still has the focus.
-        let (_, texts) = frame(&ctx, &mut text, vec![], false);
-        assert!(
-            !texts.iter().any(|t| t == "Fighting Stick Alpha"),
-            "{texts:?}"
-        );
-        assert!(ctx.memory(|m| m.focused().is_some()));
+    fn typed(ctx: &egui::Context, text: &mut String, t: &str) {
+        frame(ctx, text, vec![egui::Event::Text(t.into())], false);
+        frame(ctx, text, vec![], false);
+    }
+
+    /// The selection in the field focused, as character indices.
+    fn selection(ctx: &egui::Context) -> Option<[usize; 2]> {
+        let id = ctx.memory(|m| m.focused())?;
+        let r = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+        let [a, b] = r.sorted_cursors();
+        Some([a.index.0, b.index.0])
     }
 
     #[test]
-    fn escape_closes_the_list_until_the_text_changes() {
+    fn typing_completes_inline_and_tab_goes_through_the_values() {
         let ctx = egui::Context::default();
         let mut text = String::new();
         frame(&ctx, &mut text, vec![], true);
-        frame(&ctx, &mut text, vec![egui::Event::Text("fi".into())], false);
-        let (_, texts) = frame(&ctx, &mut text, vec![], false);
-        assert!(texts.iter().any(|t| t == "Fighting Edge"), "{texts:?}");
-        frame(&ctx, &mut text, vec![key(Key::Escape)], false);
-        let (_, texts) = frame(&ctx, &mut text, vec![], false);
-        assert!(!texts.iter().any(|t| t == "Fighting Edge"), "{texts:?}");
-        // Esc leaves the field too (egui's doing); back in it, the list stays closed.
+        frame(&ctx, &mut text, vec![], false);
+        typed(&ctx, &mut text, "fi");
+        // The first value starting with it, the part not typed selected.
+        assert_eq!(text, "Fighting Edge");
+        assert_eq!(selection(&ctx), Some([2, 13]));
+        // Tab: the next; Shift+Tab: back; round the list.
+        frame(&ctx, &mut text, vec![key(Key::Tab, Modifiers::NONE)], false);
+        assert_eq!(text, "Fighting Stick Alpha");
+        frame(&ctx, &mut text, vec![key(Key::Tab, Modifiers::NONE)], false);
+        assert_eq!(text, "Fighting Edge");
+        frame(
+            &ctx,
+            &mut text,
+            vec![key(Key::Tab, Modifiers::SHIFT)],
+            false,
+        );
+        assert_eq!(text, "Fighting Stick Alpha");
+        // Still in the field.
+        assert!(ctx.memory(|m| m.focused().is_some()));
+        // Typing goes on over the completion, completing again.
+        typed(&ctx, &mut text, "ghting s");
+        assert_eq!(text, "Fighting Stick Alpha");
+        assert_eq!(selection(&ctx), Some([10, 20]));
+        // Backspace takes the completion away, and nothing comes back.
+        frame(
+            &ctx,
+            &mut text,
+            vec![key(Key::Backspace, Modifiers::NONE)],
+            false,
+        );
+        frame(&ctx, &mut text, vec![], false);
+        assert_eq!(text, "Fighting S");
+    }
+
+    #[test]
+    fn with_one_value_tab_leaves_the_field_with_it_and_esc_takes_it_away() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
         frame(&ctx, &mut text, vec![], true);
-        let (_, texts) = frame(&ctx, &mut text, vec![], false);
-        assert!(!texts.iter().any(|t| t == "Fighting Edge"), "{texts:?}");
-        frame(&ctx, &mut text, vec![egui::Event::Text("g".into())], false);
-        let (_, texts) = frame(&ctx, &mut text, vec![], false);
-        assert!(texts.iter().any(|t| t == "Fighting Edge"), "{texts:?}");
+        frame(&ctx, &mut text, vec![], false);
+        let field = ctx.memory(|m| m.focused());
+        assert!(field.is_some());
+        typed(&ctx, &mut text, "fl");
+        assert_eq!(text, "Flex Stick");
+        // Esc: as typed, still in the field; again: out of it.
+        frame(
+            &ctx,
+            &mut text,
+            vec![key(Key::Escape, Modifiers::NONE)],
+            false,
+        );
+        frame(&ctx, &mut text, vec![], false);
+        assert_eq!(text, "fl");
+        assert_eq!(ctx.memory(|m| m.focused()), field);
+        frame(
+            &ctx,
+            &mut text,
+            vec![key(Key::Escape, Modifiers::NONE)],
+            false,
+        );
+        frame(&ctx, &mut text, vec![], false);
+        assert_eq!(ctx.memory(|m| m.focused()), None);
+        // Typed again, Tab leaves it with the only value, for the next field.
+        text.clear();
+        frame(&ctx, &mut text, vec![], true);
+        frame(&ctx, &mut text, vec![], false);
+        typed(&ctx, &mut text, "fl");
+        assert_eq!(text, "Flex Stick");
+        frame(&ctx, &mut text, vec![key(Key::Tab, Modifiers::NONE)], false);
+        frame(&ctx, &mut text, vec![], false);
+        assert_eq!(text, "Flex Stick");
+        let now = ctx.memory(|m| m.focused());
+        assert!(now.is_some() && now != field);
     }
 }

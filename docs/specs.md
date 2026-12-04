@@ -391,12 +391,18 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
-- **Vendor** and **Model** suggest, while typed, the vendors and models of the
+- **Vendor** and **Model** complete, while typed, with the vendors and models of the
   controllers database the official templates repository publishes (`controllers.json`,
-  next to its index): those holding the text typed, those starting with it first. The
-  models suggested are the vendor's when the vendor typed is one the database knows (by
-  its name or another it sells under), else all of them. Up and Down pick one, Enter or a
-  click takes it, Esc closes the list; anything else can be typed. The database loads in
+  next to its index), inline: the first one starting with the text typed (in any case) is
+  put in the field, the part not typed selected, so typing goes on over it. The models
+  are the vendor's when the vendor typed is one the database knows (by its name or another
+  it sells under), else all of them. **Tab** and **Shift+Tab** go through the others
+  starting with the text typed; with only one, Tab goes to the next field as usual.
+  Backspace or Delete takes the completion away, and so does Esc, staying in the field
+  (Esc again leaves it); a value completed is kept when the field is left. Anything else
+  can be typed. A ▾ button after each lists them all, in alphabetical order, to pick one
+  (the value held marked and in view): every vendor, and the vendor's models when the
+  vendor typed is one the database knows, else every model. The database loads in
   the background once per session, when a template is edited or the Manage templates
   window opens, and is saved: offline, the copy saved last is used; without one, the
   fields suggest nothing.
@@ -1657,6 +1663,7 @@ The default keys:
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
 | Drag a position or size field in 0.1 mm steps (0.5 mm without Ctrl) | Ctrl+drag the field |
 | Step the position or size field being typed in by 0.1 mm (0.5 mm without Ctrl) | Ctrl+Up / Ctrl+Down |
+| Next / previous completion of Vendor or Model | Tab / Shift+Tab (while a completion is shown) |
 | Tilt the selected layer in 3D (Shift: 15° steps) | Ctrl+drag on it |
 | Distort the selected layer (move one corner) | Ctrl+drag a corner handle |
 | Select the layer above / below (the layer list clicked last) | Up / Down |

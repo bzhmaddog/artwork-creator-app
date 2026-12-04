@@ -119,6 +119,14 @@ fn rank<'a>(names: impl Iterator<Item = &'a str>, query: &str) -> Vec<&'a str> {
     starting
 }
 
+/// `names` in alphabetical order, ignoring case, each once.
+fn sorted<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut names: Vec<&str> = names.collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by_key(|n| n.to_lowercase());
+    names
+}
+
 impl Database {
     /// The vendor named `name`, or sold under it, ignoring case.
     fn vendor(&self, name: &str) -> Option<&Vendor> {
@@ -151,6 +159,26 @@ impl Database {
             }
         }
         found
+    }
+
+    /// Every vendor, for the whole list: their names in alphabetical order, but the one
+    /// holding the models whose maker isn't known.
+    pub fn all_vendors(&self) -> Vec<&str> {
+        let known = (self.vendors.iter()).filter(|v| v.id != UNKNOWN_VENDOR);
+        sorted(known.map(|v| v.name.as_str()))
+    }
+
+    /// The models for the whole list, in alphabetical order: those of `vendor` when it
+    /// names one of the database (or one of its aliases), else those of every vendor.
+    pub fn all_models(&self, vendor: &str) -> Vec<&str> {
+        match self.vendor(vendor) {
+            Some(v) => sorted(v.models.iter().map(|m| m.name.as_str())),
+            None => sorted(
+                (self.vendors.iter())
+                    .flat_map(|v| &v.models)
+                    .map(|m| m.name.as_str()),
+            ),
+        }
     }
 
     /// The models to suggest for `query`: those of `vendor` when it names one of the
@@ -290,6 +318,20 @@ mod tests {
         assert_eq!(db.models("", "arcade"), ["Real Arcade Pro"]);
         // Every vendor's, the unknown one's too.
         assert_eq!(db.models("", "snack"), ["Snack Box Micro"]);
+    }
+
+    #[test]
+    fn the_whole_lists_are_in_alphabetical_order() {
+        let db = db();
+        assert_eq!(db.all_vendors(), ["Hori", "Sony Interactive Entertainment"]);
+        assert_eq!(db.all_models("playstation"), ["Flex Stick"]);
+        assert_eq!(
+            db.all_models("Hori"),
+            ["Fighting Edge", "Fighting Stick Alpha", "Real Arcade Pro"]
+        );
+        // A vendor it doesn't know, or none: every model.
+        assert_eq!(db.all_models("Acme").len(), 5);
+        assert_eq!(db.all_models("")[4], "Snack Box Micro");
     }
 
     #[test]

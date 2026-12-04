@@ -259,14 +259,27 @@ fn widget_gallery() {
                 .default_open(false)
                 .show(ui, |_| {});
         });
-        row(ui, "Suggestions (ui::suggest)", |ui| {
-            let mut text = "stick".to_owned();
+        row(ui, "Inline completion (ui::suggest)", |ui| {
+            // "Fighting St" typed, the rest of the value completed, selected.
+            let mut text = "Fighting Stick Alpha".to_owned();
             let id = ui.make_persistent_id("gallery_suggest");
             ui.memory_mut(|m| m.request_focus(id));
-            crate::ui::suggest::suggest_field(ui, "gallery_suggest", &mut text, "", 200.0, |_| {
-                vec!["Fighting Stick Alpha".into(), "Flex Stick".into()]
-            });
-            ui.add_space(50.0);
+            let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            edit.cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(11),
+                    egui::text::CCursor::new(text.chars().count()),
+                )));
+            edit.store(ui.ctx(), id);
+            crate::ui::suggest::suggest_field(
+                ui,
+                "gallery_suggest",
+                &mut text,
+                "",
+                200.0,
+                |_| Vec::new(),
+                Vec::new,
+            );
         });
         row(ui, "Progress (ui::progress)", |ui| {
             ui.set_width(320.0);

@@ -449,14 +449,30 @@ impl PropertiesForm {
                 ui.label(tr!("TEMPLATE_VENDOR"));
                 let hint = tr!("TEMPLATE_VENDOR_HINT");
                 let w = width(ui);
-                suggest_field(ui, "template_vendor", &mut self.vendor, hint, w, |text| {
-                    controllers.map_or_else(Vec::new, |db| owned(db.vendors(text)))
-                });
+                suggest_field(
+                    ui,
+                    "template_vendor",
+                    &mut self.vendor,
+                    hint,
+                    w,
+                    |text| controllers.map_or_else(Vec::new, |db| owned(db.vendors(text))),
+                    || controllers.map_or_else(Vec::new, |db| owned(db.all_vendors())),
+                );
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_MODEL"));
                 let hint = tr!("TEMPLATE_MODEL_HINT");
                 let w = width(ui);
-                suggest_field(ui, "template_model", &mut self.model, hint, w, models);
+                let all_models =
+                    || controllers.map_or_else(Vec::new, |db| owned(db.all_models(&vendor)));
+                suggest_field(
+                    ui,
+                    "template_model",
+                    &mut self.model,
+                    hint,
+                    w,
+                    models,
+                    all_models,
+                );
                 ui.end_row();
                 // At the top of its box of a few lines, level with its first line.
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

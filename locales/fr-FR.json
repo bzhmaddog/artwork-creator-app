@@ -944,6 +944,8 @@
   "TEMPLATE_REFERENCE_NOT_LOADED": "La référence du gabarit {path} n'a pas pu être lue.",
   "TEMPLATE_REFERENCE_NOT_LOADED_TITLE": "Référence non chargée",
   "TEMPLATE_REFERENCE_ALIGN": "Aligner",
+  "SUGGEST_LIST_HINT": "Choisir dans la liste",
+  "SUGGEST_LIST_EMPTY": "Pas encore de liste : la base des manettes n'est pas chargée.",
   "CENTER_TEMPLATE_PANEL_HINT": "Centrer le panneau : déplacer la référence pour que le panneau trouvé dessus soit centré sur le contour du gabarit, ou au milieu de la page s'il n'a pas encore de contour, quelles que soient ses marges dans l'image.",
   "CENTER_TEMPLATE_PANEL_FAILED_TITLE": "Impossible de centrer le panneau",
   "TEMPLATE_REFERENCE_IMPORT": "Importer",
