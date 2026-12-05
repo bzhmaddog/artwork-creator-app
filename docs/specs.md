@@ -721,7 +721,8 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
   (Esc) adds nothing. When the trim line then runs the other way from the template's
   page (portrait on a landscape page, or landscape on a portrait one; a square one, or
-  a square page, never), the same bar asks "Turn the drawing?", saying which runs which
+  a square page, never), or from the template's own trim line when the holes are added
+  to it, the same bar asks "Turn the drawing?", saying which runs which
   way: **Not turned**, **90° clockwise** (picked to start with), **180°** or **90°
   counterclockwise**, as seen on the canvas, around the trim line's middle. The turn
   picked, or the one under the pointer, is shown at once: the drawing shown as the

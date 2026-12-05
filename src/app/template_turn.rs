@@ -56,12 +56,27 @@ impl TurnPick {
     }
 }
 
-/// Whether the trim line of `imported` (path `outline`) runs the other way from `doc`'s
-/// page: `Some(true)` when it is portrait and the page landscape, `Some(false)` the
-/// reverse; none when both run the same way, or either is square.
-pub(super) fn needs_turn(doc: &Document, imported: &Imported, outline: usize) -> Option<bool> {
+/// Whether the trim line of `imported` (path `outline`) runs the other way from where
+/// its shapes go: the template's trim line when `mode` keeps it, else `doc`'s page.
+/// `Some(true)` when it is portrait and that landscape, `Some(false)` the reverse; none
+/// when both run the same way, or either is square. None too for paths read on the
+/// template's own reference (Detect shapes): they go where it lies. `shown`: the drawing
+/// is the one Import shapes shows, which turns with them.
+pub(super) fn needs_turn(
+    doc: &Document,
+    imported: &Imported,
+    outline: usize,
+    mode: DetectMode,
+    shown: bool,
+) -> Option<bool> {
+    if imported.in_place && !shown {
+        return None;
+    }
     let portrait = imported.is_portrait(outline)?;
-    let [w, h] = doc.page_mm();
+    let kept = crate::template::edit::keeps_outline(doc, mode)
+        .then(|| crate::template::edit::outline_bounds(doc))
+        .flatten();
+    let [w, h] = kept.map_or_else(|| doc.page_mm(), |(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1]]);
     if (w - h).abs() < 0.01 {
         return None;
     }
@@ -288,14 +303,68 @@ mod tests {
         let (portrait, landscape, square) =
             (panel(60.0, 100.0), panel(100.0, 60.0), panel(50.0, 50.0));
         let mut doc = edit::new_document(Default::default());
+        let ask = |doc: &Document, imported: &Imported| {
+            needs_turn(doc, imported, 0, DetectMode::Add, false)
+        };
         doc.orientation = Orientation::Landscape;
-        assert_eq!(needs_turn(&doc, &portrait, 0), Some(true));
-        assert_eq!(needs_turn(&doc, &landscape, 0), None);
-        assert_eq!(needs_turn(&doc, &square, 0), None);
+        assert_eq!(ask(&doc, &portrait), Some(true));
+        assert_eq!(ask(&doc, &landscape), None);
+        assert_eq!(ask(&doc, &square), None);
         doc.orientation = Orientation::Portrait;
-        assert_eq!(needs_turn(&doc, &landscape, 0), Some(false));
-        assert_eq!(needs_turn(&doc, &portrait, 0), None);
-        assert_eq!(needs_turn(&doc, &square, 0), None);
+        assert_eq!(ask(&doc, &landscape), Some(false));
+        assert_eq!(ask(&doc, &portrait), None);
+        assert_eq!(ask(&doc, &square), None);
+    }
+
+    #[test]
+    fn holes_added_to_a_trim_line_kept_turn_by_that_trim_line_not_the_page() {
+        use crate::document::Orientation;
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = edit::new_document(Default::default());
+        doc.orientation = Orientation::Portrait;
+        // A landscape trim line on the portrait page.
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 0.0,
+            }),
+            groups: Vec::new(),
+            unrecognized: 0,
+            ignored: 0,
+            choices: Vec::new(),
+        };
+        edit::add_detected(&mut doc, &found);
+        assert!(edit::keeps_outline(&doc, DetectMode::Add));
+        let (portrait, landscape) = (panel(60.0, 100.0), panel(100.0, 60.0));
+        assert_eq!(
+            needs_turn(&doc, &landscape, 0, DetectMode::Add, false),
+            None
+        );
+        assert_eq!(
+            needs_turn(&doc, &portrait, 0, DetectMode::Add, false),
+            Some(true)
+        );
+        // Replacing the trim line: the page says which way it runs.
+        assert_eq!(
+            needs_turn(&doc, &landscape, 0, DetectMode::Replace, false),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn detect_shapes_on_the_templates_own_drawing_asks_no_turn() {
+        use crate::document::Orientation;
+        let mut doc = edit::new_document(Default::default());
+        doc.orientation = Orientation::Landscape;
+        let mut on_reference = panel(60.0, 100.0);
+        on_reference.in_place = true;
+        // Read on the template's reference: the shapes go where it lies.
+        let ask = |shown| needs_turn(&doc, &on_reference, 0, DetectMode::Add, shown);
+        assert_eq!(ask(false), None);
+        // Read on the drawing Import shapes shows: that one turns with them.
+        assert_eq!(ask(true), Some(true));
     }
 
     #[test]

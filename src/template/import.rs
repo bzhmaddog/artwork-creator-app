@@ -577,11 +577,12 @@ impl Imported {
     }
 
     /// Whether path `i`'s box is taller than wide (`Some(true)`) or wider than tall;
-    /// None when square (within 0.01 mm) or out of range.
+    /// None when square (within 1% of its longer side, for a drawing's rounding) or out
+    /// of range.
     pub fn is_portrait(&self, i: usize) -> Option<bool> {
         let (lo, hi) = bounds(self.rings.get(i)?);
         let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
-        ((w - h).abs() > 0.01).then_some(h > w)
+        ((w - h).abs() > 0.01 * w.max(h)).then_some(h > w)
     }
 
     /// Path `outline` and the holes [Self::shapes] would take, in short lines, placed as
@@ -1149,6 +1150,11 @@ mod tests {
         let read = prepare(vec![rect_item([0.0, 0.0], [50.0, 50.0])]);
         assert_eq!(read.is_portrait(read.candidates[0]), None);
         assert_eq!(read.is_portrait(99), None);
+        // Square but for a rounding (within 1% of its longer side): square still.
+        let read = prepare(vec![rect_item([0.0, 0.0], [100.0, 100.5])]);
+        assert_eq!(read.is_portrait(read.candidates[0]), None);
+        let read = prepare(vec![rect_item([0.0, 0.0], [100.0, 102.0])]);
+        assert_eq!(read.is_portrait(read.candidates[0]), Some(true));
     }
 
     #[test]

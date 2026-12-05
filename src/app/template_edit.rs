@@ -1735,7 +1735,13 @@ impl ArtworkApp {
         mode: crate::template::edit::DetectMode,
     ) {
         // Drawn the other way from the page: asked how to turn it first.
-        if let Some(portrait) = super::template_turn::needs_turn(&self.doc, imported, outline) {
+        if let Some(portrait) = super::template_turn::needs_turn(
+            &self.doc,
+            imported,
+            outline,
+            mode,
+            self.import_reference_pending(),
+        ) {
             self.ask_turn(ctx, imported.clone(), outline, mode, portrait);
             return;
         }
