@@ -13,6 +13,12 @@ work goes on.
   Use in project, Edit..., Export..., Open folder and Delete... (yours only), with New
   template... and Import template... at the top; no need to edit a template to delete or
   export it.
+- **Rename the template's "Outline" to "Trim line"** in the interface and docs ("Outline"
+  is not the print word for a panel's outer edge, and it is also an effect's and a text's
+  name): the texts about the panel's edge only, in English and French (French word to
+  choose, e.g. "Ligne de coupe"). `"kind": "outline"` in `template.json` and the code's
+  names stay, so saved templates keep working; an outline element saved under the old
+  default name "Outline" is shown under the new one.
 
 ## Further features
 

@@ -882,7 +882,6 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
-        self.canvas.shape_kind = self.layers_panel.shape_kind;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.dirty |= canvas::show(
                 ui,
@@ -893,11 +892,6 @@ impl eframe::App for ArtworkApp {
             );
         });
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
-        // What the template editor's tool bar on the canvas asked for.
-        match self.canvas.request.take() {
-            Some(canvas::Request::AddShape(kind)) => self.add_shape(&ctx, kind),
-            None => {}
-        }
         self.panels.drag_overlay(&ctx);
 
         // The preview both windows show, freed while neither is open.

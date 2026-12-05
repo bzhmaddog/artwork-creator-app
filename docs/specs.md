@@ -451,36 +451,47 @@ tools, in place of the paint tools and the Eyedropper:
   without a reference. As the brush's, its button opens a menu (a small triangle in its
   corner) of what it measures: **By a distance** (a line between two end ticks) or **By a
   diameter** (Ø); the one picked stays picked the next time.
-- **Add shape**, after a line: its menu of kinds (and a path from an SVG file) adds a shape
-  into the selected element; grayed out until an element, or a shape of one, is selected.
-  Only closed kinds are offered, as an outline and holes must be: Rectangle, Ellipse,
-  Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the kind
-  added last, a rectangle when that was one a template doesn't offer.
 
-Each says its name, its key and what it does in its tooltip. The elements themselves
-(Outline, holes, buttons...) are added in the Elements panel, and Detect shapes and
-Import shapes are there too.
+Each says its name, its key and what it does in its tooltip. The outline, the holes
+groups and the holes are added in the Elements panel, and Detect shapes and Import
+shapes are there too.
 
 ### Elements panel
 
 - The Layers panel, renamed **Elements** while a template is edited. The outline is a
-  single shape of its own, at the top of the list (named "Outline"); each holes element
-  is a group (Action buttons...), its shapes inside. The outline's and a group's
-  Properties show the element's **Kind** and set its color. Elements and shapes are
-  renamed in the list, as layers are (double-click or F2). `template.svg` keeps the
-  outline in a group of its own, as before, so every version of the app reads it.
-- The Element button (a folder with a plus) adds one. **Outline** is a menu of the shapes
-  it can be, as Add shape offers them (Rectangle, Ellipse, Polygon, Regular polygon, and
-  Path... from an SVG file): the shape made is the outline, a polygon drawn point by point
-  on the canvas. It is grayed out once the template has one: a template has a single
-  outline. A new template has none. Path... reads the file's shape; when it has several,
-  the bar described below asks which is the outline (**Cancel**, Esc, adds nothing), and
-  when it has none, a message says so. Outline stays grayed out while that question is
-  asked, while an outline polygon waits for its first point, and while Detect shapes or
-  Import shapes asks its own question. Holes shapes are added from the canvas' tool bar
-  (see [Template tool bar](#template-tool-bar)); nothing goes into the outline: Add shape
-  is grayed out while it is selected, and shapes can't be dropped on it. A copy of the
-  outline (Duplicate, Paste) is a plain shape, in no element, not a second outline.
+  single shape of its own, at the top of the list (named "Outline"). Holes are shapes of
+  their own at the top of the list too, or in a **holes group** (Action buttons...), its
+  shapes inside, named and colored together. The outline's, a hole's at the top of the
+  list and a group's Properties show the element's **Kind** and set its color (the holes
+  at the top of the list share one: setting it on one sets it on all). Elements and
+  shapes are renamed in the list, as layers are (double-click or F2). `template.svg` keeps
+  the outline in a group of its own, and the holes at the top of the list in one group,
+  `artwork-creator-root-holes` (named "Holes" in every language), in their order, so
+  every version of the app reads them; that group opens as holes at the top of the list
+  again.
+- The first button of the panel's toolbar, **Outline** (a rounded rectangle drawn bold),
+  is a menu of the shapes the outline can be, as Add shape offers them (Rectangle,
+  Ellipse, Polygon, Regular polygon, and Path... from an SVG file): the shape made is the
+  outline, a polygon drawn point by point on the canvas. It is grayed out once the
+  template has one (its tooltip says why): a template has a single outline. A new
+  template has none. Path... reads the file's shape; when it has several, the bar
+  described below asks which is the outline (**Cancel**, Esc, adds nothing), and when it
+  has none, a message says so. Outline stays grayed out while that question is asked,
+  while an outline polygon waits for its first point, and while Detect shapes or Import
+  shapes asks its own question.
+- Beside it, **Add shape**: its menu of kinds (and a path from an SVG file) adds a hole: into
+  the selected holes group (or the group of the shape selected), else at the top of the
+  list; grayed out until the template has an outline (its tooltip says why). A path from
+  an SVG file of several shapes adds each, out of the file's groups, at the top of the
+  list. Only closed kinds are offered, as an outline and holes must be: Rectangle,
+  Ellipse, Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the
+  kind added last, a rectangle when that was one a template doesn't offer. Nothing goes
+  into the outline: shapes can't be dropped on it, and a hole added with it selected goes
+  at the top of the list. A copy of the outline (Duplicate, Paste) is a hole at the top of
+  the list, not a second outline.
+- Then **Holes group** (a folder with a plus) adds an empty holes group, selected, for the
+  holes added next, named apart from the other elements ("Holes", else "Holes 2",
+  "Holes 3"...).
 - An outline drawn in pieces whose ends meet (CAD's lines and arcs) opens as one shape,
   as projects read it. A template saved with an outline of several shapes (older apps
   allowed it) asks on opening, before anything else, which one is the outline, in a bar at the bottom of the
@@ -492,7 +503,7 @@ Import shapes are there too.
   one left is the outline, and with none left the template has no outline. The template
   is then modified, to be saved, and the offer to simplify its polygons comes once it is
   answered. An outline holding no shape opens as no outline.
-- Beside it, **Detect shapes** (a magic wand) finds the outline and holes on the
+- After them, past a separator, **Detect shapes** (a magic wand) finds the outline and holes on the
   reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
   without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
   (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG or a
@@ -514,11 +525,13 @@ Import shapes are there too.
   when its shapes are already in sight, moves to center them when they fit at the
   current zoom, and zooms out only for one larger than the view. An element without
   shapes leaves the view as it is.
-- Every shape belongs to an element: a shape can be dragged from an element to another,
-  never out of them, and pasted only into one. Shapes the SVG draws in no element (drawn
-  outside its layers in Inkscape, say) are listed at the top in red, with an error mark
-  (also on the canvas, in the middle of one selected): drag them into an element or delete
-  them before saving.
+- Every shape belongs to an element: a shape dragged or pasted to the top of the list is
+  a hole there (in the color of the holes there), and one dragged into a holes group is
+  that group's; a hole at the top of the list can be dragged into a group and back out.
+  A group of shapes (pasted from a project) goes only into a holes group. Shapes the SVG
+  draws in no element (drawn outside its layers in Inkscape, say) are listed at the top in
+  red, with an error mark (also on the canvas, in the middle of one selected): drag them
+  (at the top of the list or into a group) or delete them before saving.
 - Shapes are drawn, moved, resized and point-edited as usual, in their element's color
   (on the canvas as lines drawn at the zoom, sharp however close it is, not as images),
   with no fill, paint or effects, as thin lines (0.05 mm in the editor; the saved
@@ -755,7 +768,10 @@ group's `id` (the app always writes its fields in the order shown below):
   an element's group: shapes outside them (in a group named by no element, or in none) are
   ignored by projects, and shown as errors in the template editor. An element whose group
   is missing draws nothing.
-- `kind` is `outline` (one per template) or `holes` (as many elements as needed).
+- `kind` is `outline` (one per template) or `holes` (as many elements as needed). The
+  template editor writes the holes at the top of its list in the `artwork-creator-root-holes`
+  element (no holes group takes that id) and opens it as them again. No two ids of the
+  SVG, an element's group or a shape, are the same.
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
   with `holes`. An `anchors` element from an older version is ignored: the centers of the
   holes replace it.

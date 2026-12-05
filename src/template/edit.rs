@@ -145,7 +145,7 @@ fn set_page(doc: &mut Document, size: P2) {
 }
 
 /// A new template's document, of settings `config`: no element yet (the outline is added
-/// from the Element button), on an A3 page unless they say otherwise.
+/// with the Elements panel's Outline button), on an A3 page unless they say otherwise.
 pub fn new_document(config: TemplateConfig) -> Document {
     let mut doc = Document::default();
     let margin = 2.0 * MARGIN_MM as f32;
@@ -256,6 +256,8 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
             items
         };
         let color = src.color.unwrap_or_else(|| src.kind.default_color());
+        // The holes at the top of the list: their group's shapes, each a hole of its own.
+        let root = src.kind == ElementKind::Holes && src.group.as_deref() == Some(ROOT_HOLES_ID);
         let mut g = element_group(&mut doc, src.kind, translate(&src.name).to_owned(), color);
         for (id, item) in &items {
             if let Some(made) = geom::make(item, frame) {
@@ -268,6 +270,15 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
                 }
                 g.children.push(Node::Layer(Box::new(layer)));
             }
+        }
+        if root {
+            for mut child in g.children {
+                if let Node::Layer(l) = &mut child {
+                    l.element = g.element;
+                }
+                doc.layers.push(child);
+            }
+            continue;
         }
         doc.layers.push(Node::Group(g));
     }
@@ -413,8 +424,12 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     let doc = &doc;
     // Every layer must be a shape in an element.
     let mut stray = Vec::new();
-    // Each element: its name, its tag and its shapes.
+    // Each element: its name, its tag and its shapes. The holes at the top of the list
+    // are one element, in their group (`ROOT_HOLES_ID`), where the first of them is,
+    // in stack order (bottom first) as a group's shapes are, which `open` keeps. Its
+    // name is the kind's translation key, shown translated in whatever language.
     let mut elements: Vec<(&str, ElementTag, Vec<&Layer>)> = Vec::new();
+    let mut root_holes: Option<usize> = None;
     for node in doc.layers.iter().rev() {
         if is_reference(doc, node.id()) {
             continue;
@@ -422,6 +437,18 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
         let mut layers = Vec::new();
         layers_of(node, &mut layers);
         match node.element() {
+            Some(tag) if tag.kind == ElementKind::Holes && matches!(node, Node::Layer(_)) => {
+                match root_holes {
+                    // Walked from the top: each one goes below those before it.
+                    Some(i) => {
+                        elements[i].2.splice(0..0, layers);
+                    }
+                    None => {
+                        root_holes = Some(elements.len());
+                        elements.push((ElementKind::Holes.label(), tag, layers));
+                    }
+                }
+            }
             Some(tag) => {
                 stray.extend(
                     layers
@@ -473,8 +500,18 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             shape_ids.insert(l.id, id.clone());
         }
     }
-    for (name, tag, layers) in elements {
-        let id = group_id(name, &ids);
+    // Every id of `template.svg`, an element's or a shape's, is its own (a shape's is
+    // `{element-id}-{n}`, so an element named "Holes 1" could take the first shape id of
+    // "Holes"). The holes at the top of the list have their group's id; no other takes it.
+    let mut taken: Vec<String> = used.iter().cloned().collect();
+    taken.push(ROOT_HOLES_ID.to_owned());
+    for (i, (name, tag, layers)) in elements.into_iter().enumerate() {
+        let id = if root_holes == Some(i) {
+            ROOT_HOLES_ID.to_owned()
+        } else {
+            group_id(name, &taken)
+        };
+        taken.push(id.clone());
         ids.push(id.clone());
         let [r, gr, b] = tag.color;
         configs.push(ElementConfig {
@@ -494,9 +531,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
                     .or_insert_with(|| {
                         let new = (1..)
                             .map(|n| format!("{id}-{n}"))
-                            .find(|c| !used.contains(c))
+                            .find(|c| !taken.iter().any(|t| t.eq_ignore_ascii_case(c)))
                             .expect("some number is free");
-                        used.insert(new.clone());
+                        taken.push(new.clone());
                         new
                     })
                     .clone()
@@ -660,21 +697,102 @@ pub fn is_orphan(doc: &Document, id: u64) -> bool {
 }
 
 /// Whether node `id` may sit in the list at `parent` (the path of its group, empty for
-/// the top of the list): an element only at the top, anything else only inside an
-/// element group (the outline shape holds nothing). Shapes thus move from an element to
-/// another, never out of them.
+/// the top of the list): an element or a shape at the top (a shape there is a hole, see
+/// [settle]), and a shape, or a group that isn't an element, inside an element group (the
+/// outline shape holds nothing, and the outline goes nowhere else).
 pub fn fits_in(doc: &Document, id: u64, parent: &[usize]) -> bool {
-    let is_element = doc.node(id).is_some_and(|n| n.element().is_some());
+    let Some(node) = doc.node(id) else {
+        return false;
+    };
+    let kind = node.element().map(|t| t.kind);
+    let is_shape = matches!(node, Node::Layer(l) if l.shape.is_some());
     match parent.first() {
-        None => is_element,
+        None => kind.is_some() || is_shape,
         Some(&i) => {
-            !is_element
-                && doc
-                    .layers
-                    .get(i)
-                    .and_then(Node::as_group)
-                    .is_some_and(|g| g.element.is_some())
+            match node {
+                Node::Group(g) if g.element.is_some() => return false,
+                _ if kind == Some(ElementKind::Outline) => return false,
+                _ => {}
+            }
+            doc.layers
+                .get(i)
+                .and_then(Node::as_group)
+                .is_some_and(|g| g.element.is_some())
         }
+    }
+}
+
+/// The shapes of `nodes`, out of their groups, in stack order: holes for the top of a
+/// template's list.
+pub fn flatten(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out = Vec::new();
+    for n in nodes {
+        match n {
+            Node::Layer(_) => out.push(n),
+            Node::Group(g) => out.extend(flatten(g.children)),
+        }
+    }
+    out
+}
+
+/// The SVG group id of the holes at the top of the list, in no holes group: `template.svg`
+/// keeps them in one group of that id, which opens as them again.
+pub const ROOT_HOLES_ID: &str = "artwork-creator-root-holes";
+
+/// Whether node `id` is a hole at the top of the list: a shape tagged as a holes element.
+pub fn is_root_hole(doc: &Document, id: u64) -> bool {
+    doc.layers.iter().any(|n| {
+        n.id() == id
+            && matches!(n, Node::Layer(l) if l.element.is_some_and(|t| t.kind == ElementKind::Holes))
+    })
+}
+
+/// Line color of the holes at the top of the list: theirs (they share one), or the kind's
+/// when there are none.
+pub fn root_holes_color(doc: &Document) -> [u8; 3] {
+    doc.layers
+        .iter()
+        .find_map(|n| match n {
+            Node::Layer(l) => l.element.filter(|t| t.kind == ElementKind::Holes),
+            Node::Group(_) => None,
+        })
+        .map_or(ElementKind::Holes.default_color(), |t| t.color)
+}
+
+/// Gives every hole at the top of the list line color `color`: they are one element.
+pub fn set_root_holes_color(doc: &mut Document, color: [u8; 3]) {
+    for n in &mut doc.layers {
+        if let Node::Layer(l) = n
+            && let Some(t) = &mut l.element
+            && t.kind == ElementKind::Holes
+        {
+            t.color = color;
+        }
+    }
+}
+
+/// Makes node `id` what its place in the template's list makes it, once added or moved
+/// there: a shape at the top of the list (not the outline) is a hole, of the color the
+/// others have; one inside a group is in its element, no element of its own. Nothing
+/// outside the template editor, nor for the reference.
+pub fn settle(doc: &mut Document, id: u64) {
+    if doc.edited_template.is_none() || is_reference(doc, id) {
+        return;
+    }
+    let Some(path) = doc.path_of(id) else {
+        return;
+    };
+    let color = root_holes_color(doc);
+    let Some(Node::Layer(l)) = doc.node_at_mut(&path) else {
+        return;
+    };
+    if path.len() > 1 {
+        l.element = None;
+    } else if l.element.is_none() && l.shape.is_some() {
+        l.element = Some(ElementTag {
+            kind: ElementKind::Holes,
+            color,
+        });
     }
 }
 
@@ -776,15 +894,38 @@ pub fn use_saved_reference(doc: &mut Document, folder: &Path, config: &TemplateC
 /// Adds an element of `kind` at the top of the layer list, named after its kind, and
 /// returns its id.
 pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
-    let g = element_group(
-        doc,
-        kind,
-        translate(kind.label()).to_owned(),
-        kind.default_color(),
-    );
+    let name = free_element_name(doc, kind);
+    let g = element_group(doc, kind, name, kind.default_color());
     let id = g.id;
     doc.layers.push(Node::Group(g));
     id
+}
+
+/// A name for a new element of `kind` that no element of `doc` has: the kind's, else
+/// numbered from 2 ("Holes 2"). The holes at the top of the list are named as the kind.
+fn free_element_name(doc: &Document, kind: ElementKind) -> String {
+    let names: Vec<String> = (doc.layers.iter())
+        .filter_map(|n| match n {
+            Node::Group(g) if g.element.is_some() => Some(g.name.clone()),
+            Node::Layer(l) => match l.element {
+                Some(t) if t.kind == ElementKind::Holes => {
+                    Some(translate(ElementKind::Holes.label()).to_owned())
+                }
+                Some(_) => Some(l.name.clone()),
+                None => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let free = |n: &str| !names.iter().any(|t| t.trim().eq_ignore_ascii_case(n));
+    let base = translate(kind.label()).to_owned();
+    if free(&base) {
+        return base;
+    }
+    (2..)
+        .map(|i| format!("{base} {i}"))
+        .find(|n| free(n))
+        .expect("some number is free")
 }
 
 /// Line colors of the hole elements made by **Detect shapes**, in turn.
@@ -1392,19 +1533,6 @@ pub fn outline_layer(doc: &Document) -> Option<u64> {
     })
 }
 
-/// The element group new shapes go into while node `id` is selected: that group, or the
-/// one holding it. None for the outline (it holds nothing, nor does an older template's
-/// outline group waiting for its shape to be picked), a shape in no element or the
-/// reference.
-pub fn shapes_go_into(doc: &Document, id: u64) -> Option<u64> {
-    let path = doc.path_of(id)?;
-    doc.layers
-        .get(*path.first()?)?
-        .as_group()
-        .filter(|g| g.element.is_some_and(|t| t.kind != ElementKind::Outline))
-        .map(|g| g.id)
-}
-
 /// The element a node is in, or is: the kind of its top-level group.
 pub fn element_of(doc: &Document, id: u64) -> Option<ElementTag> {
     let path = doc.path_of(id)?;
@@ -1543,7 +1671,7 @@ pub(crate) mod tests {
             dir.join(CONFIG_FILE),
             r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
                  "elements": [ { "kind": "outline", "id": "outline" },
-                               { "kind": "holes", "id": "holes" } ] }"#,
+                               { "kind": "holes", "id": "artwork-creator-root-holes" } ] }"#,
         )
         .unwrap();
         std::fs::write(
@@ -1551,7 +1679,7 @@ pub(crate) mod tests {
             format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
                      <g id="outline">{outline}</g>
-                     <g id="holes"><circle id="holes-1" cx="50" cy="30" r="3"/></g>
+                     <g id="artwork-creator-root-holes"><circle id="holes-1" cx="50" cy="30" r="3"/></g>
                    </svg>"#
             ),
         )
@@ -1570,10 +1698,14 @@ pub(crate) mod tests {
         assert_eq!(layer.as_layer().unwrap().name, "Outline");
         let shape_ids = &doc.edited_template.as_ref().unwrap().shape_ids;
         assert_eq!(shape_ids.get(&id).map(String::as_str), Some("outline-1"));
-        assert!(doc.layers.iter().any(|n| {
-            n.as_group()
-                .is_some_and(|g| g.element.is_some_and(|t| t.kind == ElementKind::Holes))
-        }));
+        // The holes of the group `ROOT_HOLES_ID`: at the top of the list, each a hole.
+        let hole = doc
+            .layers
+            .iter()
+            .find_map(|n| n.as_layer().filter(|l| is_root_hole(&doc, l.id)))
+            .expect("a hole at the top of the list");
+        assert_eq!(shape_ids.get(&hole.id).map(String::as_str), Some("holes-1"));
+        assert!(doc.layers.iter().all(|n| n.as_group().is_none()));
         assert_eq!(outline_to_pick(&doc), None);
         let out = entry.folder.join("saved");
         save(&doc, &out).unwrap();
@@ -1823,13 +1955,175 @@ pub(crate) mod tests {
         assert!(!fits_in(&doc, outline, &[at(holes)]));
         assert!(fits_in(&doc, outline, &[]));
         assert!(fits_in(&doc, circle, &[at(holes)]));
-        assert_eq!(shapes_go_into(&doc, outline), None);
-        assert_eq!(shapes_go_into(&doc, circle), Some(holes));
-        assert_eq!(shapes_go_into(&doc, holes), Some(holes));
-        // Nor into an older template's outline group, waiting for its shape to be picked.
-        let mut doc = doc;
-        let group = add_element(&mut doc, ElementKind::Outline);
-        assert_eq!(shapes_go_into(&doc, group), None);
+    }
+
+    #[test]
+    fn holes_at_the_top_save_in_one_group_and_open_again() {
+        let entry = svg_entry("root-holes", RECT);
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        // A second hole at the top, and a holes group named as they are.
+        let mut ellipse = Shape::new(ShapeKind::Ellipse);
+        ellipse.size = [4.0, 4.0];
+        let at = outline_bounds(&doc).unwrap().0;
+        let layer = shape::new_shape_layer(
+            doc.alloc_id(),
+            "E".into(),
+            ellipse,
+            [at[0] + 20.0, at[1] + 20.0],
+        );
+        let second = layer.id;
+        doc.layers.push(Node::Layer(Box::new(layer)));
+        settle(&mut doc, second);
+        assert!(is_root_hole(&doc, second));
+        let group = add_element(&mut doc, ElementKind::Holes);
+        let mut circle = Shape::new(ShapeKind::Ellipse);
+        circle.size = [3.0, 3.0];
+        let layer = shape::new_shape_layer(
+            doc.alloc_id(),
+            "C".into(),
+            circle,
+            [at[0] + 40.0, at[1] + 20.0],
+        );
+        let in_group = layer.id;
+        doc.insert(
+            &[doc.path_of(group).unwrap()[0], 0],
+            Node::Layer(Box::new(layer)),
+        );
+        settle(&mut doc, in_group);
+        assert!(doc.layer(in_group).unwrap().element.is_none());
+        let out = entry.folder.join("saved");
+        let saved = save(&doc, &out).unwrap();
+        let holes: Vec<_> = (saved.config.elements.iter())
+            .filter(|e| e.kind == ElementKind::Holes)
+            .map(|e| e.id.clone().unwrap())
+            .collect();
+        // One group for the holes at the top, its id theirs; the holes group, named apart
+        // from them ("Holes 2"), its own.
+        assert_eq!(holes.len(), 2, "{holes:?}");
+        assert!(holes.contains(&ROOT_HOLES_ID.to_owned()), "{holes:?}");
+        assert!(holes.contains(&"holes-2".to_owned()), "{holes:?}");
+        let root = saved
+            .config
+            .elements
+            .iter()
+            .find(|e| e.id.as_deref() == Some(ROOT_HOLES_ID));
+        // Named by the kind's translation key, not in the saving user's language.
+        assert_eq!(
+            root.unwrap().name.as_deref(),
+            Some(ElementKind::Holes.label())
+        );
+        let again = open(&crate::template::read_entry(&out).unwrap(), saved.config).unwrap();
+        // The holes at the top of the list, in stack order, by width: as they were.
+        let widths = |doc: &Document| -> Vec<i32> {
+            (doc.layers.iter())
+                .filter(|n| is_root_hole(doc, n.id()))
+                .filter_map(|n| n.as_layer()?.shape.as_ref())
+                .map(|s| s.size[0].round() as i32)
+                .collect()
+        };
+        assert_eq!(widths(&doc).len(), 2);
+        assert_eq!(widths(&again), widths(&doc));
+        let groups = (again.layers.iter())
+            .filter(|n| n.as_group().is_some_and(|g| g.children.len() == 1))
+            .count();
+        assert_eq!(groups, 1);
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn new_holes_groups_are_named_apart_from_the_other_elements() {
+        let entry = svg_entry("holes-names", RECT);
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let name = |doc: &Document, id: u64| doc.node(id).unwrap().as_group().unwrap().name.clone();
+        // "Holes" is the holes' at the top of the list.
+        let a = add_element(&mut doc, ElementKind::Holes);
+        let b = add_element(&mut doc, ElementKind::Holes);
+        assert_eq!(name(&doc, a), "Holes 2");
+        assert_eq!(name(&doc, b), "Holes 3");
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn element_and_shape_ids_are_never_the_same() {
+        let entry = svg_entry("unique-ids", RECT);
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let at = outline_bounds(&doc).unwrap().0;
+        // A group whose id would be the first shape id of the other.
+        let mut groups = Vec::new();
+        for (i, name) in ["Holes", "Holes 1"].into_iter().enumerate() {
+            let group = add_element(&mut doc, ElementKind::Holes);
+            doc.node_mut(group).unwrap().as_group_mut().unwrap().name = name.into();
+            let mut circle = Shape::new(ShapeKind::Ellipse);
+            circle.size = [3.0, 3.0];
+            let layer = shape::new_shape_layer(
+                doc.alloc_id(),
+                "C".into(),
+                circle,
+                [at[0] + 20.0 + 20.0 * i as f32, at[1] + 20.0],
+            );
+            doc.insert(
+                &[doc.path_of(group).unwrap()[0], 0],
+                Node::Layer(Box::new(layer)),
+            );
+            groups.push(name);
+        }
+        let out = entry.folder.join("saved");
+        let saved = save(&doc, &out).unwrap();
+        let svg = std::fs::read_to_string(out.join(SVG_FILE)).unwrap();
+        let ids: Vec<&str> = svg
+            .split(" id=\"")
+            .skip(1)
+            .map(|s| s.split('"').next().unwrap())
+            .collect();
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+        // Each group opens again with its own shape.
+        let again = open(&crate::template::read_entry(&out).unwrap(), saved.config).unwrap();
+        for name in groups {
+            let g = (again.layers.iter())
+                .find_map(|n| n.as_group().filter(|g| g.name == name))
+                .unwrap_or_else(|| panic!("{name} is missing"));
+            assert_eq!(g.children.len(), 1, "{name}");
+        }
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn a_shape_is_a_hole_at_the_top_and_its_groups_inside_one() {
+        let (mut doc, outline, holes, circle) = outline_shape_doc();
+        let at = |doc: &Document, id: u64| doc.path_of(id).unwrap()[0];
+        // A hole at the top goes into a group, and back; the outline goes in none.
+        assert!(fits_in(&doc, circle, &[]));
+        assert!(!fits_in(&doc, outline, &[at(&doc, holes)]));
+        assert!(!fits_in(&doc, holes, &[at(&doc, holes)]));
+        use crate::ui::layers::{DropTarget, drop_node};
+        assert!(drop_node(&mut doc, circle, DropTarget::Above(outline)));
+        assert!(is_root_hole(&doc, circle));
+        assert_eq!(root_holes_color(&doc), ElementKind::Holes.default_color());
+        assert!(fits_in(&doc, circle, &[at(&doc, holes)]));
+        // The holes at the top share one color.
+        set_root_holes_color(&mut doc, [1, 2, 3]);
+        assert_eq!(root_holes_color(&doc), [1, 2, 3]);
+        assert!(drop_node(&mut doc, circle, DropTarget::Into(holes)));
+        assert!(!is_root_hole(&doc, circle));
+        assert!(doc.layer(circle).unwrap().element.is_none());
+        // The outline is no hole, nor is the reference.
+        settle(&mut doc, outline);
+        assert_eq!(
+            element_of(&doc, outline).unwrap().kind,
+            ElementKind::Outline
+        );
+        // Groups of an SVG file come apart into their shapes, for the top of the list.
+        let g = |children| {
+            let mut doc = Document::default();
+            let mut g = element_group(&mut doc, ElementKind::Holes, "g".into(), [0; 3]);
+            g.element = None;
+            g.children = children;
+            Node::Group(g)
+        };
+        let leaf = |id| Node::Layer(Box::new(Layer::new(id, "l".into(), "".into())));
+        let flat = flatten(vec![leaf(1), g(vec![leaf(2), g(vec![leaf(3)])])]);
+        assert_eq!(flat.iter().map(Node::id).collect::<Vec<_>>(), [1, 2, 3]);
     }
 
     #[test]
@@ -2355,14 +2649,14 @@ pub(crate) mod tests {
         std::fs::write(
             dir.join(CONFIG_FILE),
             r#"{ "elements": [ { "kind": "outline", "id": "outline" },
-                             { "kind": "holes", "id": "holes" } ] }"#,
+                             { "kind": "holes", "id": "buttons" } ] }"#,
         )
         .unwrap();
         std::fs::write(
             dir.join(SVG_FILE),
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
                  <g id="outline"><rect x="0" y="0" width="100" height="50"/></g>
-                 <g id="holes"><circle cx="80" cy="30" r="3"/></g>
+                 <g id="buttons"><circle cx="80" cy="30" r="3"/></g>
                  <g id="unknown"><circle cx="20" cy="20" r="5"/></g>
                  <circle cx="60" cy="20" r="5"/>
                </svg>"#,
@@ -2413,13 +2707,9 @@ pub(crate) mod tests {
         let shape = doc.layers[0].as_group().unwrap().children[0].id();
         assert_ne!(shape, orphan);
         assert!(!is_orphan(&doc, orphan));
-        assert!(!drop_allowed(
-            &doc,
-            orphan,
-            DropTarget::Above(element),
-            true
-        ));
-        assert!(!drop_allowed(&doc, shape, DropTarget::Below(element), true));
+        // Back out to the top of the list: a hole there.
+        assert!(drop_allowed(&doc, orphan, DropTarget::Above(element), true));
+        assert!(drop_allowed(&doc, shape, DropTarget::Below(element), true));
         assert!(drop_allowed(&doc, shape, DropTarget::Above(orphan), true));
         assert!(drop_allowed(
             &doc,

@@ -613,8 +613,9 @@ impl ArtworkApp {
         });
     }
 
-    /// Starts a new template, without elements (the outline is added from the Element
-    /// button), named in the Template properties panel, opened with its name field in hand.
+    /// Starts a new template, without elements (the outline is added with the Elements
+    /// panel's Outline button), named in the Template properties panel, opened with its
+    /// name field in hand.
     pub(super) fn new_template(&mut self) {
         let config = template::TemplateConfig {
             version: Some(template::FIRST_VERSION.to_owned()),

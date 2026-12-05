@@ -9,7 +9,7 @@ use super::*;
 /// found on it),
 /// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
 /// with a Choose button when there is none. Set scale is in the canvas' tool bar, Detect
-/// shapes and Import shapes beside the Elements panel's Element button.
+/// shapes and Import shapes in the Elements panel's toolbar.
 pub fn reference_section(
     ui: &mut Ui,
     doc: &mut Document,

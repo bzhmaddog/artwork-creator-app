@@ -220,8 +220,11 @@ pub(super) fn expander(ui: &mut Ui, expanded: &mut bool) {
 #[derive(Clone, Copy)]
 pub enum Tool {
     Add,
-    /// A template element: a folder with a plus, as Group (an element is a group).
+    /// A template's holes group: a folder with a plus, as Group (an element is a group).
     AddElement,
+    /// A template's outline: a panel's edge, a rounded rectangle drawn bold, its holes
+    /// left out.
+    AddOutline,
     AddImage,
     AddText,
     AddShape,
@@ -473,6 +476,14 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                     .collect(),
                 Stroke::new(2.0, c),
             ));
+        }
+        Tool::AddOutline => {
+            p.rect_stroke(
+                Rect::from_center_size(k, vec2(17.0, 12.0)),
+                3.5,
+                Stroke::new(2.2, c),
+                StrokeKind::Inside,
+            );
         }
         // An element is a group of the template's shapes: the same folder with a plus.
         Tool::Group | Tool::AddElement => {

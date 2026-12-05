@@ -117,21 +117,12 @@ pub(super) fn tool_bar(
 
 /// The template editor's tool bar at the canvas' top left: Select; Scale, the ruler,
 /// setting the reference's scale by a known length (on while it is set; its menu, as the
-/// brush's, picks what it measures: a distance or a diameter); then Add shape, its menu
-/// of kinds, into the element selected. Detect shapes and Import shapes are beside the
-/// Elements panel's Element button. What the app must do is left in `state.request`.
-pub(super) fn template_bar(
-    ui: &egui::Ui,
-    doc: &Document,
-    selected: Option<u64>,
-    state: &mut CanvasState,
-    rect: Rect,
-) {
+/// brush's, picks what it measures: a distance or a diameter). Add shape, Detect shapes
+/// and Import shapes are beside the Elements panel's Outline and Holes group buttons.
+pub(super) fn template_bar(ui: &egui::Ui, doc: &Document, state: &mut CanvasState, rect: Rect) {
     use crate::ui::layers::Tool as Icon;
     use crate::ui::shortcuts::Command;
     let reference = crate::template::edit::reference(doc);
-    let can_add =
-        selected.is_some_and(|id| crate::template::edit::shapes_go_into(doc, id).is_some());
     let hint = |c: Command, text: &str| {
         let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
         format!("{named}\n{text}")
@@ -144,11 +135,6 @@ pub(super) fn template_bar(
         ),
         crate::i18n::tr!("SCALE_KIND_HINT")
     );
-    let add_tip = match (can_add, state.keys.get(&Command::AddShape)) {
-        (false, _) => crate::i18n::tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned(),
-        (true, Some(s)) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
-        (true, None) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE").to_owned(),
-    };
     let bar = egui::Area::new(ui.scope_id().with("template_bar"))
         .fixed_pos(rect.min + vec2(8.0, 8.0))
         .order(egui::Order::Middle)
@@ -185,22 +171,6 @@ pub(super) fn template_bar(
                                 state.measure = Some(Measure::new(r.id, kind));
                             }
                         }
-                        ui.separator();
-                        let button =
-                            crate::ui::layers::tool_icon(ui, Icon::AddShape, can_add, &add_tip);
-                        let key = state.keys.get(&Command::AddShape).cloned();
-                        let current = state.shape_kind;
-                        egui::Popup::menu(&button).show(|ui| {
-                            if let Some(kind) = crate::ui::layers::shape_entries(
-                                ui,
-                                &crate::document::shape::ShapeKind::TEMPLATE,
-                                current,
-                                key.as_ref(),
-                            ) {
-                                state.request = Some(Request::AddShape(kind));
-                                ui.close();
-                            }
-                        });
                     });
                 });
         });

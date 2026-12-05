@@ -288,8 +288,11 @@ impl ArtworkApp {
         if let Some(kind) = out.add_outline {
             self.add_outline(ctx, kind);
         }
-        if let Some(kind) = out.add_element {
-            let id = crate::template::edit::add_element(&mut self.doc, kind);
+        if out.add_holes_group {
+            let id = crate::template::edit::add_element(
+                &mut self.doc,
+                crate::template::ElementKind::Holes,
+            );
             self.selected = Some(id);
             self.dirty = true;
         }
