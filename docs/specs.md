@@ -451,16 +451,10 @@ tools, in place of the paint tools and the Eyedropper:
   without a reference. As the brush's, its button opens a menu (a small triangle in its
   corner) of what it measures: **By a distance** (a line between two end ticks) or **By a
   diameter** (Ø); the one picked stays picked the next time.
-- **Add shape**, after a line: its menu of kinds (and a path from an SVG file) adds a
-  hole: into the selected holes group (or the group of the shape selected), else at the
-  top of the Elements list; grayed out until the template has an outline (a path from an
-  SVG file of several shapes adds each, out of the file's groups, at the top of the list).
-  Only closed kinds are offered, as an outline and holes must be: Rectangle, Ellipse,
-  Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the kind
-  added last, a rectangle when that was one a template doesn't offer.
 
-Each says its name, its key and what it does in its tooltip. The outline and the holes
-groups are added in the Elements panel, and Detect shapes and Import shapes are there too.
+Each says its name, its key and what it does in its tooltip. The outline, the holes
+groups and the holes are added in the Elements panel, and Detect shapes and Import
+shapes are there too.
 
 ### Elements panel
 
@@ -480,17 +474,24 @@ groups are added in the Elements panel, and Detect shapes and Import shapes are 
   Ellipse, Polygon, Regular polygon, and Path... from an SVG file): the shape made is the
   outline, a polygon drawn point by point on the canvas. It is grayed out once the
   template has one (its tooltip says why): a template has a single outline. A new
-  template has none. Beside it, **Holes group** (a folder with a plus) adds an empty
-  holes group, selected, for the holes added next, named apart from the other elements
-  ("Holes", else "Holes 2", "Holes 3"...). Path... reads the file's shape; when
-  it has several, the bar described below asks which is the outline (**Cancel**, Esc,
-  adds nothing), and
-  when it has none, a message says so. Outline stays grayed out while that question is
-  asked, while an outline polygon waits for its first point, and while Detect shapes or
-  Import shapes asks its own question. Holes are added from the canvas' tool bar (see
-  [Template tool bar](#template-tool-bar)); nothing goes into the outline: shapes can't be
-  dropped on it, and a hole added with it selected goes at the top of the list. A copy of
-  the outline (Duplicate, Paste) is a hole at the top of the list, not a second outline.
+  template has none. Path... reads the file's shape; when it has several, the bar
+  described below asks which is the outline (**Cancel**, Esc, adds nothing), and when it
+  has none, a message says so. Outline stays grayed out while that question is asked,
+  while an outline polygon waits for its first point, and while Detect shapes or Import
+  shapes asks its own question.
+- Beside it, **Add shape**: its menu of kinds (and a path from an SVG file) adds a hole: into
+  the selected holes group (or the group of the shape selected), else at the top of the
+  list; grayed out until the template has an outline (its tooltip says why). A path from
+  an SVG file of several shapes adds each, out of the file's groups, at the top of the
+  list. Only closed kinds are offered, as an outline and holes must be: Rectangle,
+  Ellipse, Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the
+  kind added last, a rectangle when that was one a template doesn't offer. Nothing goes
+  into the outline: shapes can't be dropped on it, and a hole added with it selected goes
+  at the top of the list. A copy of the outline (Duplicate, Paste) is a hole at the top of
+  the list, not a second outline.
+- Then **Holes group** (a folder with a plus) adds an empty holes group, selected, for the
+  holes added next, named apart from the other elements ("Holes", else "Holes 2",
+  "Holes 3"...).
 - An outline drawn in pieces whose ends meet (CAD's lines and arcs) opens as one shape,
   as projects read it. A template saved with an outline of several shapes (older apps
   allowed it) asks on opening, before anything else, which one is the outline, in a bar at the bottom of the
@@ -502,7 +503,7 @@ groups are added in the Elements panel, and Detect shapes and Import shapes are 
   one left is the outline, and with none left the template has no outline. The template
   is then modified, to be saved, and the offer to simplify its polygons comes once it is
   answered. An outline holding no shape opens as no outline.
-- Beside it, **Detect shapes** (a magic wand) finds the outline and holes on the
+- After them, past a separator, **Detect shapes** (a magic wand) finds the outline and holes on the
   reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
   without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
   (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG or a

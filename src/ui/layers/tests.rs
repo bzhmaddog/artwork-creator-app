@@ -477,6 +477,52 @@ fn the_outline_button_adds_an_outline_of_the_kind_picked() {
     assert_eq!(h.added_outline, None);
 }
 
+/// Opens the Add shape button's menu (the second of the tool bar, after Outline): the
+/// texts drawn with it open (its Path... entry, in no other place), if it opened.
+fn open_add_shape_menu(h: &mut Harness) -> Option<Vec<String>> {
+    // Off its edges: a click near Outline's, the button grayed out, would open Outline's.
+    for dx in (TOOL as i32 + 10..TOOL as i32 * 2 - 2).step_by(4) {
+        for dy in (4..40).step_by(8) {
+            h.click(Pos2::new(dx as f32, dy as f32));
+            let texts: Vec<String> = h.frame(vec![]).into_iter().map(|(t, _)| t).collect();
+            if texts.iter().any(|t| t == "Path...") {
+                return Some(texts);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_templates_add_shape_menu_offers_closed_kinds_only() {
+    let (doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    // Beside the Outline button, whatever is selected (the outline too).
+    h.selected = Some(outline);
+    let texts = open_add_shape_menu(&mut h).expect("the Add shape menu");
+    for kind in ["Rectangle", "Ellipse", "Polygon"] {
+        assert!(texts.iter().any(|t| t == kind), "{kind}: {texts:?}");
+    }
+    for kind in ["Line", "Polyline", "Star"] {
+        assert!(!texts.iter().any(|t| t == kind), "{kind}: {texts:?}");
+    }
+    let at = h.label("Ellipse");
+    h.click(at);
+    assert_eq!(h.added_shape, Some(ShapeKind::Ellipse));
+}
+
+#[test]
+fn add_shape_is_grayed_out_until_there_is_an_outline() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.selected = Some(holes);
+    assert!(open_add_shape_menu(&mut h).is_none());
+    assert_eq!(h.added_shape, None);
+}
+
 #[test]
 fn a_copy_of_the_outline_is_a_hole() {
     let (mut doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
@@ -1765,7 +1811,7 @@ fn ctrl_up_and_down_step_a_mm_field_by_a_tenth() {
 }
 
 #[test]
-fn detect_and_import_shapes_are_beside_the_holes_group_button() {
+fn add_shape_holes_group_then_detect_and_import_shapes_are_in_the_toolbar() {
     for (source, detects) in [
         ("plate.png", true),
         ("plate.svg", true),
@@ -1779,22 +1825,30 @@ fn detect_and_import_shapes_are_beside_the_holes_group_button() {
         let mut h = Harness::new(doc);
         h.state.template_mode = true;
         h.frame(vec![]);
-        // Outline, Holes group, then Detect shapes, then Import shapes, in the toolbar at
-        // the top.
+        // Outline, Add shape (grayed out: no outline yet), Holes group, a separator,
+        // then Detect shapes, then Import shapes, in the toolbar at the top.
         let button = |i: f32| Pos2::new(i * (TOOL + 2.0) + TOOL / 2.0, 0.0);
-        let mut row = None;
-        for y in (2..60).step_by(2) {
-            let at = Pos2::new(button(3.0).x, y as f32);
-            h.click(at);
-            if h.import_shapes {
-                row = Some(y as f32);
-                break;
+        let mut found = None;
+        'scan: for x in (button(3.0).x as i32..button(6.0).x as i32).step_by(2) {
+            for y in (2..60).step_by(4) {
+                h.click(Pos2::new(x as f32, y as f32));
+                if h.import_shapes {
+                    found = Some((x as f32, y as f32));
+                    break 'scan;
+                }
             }
         }
-        let y = row.expect("Import shapes in the toolbar");
-        h.click(Pos2::new(button(2.0).x, y));
+        let (x, y) = found.expect("Import shapes in the toolbar");
+        // Past the separator: its left edge further than the fifth button's would be
+        // without it.
+        assert!(x > 4.0 * (TOOL + 2.0), "{x}");
+        h.detect_shapes = false;
+        h.click(Pos2::new(x - (TOOL + 2.0), y));
         assert_eq!(h.detect_shapes, detects, "{source}");
         h.click(Pos2::new(button(1.0).x, y));
+        assert_eq!(h.added_shape, None, "{source}");
+        assert!(!h.added_holes_group, "{source}");
+        h.click(Pos2::new(button(2.0).x, y));
         assert!(h.added_holes_group, "{source}");
     }
 }

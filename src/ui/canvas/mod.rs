@@ -298,13 +298,6 @@ const HATCH_WIDTH: f32 = 2.5;
 /// The hatching's color, straight RGBA: shows over paper and over artwork alike.
 const HATCH_COLOR: [u8; 4] = [120, 120, 120, 200];
 
-/// What the template editor's tool bar on the canvas asks of the app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Request {
-    /// Add a shape of this kind to the element selected.
-    AddShape(crate::document::shape::ShapeKind),
-}
-
 /// Canvas state that lasts across frames: view, drag, display options and caches.
 pub struct CanvasState {
     /// Current view.
@@ -398,10 +391,6 @@ pub struct CanvasState {
     /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
     /// page in mm: drawn dotted over everything. Set by the app.
     pub proposed: Vec<Vec<P2>>,
-    /// What the template editor's tool bar asks of the app, taken by it after the frame.
-    pub request: Option<Request>,
-    /// The kind of shape added last, shown with the Add shape shortcut. Set by the app.
-    pub shape_kind: crate::document::shape::ShapeKind,
     /// The paint tool picked last and its settings; painting in the selected closed
     /// shape replaces selecting and moving. The tool is kept while no such shape is
     /// selected, and in hand again once one is (see [`active_tool`]).
@@ -473,8 +462,6 @@ impl Default for CanvasState {
             measure: None,
             measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
-            request: None,
-            shape_kind: Default::default(),
             group_previews: HashMap::new(),
             background: None,
             brushes: Default::default(),

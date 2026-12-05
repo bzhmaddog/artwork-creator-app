@@ -415,10 +415,32 @@ pub fn show(
                     }
                 });
             }
+            // Add shape: a hole, into the holes group selected, else at the top of the
+            // list; once there is an outline for it to be in. Only closed kinds.
+            let can_add = crate::template::edit::outline_layer(doc).is_some();
+            let tip = match (can_add, state.keys.get(&Command::AddShape)) {
+                (false, _) => tr!("ADD_SHAPE_NEEDS_OUTLINE").to_owned(),
+                (true, Some(s)) => tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
+                (true, None) => tr!("ADD_TEMPLATE_SHAPE").to_owned(),
+            };
+            let button = tool_icon(ui, Tool::AddShape, can_add, &tip);
+            if can_add {
+                egui::Popup::menu(&button).show(|ui| {
+                    let key = state.keys.get(&Command::AddShape);
+                    if let Some(kind) =
+                        shape_entries(ui, &ShapeKind::TEMPLATE, state.shape_kind, key)
+                    {
+                        out.add_shape = Some(kind);
+                        ui.close();
+                    }
+                });
+            }
             // Holes go at the top of the list; a group of them is named and colored
             // apart.
             out.add_holes_group |=
                 tool_button(ui, Tool::AddElement, true, tr!("ADD_HOLES_GROUP_HINT"));
+            // Then, apart, the tools that make shapes from a drawing.
+            ui.separator();
             // Shapes found on the reference, an image or a drawing (not a DXF).
             let reference = crate::template::edit::reference(doc);
             let can_detect = reference.is_some_and(crate::template::detect::can_detect);
@@ -449,7 +471,7 @@ pub fn show(
                 out.add_text = true;
             }
         }
-        // In a template, shapes are added from the canvas' tool bar.
+        // In a template, holes are added with the button above, beside Outline.
         if !state.template_mode {
             let hint = match state.keys.get(&Command::AddShape) {
                 Some(s) => tr!("ADD_SHAPE_LAYER_WITH_SHORTCUT", shortcut = s),

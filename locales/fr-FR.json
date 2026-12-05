@@ -564,7 +564,7 @@
   "NOT_A_PROJECT_ARCHIVE": "{path} n'est pas un projet Artwork Creator (.artwork).",
   "NOT_SAVED_YET": "Pas encore enregistré",
   "NO_COMPATIBLE_VARIABLES": "Pas encore de variable de ce type : en ajouter une dans la section Variables.",
-  "NO_ELEMENTS_YET": "Aucun élément. Ajoutez le contour avec le premier bouton de la barre d'outils, puis les trous avec Ajouter une forme, sur le canevas.",
+  "NO_ELEMENTS_YET": "Aucun élément. Ajoutez le contour avec le premier bouton de la barre d'outils, puis les trous avec Ajouter une forme, le deuxième.",
   "NO_GENERATORS_HINT": "Installez une extension apportant des générateurs depuis le gestionnaire d'extensions (menu Plugins).",
   "NO_LAYERS_YET": "Aucun calque. Ajoutez une image, un texte ou une forme avec les premiers boutons ci-dessous, ou déposez des fichiers image ici.",
   "NO_LAYER_SELECTED": "Sélectionnez un calque pour le modifier.",

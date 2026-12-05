@@ -51,61 +51,6 @@ fn revealing_frames_what_is_asked_about_with_room_around_it() {
 }
 
 #[test]
-fn a_templates_add_shape_menu_offers_closed_kinds_only() {
-    let (mut doc, _, holes, _) = crate::template::edit::tests::outline_shape_doc();
-    let mut c = Canvas::new(&mut doc);
-    c.selected = Some(holes);
-    c.frame(&mut doc, Vec::new());
-    // The Add shape button, after Select, Scale and a separator: found along the bar.
-    let mut opened = false;
-    for dx in (20..160).step_by(4) {
-        let at = c.state.rect.min + vec2(dx as f32, 24.0);
-        c.frame(&mut doc, vec![Event::PointerMoved(at)]);
-        c.frame(&mut doc, vec![Canvas::button(at, true)]);
-        c.frame(&mut doc, vec![Canvas::button(at, false)]);
-        c.frame(&mut doc, Vec::new());
-        if c.text_at("Rectangle").is_some() {
-            opened = true;
-            break;
-        }
-    }
-    assert!(opened, "the Add shape menu");
-    for kind in ["Ellipse", "Polygon", "Path..."] {
-        assert!(c.text_at(kind).is_some(), "{kind}");
-    }
-    for kind in ["Line", "Polyline", "Star"] {
-        assert!(c.text_at(kind).is_none(), "{kind}");
-    }
-}
-
-#[test]
-fn add_shape_is_grayed_out_until_there_is_an_outline() {
-    let (mut doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
-    let opens = |doc: &mut Document, selected: Option<u64>| {
-        let mut c = Canvas::new(doc);
-        c.selected = selected;
-        c.frame(doc, Vec::new());
-        for dx in (20..160).step_by(4) {
-            let at = c.state.rect.min + vec2(dx as f32, 24.0);
-            c.frame(doc, vec![Event::PointerMoved(at)]);
-            c.frame(doc, vec![Canvas::button(at, true)]);
-            c.frame(doc, vec![Canvas::button(at, false)]);
-            c.frame(doc, Vec::new());
-            if c.text_at("Rectangle").is_some() {
-                return true;
-            }
-        }
-        false
-    };
-    // A hole goes at the top of the list, whatever is selected (the outline too).
-    assert!(opens(&mut doc, Some(outline)), "with the outline selected");
-    assert!(opens(&mut doc, None), "with nothing selected");
-    let mut doc = crate::template::edit::new_document(Default::default());
-    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
-    assert!(!opens(&mut doc, Some(holes)), "not without an outline");
-}
-
-#[test]
 fn bringing_into_view_keeps_the_zoom_unless_it_must_change() {
     let mut state = CanvasState {
         rect: Rect::from_min_size(pos2(100.0, 50.0), vec2(800.0, 600.0)),

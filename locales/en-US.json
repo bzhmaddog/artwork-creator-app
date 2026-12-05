@@ -564,7 +564,7 @@
   "NOT_A_PROJECT_ARCHIVE": "{path} is not an Artwork Creator project (.artwork).",
   "NOT_SAVED_YET": "Not saved yet",
   "NO_COMPATIBLE_VARIABLES": "No variables of this kind yet: add one in the Variables section.",
-  "NO_ELEMENTS_YET": "No elements yet. Add the outline with the first button of the toolbar, then the holes with Add shape, on the canvas.",
+  "NO_ELEMENTS_YET": "No elements yet. Add the outline with the first button of the toolbar, then the holes with Add shape, the second.",
   "NO_GENERATORS_HINT": "Install a plugin that brings generators from the plugin manager (Plugins menu).",
   "NO_LAYERS_YET": "No layers yet. Add an image, a text or a shape with the first buttons below, or drop image files here.",
   "NO_LAYER_SELECTED": "Select a layer to edit it.",
