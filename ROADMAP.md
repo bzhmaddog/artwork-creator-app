@@ -11,10 +11,6 @@ work goes on.
 - **Manage templates**, the rest of the Installed tab: each card's problems (what the
   template check finds), and **Use in project**, **Edit...** and **Open folder** beside
   Export... and Delete...; **New template...** beside Import template... at the top.
-- **Fit the page to the trim line**: a button in Template properties, beside the page size
-  and orientation, that picks the smallest of the offered page sizes (A5, A4, A3, A2,
-  Letter, Legal, Tabloid) that the trim line fits on, and the orientation it fits in.
-  Grayed out while the template has no trim line (its tooltip says why).
 
 ## Further features
 
@@ -38,3 +34,9 @@ work goes on.
 ### Interface
 
 - **More languages**.
+- **One grid for the icons**: every painter-drawn icon laid out in 24-unit coordinates
+  scaled to its square (`ICON_TOOL`, `ICON_PANEL`, `ICON_ROW`, a field's height), within
+  the same margin, as Material and Lucide icons are; their lines `tokens::STROKE`, plus a
+  bold stroke token for emphasis (the Trim line icon), in place of today's 1.0 to 2.6 pt.
+  Each icon redrawn on it, looking at common icon sets for each action; `docs/ui-style.md`
+  and `docs/tokens.png` updated.

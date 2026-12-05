@@ -11,7 +11,7 @@ pub(super) fn icon_color(ui: &Ui, r: &Response, on: bool, dim: bool) -> Color32 
 }
 
 /// An eye that toggles `visible`. `dim` grays it out when a parent group is hidden.
-pub(super) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response {
+pub(crate) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::click());
     if r.clicked() {
         *visible = !*visible;
@@ -51,7 +51,7 @@ pub(super) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response
 }
 
 /// A padlock that toggles `locked`.
-pub(super) fn lock_toggle(ui: &mut Ui, locked: &mut bool, dim: bool) -> Response {
+pub(crate) fn lock_toggle(ui: &mut Ui, locked: &mut bool, dim: bool) -> Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::click());
     if r.clicked() {
         *locked = !*locked;
@@ -90,7 +90,7 @@ pub(super) fn paint_lock(p: &egui::Painter, rect: Rect, locked: bool, c: Color32
 }
 
 /// An error mark: a red disc with a white exclamation point, as tall as the row.
-pub(super) fn error_mark(ui: &mut Ui, tip: &str) -> Response {
+pub(crate) fn error_mark(ui: &mut Ui, tip: &str) -> Response {
     // As tall as the row, to be seen at once.
     let size = ui.spacing().interact_size.y.max(ICON);
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
@@ -113,7 +113,7 @@ pub(super) fn error_mark(ui: &mut Ui, tip: &str) -> Response {
 }
 
 /// Padlock button keeping a layer's width and height in proportion.
-pub(super) fn aspect_lock(ui: &mut Ui, free_aspect: &mut bool) -> Response {
+pub(crate) fn aspect_lock(ui: &mut Ui, free_aspect: &mut bool) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::click());
     if r.clicked() {
         *free_aspect = !*free_aspect;
@@ -166,7 +166,7 @@ pub(super) fn thumbnail(
 }
 
 /// Folder icon shown in place of a group's thumbnail.
-pub(super) fn folder_icon(ui: &mut Ui) {
+pub(crate) fn folder_icon(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
     let c = ui.visuals().widgets.inactive.fg_stroke.color;
     let body = Rect::from_center_size(rect.center() + vec2(0.0, 2.0), vec2(22.0, 15.0));
@@ -178,7 +178,7 @@ pub(super) fn folder_icon(ui: &mut Ui) {
 
 /// Bent arrow before a clipped node's thumbnail, pointing down to the layer it is
 /// clipped to.
-pub(super) fn clip_mark(ui: &mut Ui) {
+pub(crate) fn clip_mark(ui: &mut Ui) {
     let (rect, r) = ui.allocate_exact_size(vec2(ICON * 0.8, ICON), Sense::hover());
     r.on_hover_text(tr!("CLIPPED_TO_LAYER_BELOW"));
     let c = ui.visuals().widgets.inactive.fg_stroke.color;
@@ -192,7 +192,7 @@ pub(super) fn clip_mark(ui: &mut Ui) {
 }
 
 /// Triangle that opens or closes a group in the list.
-pub(super) fn expander(ui: &mut Ui, expanded: &mut bool) {
+pub(crate) fn expander(ui: &mut Ui, expanded: &mut bool) {
     let (rect, r) = ui.allocate_exact_size(vec2(ICON * 0.8, ICON), Sense::click());
     if r.clicked() {
         *expanded = !*expanded;
@@ -260,7 +260,8 @@ pub enum Tool {
     MeasureDiameter,
     /// Finding shapes on an image: the magic wand (as for a new random result).
     DetectShapes,
-    /// Importing shapes from a drawing: a sheet, its corner folded, a hole drawn on it.
+    /// Importing shapes from a drawing: an arrow going into a sheet, its corner folded (as
+    /// Lucide's file-input).
     ImportShapes,
     Align(Align),
     /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
@@ -717,22 +718,28 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
         }
         Tool::DetectShapes => crate::ui::effects::draw_wand(p, k, rect.height(), c),
         Tool::ImportShapes => {
-            // A sheet, its top right corner folded, with a round hole drawn on it.
-            p.add(Shape::closed_line(
+            // An arrow going into a sheet from the left, through the gap in its left
+            // side; the sheet's top right corner folded (Lucide's file-input).
+            p.add(Shape::line(
                 vec![
-                    at(-6.0, -8.0),
-                    at(2.5, -8.0),
-                    at(6.0, -4.5),
-                    at(6.0, 8.0),
-                    at(-6.0, 8.0),
+                    at(-6.0, -3.0),
+                    at(-6.0, -7.5),
+                    at(2.25, -7.5),
+                    at(6.0, -3.75),
+                    at(6.0, 7.5),
+                    at(-6.0, 7.5),
                 ],
                 s,
             ));
             p.add(Shape::line(
-                vec![at(2.5, -8.0), at(2.5, -4.5), at(6.0, -4.5)],
+                vec![at(2.25, -7.5), at(2.25, -3.75), at(6.0, -3.75)],
                 s,
             ));
-            p.circle_stroke(at(0.0, 2.0), 3.0, s);
+            p.line_segment([at(-8.0, 2.25), at(0.0, 2.25)], s);
+            p.add(Shape::line(
+                vec![at(-2.75, -0.5), at(0.0, 2.25), at(-2.75, 5.0)],
+                s,
+            ));
         }
         Tool::Eyedropper => {
             // Along the diagonal: the bulb at the top right, the collar across, then the

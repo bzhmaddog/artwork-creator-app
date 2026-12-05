@@ -68,13 +68,17 @@ pub(super) fn paint_template(
     if state.show_template && state.preview_safe_area {
         paint_safe_area(painter, elements, state, rect);
     }
+    if state.show_template && state.preview_bleed {
+        paint_bleed_line(painter, elements, state, rect);
+    }
 }
 
-/// Puts the compared template's cut preview and safe-area guide in place of the
+/// Puts the compared template's cut preview, safe-area guide and bleed line in place of the
 /// project's, or back.
 pub(super) fn swap_compare_caches(state: &mut CanvasState) {
     std::mem::swap(&mut state.cut_preview, &mut state.compare_cut_preview);
     std::mem::swap(&mut state.safe_area, &mut state.compare_safe_area);
+    std::mem::swap(&mut state.bleed_line, &mut state.compare_bleed_line);
 }
 
 /// The divider between the two versions of the template at `x`, a round handle in its
@@ -649,6 +653,46 @@ pub(super) fn paint_safe_area(
             pts.push(first);
         }
         painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
+    }
+}
+
+/// Dashed line along the bleed's outer edge: the trim line grown by the bleed, and the
+/// holes shrunk by it, where the printed artwork ends. Only a guide: it is never printed.
+pub(super) fn paint_bleed_line(
+    painter: &egui::Painter,
+    elements: &[PlacedElement],
+    state: &mut CanvasState,
+    rect: Rect,
+) {
+    let cuts = state.cuts;
+    if cuts.bleed_mm <= 0.0 || elements.is_empty() {
+        state.bleed_line = None;
+        return;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    cuts.hash(&mut h);
+    hash_elements(elements, &mut h);
+    let key = h.finish();
+    if state.bleed_line.as_ref().is_none_or(|(k, _)| *k != key) {
+        let (outline, mut rings) = crate::render::cut_rings(elements, cuts);
+        rings.extend(outline.unwrap_or_default());
+        state.bleed_line = Some((key, rings));
+    }
+    let Some((_, rings)) = &state.bleed_line else {
+        return;
+    };
+    let cam = state.camera;
+    for ring in rings {
+        let mut pts: Vec<Pos2> = ring.iter().map(|&p| cam.to_screen(rect, p)).collect();
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        painter.extend(Shape::dashed_line(
+            &pts,
+            Stroke::new(1.0, BLEED_LINE_COLOR),
+            6.0,
+            4.0,
+        ));
     }
 }
 

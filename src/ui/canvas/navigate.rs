@@ -24,6 +24,7 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
     if state.compare.is_none() {
         state.compare_cut_preview = None;
         state.compare_safe_area = None;
+        state.compare_bleed_line = None;
         return false;
     }
     let x = rect.left() + rect.width() * state.compare_split;

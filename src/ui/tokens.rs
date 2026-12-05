@@ -16,6 +16,8 @@ pub const ACCENT: Color32 = Color32::from_rgb(220, 20, 60);
 pub const GUIDE: Color32 = Color32::from_rgb(0, 180, 216);
 /// The safe area's outline on the canvas.
 pub const SAFE_AREA: Color32 = Color32::from_rgb(130, 80, 220);
+/// The bleed's outer edge on the canvas.
+pub const BLEED_LINE: Color32 = Color32::from_rgb(230, 60, 60);
 /// Tip callouts, on a dark and a light background (see [`tip`]).
 pub const TIP_DARK: Color32 = Color32::from_rgb(110, 200, 140);
 pub const TIP_LIGHT: Color32 = Color32::from_rgb(30, 140, 80);

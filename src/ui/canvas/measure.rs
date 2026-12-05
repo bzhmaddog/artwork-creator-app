@@ -419,7 +419,7 @@ const MARK_W: f32 = 9.0;
 
 /// The diameter's mark (Ø), drawn in `rect` rather than typed: the fonts' Ø sits off the
 /// digits' line.
-fn diameter_mark(painter: &egui::Painter, rect: Rect, color: Color32) {
+pub(crate) fn diameter_mark(painter: &egui::Painter, rect: Rect, color: Color32) {
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.36;
     let s = Stroke::new(1.2, color);

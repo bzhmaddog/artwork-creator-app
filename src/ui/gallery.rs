@@ -1,7 +1,8 @@
 //! The widget gallery: one of each widget the app uses, drawn to `docs/widgets.png`,
 //! and the design tokens they are made with (`ui::tokens`), drawn to `docs/tokens.png`.
-//! `cargo test widget_gallery -- --ignored` and `cargo test ui_tokens -- --ignored`
-//! draw them again.
+//! Every icon the app draws is drawn to `docs/icons.png`. `cargo test widget_gallery --
+//! --ignored`, `cargo test ui_tokens -- --ignored` and `cargo test icon_gallery --
+//! --ignored` draw them again.
 
 use egui::{Ui, vec2};
 
@@ -107,6 +108,7 @@ fn ui_tokens() {
             color_row(ui, "ACCENT", tokens::ACCENT);
             color_row(ui, "GUIDE", tokens::GUIDE);
             color_row(ui, "SAFE_AREA", tokens::SAFE_AREA);
+            color_row(ui, "BLEED_LINE", tokens::BLEED_LINE);
             color_row(ui, "tip (TIP_DARK / TIP_LIGHT)", tokens::tip(ui.visuals()));
         });
 
@@ -495,6 +497,209 @@ fn widget_gallery() {
                 let _ = ui.button("Cancel");
                 crate::app::at_left_edge(ui, |ui| ui.add(crate::app::danger_button("Don't save")));
             });
+        });
+    });
+}
+
+/// One icon of the icon sheet: drawn by `add` at its own size, its name under it.
+fn icon_cell(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui(vec2(92.0, 52.0), |ui| {
+        ui.vertical_centered(|ui| {
+            ui.set_width(92.0);
+            ui.allocate_ui(vec2(92.0, 30.0), |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.horizontal_centered(|ui| add(ui));
+                });
+            });
+            ui.label(egui::RichText::new(name).small().weak());
+        });
+    });
+}
+
+/// An icon drawn by `paint` in a square of `side`, in the text color.
+fn painted(ui: &mut Ui, side: f32, paint: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32)) {
+    let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
+    let c = ui.visuals().widgets.inactive.fg_stroke.color;
+    paint(ui.painter(), rect, c);
+}
+
+/// Every icon the app draws, by where it is used, each with its name.
+#[test]
+#[ignore = "draws docs/icons.png"]
+fn icon_gallery() {
+    use crate::document::paint::BrushKind;
+    use crate::document::variables::Kind;
+    use crate::ui::toast::Intent;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/icons.png");
+    crate::ui::preview::render(path, vec2(960.0, 900.0), |ui| {
+        let section = |ui: &mut Ui, title: &str, cells: &mut dyn FnMut(&mut Ui)| {
+            ui.add_space(6.0);
+            ui.strong(title);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                cells(ui);
+            });
+        };
+        let tool = |ui: &mut Ui, t: layers::Tool, name: &str| {
+            icon_cell(ui, name, |ui| {
+                let _ = layers::tool_icon(ui, t, true, name);
+            });
+        };
+        section(ui, "Toolbars (tool_icon)", &mut |ui| {
+            use layers::Tool::*;
+            for (t, name) in [
+                (Add, "Add"),
+                (AddElement, "AddElement"),
+                (AddOutline, "AddOutline"),
+                (AddImage, "AddImage"),
+                (AddText, "AddText"),
+                (AddShape, "AddShape"),
+                (AddCanvas, "AddCanvas"),
+                (Group, "Group"),
+                (Ungroup, "Ungroup"),
+                (Duplicate, "Duplicate"),
+                (Delete, "Delete"),
+                (Top, "Top"),
+                (Up, "Up"),
+                (Down, "Down"),
+                (Bottom, "Bottom"),
+                (Reset, "Reset"),
+                (Select, "Select"),
+                (Pencil, "Pencil"),
+                (Eraser, "Eraser"),
+                (Eyedropper, "Eyedropper"),
+                (ClearPaint, "ClearPaint"),
+                (Measure, "Measure"),
+                (MeasureDistance, "MeasureDistance"),
+                (MeasureDiameter, "MeasureDiameter"),
+                (DetectShapes, "DetectShapes"),
+                (ImportShapes, "ImportShapes"),
+                (CenterPanel, "CenterPanel"),
+            ] {
+                tool(ui, t, name);
+            }
+        });
+        section(ui, "Brushes (Tool::Brush)", &mut |ui| {
+            for b in BrushKind::ALL {
+                tool(ui, layers::Tool::Brush(b), &format!("{b:?}"));
+            }
+        });
+        section(ui, "Align (Tool::Align)", &mut |ui| {
+            for a in layers::Align::ALL {
+                tool(ui, layers::Tool::Align(a), &format!("{a:?}"));
+            }
+        });
+        section(ui, "Layer list", &mut |ui| {
+            icon_cell(ui, "eye on", |ui| {
+                let _ = layers::icons::eye_toggle(ui, &mut true, false);
+            });
+            icon_cell(ui, "eye off", |ui| {
+                let _ = layers::icons::eye_toggle(ui, &mut false, false);
+            });
+            icon_cell(ui, "lock on", |ui| {
+                let _ = layers::icons::lock_toggle(ui, &mut true, false);
+            });
+            icon_cell(ui, "lock off", |ui| {
+                let _ = layers::icons::lock_toggle(ui, &mut false, false);
+            });
+            icon_cell(ui, "expander open", |ui| {
+                layers::icons::expander(ui, &mut true)
+            });
+            icon_cell(ui, "expander closed", |ui| {
+                layers::icons::expander(ui, &mut false)
+            });
+            icon_cell(ui, "folder", layers::icons::folder_icon);
+            icon_cell(ui, "clip mark", layers::icons::clip_mark);
+            icon_cell(ui, "error mark", |ui| {
+                let _ = layers::icons::error_mark(ui, "");
+            });
+            icon_cell(ui, "broken links", |ui| {
+                let _ = variables::broken_links_badge(ui, &["w".to_owned()]);
+            });
+        });
+        section(ui, "Properties", &mut |ui| {
+            icon_cell(ui, "aspect locked", |ui| {
+                let _ = layers::icons::aspect_lock(ui, &mut false);
+            });
+            icon_cell(ui, "aspect free", |ui| {
+                let _ = layers::icons::aspect_lock(ui, &mut true);
+            });
+            icon_cell(ui, "corner", layers::corner_icon);
+            icon_cell(ui, "link", |ui| {
+                let side = ui.spacing().interact_size.y;
+                painted(ui, side, |p, r, c| variables::paint_link(p, r, c, false));
+            });
+            for k in Kind::ALL {
+                icon_cell(ui, &format!("kind {k:?}"), |ui| {
+                    let _ = variables::kind_icon(ui, k);
+                });
+            }
+            icon_cell(ui, "regenerate", |ui| {
+                let _ = crate::ui::effects::regenerate_icon(ui, true, "");
+            });
+            icon_cell(ui, "fit to trim line", |ui| {
+                painted(ui, tokens::ICON_TOOL, crate::ui::template::draw_fit_page);
+            });
+        });
+        section(ui, "Panels", &mut |ui| {
+            icon_cell(ui, "menu", |ui| {
+                let _ = crate::ui::panels::menu_button(ui);
+            });
+            icon_cell(ui, "close", |ui| {
+                let _ = crate::ui::panels::cross_button(ui, "");
+            });
+        });
+        section(ui, "Marks and status", &mut |ui| {
+            for tone in [Tone::Info, Tone::Tip, Tone::Warning, Tone::Error] {
+                icon_cell(ui, &format!("callout {tone:?}"), |ui| {
+                    let v = ui.visuals().clone();
+                    painted(ui, 16.0, |p, r, c| callout::paint_icon(p, r, tone, c, &v));
+                });
+            }
+            icon_cell(ui, "warning", |ui| {
+                let c = ui.visuals().warn_fg_color;
+                let _ = callout::warning_icon(ui, c);
+            });
+            for s in [
+                callout::Status::Passed,
+                callout::Status::Warning,
+                callout::Status::Failed,
+            ] {
+                icon_cell(ui, &format!("status {s:?}"), |ui| {
+                    let _ = callout::status_icon(ui, s);
+                });
+            }
+            for i in [
+                Intent::Info,
+                Intent::Success,
+                Intent::Warning,
+                Intent::Error,
+            ] {
+                icon_cell(ui, &format!("toast {i:?}"), |ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+                    let c = ui.visuals().widgets.inactive.fg_stroke.color;
+                    crate::ui::toast::paint_icon(ui, rect, i, c);
+                });
+            }
+            icon_cell(ui, "verified", |ui| {
+                let _ = crate::ui::template_manager::verified_mark(ui);
+            });
+            icon_cell(ui, "plugin updated", |ui| {
+                let _ = crate::ui::plugins::updated_mark(ui);
+            });
+            icon_cell(ui, "diameter", |ui| {
+                painted(ui, 14.0, crate::ui::canvas::diameter_mark);
+            });
+            for (name, origin) in [
+                ("origin provided", crate::template::Origin::Provided),
+                ("origin read-only", crate::template::Origin::Installed),
+                ("origin yours", crate::template::Origin::User),
+            ] {
+                icon_cell(ui, name, |ui| {
+                    let mark = crate::app::origin_mark(ui, Some(origin));
+                    let _ = ui.add(egui::Button::new(mark).frame(false));
+                });
+            }
         });
     });
 }

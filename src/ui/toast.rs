@@ -223,7 +223,7 @@ pub fn card(ui: &mut Ui, toast: &Toast) -> (egui::Response, Option<usize>, bool)
 }
 
 /// The icon of `intent` in `rect`, in `color`.
-fn paint_icon(ui: &Ui, rect: Rect, intent: Intent, color: Color32) {
+pub(crate) fn paint_icon(ui: &Ui, rect: Rect, intent: Intent, color: Color32) {
     let tone = match intent {
         Intent::Info => Tone::Info,
         Intent::Warning => Tone::Warning,

@@ -1045,7 +1045,7 @@ fn shown_version<'a>(loaded: Option<&'a str>, recorded: Option<&'a str>) -> &'a 
 }
 
 /// A check mark: the plugin was updated, the new version used from the next start.
-fn updated_mark(ui: &mut Ui) -> egui::Response {
+pub(crate) fn updated_mark(ui: &mut Ui) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     let c = rect.center();
     let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());

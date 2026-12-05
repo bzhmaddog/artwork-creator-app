@@ -79,6 +79,23 @@ pub(super) fn reference_size_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
     })
 }
 
+/// The question asked once Import shapes is over, the drawing `file` shown as the
+/// reference meanwhile: keep it (the main button), or remove it. Returns which was
+/// clicked.
+pub(super) fn keep_reference_body(ui: &mut egui::Ui, file: &str) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.strong(tr!("KEEP_IMPORT_REFERENCE_QUESTION", file = file));
+    ui.add_space(4.0);
+    ui.label(tr!("KEEP_IMPORT_REFERENCE_TEXT"));
+    ui.add_space(8.0);
+    // From the right: Keep (the main choice), Remove on its left.
+    dialog_button_row(ui, |ui| {
+        let keep = ui.button(tr!("KEEP_IMPORT_REFERENCE")).clicked();
+        let remove = ui.button(tr!("REMOVE_IMPORT_REFERENCE")).clicked();
+        (keep, remove)
+    })
+}
+
 /// The name of the file at `path`, or the whole path when it has none.
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -175,6 +192,8 @@ impl ArtworkApp {
         let Some((form, seen)) = &mut editing.form else {
             return;
         };
+        form.trim_size = crate::template::edit::outline_bounds(&self.doc)
+            .map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1]]);
         form.focus_name |= std::mem::take(&mut editing.name_first);
         let (config, compare_clicked) =
             form.show(ui, compare, &compare_hint, controllers.as_deref());
@@ -692,6 +711,8 @@ impl ArtworkApp {
             import_asked: false,
             import_mode: None,
             import_outline: None,
+            import_reference: None,
+            ask_keep_reference: false,
             outline_pick: None,
             name_first: false,
             confirm_export: false,
@@ -1419,6 +1440,17 @@ impl ArtworkApp {
         imported: bool,
     ) {
         let added = crate::template::edit::add_found(&mut self.doc, found, mode);
+        // A trim line detected on the reference, or imported with the drawing shown as one:
+        // both put in the middle of the page. Import shapes without one already puts its
+        // trim line there.
+        let shown = self.import_reference_pending();
+        if (!imported || shown) && found.outline.is_some() && !added.outline_kept {
+            crate::template::edit::center_on_page(&mut self.doc);
+        }
+        // The drawing shown while importing: kept as the reference, if the user wants.
+        if shown && let Some(editing) = &mut self.editing {
+            editing.ask_keep_reference = true;
+        }
         self.toasts.push(detect_toast(&Ok(added), imported));
         // Done: the whole page in view again, after the choices' close-ups.
         self.canvas.fit_pending = true;
@@ -1521,6 +1553,9 @@ impl ArtworkApp {
             Some(ChoiceAct::Next | ChoiceAct::Cancel) => {
                 let pending = self.editing.as_mut().and_then(|e| e.detect_choices.take());
                 self.canvas.proposed.clear();
+                if act == Some(ChoiceAct::Cancel) {
+                    self.drop_import_reference();
+                }
                 // Over, the shapes added or not: the whole page in view again.
                 self.canvas.fit_pending = true;
                 if act == Some(ChoiceAct::Next)
@@ -1625,9 +1660,48 @@ impl ArtworkApp {
         };
         let mode = (editing.import_mode.take()).unwrap_or(crate::template::edit::DetectMode::Add);
         match read_drawing(path) {
-            Ok(imported) => self.import_shapes_now(ctx, imported, mode),
+            Ok(imported) => {
+                let imported = self.show_import_reference(ctx, path).unwrap_or(imported);
+                self.import_shapes_now(ctx, imported, mode);
+            }
             Err(toast) => self.toasts.push(toast),
         }
+    }
+
+    /// When the template has no reference, shows the drawing at `path` as its reference
+    /// while Import shapes runs (see `import_reference`), centered on the template, and
+    /// reads its paths where it shows them. None when it has one, or the drawing can't be
+    /// shown at its true size: the import goes on without.
+    fn show_import_reference(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+    ) -> Option<crate::template::import::Imported> {
+        self.editing.as_ref()?;
+        let (id, read) = show_drawing_as_reference(&mut self.doc, ctx, path)?;
+        if let Some(editing) = &mut self.editing {
+            editing.import_reference = Some(id);
+        }
+        Some(read)
+    }
+
+    /// The reference Import shapes showed, taken off (the import canceled, or the user
+    /// didn't keep it).
+    fn drop_import_reference(&mut self) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        editing.ask_keep_reference = false;
+        if let Some(id) = editing.import_reference.take() {
+            crate::template::edit::remove_reference(&mut self.doc, id);
+        }
+    }
+
+    /// Whether Import shapes shows a reference of its own, not yet kept or taken off.
+    pub(super) fn import_reference_pending(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|e| e.import_reference.is_some())
     }
 
     /// Asks which path is the outline, when there are several to choose from; else goes
@@ -1659,11 +1733,21 @@ impl ArtworkApp {
         mode: crate::template::edit::DetectMode,
     ) {
         let at = crate::template::edit::import_center(&self.doc, mode);
+        let shown = self.import_reference_pending();
+        // The drawing shown as the reference, the template keeping its own trim line: moved
+        // so that the path picked lies on it, as the shapes read then do.
+        let moved = if shown && crate::template::edit::keeps_outline(&self.doc, mode) {
+            move_reference_to(&mut self.doc, imported, outline, at)
+        } else {
+            None
+        };
+        let imported = moved.as_ref().unwrap_or(imported);
         let mut found = imported.shapes(outline, at);
         // The template's own outline kept: the one read isn't asked about.
         crate::template::edit::drop_kept_outline(&self.doc, &mut found, mode);
-        // Read on the reference: detected, as far as the user is told.
-        self.found_shapes(ctx, found, mode, !imported.in_place);
+        // Read on the reference: detected, as far as the user is told; the drawing shown
+        // only while importing, imported.
+        self.found_shapes(ctx, found, mode, !imported.in_place || shown);
     }
 
     /// The question **Import shapes** asks first, when the drawing has several paths that
@@ -1690,6 +1774,8 @@ impl ArtworkApp {
             && let Some(&(outline, _)) = p.options.get(p.pick)
         {
             self.import_with_outline(ctx, &p.imported, outline, p.mode);
+        } else {
+            self.drop_import_reference();
         }
     }
 
@@ -1812,6 +1898,32 @@ impl ArtworkApp {
             self.selected = None;
         }
         self.dirty = true;
+    }
+
+    /// Once Import shapes has added the shapes, with the drawing shown as the reference
+    /// (see `import_reference`): keep it as the template's reference, or take it off (Esc
+    /// too).
+    pub(super) fn template_keep_reference_modal(&mut self, ctx: &egui::Context) {
+        if !self.editing.as_ref().is_some_and(|e| e.ask_keep_reference) {
+            return;
+        }
+        let file = crate::template::edit::reference(&self.doc)
+            .map(|l| file_name(&l.source))
+            .unwrap_or_default();
+        let mut answer = (false, false);
+        let response = dialog(ctx, "keep_import_reference").show(ctx, |ui| {
+            answer = keep_reference_body(ui, &file);
+        });
+        let (keep, remove) = answer;
+        if keep {
+            if let Some(editing) = &mut self.editing {
+                editing.ask_keep_reference = false;
+                editing.import_reference = None;
+            }
+            self.dirty = true;
+        } else if remove || response.should_close() {
+            self.drop_import_reference();
+        }
     }
 
     /// The warning shown when the chosen reference doesn't say its real size: import it
@@ -1958,6 +2070,50 @@ pub(super) fn choice_bar(
             });
         });
     (act, hovered)
+}
+
+/// Shows the drawing at `path` as the reference of the template `doc`, centered on it,
+/// and reads its paths where it shows them: (the reference's layer id, the paths). None,
+/// `doc` unchanged, when the template has a reference, or the drawing can't be shown at
+/// its true size or has no closed path.
+pub(super) fn show_drawing_as_reference(
+    doc: &mut Document,
+    ctx: &egui::Context,
+    path: &Path,
+) -> Option<(u64, crate::template::import::Imported)> {
+    use crate::template::{edit, import};
+    if edit::reference(doc).is_some() {
+        return None;
+    }
+    let loaded = crate::template::reference::load(doc.alloc_id(), path).ok()?;
+    if loaded.size_guessed {
+        return None;
+    }
+    let mut layer = loaded.layer;
+    ArtworkApp::load_image(ctx, &mut layer).ok()?;
+    let id = edit::set_reference(doc, layer);
+    let read = edit::reference(doc)
+        .and_then(|l| import::on_reference(l).ok())
+        .filter(|i| !i.candidates.is_empty());
+    if read.is_none() {
+        edit::remove_reference(doc, id);
+    }
+    Some((id, read?))
+}
+
+/// Moves the reference of `doc` so that the middle of path `outline` of what was read on
+/// it (`imported`) is at `at`, and reads its paths again where they now are.
+pub(super) fn move_reference_to(
+    doc: &mut Document,
+    imported: &crate::template::import::Imported,
+    outline: usize,
+    at: crate::document::P2,
+) -> Option<crate::template::import::Imported> {
+    let mid = imported.middle(outline)?;
+    let layer = crate::template::edit::reference_mut(doc)?;
+    let c = &mut layer.transform.center;
+    *c = [c[0] + at[0] - mid[0], c[1] + at[1] - mid[1]];
+    crate::template::import::on_reference(layer).ok()
 }
 
 /// The drawing at `path` read for **Import shapes**, its paths prepared; or the toast
@@ -3573,6 +3729,115 @@ mod tests {
     }
 
     const SVG_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="80mm" viewBox="0 0 120 80">"#;
+
+    #[test]
+    fn a_drawing_shown_as_the_reference_gives_its_shapes_where_it_shows_them() {
+        use crate::template::{detect::Placed, edit, import};
+        // A 100 × 60 mm panel with a 10 mm hole, 20 mm from its top-left corner.
+        let svg = format!(
+            r#"{SVG_HEAD}<rect x="10" y="10" width="100" height="60"/><circle cx="30" cy="30" r="5"/></svg>"#
+        );
+        let path = drawing("shown.svg", &svg);
+        let mut doc = edit::new_document(Default::default());
+        let id = doc.alloc_id();
+        let loaded = crate::template::reference::load(id, &path).unwrap();
+        assert!(!loaded.size_guessed);
+        let id = edit::set_reference(&mut doc, loaded.layer);
+        let read = import::on_reference(edit::reference(&doc).unwrap()).unwrap();
+        let outline = read.candidates[0];
+        // In place: the shapes lie on the reference, the hole 20 mm in from the corner.
+        let found = read.shapes(outline, [0.0, 0.0]);
+        let Some(Placed::Rect { center, size, .. }) = found.outline else {
+            panic!("{:?}", found.outline);
+        };
+        let near = |a: crate::document::P2, b: crate::document::P2| {
+            (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+        };
+        assert!(near(size, [100.0, 60.0]));
+        assert_eq!(read.middle(outline).map(|m| near(m, center)), Some(true));
+        let hole = found.groups[0][0].center();
+        assert!(near(hole, [center[0] - 30.0, center[1] - 10.0]), "{hole:?}");
+        // Moved so that the trim line's middle is at a given point, read again there.
+        let at = [40.0, 50.0];
+        let layer = edit::reference_mut(&mut doc).unwrap();
+        let c = &mut layer.transform.center;
+        *c = [c[0] + at[0] - center[0], c[1] + at[1] - center[1]];
+        let again = import::on_reference(edit::reference(&doc).unwrap()).unwrap();
+        let moved = again.shapes(outline, at);
+        assert!(near(moved.outline.unwrap().center(), at));
+        // Taken off: no reference left, and only that one is.
+        assert!(!edit::remove_reference(&mut doc, id + 1000));
+        assert!(edit::remove_reference(&mut doc, id));
+        assert!(edit::reference(&doc).is_none());
+    }
+
+    #[test]
+    fn a_drawing_is_shown_as_the_reference_only_when_it_can_be() {
+        use crate::template::edit;
+        let ctx = egui::Context::default();
+        let panel = format!(
+            r#"{SVG_HEAD}<rect x="10" y="10" width="100" height="60"/><circle cx="30" cy="30" r="5"/></svg>"#
+        );
+        let mut doc = edit::new_document(Default::default());
+        let path = drawing("panel.svg", &panel);
+        let (id, read) = show_drawing_as_reference(&mut doc, &ctx, &path).expect("shown");
+        assert_eq!(edit::reference(&doc).map(|l| l.id), Some(id));
+        assert!(edit::reference(&doc).unwrap().texture.is_some());
+        // Moved: the picked path's middle where asked, read again there.
+        let outline = read.candidates[0];
+        let at = [40.0, 50.0];
+        let moved = move_reference_to(&mut doc, &read, outline, at).expect("read again");
+        let mid = moved.middle(outline).unwrap();
+        assert!(
+            (mid[0] - at[0]).abs() < 0.01 && (mid[1] - at[1]).abs() < 0.01,
+            "{mid:?}"
+        );
+        assert!(
+            move_reference_to(&mut doc, &read, 99, at).is_none(),
+            "no such path"
+        );
+        // A template with a reference keeps it.
+        assert!(show_drawing_as_reference(&mut doc, &ctx, &path).is_none());
+        assert_eq!(edit::reference(&doc).map(|l| l.id), Some(id));
+        // Nothing closed on it, or a size it doesn't say: not shown, nothing left.
+        let mut doc = edit::new_document(Default::default());
+        let lines =
+            format!(r#"{SVG_HEAD}<line x1="0" y1="0" x2="50" y2="0" stroke="black"/></svg>"#);
+        assert!(show_drawing_as_reference(&mut doc, &ctx, &drawing("open.svg", &lines)).is_none());
+        assert!(edit::reference(&doc).is_none());
+        let no_size = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect x="10" y="10" width="100" height="60"/></svg>"#;
+        assert!(
+            show_drawing_as_reference(&mut doc, &ctx, &drawing("unsized.svg", no_size)).is_none()
+        );
+        assert!(edit::reference(&doc).is_none());
+        assert!(show_drawing_as_reference(&mut doc, &ctx, &drawing("gone.svg", "")).is_none());
+    }
+
+    #[test]
+    fn the_keep_reference_question_names_the_file_and_offers_keep_or_remove() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut answer = (true, true);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "k").show(ui.ctx(), |ui| {
+                    answer = keep_reference_body(ui, "panel.svg");
+                });
+            });
+            out.textures_delta.clear();
+            assert_eq!(answer, (false, false), "nothing clicked");
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        let has = |text: &str| texts.iter().any(|t| t.contains(text));
+        assert!(has("panel.svg"), "{texts:?}");
+        assert!(has(tr!("KEEP_IMPORT_REFERENCE")), "{texts:?}");
+        assert!(has(tr!("REMOVE_IMPORT_REFERENCE")), "{texts:?}");
+    }
 
     #[test]
     fn import_shapes_reads_the_drawing_or_says_why_not() {

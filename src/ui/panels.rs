@@ -1082,7 +1082,7 @@ fn icon_button(
 }
 
 /// The panel's menu button: three lines.
-fn menu_button(ui: &mut Ui) -> Response {
+pub(crate) fn menu_button(ui: &mut Ui) -> Response {
     icon_button(ui, tr!("PANEL_MENU_HINT"), |p, r, c| {
         let stroke = Stroke::new(crate::ui::tokens::STROKE, c);
         for k in 0..3 {

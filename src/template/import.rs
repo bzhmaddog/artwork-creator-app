@@ -463,6 +463,16 @@ impl Imported {
         }
     }
 
+    /// The middle of path `i`'s bounds, on the page (y down) as read: where an
+    /// [on_reference] drawing shows it.
+    pub fn middle(&self, i: usize) -> Option<P2> {
+        let (lo, hi) = bounds(self.rings.get(i)?);
+        Some([
+            ((lo[0] + hi[0]) / 2.0) as f32,
+            (-(lo[1] + hi[1]) / 2.0) as f32,
+        ])
+    }
+
     /// Each path offered as the outline, as it would be made, placed where [Self::shapes]
     /// puts it once chosen (its middle at `at`): what the user chooses from.
     pub fn candidate_shapes(&self, at: P2) -> Vec<(usize, Placed)> {

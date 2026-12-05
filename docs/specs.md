@@ -403,6 +403,12 @@ Shown only while a template is edited:
   saved); the version is two numbers, x.y (a new template starts at 1.0): without one, or
   in another form, it is shown as a warning and can't be saved. The shapes move with a new
   page, kept in its middle (Undo goes back).
+- **Fit to trim line**, an icon button (a small square in the corner of a large one, an arrow pointing out of it) right of the
+  page size and orientation, centered on both rows, picks the smallest of the
+  page sizes offered (A5, A4, A3, A2, Letter, Legal, Tabloid, by area: Letter before A4)
+  that the trim line's box fits on, and the orientation it fits in (the trim line's own
+  when it fits in both). It is grayed out while the template has no trim line, or has
+  one larger than every page offered (its tooltip says why: a custom size is left).
 - **Verified**: a checkbox, "Printed and checked on the controller", ticked once this
   version was printed and fits. Changing the version clears it, as a new version isn't
   verified until printed again. A copy made to edit a template keeps it, being the same
@@ -676,7 +682,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   over (the shapes added, or the choices canceled), the view fits the page again, as
   after the close-ups on the shapes asked about. A round hole
   with fully rounded corners is always a circle, without asking. The trim line found is
-  added as the template's trim line when it has none. When shapes are added to a template
+  added as the template's trim line when it has none; the reference and all the shapes
+  then move together so that its middle is in the middle of the page (they keep their
+  places on each other; one Undo takes it all back). When shapes are added to a template
   that has a trim line, its trim line is kept: the one found isn't asked
   about nor added (the panel is still found, to look for the holes in it), and the toast
   says so; to detect it again, replace the template's shapes. The holes go into new holes elements, one per kind and size
@@ -699,8 +707,8 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   image) reads its paths as **Import shapes** does (below): the trim line asked about first
   when several paths could be it, small paths and those inside a hole left out, exact
   shapes and close fits; but the shapes go where the reference shows them, at its place,
-  size and turn, rather than in the middle of the template, and the toast says "Shapes
-  detected". There is no image to check, nor a progress window: reading is quick.
+  size and turn, rather than in the middle of the template (then moved with it, as below),
+  and the toast says "Shapes detected". There is no image to check, nor a progress window: reading is quick.
 - **Import shapes...** reads the shapes from a drawing of the panel rather than finding
   them on an image: an SVG (at its true size: its units, `px` at 96 per inch), or a PDF
   made of paths (its first page, 72 points to the inch, as a vendor or a CAD program
@@ -728,6 +736,15 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   added. The trim line's middle is put in the middle of the template's frame, or on the
   template's trim line when it is kept, so the holes fall in place on it. Undo removes it
   all.
+- When the template has no reference, **Import shapes** shows the drawing as one while it
+  runs, at its true size, centered on the template, and reads its paths where it shows
+  them, so the trim line question and the choices are seen on it. The shapes then lie on
+  the drawing: a trim line added puts both in the middle of the page, as Detect shapes
+  does; one kept moves the drawing so the path picked lies on it. Canceled, the drawing
+  goes. Once the shapes are added, a dialog asks "Keep {file} as the template's
+  reference?": **Keep as reference**, or **Remove** (Esc too); the shapes stay either
+  way. The import and the answer are one step for Undo. A drawing whose size isn't known
+  isn't shown: the import goes on as without it.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.
@@ -1646,7 +1663,9 @@ change, and back at the next start.
   holes) on the canvas, at the **Cut opacity** set there, and hatches it, whatever the
   export prints: the panel is cut there anyway.
 - **Preview bleed** shows the cut preview with the bleed set in the Print panel (the holes
-  smaller and the trim line larger by it), or, turned off, the cut lines themselves.
+  smaller and the trim line larger by it), or, turned off, the cut lines themselves. On,
+  with a bleed and the template lines shown, a dashed red line marks the bleed's outer
+  edge, where the printed artwork ends. Never printed.
 - **Preview safe area** shows the safe area as a dashed guide on the canvas, that far
   inside the trim line and around the holes (its width set next to it), to keep text and
   details clear of the cuts. Never printed.

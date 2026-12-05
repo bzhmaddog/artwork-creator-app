@@ -1,6 +1,6 @@
 //! Layer list, its toolbar and the selected layer's or group's properties.
 
-mod icons;
+pub(crate) mod icons;
 mod ops;
 mod properties;
 mod reference;
