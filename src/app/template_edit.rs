@@ -3542,7 +3542,7 @@ mod tests {
         assert_eq!(t.intent, Intent::Info);
         let lines: Vec<&str> = t.text.lines().collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(lines[1].contains("already has an outline"));
+        assert!(lines[1].contains("already has a trim line"));
         assert!(lines[2].starts_with("1 region matched"));
     }
 
