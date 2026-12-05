@@ -500,8 +500,11 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             shape_ids.insert(l.id, id.clone());
         }
     }
-    // The holes at the top of the list have their group's id; no other takes it.
-    let mut taken = vec![ROOT_HOLES_ID.to_owned()];
+    // Every id of `template.svg`, an element's or a shape's, is its own (a shape's is
+    // `{element-id}-{n}`, so an element named "Holes 1" could take the first shape id of
+    // "Holes"). The holes at the top of the list have their group's id; no other takes it.
+    let mut taken: Vec<String> = used.iter().cloned().collect();
+    taken.push(ROOT_HOLES_ID.to_owned());
     for (i, (name, tag, layers)) in elements.into_iter().enumerate() {
         let id = if root_holes == Some(i) {
             ROOT_HOLES_ID.to_owned()
@@ -528,9 +531,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
                     .or_insert_with(|| {
                         let new = (1..)
                             .map(|n| format!("{id}-{n}"))
-                            .find(|c| !used.contains(c))
+                            .find(|c| !taken.iter().any(|t| t.eq_ignore_ascii_case(c)))
                             .expect("some number is free");
-                        used.insert(new.clone());
+                        taken.push(new.clone());
                         new
                     })
                     .clone()
@@ -891,15 +894,38 @@ pub fn use_saved_reference(doc: &mut Document, folder: &Path, config: &TemplateC
 /// Adds an element of `kind` at the top of the layer list, named after its kind, and
 /// returns its id.
 pub fn add_element(doc: &mut Document, kind: ElementKind) -> u64 {
-    let g = element_group(
-        doc,
-        kind,
-        translate(kind.label()).to_owned(),
-        kind.default_color(),
-    );
+    let name = free_element_name(doc, kind);
+    let g = element_group(doc, kind, name, kind.default_color());
     let id = g.id;
     doc.layers.push(Node::Group(g));
     id
+}
+
+/// A name for a new element of `kind` that no element of `doc` has: the kind's, else
+/// numbered from 2 ("Holes 2"). The holes at the top of the list are named as the kind.
+fn free_element_name(doc: &Document, kind: ElementKind) -> String {
+    let names: Vec<String> = (doc.layers.iter())
+        .filter_map(|n| match n {
+            Node::Group(g) if g.element.is_some() => Some(g.name.clone()),
+            Node::Layer(l) => match l.element {
+                Some(t) if t.kind == ElementKind::Holes => {
+                    Some(translate(ElementKind::Holes.label()).to_owned())
+                }
+                Some(_) => Some(l.name.clone()),
+                None => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let free = |n: &str| !names.iter().any(|t| t.trim().eq_ignore_ascii_case(n));
+    let base = translate(kind.label()).to_owned();
+    if free(&base) {
+        return base;
+    }
+    (2..)
+        .map(|i| format!("{base} {i}"))
+        .find(|n| free(n))
+        .expect("some number is free")
 }
 
 /// Line colors of the hole elements made by **Detect shapes**, in turn.
@@ -1971,10 +1997,11 @@ pub(crate) mod tests {
             .filter(|e| e.kind == ElementKind::Holes)
             .map(|e| e.id.clone().unwrap())
             .collect();
-        // One group for the holes at the top, its id theirs; the group named "Holes" its own.
+        // One group for the holes at the top, its id theirs; the holes group, named apart
+        // from them ("Holes 2"), its own.
         assert_eq!(holes.len(), 2, "{holes:?}");
         assert!(holes.contains(&ROOT_HOLES_ID.to_owned()), "{holes:?}");
-        assert!(holes.contains(&"holes".to_owned()), "{holes:?}");
+        assert!(holes.contains(&"holes-2".to_owned()), "{holes:?}");
         let root = saved
             .config
             .elements
@@ -2000,6 +2027,64 @@ pub(crate) mod tests {
             .filter(|n| n.as_group().is_some_and(|g| g.children.len() == 1))
             .count();
         assert_eq!(groups, 1);
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn new_holes_groups_are_named_apart_from_the_other_elements() {
+        let entry = svg_entry("holes-names", RECT);
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let name = |doc: &Document, id: u64| doc.node(id).unwrap().as_group().unwrap().name.clone();
+        // "Holes" is the holes' at the top of the list.
+        let a = add_element(&mut doc, ElementKind::Holes);
+        let b = add_element(&mut doc, ElementKind::Holes);
+        assert_eq!(name(&doc, a), "Holes 2");
+        assert_eq!(name(&doc, b), "Holes 3");
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn element_and_shape_ids_are_never_the_same() {
+        let entry = svg_entry("unique-ids", RECT);
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let at = outline_bounds(&doc).unwrap().0;
+        // A group whose id would be the first shape id of the other.
+        let mut groups = Vec::new();
+        for (i, name) in ["Holes", "Holes 1"].into_iter().enumerate() {
+            let group = add_element(&mut doc, ElementKind::Holes);
+            doc.node_mut(group).unwrap().as_group_mut().unwrap().name = name.into();
+            let mut circle = Shape::new(ShapeKind::Ellipse);
+            circle.size = [3.0, 3.0];
+            let layer = shape::new_shape_layer(
+                doc.alloc_id(),
+                "C".into(),
+                circle,
+                [at[0] + 20.0 + 20.0 * i as f32, at[1] + 20.0],
+            );
+            doc.insert(
+                &[doc.path_of(group).unwrap()[0], 0],
+                Node::Layer(Box::new(layer)),
+            );
+            groups.push(name);
+        }
+        let out = entry.folder.join("saved");
+        let saved = save(&doc, &out).unwrap();
+        let svg = std::fs::read_to_string(out.join(SVG_FILE)).unwrap();
+        let ids: Vec<&str> = svg
+            .split(" id=\"")
+            .skip(1)
+            .map(|s| s.split('"').next().unwrap())
+            .collect();
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+        // Each group opens again with its own shape.
+        let again = open(&crate::template::read_entry(&out).unwrap(), saved.config).unwrap();
+        for name in groups {
+            let g = (again.layers.iter())
+                .find_map(|n| n.as_group().filter(|g| g.name == name))
+                .unwrap_or_else(|| panic!("{name} is missing"));
+            assert_eq!(g.children.len(), 1, "{name}");
+        }
         std::fs::remove_dir_all(&entry.folder).ok();
     }
 

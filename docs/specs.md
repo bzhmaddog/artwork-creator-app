@@ -481,7 +481,8 @@ groups are added in the Elements panel, and Detect shapes and Import shapes are 
   outline, a polygon drawn point by point on the canvas. It is grayed out once the
   template has one (its tooltip says why): a template has a single outline. A new
   template has none. Beside it, **Holes group** (a folder with a plus) adds an empty
-  holes group, selected, for the holes added next. Path... reads the file's shape; when
+  holes group, selected, for the holes added next, named apart from the other elements
+  ("Holes", else "Holes 2", "Holes 3"...). Path... reads the file's shape; when
   it has several, the bar described below asks which is the outline (**Cancel**, Esc,
   adds nothing), and
   when it has none, a message says so. Outline stays grayed out while that question is
@@ -768,7 +769,8 @@ group's `id` (the app always writes its fields in the order shown below):
   is missing draws nothing.
 - `kind` is `outline` (one per template) or `holes` (as many elements as needed). The
   template editor writes the holes at the top of its list in the `artwork-creator-root-holes`
-  element (no holes group takes that id) and opens it as them again.
+  element (no holes group takes that id) and opens it as them again. No two ids of the
+  SVG, an element's group or a shape, are the same.
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
   with `holes`. An `anchors` element from an older version is ignored: the centers of the
   holes replace it.
