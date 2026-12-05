@@ -367,6 +367,12 @@ show the panel. What is checked:
   new one at once, without asking anything: untitled, with the Template properties panel
   open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
   bar saying which one, with **Back to project** (ends editing, asking to save first).
+  The editor shows at once, while the template opened is read in the background (a large
+  reference image takes a moment), with a progress window as an export has (what it is
+  doing: reading the shapes, loading the reference image; the time taken; and
+  **Cancel**, back to the project); nothing can be changed meanwhile, and the questions
+  that come with opening a template (which shape is the outline, simplifying its
+  polygons) come once it is read.
   **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
   nothing, while the template manager is open or an imported template waits for a choice.
 - A template provided with the app can't be changed: editing it first says so and asks

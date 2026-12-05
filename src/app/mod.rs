@@ -321,6 +321,9 @@ struct TemplateEditing {
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
     detecting: Option<template_edit::DetectJob>,
+    /// The template opened, being read on a thread of its own: the editor shows it once
+    /// read.
+    loading: Option<template_edit::LoadJob>,
     /// The question whether to add to the template's shapes or replace them
     /// (`confirm_detect`) was asked by Import shapes: the answer opens its file dialog.
     import_asked: bool,
@@ -760,7 +763,8 @@ impl eframe::App for ArtworkApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if !dropped.is_empty() {
+        // Not into the template being read, which replaces what is shown meanwhile.
+        if !dropped.is_empty() && !self.template_loading() {
             self.add_dropped(&ctx, dropped);
         }
         self.guard_close(&ctx);
@@ -786,6 +790,7 @@ impl eframe::App for ArtworkApp {
             self.editing.is_some() && (self.has_outline() || self.shapes_busy());
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
+        self.poll_template_load(&ctx);
         self.watch_template(&ctx);
         // Undo, redo or a reload may have changed effects or images.
         self.sync_effects(&ctx);
@@ -900,6 +905,7 @@ impl eframe::App for ArtworkApp {
         self.print_window(&ctx);
         self.export_progress_window(&ctx);
         self.detect_progress_window(&ctx);
+        self.template_load_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);
         }

@@ -227,7 +227,8 @@ impl ArtworkApp {
     /// Keyboard shortcuts. Only the File ones work while a text field has focus. Off
     /// while the Keyboard shortcuts window is open, which takes the keys.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.shortcuts_editor.is_some() {
+        // Nothing to act on while the template opened is read.
+        if self.shortcuts_editor.is_some() || self.template_loading() {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();

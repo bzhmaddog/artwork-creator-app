@@ -1,4 +1,4 @@
-//! The progress windows (Export, Print, Detect shapes) and their bar: a line saying what
+//! The progress windows (Export, Print, Detect shapes, opening a template for editing) and their bar: a line saying what
 //! is being done with how far it is at its right, and a thin bar under it.
 
 use egui::{Rect, Sense, Ui, vec2};
