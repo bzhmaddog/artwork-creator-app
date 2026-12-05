@@ -569,7 +569,7 @@ fn the_outline_layer_shows_its_kind_and_color() {
     h.selected = Some(outline);
     // Its row in the list, and its Kind in Properties.
     let labels = h.frame(vec![]);
-    let outline = labels.iter().filter(|(t, _)| t == "Outline").count();
+    let outline = labels.iter().filter(|(t, _)| t == "Trim line").count();
     assert_eq!(outline, 2, "{labels:?}");
 }
 

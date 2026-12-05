@@ -39,10 +39,10 @@ When a feature is added or changed, describe it here, in the section it belongs 
 ## Overview
 
 A desktop app (Windows and Linux) for designing printed artwork for arcade controllers and
-fightsticks. A controller **template**, drawn in SVG, gives the panel's outline and its
+fightsticks. A controller **template**, drawn in SVG, gives the panel's trim line and its
 holes (buttons, cutouts, fasteners). The user arranges images, texts and shapes on top,
 and exports print-ready PNG, PDF or SVG at true size, or prints straight from the app. The
-artwork is clipped to the panel outline and left blank in the holes.
+artwork is clipped to the panel's trim line and left blank in the holes.
 
 ## Window and workspace
 
@@ -178,7 +178,7 @@ does not fit on the page is flagged.
 ## Templates
 
 - A template is made of several **elements**, each a layer of the template's SVG, with its
-  own color and visibility: one **outline** (clips the artwork) and any number of **holes**
+  own color and visibility: one **trim line** (clips the artwork) and any number of **holes**
   elements (buttons, cutouts, fastener holes: left blank in the export unless turned off
   in the Print panel).
 - The **Template** panel picks the template (listed by vendor, each vendor's models under
@@ -267,7 +267,7 @@ built-in file browser, a message or a dialog is shown.
   and yours; not a project's own copy), as cards grouped by vendor (those without one
   first), with a search box matching the folder name, name and vendor. A card shows a
   preview drawn from the template itself (its page in white, its elements in their colors
-  centered on it as a project places them, the outline on top), its name after the mark of
+  centered on it as a project places them, the trim line on top), its name after the mark of
   its origin as the template list shows it (the app's icon for a provided template, a
   padlock for a read-only one, a person for yours; told in full on hover), its version
   (followed by **Verified**, a check in the tip color, when it was printed and checked on
@@ -335,9 +335,9 @@ built-in file browser, a message or a dialog is shown.
 
 Every template is checked when the templates are listed. While a template is edited, the
 **Checklist** panel shows the checks as a list, checked again after every change:
-**Properties** (name, description and version), **Outline** (one outline, a closed
+**Properties** (name, description and version), **Trim line** (one trim line, a closed
 shape: a new template has none, which fails it), **Shapes** (only closed shapes, each in an element, no element
-without shapes), **Holes** (inside the outline, apart from each other), **Page** (the
+without shapes), **Holes** (inside the trim line, apart from each other), **Page** (the
 template fits on its page) and **Variables** (no shape linked to a variable the template
 doesn't have). An item is checked in green when nothing fails it; otherwise it has the
 error or warning mark, with its problems under it, errors first (click one about a shape
@@ -355,9 +355,9 @@ show the panel. What is checked:
   and no shape is in no element. A shape linked to a variable the template doesn't have is
   a warning. An element with no shapes is a warning that names it as a group (it is one in
   the layer list): "The group "Holes 0.1 × 2.6 mm" has no shapes".
-- Outline: the template has one outline element (none or more than one is an error), made
+- Trim line: the template has one trim line element (none or more than one is an error), made
   of one closed shape (no shape is an error, several a warning), and it fits on the page `page` asks for.
-- Holes: holes lie inside the outline without crossing it, and don't overlap each other.
+- Holes: holes lie inside the trim line without crossing it, and don't overlap each other.
 - Every shape, in any element, is closed.
 
 ## Template editor
@@ -372,7 +372,7 @@ show the panel. What is checked:
   doing: reading the shapes, loading the reference image; the time taken; and
   **Cancel**, back to the project); nothing can be changed meanwhile, in the panels in
   windows of their own too, and of the shortcuts only Quit's works; the questions
-  that come with opening a template (which shape is the outline, simplifying its
+  that come with opening a template (which shape is the trim line, simplifying its
   polygons) come once it is read.
   **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
   nothing, while the template manager is open or an imported template waits for a choice.
@@ -452,58 +452,58 @@ tools, in place of the paint tools and the Eyedropper:
   corner) of what it measures: **By a distance** (a line between two end ticks) or **By a
   diameter** (Ø); the one picked stays picked the next time.
 
-Each says its name, its key and what it does in its tooltip. The outline, the holes
+Each says its name, its key and what it does in its tooltip. The trim line, the holes
 groups and the holes are added in the Elements panel, and Detect shapes and Import
 shapes are there too.
 
 ### Elements panel
 
-- The Layers panel, renamed **Elements** while a template is edited. The outline is a
-  single shape of its own, at the top of the list (named "Outline"). Holes are shapes of
+- The Layers panel, renamed **Elements** while a template is edited. The trim line is a
+  single shape of its own, at the top of the list (named "Trim line"). Holes are shapes of
   their own at the top of the list too, or in a **holes group** (Action buttons...), its
-  shapes inside, named and colored together. The outline's, a hole's at the top of the
+  shapes inside, named and colored together. The trim line's, a hole's at the top of the
   list and a group's Properties show the element's **Kind** and set its color (the holes
   at the top of the list share one: setting it on one sets it on all). Elements and
   shapes are renamed in the list, as layers are (double-click or F2). `template.svg` keeps
-  the outline in a group of its own, and the holes at the top of the list in one group,
+  the trim line in a group of its own, and the holes at the top of the list in one group,
   `artwork-creator-root-holes` (named "Holes" in every language), in their order, so
   every version of the app reads them; that group opens as holes at the top of the list
   again.
-- The first button of the panel's toolbar, **Outline** (a rounded rectangle drawn bold),
-  is a menu of the shapes the outline can be, as Add shape offers them (Rectangle,
+- The first button of the panel's toolbar, **Trim line** (a rounded rectangle drawn bold),
+  is a menu of the shapes the trim line can be, as Add shape offers them (Rectangle,
   Ellipse, Polygon, Regular polygon, and Path... from an SVG file): the shape made is the
-  outline, a polygon drawn point by point on the canvas. It is grayed out once the
-  template has one (its tooltip says why): a template has a single outline. A new
+  trim line, a polygon drawn point by point on the canvas. It is grayed out once the
+  template has one (its tooltip says why): a template has a single trim line. A new
   template has none. Path... reads the file's shape; when it has several, the bar
-  described below asks which is the outline (**Cancel**, Esc, adds nothing), and when it
-  has none, a message says so. Outline stays grayed out while that question is asked,
-  while an outline polygon waits for its first point, and while Detect shapes or Import
+  described below asks which is the trim line (**Cancel**, Esc, adds nothing), and when it
+  has none, a message says so. Trim line stays grayed out while that question is asked,
+  while a trim line polygon waits for its first point, and while Detect shapes or Import
   shapes asks its own question.
 - Beside it, **Add shape**: its menu of kinds (and a path from an SVG file) adds a hole: into
   the selected holes group (or the group of the shape selected), else at the top of the
-  list; grayed out until the template has an outline (its tooltip says why). A path from
+  list; grayed out until the template has a trim line (its tooltip says why). A path from
   an SVG file of several shapes adds each, out of the file's groups, at the top of the
-  list. Only closed kinds are offered, as an outline and holes must be: Rectangle,
+  list. Only closed kinds are offered, as a trim line and holes must be: Rectangle,
   Ellipse, Polygon and Regular polygon (no Line, Polyline or Star). Its shortcut adds the
   kind added last, a rectangle when that was one a template doesn't offer. Nothing goes
-  into the outline: shapes can't be dropped on it, and a hole added with it selected goes
-  at the top of the list. A copy of the outline (Duplicate, Paste) is a hole at the top of
-  the list, not a second outline.
+  into the trim line: shapes can't be dropped on it, and a hole added with it selected goes
+  at the top of the list. A copy of the trim line (Duplicate, Paste) is a hole at the top of
+  the list, not a second trim line.
 - Then **Holes group** (a folder with a plus) adds an empty holes group, selected, for the
   holes added next, named apart from the other elements ("Holes", else "Holes 2",
   "Holes 3"...).
-- An outline drawn in pieces whose ends meet (CAD's lines and arcs) opens as one shape,
-  as projects read it. A template saved with an outline of several shapes (older apps
-  allowed it) asks on opening, before anything else, which one is the outline, in a bar at the bottom of the
-  canvas as Import shapes asks for the panel's outline: "Which shape is the template's
-  outline?", each shape by its name and size, the one picked (or under the pointer) drawn
+- A trim line drawn in pieces whose ends meet (CAD's lines and arcs) opens as one shape,
+  as projects read it. A template saved with a trim line of several shapes (older apps
+  allowed it) asks on opening, before anything else, which one is the trim line, in a bar at the bottom of the
+  canvas as Import shapes asks for the panel's trim line: "Which shape is the template's
+  trim line?", each shape by its name and size, the one picked (or under the pointer) drawn
   dotted and all brought into view. **Done** (Enter) keeps it and deletes the others;
   it can't be canceled (Esc does nothing). As in the Detect shapes and Import shapes
   bars, the Enter or Esc that ends typing in a field is the field's, not the bar's. Moving or deleting its shapes meanwhile answers it: the
-  one left is the outline, and with none left the template has no outline. The template
+  one left is the trim line, and with none left the template has no trim line. The template
   is then modified, to be saved, and the offer to simplify its polygons comes once it is
-  answered. An outline holding no shape opens as no outline.
-- After them, past a separator, **Detect shapes** (a magic wand) finds the outline and holes on the
+  answered. A trim line holding no shape opens as no trim line.
+- After them, past a separator, **Detect shapes** (a magic wand) finds the trim line and holes on the
   reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
   without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
   (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG or a
@@ -511,7 +511,7 @@ shapes are there too.
 - There are no canvases, groups or stacking order: Group, Ungroup and the move buttons are
   left out.
 - A click on the canvas selects the smallest shape under it, so clicking inside a button
-  or a cutout picks that hole rather than the outline around it (the outline is picked
+  or a cutout picks that hole rather than the trim line around it (the trim line is picked
   from its own area or the list).
 - **Reset**, in a shape's Properties, puts it back where it was and as large as it was
   when the template was last saved, or opened if it hasn't been saved since (its look,
@@ -550,7 +550,7 @@ shapes are there too.
   rectangle or circle picked to start with. **Done** on the last makes those picked
   rectangles and circles, keeping each shape's name (unless it is the default one),
   element and lines; **Cancel** (Esc) keeps every polygon. The dialog comes again the
-  next time the template is opened if a polygon was kept. When the template's outline
+  next time the template is opened if a polygon was kept. When the template's trim line
   is asked about first (above), the dialog comes once it is answered.
 - The **Variables** panel stays: lengths, angles and numbers that the shapes' sizes,
   positions and rotations link to, as in a project (a changed variable moves or resizes
@@ -573,10 +573,10 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   path in the tooltip), opacity, position (and under it, **Align**: six buttons lining it up,
   as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
   middle down and bottom edge; then **Center the panel**, which moves it so the panel
-  found on it lines up with the template's outline (the middle of the outline element's
-  shapes), or is in the middle of the page when there is no outline yet, whatever the
+  found on it lines up with the template's trim line (the middle of the trim line element's
+  shapes), or is in the middle of the page when there is no trim line yet, whatever the
   margins around the panel in the image; only moved, never scaled or turned: the middle of the box of the largest region of the panel's tone, found as Detect
-  shapes finds the outline, on the image reduced to 2048 px; any reference, an image or a
+  shapes finds the trim line, on the image reduced to 2048 px; any reference, an image or a
   drawing as shown; Undo goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units; grayed out when it is at that size) and rotation, then
@@ -618,7 +618,7 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
 - **Detect shapes** (a PNG or JPEG reference, or a PDF whose first page draws an image,
   such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
   side; a PDF of paths is read as a drawing, below) finds the panel's
-  outline and holes on the image and adds them as shapes, at the reference's place and
+  trim line and holes on the image and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
   on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit
@@ -635,7 +635,7 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   template can't be changed meanwhile.
   Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
   regions under 2.5 mm across (text, dust) are left out. A region no shape fits closely
-  (an L, a triangle, a cross), the outline included, is traced along its edge as a
+  (an L, a triangle, a cross), the trim line included, is traced along its edge as a
   polygon with few corners (within 1 % of its larger side, a pixel at least) and asked
   about like the others, between "Polygon, 6 corners, 30.0 × 35.0 mm" and the rounded
   rectangle of its box, the rectangle picked to start with (easier to change); a polygon
@@ -645,9 +645,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   them fit a shape about as well (a hole between an ellipse and a rectangle with fully
   rounded ends), or an ellipse is near round (width and height within 10 %: a circle
   scanned a little out of round, a circle of their average diameter then offered too),
-  the user chooses, one shape at a time (the outline first, then the holes top to bottom
+  the user chooses, one shape at a time (the trim line first, then the holes top to bottom
   and left to right), in a bar at the bottom of the canvas: "Which shape? 2 of 4", "A
-  hole" or "The outline", and its fits ("Ellipse 7.2 × 7.8 mm", "Circle Ø7.5 mm",
+  hole" or "The trim line", and its fits ("Ellipse 7.2 × 7.8 mm", "Circle Ø7.5 mm",
   "Rounded rectangle 7.2 × 7.8 mm, corners 3.6 mm"), the closer first. The circle is
   picked to start with when the choice is between a circle and an ellipse (a hole is most
   likely round), the closer otherwise. The shape asked about is drawn dotted on the canvas in the fit picked, or in
@@ -669,15 +669,15 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   circle with its Ø field.
   Under the fits, **Don't add it** dismisses the shape (a speck, a mark that is no
   hole): nothing is drawn for it and it isn't added, nor counted in its group's sizes; a
-  fit picked again brings it back. When the outline is dismissed, no outline is added.
+  fit picked again brings it back. When the trim line is dismissed, no trim line is added.
   **Next** (Enter) goes to the next
   choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
   **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. Once it is
   over (the shapes added, or the choices canceled), the view fits the page again, as
   after the close-ups on the shapes asked about. A round hole
-  with fully rounded corners is always a circle, without asking. The outline found is
-  added as the template's outline when it has none. When shapes are added to a template
-  that has an outline, its outline is kept: the one found isn't asked
+  with fully rounded corners is always a circle, without asking. The trim line found is
+  added as the template's trim line when it has none. When shapes are added to a template
+  that has a trim line, its trim line is kept: the one found isn't asked
   about nor added (the panel is still found, to look for the holes in it), and the toast
   says so; to detect it again, replace the template's shapes. The holes go into new holes elements, one per kind and size
   ("Holes Ø28.7 mm"), each hole at the group's average size; a group with holes whose
@@ -686,17 +686,17 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   an image measures; their positions are not; sizes typed are kept as typed. Each group gets length
   [variables](#variables) for its size, which all its holes are linked to:
   `holes1_diameter` for circles, `holes2_width` and `holes2_height` for ellipses and
-  rectangles, and `holes2_radius` for rounded corners (the outline's are `outline_width`
+  rectangles, and `holes2_radius` for rounded corners (the trim line's are `outline_width`
   and so on), in English whatever the interface's language; the number is the first that
   gives names no variable has. When the
   template already has shapes, a dialog first asks whether to **Add** the shapes found to
-  them or **Replace all** (the outline and the holes elements removed, and the
+  them or **Replace all** (the trim line and the holes elements removed, and the
   variables left unused deleted: those only their shapes used, and those Detect shapes
   made, known by their names, that nothing uses any more; then the shapes found added;
   nothing is removed if the image can't be read). A toast says what was added; Undo
   removes it all.
 - **Detect shapes** on a drawing (an SVG reference, or a PDF whose first page draws no
-  image) reads its paths as **Import shapes** does (below): the outline asked about first
+  image) reads its paths as **Import shapes** does (below): the trim line asked about first
   when several paths could be it, small paths and those inside a hole left out, exact
   shapes and close fits; but the shapes go where the reference shows them, at its place,
   size and turn, rather than in the middle of the template, and the toast says "Shapes
@@ -708,10 +708,10 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   reference. Its closed paths are read, filled or stroked; lines that don't close, text
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
-  asks "Which shape is the panel's outline?" among the five largest, the one enclosing
+  asks "Which shape is the panel's trim line?" among the five largest, the one enclosing
   the most others picked to start with; the one picked, or the one under the pointer,
   is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
-  (Esc) adds nothing. The holes are the paths inside the outline; those outside it,
+  (Esc) adds nothing. The holes are the paths inside the trim line; those outside it,
   those inside a hole (a button's cap drawn in it), and those under 2.5 mm across (text
   drawn as paths), as Detect shapes leaves them out, are left out, and the toast counts
   them. Each shape is made what it draws when it is exactly a circle or a rectangle
@@ -721,12 +721,12 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   rectangles (2 % of its shorter side, 0.1 mm at least), is asked about in Detect shapes'
   choices bar, against the path as it is drawn; a path nothing follows (a D-shaped hole)
   is kept as it is, its curves too, in a holes element of its own. The rest is as Detect
-  shapes: the outline is added as the template's outline when it has none, the holes into one
+  shapes: the trim line is added as the template's trim line when it has none, the holes into one
   holes element per kind and size with size variables, the template's shapes added to or
   replaced (the same question, asked before the file dialog opens when the template
   already has shapes), and a toast ("Shapes imported") says what was
-  added. The outline's middle is put in the middle of the template's frame, or on the
-  template's outline when it is kept, so the holes fall in place on it. Undo removes it
+  added. The trim line's middle is put in the middle of the template's frame, or on the
+  template's trim line when it is kept, so the holes fall in place on it. Undo removes it
   all.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
@@ -754,7 +754,7 @@ group's `id` (the app always writes its fields in the order shown below):
   "verified": true,
   "page": { "size": "A4", "orientation": "landscape" },
   "elements": [
-    { "kind": "outline", "id": "outline", "name": "Outline", "color": "#ff00ff" },
+    { "kind": "outline", "id": "outline", "name": "Trim line", "color": "#ff00ff" },
     { "kind": "holes", "id": "action-buttons", "name": "Action buttons", "color": "#00aaff" },
     { "kind": "holes", "id": "menu-buttons", "name": "Menu buttons", "color": "#00aaff" },
     { "kind": "holes", "id": "fastener-holes", "name": "Fastener holes", "color": "#ff8c00" }
@@ -768,8 +768,11 @@ group's `id` (the app always writes its fields in the order shown below):
   an element's group: shapes outside them (in a group named by no element, or in none) are
   ignored by projects, and shown as errors in the template editor. An element whose group
   is missing draws nothing.
-- `kind` is `outline` (one per template) or `holes` (as many elements as needed). The
-  template editor writes the holes at the top of its list in the `artwork-creator-root-holes`
+- `kind` is `outline` (the trim line, one per template) or `holes` (as many elements as
+  needed). The trim line's group always has the id `outline` (or `outline-2` and so on
+  when a holes group has that id), whatever its name and the interface's language. One
+  named "Outline" or "Contour", its default name before it was called the trim line, is
+  shown under the trim line's name in the interface's language. The template editor writes the holes at the top of its list in the `artwork-creator-root-holes`
   element (no holes group takes that id) and opens it as them again. No two ids of the
   SVG, an element's group or a shape, are the same.
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
@@ -777,7 +780,7 @@ group's `id` (the app always writes its fields in the order shown below):
   holes replace it.
 - `vendor`, `model`, `name`, `color` (`#rrggbb`) and `page` are optional. `name` defaults to the
   folder's name. An element's `color` is its line color on the canvas and in the export,
-  always written by the template editor; one missing is magenta for the outline, orange for
+  always written by the template editor; one missing is magenta for the trim line, orange for
   holes. A `placement` left by an older version is ignored.
 - `page` is the page the template is made for: `size` is `A5`, `A4`, `A3`, `A2`,
   `Letter`, `Legal` or `Tabloid`, or `[width, height]` in mm for a custom page;
@@ -804,11 +807,11 @@ group's `id` (the app always writes its fields in the order shown below):
   saving a template in the template editor, copying it, exporting and importing it never
   remove them. The app writes them after its own fields, in alphabetical order.
 - Without `elements`, the whole `template.svg` (or else the folder's single DXF file) is
-  used as the outline.
+  used as the trim line.
 - An older template draws each element in its own DXF file, named by `"dxf":
   "outline.dxf"` instead of `id`; it is still read, and saving it from the template editor
   turns it into a `template.svg`. Its DXF files must share the same coordinates, as when
-  they are exported from one drawing. Outlines drawn as separate lines and arcs are joined
+  they are exported from one drawing. A trim line drawn as separate lines and arcs is joined
   automatically. `units` (`mm`, `cm` or `inch`) is used when DXF files don't declare their
   units (the SVG says its own).
 
@@ -899,8 +902,8 @@ Shows the selected layer or group (or says to select one):
 
 - **General**: position (x, y), size (w, h) with an aspect-ratio lock, rotation with
   its angle dial, 3D tilt and perspective, opacity, blend mode, clip to layer below, Flip H
-  / Flip V, **Fit page** (cover the whole page), **Fit template** (cover the template
-  outline), **Reset** (fit inside the page, no rotation), Reset distortion, Reset 3D tilt,
+  / Flip V, **Fit page** (cover the whole page), **Fit template** (cover the template's
+  trim line), **Reset** (fit inside the page, no rotation), Reset distortion, Reset 3D tilt,
   and **Align** (below).
 - Then the sections of its kind: Image (source size in pixels, print resolution), Text,
   Shape, and Effects.
@@ -1016,17 +1019,17 @@ shape layers above the selection.
 ## Background layers
 
 **Background** in the Shape button's menu (Ctrl+B) adds, at the bottom of the stack, a
-shape filling the template's outline grown by the bleed, so the print has no white rim
+shape filling the template's trim line grown by the bleed, so the print has no white rim
 where the cut drifts.
 
 - It starts with the page background's color, gradient or pattern, and its fill, opacity,
   blend mode and effects change as any shape's.
 - Unlike the page background, it can go anywhere in the stack, be hidden, or have layers
   clipped to it.
-- It follows the outline: another template, a new version or another bleed redraws it,
+- It follows the trim line: another template, a new version or another bleed redraws it,
   and it can't be moved, turned or reshaped by hand (nudging, aligning, flipping or
   turning a group leaves it where it is).
-- A template with no closed outline can't have one (the app says so).
+- A template with no closed trim line can't have one (the app says so).
 
 ## Painting
 
@@ -1593,7 +1596,7 @@ variable of that color, even if another color variable has it.
 ### Snap to centers
 
 The centers, corners and edge middles of images snap to the center of each closed shape of
-the template (its holes and outline), drawn as a small cross in the element's color. So do
+the template (its holes and trim line), drawn as a small cross in the element's color. So do
 a shape's center, the corners and side middles of its box, or its points (its stroke left
 out). Hold Alt to drag freely. On or off with **Snap to centers** in the View panel.
 
@@ -1608,13 +1611,13 @@ back to its linked position; released farther, it is unlinked and stays where it
 dropped. If the shape is no longer in the template, the layer stays put and its links show
 as broken.
 
-### Snap to page and outline
+### Snap to page and trim line
 
 While a layer or group is moved, its edges and middle snap to the page's edges and middle,
-and to the template's outline: the edges and middle of its bounds, its straight sides, and
+and to the template's trim line: the edges and middle of its bounds, its straight sides, and
 the bleed line when there is a bleed. An edge being stretched and a corner being resized
 snap too. A dashed line shows the guide it snapped to. Hold Alt to drag freely, or turn it
-off with **Snap to page and outline** in the View panel.
+off with **Snap to page and trim line** in the View panel.
 
 ### Rulers and guides
 
@@ -1627,7 +1630,7 @@ off with **Snap to page and outline** in the View panel.
   saved with the template (in its `template.json`), where they stay on the template
   when its page changes; a project using the template doesn't show them.
 - While moved or resized, layer edges and centers snap to them as they do to the page; a
-  dragged guide snaps to the edges and centers of the layers, the page and the outline.
+  dragged guide snaps to the edges and centers of the layers, the page and the trim line.
   Hold Alt to drag freely.
 - The View panel shows or hides the rulers and the guides (hidden guides are neither
   snapped to nor moved), turns snapping to guides on or off, locks the guides so they
@@ -1638,16 +1641,16 @@ off with **Snap to page and outline** in the View panel.
 The **View** panel's settings are the app's, not the project's: saved as soon as they
 change, and back at the next start.
 
-- **Show template lines**: the template's outline and holes on the canvas. Never printed.
-- **Preview cuts** covers what is cut out of the panel (outside the outline, inside the
+- **Show template lines**: the template's trim line and holes on the canvas. Never printed.
+- **Preview cuts** covers what is cut out of the panel (outside the trim line, inside the
   holes) on the canvas, at the **Cut opacity** set there, and hatches it, whatever the
   export prints: the panel is cut there anyway.
 - **Preview bleed** shows the cut preview with the bleed set in the Print panel (the holes
-  smaller and the outline larger by it), or, turned off, the cut lines themselves.
+  smaller and the trim line larger by it), or, turned off, the cut lines themselves.
 - **Preview safe area** shows the safe area as a dashed guide on the canvas, that far
-  inside the outline and around the holes (its width set next to it), to keep text and
+  inside the trim line and around the holes (its width set next to it), to keep text and
   details clear of the cuts. Never printed.
-- **Snapping**: Snap to centers, Snap to page and outline, Snap to guides.
+- **Snapping**: Snap to centers, Snap to page and trim line, Snap to guides.
 - **Rulers and guides**: Show rulers, Show guides, Lock guides, Clear guides.
 
 ## Print settings
@@ -1657,12 +1660,12 @@ soon as it changes:
 
 - **Resolution**: 72 to 1200 DPI, for the PNG and the images in the PDF and SVG (a printer
   on Windows prints at its own resolution). The page's pixel size is shown.
-- **Leave blank**: the outside of the outline and the inside of the holes, each left blank
+- **Leave blank**: the outside of the trim line and the inside of the holes, each left blank
   or printed over.
-- **Bleed**: the artwork printed a few mm past the outline and into the holes, so a cut
+- **Bleed**: the artwork printed a few mm past the trim line and into the holes, so a cut
   slightly off the line leaves no blank edge: what is under that band is printed, so a
   shape meant to reach the cut should go past it by the bleed.
-- **Marks**: **crop marks** in line with the edges of the outline's box and **registration
+- **Marks**: **crop marks** in line with the edges of the trim line's box and **registration
   marks** at the middle of its sides, both outside the bleed. Marks falling off the page
   or the sheets are flagged.
 - **Mirror**: flips the whole print **Horizontally** (left to right) and / or
@@ -1750,7 +1753,7 @@ The default keys:
 | Add a text layer | Ctrl+T |
 | Add a shape layer (the kind added last; others from the Shape button, Path... importing SVG files) | Ctrl+R, or drop SVG files on the window |
 | Add a canvas to paint in (the kind added last; others from the Canvas button) | Ctrl+K |
-| Add a background layer filling the outline | Ctrl+B |
+| Add a background layer filling the trim line | Ctrl+B |
 | Type in a text layer on the canvas | Double-click it (straight text only); Esc or a click outside it to stop |
 | Finish drawing a polyline or polygon | Double-click, Enter, Esc or right-click; a click on the first point closes it |
 | Edit the points of a line, polyline, polygon or path | Double-click it; Esc or selecting something else to stop |
@@ -1760,10 +1763,10 @@ The default keys:
 | Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
 | Detect shapes: add nothing | Esc, or Cancel |
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
-| Import shapes: go on with the outline picked | Enter, or Next |
+| Import shapes: go on with the trim line picked | Enter, or Next |
 | Import shapes: add nothing | Esc, or Cancel |
-| Which shape is the template's outline: keep the one picked | Enter, or Done |
-| Which shape is the template's outline (an SVG file's shapes): add none | Esc, or Cancel |
+| Which shape is the template's trim line: keep the one picked | Enter, or Done |
+| Which shape is the template's trim line (an SVG file's shapes): add none | Esc, or Cancel |
 | Keep the reference's scale line level or plumb | Shift while placing its second point or dragging a point |
 | Place the reference's scale line without snapping | Alt while placing its second point or dragging a point |
 | Draw the reference's scale line or circle | Two clicks, or a drag from the first point to the second |

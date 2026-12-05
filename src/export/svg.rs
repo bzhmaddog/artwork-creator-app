@@ -647,7 +647,7 @@ mod tests {
         assert_eq!(holes.matches('M').count(), 7);
         // A layer for the artwork and for each template element printed.
         assert!(svg.contains(r#"inkscape:label="Artwork""#));
-        assert!(svg.contains(r#"inkscape:label="Outline""#));
+        assert!(svg.contains(r#"inkscape:label="Trim line""#));
         assert!(svg.contains("<polygon "));
         // Valid, and at true size: A4 landscape, 96 px per inch.
         let tree = parse(&svg);

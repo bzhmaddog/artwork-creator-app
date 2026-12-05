@@ -73,7 +73,7 @@ the app reads it (see "Manage templates" below). The app keeps `engines`, `descr
 template is copied, exported or imported.
 
 **Thumbnails.** The app draws every template's thumbnail; users can't supply one. It
-writes `thumbnail.jpg` (512 px wide, a white page with the outline and holes in their
+writes `thumbnail.jpg` (512 px wide, a white page with the trim line and holes in their
 elements' colors, as the canvas draws them) into the template's folder:
 
 - when the template editor saves a template;

@@ -7,13 +7,13 @@
 
 A desktop app for designing printed artwork for arcade controllers and fightsticks.
 
-Load a controller template drawn in SVG (an outline and holes), arrange your
+Load a controller template drawn in SVG (a trim line and holes), arrange your
 images on top, and export print-ready PNG, PDF or SVG at true size. The artwork is clipped to the
-panel outline and left blank in the button and cutout holes. Runs on Windows and Linux.
+panel's trim line and left blank in the button and cutout holes. Runs on Windows and Linux.
 Built in Rust with [egui](https://github.com/emilk/egui).
 
 ![Artwork Creator with the Cosmox T16 template: settings on the left, the A4 page with the
-template outline, buttons and fastener holes over a grid image in the middle, and the
+template's trim line, buttons and fastener holes over a grid image in the middle, and the
 layers panel on the right](docs/capture.png)
 
 > **Note:** this project is shamelessly vibecoded. It was built by describing features to
@@ -29,7 +29,7 @@ layers panel on the right](docs/capture.png)
   (noise, clouds, checkerboard, stripes...); a stack of effects per layer, extended by
   plugins too.
 - Move, scale, rotate, distort and tilt in 3D on the canvas, with snapping to the
-  template's holes, the page, the outline and guides.
+  template's holes, the page, the trim line and guides.
 - Variables and formulas to link sizes, positions, colors and texts.
 - A template editor, with checks, versions and a reference drawing to trace.
 - Export to PNG, PDF and SVG (vectors kept), and printing, with bleed, marks, mirroring

@@ -508,6 +508,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     for (i, (name, tag, layers)) in elements.into_iter().enumerate() {
         let id = if root_holes == Some(i) {
             ROOT_HOLES_ID.to_owned()
+        } else if tag.kind == ElementKind::Outline {
+            // Whatever its name and the language: "outline", as `template.json`'s kind.
+            group_id("outline", &taken)
         } else {
             group_id(name, &taken)
         };
@@ -1695,7 +1698,7 @@ pub(crate) mod tests {
         let doc = open(&entry, entry.config.clone()).unwrap();
         let id = outline_layer(&doc).expect("an outline shape");
         let layer = doc.layers.iter().find(|n| n.id() == id).unwrap();
-        assert_eq!(layer.as_layer().unwrap().name, "Outline");
+        assert_eq!(layer.as_layer().unwrap().name, "Trim line");
         let shape_ids = &doc.edited_template.as_ref().unwrap().shape_ids;
         assert_eq!(shape_ids.get(&id).map(String::as_str), Some("outline-1"));
         // The holes of the group `ROOT_HOLES_ID`: at the top of the list, each a hole.
@@ -1772,7 +1775,7 @@ pub(crate) mod tests {
         assert_eq!(outline_layer(&doc), Some(circle));
         assert!(doc.layer(rect).is_none());
         assert!(doc.node(group).is_none());
-        assert_eq!(doc.layer(circle).unwrap().name, "Outline");
+        assert_eq!(doc.layer(circle).unwrap().name, "Trim line");
         assert_eq!(outline_to_pick(&doc), None);
         std::fs::remove_dir_all(&entry.folder).ok();
     }
@@ -1895,7 +1898,7 @@ pub(crate) mod tests {
         assert_eq!(make_outline(&mut doc, layer), id);
         assert_eq!(doc.layers.last().map(Node::id), Some(id));
         assert_eq!(outline_layer(&doc), Some(id));
-        assert_eq!(doc.layer(id).unwrap().name, "Outline");
+        assert_eq!(doc.layer(id).unwrap().name, "Trim line");
     }
 
     #[test]
@@ -1938,7 +1941,7 @@ pub(crate) mod tests {
         assert!(svg.contains("<g id=\"outline\""), "{svg}");
         assert_eq!(svg.matches("id=\"outline-").count(), 1, "{svg}");
         assert_eq!(saved.config.elements[0].kind, ElementKind::Outline);
-        assert_eq!(saved.config.elements[0].name.as_deref(), Some("Outline"));
+        assert_eq!(saved.config.elements[0].name.as_deref(), Some("Trim line"));
         // The id variables link to.
         assert_eq!(
             saved.shape_ids.get(&outline).map(String::as_str),

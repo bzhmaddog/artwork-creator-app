@@ -8,17 +8,13 @@ work goes on.
 ### Template creator
 
 - Publish template to a repository (see [design](docs/template-repository.md))
-- **Manage templates** window (Tools > Templates), like the plugin manager: every template
-  listed by vendor with its origin, version and problems, a search box, and for each one
-  Use in project, Edit..., Export..., Open folder and Delete... (yours only), with New
-  template... and Import template... at the top; no need to edit a template to delete or
-  export it.
-- **Rename the template's "Outline" to "Trim line"** in the interface and docs ("Outline"
-  is not the print word for a panel's outer edge, and it is also an effect's and a text's
-  name): the texts about the panel's edge only, in English and French (French word to
-  choose, e.g. "Ligne de coupe"). `"kind": "outline"` in `template.json` and the code's
-  names stay, so saved templates keep working; an outline element saved under the old
-  default name "Outline" is shown under the new one.
+- **Manage templates**, the rest of the Installed tab: each card's problems (what the
+  template check finds), and **Use in project**, **Edit...** and **Open folder** beside
+  Export... and Delete...; **New template...** beside Import template... at the top.
+- **Fit the page to the trim line**: a button in Template properties, beside the page size
+  and orientation, that picks the smallest of the offered page sizes (A5, A4, A3, A2,
+  Letter, Legal, Tabloid) that the trim line fits on, and the orientation it fits in.
+  Grayed out while the template has no trim line (its tooltip says why).
 
 ## Further features
 

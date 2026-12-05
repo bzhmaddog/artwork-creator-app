@@ -46,6 +46,22 @@ pub enum ElementKind {
     Holes,
 }
 
+/// Default names an outline element was saved under before it was called the trim line,
+/// in English and French: such an element is shown under the kind's name.
+const OLD_OUTLINE_NAMES: [&str; 2] = ["Outline", "Contour"];
+
+/// The name an element of `template.json` is shown under: its own, else its kind's (a
+/// translation key). An outline saved under an old default name gets its kind's.
+fn shown_name(e: &ElementConfig) -> String {
+    match e.name.as_deref().map(str::trim) {
+        Some(n) if e.kind == ElementKind::Outline && OLD_OUTLINE_NAMES.contains(&n) => {
+            e.kind.label().to_owned()
+        }
+        Some(_) => e.name.clone().unwrap_or_default(),
+        None => e.kind.label().to_owned(),
+    }
+}
+
 /// Number of element kinds, for per-kind settings arrays.
 pub const KINDS: usize = ElementKind::ALL.len();
 
@@ -772,7 +788,7 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
         };
         sources.push(ElementSource {
             kind: e.kind,
-            name: e.name.clone().unwrap_or_else(|| e.kind.label().to_owned()),
+            name: shown_name(e),
             path,
             group,
             color,
@@ -1476,6 +1492,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_outline_under_an_old_default_name_shows_the_kinds() {
+        let named = |kind, name: Option<&str>| ElementConfig {
+            kind,
+            id: None,
+            dxf: None,
+            name: name.map(str::to_owned),
+            color: None,
+        };
+        let shown = |kind, name| shown_name(&named(kind, name));
+        assert_eq!(
+            shown(ElementKind::Outline, Some("Outline")),
+            "ELEMENT_OUTLINE"
+        );
+        assert_eq!(
+            shown(ElementKind::Outline, Some("Contour")),
+            "ELEMENT_OUTLINE"
+        );
+        assert_eq!(shown(ElementKind::Outline, None), "ELEMENT_OUTLINE");
+        assert_eq!(
+            shown(ElementKind::Outline, Some("Panel edge")),
+            "Panel edge"
+        );
+        assert_eq!(shown(ElementKind::Holes, Some("Outline")), "Outline");
+    }
+
+    #[test]
     fn fixture_loads_at_true_size() {
         let t = load(&fixture()).unwrap();
         let summary: Vec<_> = t
@@ -1486,7 +1528,7 @@ pub(crate) mod tests {
         assert_eq!(
             summary,
             [
-                (ElementKind::Outline, "Outline", 1),
+                (ElementKind::Outline, "ELEMENT_OUTLINE", 1),
                 (ElementKind::Holes, "Action buttons", 3),
                 (ElementKind::Holes, "Menu buttons", 2),
                 (ElementKind::Holes, "Fastener holes", 2),
