@@ -102,6 +102,8 @@ impl Clipboard {
         node.for_each_layer_mut(&mut |l| {
             l.transform.center[0] += d;
             l.transform.center[1] += d;
+            // A copy of the template's outline is a plain shape: a template has one.
+            l.element = None;
         });
         layers::give_fresh_ids(doc, &mut node);
         layers::name_copy(doc, &mut node);

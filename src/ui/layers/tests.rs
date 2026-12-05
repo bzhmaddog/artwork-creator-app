@@ -41,6 +41,8 @@ struct Harness {
     cursor: egui::CursorIcon,
     /// A shape kind picked from the Shape button's menu.
     added_shape: Option<ShapeKind>,
+    /// A shape kind picked from the Element button's Outline menu.
+    added_outline: Option<ShapeKind>,
     /// Detect shapes was clicked (beside the Element button, or in the reference's
     /// Properties).
     detect_shapes: bool,
@@ -68,6 +70,7 @@ impl Harness {
             fills: Vec::new(),
             cursor: egui::CursorIcon::Default,
             added_shape: None,
+            added_outline: None,
             detect_shapes: false,
             import_shapes: false,
             reference_section: false,
@@ -89,6 +92,7 @@ impl Harness {
             ..Default::default()
         };
         let mut added = None;
+        let mut outline = None;
         let mut detect = false;
         let mut import = false;
         let mut choose = false;
@@ -104,6 +108,7 @@ impl Harness {
             // The Layers panel above the Properties panel, as docked by default.
             let out = show(ui, &mut self.doc, &mut self.selected, &mut self.state);
             added = out.add_shape;
+            outline = outline.or(out.add_outline);
             detect |= out.detect_shapes;
             import |= out.import_shapes;
             // A frame can run twice: the pick is in the first.
@@ -120,6 +125,7 @@ impl Harness {
             .detect_shapes;
         });
         self.added_shape = self.added_shape.or(added);
+        self.added_outline = self.added_outline.or(outline);
         self.detect_shapes |= detect;
         self.import_shapes |= import;
         self.choose_reference |= choose;
@@ -437,6 +443,76 @@ fn reset_puts_a_template_shape_back_as_last_saved() {
     assert_eq!(h.doc.layer(new_id).unwrap().transform, before);
 }
 
+/// Opens the Element button's menu (the first of the tool bar): whether it opened.
+fn open_element_menu(h: &mut Harness) -> bool {
+    for dx in (4..40).step_by(4) {
+        h.click(Pos2::new(dx as f32, 12.0));
+        if h.frame(vec![]).iter().any(|(t, _)| t == "Holes") {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn the_element_menu_adds_an_outline_of_the_kind_picked() {
+    let doc = crate::template::edit::new_document(Default::default());
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    assert!(open_element_menu(&mut h), "the Element menu");
+    let at = h.label("Outline");
+    h.click(at);
+    let at = h.label("Ellipse");
+    h.click(at);
+    assert_eq!(h.added_outline, Some(ShapeKind::Ellipse));
+    // Once there is an outline, its entry is grayed out.
+    let (doc, _, _, _) = crate::template::edit::tests::outline_shape_doc();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    assert!(open_element_menu(&mut h), "the Element menu");
+    let at = h.label("Outline");
+    h.click(at);
+    assert!(!h.frame(vec![]).iter().any(|(t, _)| t == "Ellipse"));
+    assert_eq!(h.added_outline, None);
+}
+
+#[test]
+fn a_copy_of_the_outline_is_a_plain_shape() {
+    let (mut doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
+    let mut selected = Some(outline);
+    assert!(duplicate(&mut doc, &mut selected));
+    let copy = selected.unwrap();
+    assert_ne!(copy, outline);
+    assert!(doc.layer(copy).unwrap().element.is_none());
+    assert!(doc.layer(outline).unwrap().element.is_some());
+    let mut clipboard = crate::document::clipboard::Clipboard::default();
+    let text = clipboard.copy(&doc, Some(outline)).unwrap();
+    let mut selected = Some(outline);
+    let pasted = clipboard.paste(&mut doc, &mut selected, &text).unwrap();
+    assert!(doc.layer(pasted.id).unwrap().element.is_none());
+    let outlines = doc
+        .layers
+        .iter()
+        .filter(|n| {
+            n.element()
+                .is_some_and(|t| t.kind == crate::template::ElementKind::Outline)
+        })
+        .count();
+    assert_eq!(outlines, 1);
+}
+
+#[test]
+fn the_outline_layer_shows_its_kind_and_color() {
+    let (doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.selected = Some(outline);
+    // Its row in the list, and its Kind in Properties.
+    let labels = h.frame(vec![]);
+    let outline = labels.iter().filter(|(t, _)| t == "Outline").count();
+    assert_eq!(outline, 2, "{labels:?}");
+}
+
 #[test]
 fn delete_and_cut_leave_the_reference() {
     let mut doc = crate::template::edit::new_document(Default::default());
@@ -450,6 +526,7 @@ fn delete_and_cut_leave_the_reference() {
     assert!(clipboard.cut(&mut doc, &mut selected).is_none());
     assert!(crate::template::edit::reference(&doc).is_some());
     // Deleting the element next to it doesn't select it.
+    crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
     let outline = doc.layers.iter().map(Node::id).find(|&n| n != id).unwrap();
     let mut selected = Some(outline);
     assert!(delete(&mut doc, &mut selected));

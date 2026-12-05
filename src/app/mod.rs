@@ -326,6 +326,9 @@ struct TemplateEditing {
     import_mode: Option<crate::template::edit::DetectMode>,
     /// Import shapes asks which of the drawing's paths is the outline.
     import_outline: Option<template_edit::OutlinePick>,
+    /// An outline group of several shapes (an older template's, or an SVG file's): which
+    /// one is the outline.
+    outline_pick: Option<template_edit::ShapeOutlinePick>,
     /// A new template: its name field in Template properties takes the focus.
     name_first: bool,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
@@ -917,6 +920,7 @@ impl eframe::App for ArtworkApp {
         self.template_reference_size_modal(&ctx);
         self.template_detect_choice_bar(&ctx);
         self.template_import_outline_bar(&ctx);
+        self.template_outline_pick_bar(&ctx);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);
         self.recovery_modal(&ctx);

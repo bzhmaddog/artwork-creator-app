@@ -335,8 +335,8 @@ built-in file browser, a message or a dialog is shown.
 
 Every template is checked when the templates are listed. While a template is edited, the
 **Checklist** panel shows the checks as a list, checked again after every change:
-**Properties** (name, description and version), **Outline** (one outline element, made
-of one closed shape: an outline element without shapes, as a new template has, fails it), **Shapes** (only closed shapes, each in an element, no element
+**Properties** (name, description and version), **Outline** (one outline, a closed
+shape: a new template has none, which fails it), **Shapes** (only closed shapes, each in an element, no element
 without shapes), **Holes** (inside the outline, apart from each other), **Page** (the
 template fits on its page) and **Variables** (no shape linked to a variable the template
 doesn't have). An item is checked in green when nothing fails it; otherwise it has the
@@ -456,13 +456,29 @@ Import shapes are there too.
 
 ### Elements panel
 
-- The Layers panel, renamed **Elements** while a template is edited. Each element is a
-  group (Outline, Action buttons...), its shapes inside. A group's Properties show its
-  element's **Kind** and set its color. Elements and shapes are renamed in the list, as
-  layers are (double-click or F2).
-- The Element button (a folder with a plus) adds one (Outline is grayed out once the
-  template has one: a template has a single outline). Shapes are added from the canvas'
-  tool bar (see [Template tool bar](#template-tool-bar)).
+- The Layers panel, renamed **Elements** while a template is edited. The outline is a
+  single shape of its own, at the top of the list (named "Outline"); each holes element
+  is a group (Action buttons...), its shapes inside. The outline's and a group's
+  Properties show the element's **Kind** and set its color. Elements and shapes are
+  renamed in the list, as layers are (double-click or F2). `template.svg` keeps the
+  outline in a group of its own, as before, so every version of the app reads it.
+- The Element button (a folder with a plus) adds one. **Outline** is a menu of the shapes
+  it can be, as Add shape offers them (Rectangle, Ellipse, Polygon, Regular polygon, and
+  Path... from an SVG file): the shape made is the outline, a polygon drawn point by point
+  on the canvas. It is grayed out once the template has one: a template has a single
+  outline. A new template has none. Path... reads the file's shape; when it has several,
+  the bar described below asks which is the outline (**Cancel**, Esc, adds nothing), and
+  when it has none, a message says so. Holes shapes are added from the canvas' tool bar
+  (see [Template tool bar](#template-tool-bar)); nothing goes into the outline: Add shape
+  is grayed out while it is selected, and shapes can't be dropped on it. A copy of the
+  outline (Duplicate, Paste) is a plain shape, in no element, not a second outline.
+- A template saved with an outline of several shapes (older apps allowed it) asks on
+  opening, before anything else, which one is the outline, in a bar at the bottom of the
+  canvas as Import shapes asks for the panel's outline: "Which shape is the template's
+  outline?", each shape by its name and size, the one picked (or under the pointer) drawn
+  dotted and all brought into view. **Done** (Enter) keeps it and deletes the others;
+  it can't be canceled (Esc does nothing). The template is then modified, to be saved.
+  An outline holding no shape opens as no outline.
 - Beside it, **Detect shapes** (a magic wand) finds the outline and holes on the
   reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
   without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
@@ -508,7 +524,8 @@ Import shapes are there too.
   rectangle or circle picked to start with. **Done** on the last makes those picked
   rectangles and circles, keeping each shape's name (unless it is the default one),
   element and lines; **Cancel** (Esc) keeps every polygon. The dialog comes again the
-  next time the template is opened if a polygon was kept.
+  next time the template is opened if a polygon was kept. When the template's outline
+  is asked about first (above), the dialog comes once it is answered.
 - The **Variables** panel stays: lengths, angles and numbers that the shapes' sizes,
   positions and rotations link to, as in a project (a changed variable moves or resizes
   every shape using it). They are saved in `template.json`, with each shape's links.
@@ -632,9 +649,9 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. Once it is
   over (the shapes added, or the choices canceled), the view fits the page again, as
   after the close-ups on the shapes asked about. A round hole
-  with fully rounded corners is always a circle, without asking. The outline goes into
-  the outline element when it is empty. When shapes are added to a template whose
-  outline element already has shapes, its outline is kept: the one found isn't asked
+  with fully rounded corners is always a circle, without asking. The outline found is
+  added as the template's outline when it has none. When shapes are added to a template
+  that has an outline, its outline is kept: the one found isn't asked
   about nor added (the panel is still found, to look for the holes in it), and the toast
   says so; to detect it again, replace the template's shapes. The holes go into new holes elements, one per kind and size
   ("Holes Ø28.7 mm"), each hole at the group's average size; a group with holes whose
@@ -647,7 +664,7 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   and so on), in English whatever the interface's language; the number is the first that
   gives names no variable has. When the
   template already has shapes, a dialog first asks whether to **Add** the shapes found to
-  them or **Replace all** (the outline elements are emptied, the holes elements removed, and the
+  them or **Replace all** (the outline and the holes elements removed, and the
   variables left unused deleted: those only their shapes used, and those Detect shapes
   made, known by their names, that nothing uses any more; then the shapes found added;
   nothing is removed if the image can't be read). A toast says what was added; Undo
@@ -678,7 +695,7 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   rectangles (2 % of its shorter side, 0.1 mm at least), is asked about in Detect shapes'
   choices bar, against the path as it is drawn; a path nothing follows (a D-shaped hole)
   is kept as it is, its curves too, in a holes element of its own. The rest is as Detect
-  shapes: the outline goes into the outline element when it is empty, the holes into one
+  shapes: the outline is added as the template's outline when it has none, the holes into one
   holes element per kind and size with size variables, the template's shapes added to or
   replaced (the same question, asked before the file dialog opens when the template
   already has shapes), and a toast ("Shapes imported") says what was

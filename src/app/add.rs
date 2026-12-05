@@ -77,11 +77,12 @@ impl ArtworkApp {
     /// polylines and polygons are drawn point by point on the canvas instead; paths come
     /// from an SVG file, asked for.
     pub(super) fn add_shape(&mut self, ctx: &egui::Context, kind: ShapeKind) {
-        // In a template, only into the element selected (or the one of the shape selected).
+        // In a template, only into the element selected (or the one of the shape selected);
+        // never into the outline, a single shape.
         if self.editing.is_some()
             && self
                 .selected
-                .and_then(|id| crate::template::edit::element_of(&self.doc, id))
+                .and_then(|id| crate::template::edit::shapes_go_into(&self.doc, id))
                 .is_none()
         {
             return;
@@ -260,11 +261,12 @@ impl ArtworkApp {
     /// Adds an SVG file's shapes (and its groups) above the selection, at its true size
     /// unless larger than the page.
     pub(super) fn add_svg(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        // In a template, only into the element selected (or the one of the shape selected).
+        // In a template, only into the element selected (or the one of the shape selected);
+        // never into the outline, a single shape.
         if self.editing.is_some()
             && self
                 .selected
-                .and_then(|id| crate::template::edit::element_of(&self.doc, id))
+                .and_then(|id| crate::template::edit::shapes_go_into(&self.doc, id))
                 .is_none()
         {
             self.messages
@@ -359,6 +361,83 @@ impl ArtworkApp {
                 default_name: String::new(),
             },
         );
+    }
+
+    /// Adds the template's outline, a single shape of `kind` (the Element button's Outline
+    /// menu): made at once, centered as a new shape; a polygon drawn point by point on the
+    /// canvas; a path read from an SVG file, asked for.
+    pub(super) fn add_outline(&mut self, ctx: &egui::Context, kind: ShapeKind) {
+        if self.editing.is_none() || crate::template::edit::outline_layer(&self.doc).is_some() {
+            return;
+        }
+        if kind == ShapeKind::Path {
+            self.request_file(
+                ctx,
+                Request {
+                    purpose: Purpose::OutlineSvg,
+                    title: tr!("IMPORT_SVG_DIALOG_TITLE"),
+                    save: false,
+                    multiple: false,
+                    filters: SVG_FILTERS,
+                    default_name: String::new(),
+                },
+            );
+            return;
+        }
+        if kind.has_points() {
+            let mut drawing = canvas::Drawing::new(kind);
+            drawing.outline = true;
+            self.canvas.drawing = Some(drawing);
+            self.canvas.points = None;
+            self.layers_panel.edit_points = None;
+            return;
+        }
+        let id = self.doc.alloc_id();
+        let layer = shape::new_layer(id, kind, self.new_layer_center());
+        crate::template::edit::make_outline(&mut self.doc, layer);
+        self.selected = Some(id);
+        shape::sync(ctx, &mut self.doc, true);
+    }
+
+    /// Makes the template's outline from the SVG file at `path`: its shape, or the one
+    /// of its shapes the user picks (see [Self::template_outline_pick_bar]).
+    pub(super) fn add_outline_svg(&mut self, ctx: &egui::Context, path: &std::path::Path) {
+        if self.editing.is_none() || crate::template::edit::outline_layer(&self.doc).is_some() {
+            return;
+        }
+        use crate::template::edit::OutlineImport;
+        let (page, center) = (self.doc.page_mm(), self.doc.page_center());
+        let doc = &mut self.doc;
+        match crate::files::svg_import::import(path, page, center, &mut || doc.alloc_id()) {
+            Ok(imported) => {
+                match crate::template::edit::outline_from_import(&mut self.doc, imported.nodes) {
+                    OutlineImport::Made(id) => self.selected = Some(id),
+                    OutlineImport::Pick(shapes) => {
+                        // Kept aside until the user picks one: one step for Undo.
+                        if let Some(editing) = &mut self.editing {
+                            editing.outline_pick = Some(template_edit::ShapeOutlinePick {
+                                group: 0,
+                                shapes: shapes.iter().map(|l| l.id).collect(),
+                                pending: shapes,
+                                pick: 0,
+                                revealed: false,
+                                cancelable: true,
+                            });
+                        }
+                        self.messages.extend(imported.notices);
+                        return;
+                    }
+                    OutlineImport::NoShape => {
+                        self.messages.push(tr!("OUTLINE_SVG_NO_SHAPE").to_owned());
+                        return;
+                    }
+                }
+                self.dirty = true;
+                self.messages.extend(imported.notices);
+                shape::sync(ctx, &mut self.doc, true);
+            }
+            Err(e) => self.messages.push(e),
+        }
     }
 
     /// Opens the dialog to add the shapes of SVG files as path layers.

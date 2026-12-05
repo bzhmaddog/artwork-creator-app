@@ -130,7 +130,8 @@ pub(super) fn template_bar(
     use crate::ui::layers::Tool as Icon;
     use crate::ui::shortcuts::Command;
     let reference = crate::template::edit::reference(doc);
-    let can_add = selected.is_some_and(|id| crate::template::edit::element_of(doc, id).is_some());
+    let can_add =
+        selected.is_some_and(|id| crate::template::edit::shapes_go_into(doc, id).is_some());
     let hint = |c: Command, text: &str| {
         let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
         format!("{named}\n{text}")

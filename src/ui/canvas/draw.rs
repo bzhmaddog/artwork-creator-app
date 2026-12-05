@@ -741,7 +741,7 @@ pub(super) fn paint(
             let Some(tag) = leaf
                 .path
                 .first()
-                .and_then(|&i| doc.layers.get(i)?.as_group()?.element)
+                .and_then(|&i| doc.layers.get(i)?.element())
             else {
                 continue;
             };

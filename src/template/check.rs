@@ -316,9 +316,10 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
         if crate::template::edit::is_reference(doc, node.id()) {
             continue;
         }
-        match node {
-            Node::Group(g) if g.element.is_some() => {
-                let kind = g.element.map(|t| t.kind).unwrap_or(ElementKind::Outline);
+        match node.element() {
+            Some(tag) => {
+                let kind = tag.kind;
+                let element_name = node_name(node);
                 let mut shapes = Vec::new();
                 let mut layers = Vec::new();
                 layers_of(node, &mut layers);
@@ -328,7 +329,7 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
                         out.push(
                             Problem::error(tr!(
                                 "TEMPLATE_CHECK_NOT_A_SHAPE",
-                                element = g.name,
+                                element = element_name,
                                 shape = l.name
                             ))
                             .on(Some(l.id)),
@@ -347,11 +348,11 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
                 }
                 elements.push(Element {
                     kind,
-                    name: g.name.clone(),
+                    name: element_name.to_owned(),
                     shapes,
                 });
             }
-            _ => out.push(
+            None => out.push(
                 Problem::error(tr!("TEMPLATE_CHECK_ORPHAN", shape = node_name(node)))
                     .on(Some(node.id())),
             ),
@@ -759,6 +760,13 @@ mod tests {
             "{text}"
         );
         assert!(has_errors(&found));
+    }
+
+    #[test]
+    fn a_tagged_outline_layer_passes_the_outline_check() {
+        let (doc, _, _, _) = crate::template::edit::tests::outline_shape_doc();
+        let found = check_document(&doc);
+        assert!(!has_errors(&found), "{}", summary(&found));
     }
 
     #[test]

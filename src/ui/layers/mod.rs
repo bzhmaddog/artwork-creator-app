@@ -212,6 +212,9 @@ pub struct LayersOutput {
     pub edit: Option<Edit>,
     /// A kind was picked from the Element button's menu: add a template element.
     pub add_element: Option<ElementKind>,
+    /// A shape kind was picked from the Element button's Outline menu: add the outline,
+    /// a shape of that kind.
+    pub add_outline: Option<ShapeKind>,
     /// The Reference section's Choose button was clicked: choose the template's reference
     /// file.
     pub choose_reference: bool,
@@ -388,18 +391,31 @@ pub fn show(
         if state.template_mode {
             let button = tool_icon(ui, Tool::AddElement, true, tr!("ADD_ELEMENT_HINT"));
             // A template has one outline.
-            let has_outline = doc.layers.iter().any(|n| {
-                n.as_group()
-                    .and_then(|g| g.element)
-                    .is_some_and(|t| t.kind == ElementKind::Outline)
-            });
+            let has_outline = doc
+                .layers
+                .iter()
+                .any(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline));
             egui::Popup::menu(&button).show(|ui| {
                 for kind in ElementKind::ALL {
-                    let taken = kind == ElementKind::Outline && has_outline;
-                    let r = ui
-                        .add_enabled(!taken, egui::Button::new(translate(kind.label())))
-                        .on_disabled_hover_text(tr!("TEMPLATE_HAS_OUTLINE"));
-                    if r.clicked() {
+                    // The outline is a single shape: its menu lists the kinds it can be.
+                    if kind == ElementKind::Outline {
+                        let label = translate(kind.label());
+                        if has_outline {
+                            ui.add_enabled(false, egui::Button::new(label))
+                                .on_disabled_hover_text(tr!("TEMPLATE_HAS_OUTLINE"));
+                            continue;
+                        }
+                        ui.menu_button(label, |ui| {
+                            if let Some(shape) =
+                                shape_entries(ui, &ShapeKind::TEMPLATE, state.shape_kind, None)
+                            {
+                                out.add_outline = Some(shape);
+                                ui.close();
+                            }
+                        });
+                        continue;
+                    }
+                    if ui.button(translate(kind.label())).clicked() {
                         out.add_element = Some(kind);
                         ui.close();
                     }
@@ -589,12 +605,7 @@ pub fn show(
                     out.changed |= eye_toggle(ui, visible, row.parent_hidden).changed();
                     out.changed |= lock_toggle(ui, locked, row.parent_locked).changed();
                     // In a template, a shape in no element: an error, until moved into one.
-                    let orphan = state.template_mode
-                        && row.depth == 0
-                        && match &*node {
-                            Node::Group(g) => g.element.is_none(),
-                            Node::Layer(_) => true,
-                        };
+                    let orphan = state.template_mode && row.depth == 0 && node.element().is_none();
                     if orphan {
                         error_mark(ui, tr!("TEMPLATE_ORPHAN_SHAPE"));
                     }
