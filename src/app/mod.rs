@@ -523,6 +523,10 @@ impl ArtworkApp {
 
     /// Steps the project back one change (Ctrl+Z).
     fn undo(&mut self) {
+        // Import shapes showing its drawing as the reference: one step once answered.
+        if self.import_reference_pending() {
+            return;
+        }
         let before = self.snapshot_info();
         if self.history.undo(&mut self.doc) {
             self.after_restore(before);
@@ -531,6 +535,9 @@ impl ArtworkApp {
 
     /// Re-applies the last undone change.
     fn redo(&mut self) {
+        if self.import_reference_pending() {
+            return;
+        }
         let before = self.snapshot_info();
         if self.history.redo(&mut self.doc) {
             self.after_restore(before);

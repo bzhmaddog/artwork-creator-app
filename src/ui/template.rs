@@ -393,7 +393,7 @@ impl PropertiesForm {
         ui.horizontal(|ui| {
             // Room left for the button after the field.
             let reserved = crate::ui::tokens::ICON_TOOL + ui.spacing().item_spacing.x;
-            let width = FIELD_WIDTH.min(ui.available_width() - reserved);
+            let width = FIELD_WIDTH.min(ui.available_width() - reserved).max(0.0);
             ui.vertical(|ui| {
                 let custom = self.custom_mm;
                 let label = |p: Option<PageSize>| match p {
@@ -590,7 +590,7 @@ impl PropertiesForm {
 pub fn draw_fit_page(p: &egui::Painter, rect: Rect, c: egui::Color32) {
     let k = rect.center();
     let at = |x: f32, y: f32| k + egui::vec2(x, y);
-    let s = egui::Stroke::new(1.6, c);
+    let s = egui::Stroke::new(crate::ui::tokens::STROKE, c);
     let line = |pts: &[(f32, f32)]| {
         p.add(egui::Shape::line(
             pts.iter().map(|&(x, y)| at(x, y)).collect(),

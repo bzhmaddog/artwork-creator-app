@@ -1608,6 +1608,8 @@ impl ArtworkApp {
                 || e.import_outline.is_some()
                 || e.outline_pick.is_some()
                 || e.confirm_detect
+                || e.import_reference.is_some()
+                || e.ask_keep_reference
         })
     }
 
@@ -2074,8 +2076,8 @@ pub(super) fn choice_bar(
 
 /// Shows the drawing at `path` as the reference of the template `doc`, centered on it,
 /// and reads its paths where it shows them: (the reference's layer id, the paths). None,
-/// `doc` unchanged, when the template has a reference, or the drawing can't be shown at
-/// its true size or has no closed path.
+/// no layer added (an id may be used up), when the template has a reference, or the
+/// drawing can't be shown at its true size or has no closed path.
 pub(super) fn show_drawing_as_reference(
     doc: &mut Document,
     ctx: &egui::Context,
@@ -2110,10 +2112,13 @@ pub(super) fn move_reference_to(
     at: crate::document::P2,
 ) -> Option<crate::template::import::Imported> {
     let mid = imported.middle(outline)?;
-    let layer = crate::template::edit::reference_mut(doc)?;
-    let c = &mut layer.transform.center;
+    // Read where it goes first: it stays put when the drawing can't be read again.
+    let mut moved = crate::template::edit::reference(doc)?.clone();
+    let c = &mut moved.transform.center;
     *c = [c[0] + at[0] - mid[0], c[1] + at[1] - mid[1]];
-    crate::template::import::on_reference(layer).ok()
+    let read = crate::template::import::on_reference(&moved).ok()?;
+    crate::template::edit::reference_mut(doc)?.transform.center = moved.transform.center;
+    Some(read)
 }
 
 /// The drawing at `path` read for **Import shapes**, its paths prepared; or the toast
@@ -3796,6 +3801,12 @@ mod tests {
             move_reference_to(&mut doc, &read, 99, at).is_none(),
             "no such path"
         );
+        // The drawing gone: not read again, the reference left where it is.
+        let before = edit::reference(&doc).unwrap().transform.center;
+        std::fs::remove_file(&path).unwrap();
+        assert!(move_reference_to(&mut doc, &moved, outline, [0.0, 0.0]).is_none());
+        assert_eq!(edit::reference(&doc).unwrap().transform.center, before);
+        std::fs::write(&path, &panel).unwrap();
         // A template with a reference keeps it.
         assert!(show_drawing_as_reference(&mut doc, &ctx, &path).is_none());
         assert_eq!(edit::reference(&doc).map(|l| l.id), Some(id));

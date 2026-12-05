@@ -68,7 +68,8 @@ pub(super) fn paint_template(
     if state.show_template && state.preview_safe_area {
         paint_safe_area(painter, elements, state, rect);
     }
-    if state.show_template && state.preview_bleed {
+    // With the cut preview only, as the bleed's preview is (its checkbox grayed out without).
+    if state.show_template && state.preview_cuts && state.preview_bleed {
         paint_bleed_line(painter, elements, state, rect);
     }
 }
