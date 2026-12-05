@@ -478,8 +478,8 @@ Import shapes are there too.
   canvas as Import shapes asks for the panel's outline: "Which shape is the template's
   outline?", each shape by its name and size, the one picked (or under the pointer) drawn
   dotted and all brought into view. **Done** (Enter) keeps it and deletes the others;
-  it can't be canceled (Esc does nothing). The Enter or Esc that ends typing in a field
-  is the field's, not the bar's. Moving or deleting its shapes meanwhile answers it: the
+  it can't be canceled (Esc does nothing). As in the Detect shapes and Import shapes
+  bars, the Enter or Esc that ends typing in a field is the field's, not the bar's. Moving or deleting its shapes meanwhile answers it: the
   one left is the outline, and with none left the template has no outline. The template
   is then modified, to be saved, and the offer to simplify its polygons comes once it is
   answered. An outline holding no shape opens as no outline.

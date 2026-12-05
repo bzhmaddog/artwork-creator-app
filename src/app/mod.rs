@@ -925,8 +925,8 @@ impl eframe::App for ArtworkApp {
         self.template_detect_modal(&ctx);
         self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
-        self.template_detect_choice_bar(&ctx);
-        self.template_import_outline_bar(&ctx);
+        self.template_detect_choice_bar(&ctx, typing);
+        self.template_import_outline_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);

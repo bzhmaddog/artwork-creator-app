@@ -1353,7 +1353,9 @@ impl ArtworkApp {
     /// bar at the bottom of the canvas: its shapes drawn dotted on the canvas (in the fit
     /// picked, or the one under the pointer) and brought into view. Next (Enter) goes on,
     /// the last adds the shapes; Back goes back; Cancel (Esc) adds nothing.
-    pub(super) fn template_detect_choice_bar(&mut self, ctx: &egui::Context) {
+    /// `typing`: a text field had the keyboard as the frame began, so Enter and Esc were
+    /// its.
+    pub(super) fn template_detect_choice_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some(p) = self
             .editing
             .as_mut()
@@ -1387,7 +1389,7 @@ impl ArtworkApp {
                 (act, hovered) = choice_bar(ui, choice, step, n, &mut p.picks[step], reshaping);
             });
         // Not while typing in a field, which Esc and Enter leave.
-        if act.is_none() && !ctx.egui_wants_keyboard_input() {
+        if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
             ctx.input(|i| {
                 if i.key_pressed(egui::Key::Escape) {
                     act = Some(ChoiceAct::Cancel);
@@ -1588,7 +1590,9 @@ impl ArtworkApp {
     /// could be the panel's outline: which one is, in a bar at the bottom of the canvas as
     /// Detect shapes' choices, the one picked (or under the pointer) drawn dotted. Next
     /// (Enter) goes on with the holes inside it; Cancel (Esc) adds nothing.
-    pub(super) fn template_import_outline_bar(&mut self, ctx: &egui::Context) {
+    /// `typing`: a text field had the keyboard as the frame began, so Enter and Esc were
+    /// its.
+    pub(super) fn template_import_outline_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some(p) = self
             .editing
             .as_mut()
@@ -1596,7 +1600,7 @@ impl ArtworkApp {
         else {
             return;
         };
-        let Some(act) = outline_step(ctx, p, &mut self.canvas) else {
+        let Some(act) = outline_step(ctx, p, &mut self.canvas, typing) else {
             return;
         };
         let Some(p) = self.editing.as_mut().and_then(|e| e.import_outline.take()) else {
@@ -1893,12 +1897,14 @@ pub(super) fn read_drawing(path: &Path) -> Result<crate::template::import::Impor
 /// One frame of **Import shapes**' outline question over `canvas`: its bar (see
 /// [outline_bar]) at the bottom, the path picked (or under the pointer) drawn dotted, and
 /// every path offered brought into view the first time. Returns the answer: Next (Enter)
-/// or Cancel (Esc); once answered, nothing is proposed on the canvas any more and the
-/// page is fitted again.
+/// or Cancel (Esc), not the keys while `typing` (a text field had the keyboard as the
+/// frame began: the Enter or Esc that leaves it is its); once answered, nothing is
+/// proposed on the canvas any more and the page is fitted again.
 pub(super) fn outline_step(
     ctx: &egui::Context,
     p: &mut OutlinePick,
     canvas: &mut crate::ui::canvas::CanvasState,
+    typing: bool,
 ) -> Option<ChoiceAct> {
     let mut act = None;
     let mut hovered = None;
@@ -1910,7 +1916,7 @@ pub(super) fn outline_step(
         .show(ctx, |ui| {
             (act, hovered) = outline_bar(ui, &p.options, &mut p.pick);
         });
-    if act.is_none() && !ctx.egui_wants_keyboard_input() {
+    if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Escape) {
                 act = Some(ChoiceAct::Cancel);
@@ -3209,7 +3215,9 @@ mod tests {
                 ..Default::default()
             };
             let mut act = None;
-            let mut out = ctx.run_ui(input, |ui| act = outline_step(ui.ctx(), pick, canvas));
+            let mut out = ctx.run_ui(input, |ui| {
+                act = outline_step(ui.ctx(), pick, canvas, false)
+            });
             out.textures_delta.clear();
             let texts: Vec<(String, egui::Pos2)> = (out.shapes.iter())
                 .filter_map(|c| match &c.shape {
@@ -3247,6 +3255,20 @@ mod tests {
         );
         frame(&mut pick, &mut canvas, vec![button(false)]);
         assert_eq!(pick.pick, 1);
+        // Not the Enter or Esc that ends typing in a field.
+        for k in [egui::Key::Enter, egui::Key::Escape] {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![key(k, Default::default())],
+                ..Default::default()
+            };
+            let mut act = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                act = outline_step(ui.ctx(), &mut pick, &mut canvas, true)
+            });
+            out.textures_delta.clear();
+            assert!(act.is_none());
+        }
         // Esc cancels, Enter goes on; then nothing is proposed and the page is fitted.
         let (act, _) = frame(
             &mut pick,
