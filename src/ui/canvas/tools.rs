@@ -118,20 +118,14 @@ pub(super) fn tool_bar(
 /// The template editor's tool bar at the canvas' top left: Select; Scale, the ruler,
 /// setting the reference's scale by a known length (on while it is set; its menu, as the
 /// brush's, picks what it measures: a distance or a diameter); then Add shape, its menu
-/// of kinds, into the element selected. Detect shapes and Import shapes are beside the
-/// Elements panel's Element button. What the app must do is left in `state.request`.
-pub(super) fn template_bar(
-    ui: &egui::Ui,
-    doc: &Document,
-    selected: Option<u64>,
-    state: &mut CanvasState,
-    rect: Rect,
-) {
+/// of kinds, a hole once the template has an outline (into the holes group selected,
+/// else at the top of the list). Detect shapes and Import shapes are beside the Elements
+/// panel's Outline and Holes group buttons. What the app must do is left in `state.request`.
+pub(super) fn template_bar(ui: &egui::Ui, doc: &Document, state: &mut CanvasState, rect: Rect) {
     use crate::ui::layers::Tool as Icon;
     use crate::ui::shortcuts::Command;
     let reference = crate::template::edit::reference(doc);
-    let can_add =
-        selected.is_some_and(|id| crate::template::edit::shapes_go_into(doc, id).is_some());
+    let can_add = crate::template::edit::outline_layer(doc).is_some();
     let hint = |c: Command, text: &str| {
         let named = crate::ui::shortcuts::with_key(c.label(), state.keys.get(&c));
         format!("{named}\n{text}")
@@ -145,7 +139,7 @@ pub(super) fn template_bar(
         crate::i18n::tr!("SCALE_KIND_HINT")
     );
     let add_tip = match (can_add, state.keys.get(&Command::AddShape)) {
-        (false, _) => crate::i18n::tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned(),
+        (false, _) => crate::i18n::tr!("ADD_SHAPE_NEEDS_OUTLINE").to_owned(),
         (true, Some(s)) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE_WITH_SHORTCUT", shortcut = s),
         (true, None) => crate::i18n::tr!("ADD_TEMPLATE_SHAPE").to_owned(),
     };

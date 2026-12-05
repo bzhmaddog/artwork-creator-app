@@ -214,8 +214,8 @@ pub struct LayersOutput {
     pub add_background: bool,
     /// Cut, Copy or Paste was picked in a row's menu, that row now selected.
     pub edit: Option<Edit>,
-    /// A kind was picked from the Element button's menu: add a template element.
-    pub add_element: Option<ElementKind>,
+    /// The Holes group button was clicked: add a holes group to the template.
+    pub add_holes_group: bool,
     /// A shape kind was picked from the Element button's Outline menu: add the outline,
     /// a shape of that kind.
     pub add_outline: Option<ShapeKind>,
@@ -393,39 +393,32 @@ pub fn show(
         // One button per kind of layer, so each says what it adds.
         // A template is made of shapes, in its elements.
         if state.template_mode {
-            let button = tool_icon(ui, Tool::AddElement, true, tr!("ADD_ELEMENT_HINT"));
-            // A template has one outline.
+            // A template has one outline: a single shape, its menu the kinds it can be.
             let has_outline = state.outline_coming
                 || doc
                     .layers
                     .iter()
                     .any(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline));
-            egui::Popup::menu(&button).show(|ui| {
-                for kind in ElementKind::ALL {
-                    // The outline is a single shape: its menu lists the kinds it can be.
-                    if kind == ElementKind::Outline {
-                        let label = translate(kind.label());
-                        if has_outline {
-                            ui.add_enabled(false, egui::Button::new(label))
-                                .on_disabled_hover_text(tr!("TEMPLATE_HAS_OUTLINE"));
-                            continue;
-                        }
-                        ui.menu_button(label, |ui| {
-                            if let Some(shape) =
-                                shape_entries(ui, &ShapeKind::TEMPLATE, state.shape_kind, None)
-                            {
-                                out.add_outline = Some(shape);
-                                ui.close();
-                            }
-                        });
-                        continue;
-                    }
-                    if ui.button(translate(kind.label())).clicked() {
-                        out.add_element = Some(kind);
+            let tip = if has_outline {
+                tr!("TEMPLATE_HAS_OUTLINE")
+            } else {
+                tr!("ADD_OUTLINE_HINT")
+            };
+            let button = tool_icon(ui, Tool::AddOutline, !has_outline, tip);
+            if !has_outline {
+                egui::Popup::menu(&button).show(|ui| {
+                    if let Some(shape) =
+                        shape_entries(ui, &ShapeKind::TEMPLATE, state.shape_kind, None)
+                    {
+                        out.add_outline = Some(shape);
                         ui.close();
                     }
-                }
-            });
+                });
+            }
+            // Holes go at the top of the list; a group of them is named and colored
+            // apart.
+            out.add_holes_group |=
+                tool_button(ui, Tool::AddElement, true, tr!("ADD_HOLES_GROUP_HINT"));
             // Shapes found on the reference, an image or a drawing (not a DXF).
             let reference = crate::template::edit::reference(doc);
             let can_detect = reference.is_some_and(crate::template::detect::can_detect);
@@ -969,6 +962,7 @@ pub(crate) fn sample_widgets(ui: &mut egui::Ui) {
         let tools = [
             Tool::Add,
             Tool::AddElement,
+            Tool::AddOutline,
             Tool::AddImage,
             Tool::AddText,
             Tool::AddShape,

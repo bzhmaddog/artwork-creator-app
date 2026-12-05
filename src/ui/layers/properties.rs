@@ -538,6 +538,8 @@ pub(super) fn properties(
     // A group's Flip H or V, or turn, done once it is no longer borrowed.
     let mut group_flip = None;
     let mut group_turn = None;
+    // The line color of the holes at the top of the list, set on one of them: theirs.
+    let mut holes_color = None;
     match doc.node_mut(id) {
         Some(Node::Group(g)) => {
             // A group has only the properties all layers have.
@@ -653,7 +655,8 @@ pub(super) fn properties(
                 |_| false,
                 |ui| {
                     prop_grid(ui, "layer_props").show(ui, |ui| {
-                        // The template's outline: its element's kind and line color.
+                        // The template's outline, or a hole at the top of the list: its
+                        // element's kind and line color (the holes' all share it).
                         if let Some(tag) = &mut layer.element {
                             ui.label(tr!("ELEMENT_KIND"));
                             ui.label(translate(tag.kind.label()));
@@ -666,6 +669,9 @@ pub(super) fn properties(
                                 .changed()
                             {
                                 tag.color = [c[0], c[1], c[2]];
+                                if tag.kind == crate::template::ElementKind::Holes {
+                                    holes_color = Some(tag.color);
+                                }
                                 out.changed = true;
                             }
                             ui.end_row();
@@ -1013,6 +1019,9 @@ pub(super) fn properties(
             }
         }
         None => {}
+    }
+    if let Some(color) = holes_color {
+        crate::template::edit::set_root_holes_color(doc, color);
     }
     if let Some(horizontally) = group_flip {
         out.changed |= flip_group(doc, id, horizontally);

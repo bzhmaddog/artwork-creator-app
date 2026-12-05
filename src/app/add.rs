@@ -86,14 +86,8 @@ impl ArtworkApp {
     /// polylines and polygons are drawn point by point on the canvas instead; paths come
     /// from an SVG file, asked for.
     pub(super) fn add_shape(&mut self, ctx: &egui::Context, kind: ShapeKind) {
-        // In a template, only into the element selected (or the one of the shape selected);
-        // never into the outline, a single shape.
-        if self.editing.is_some()
-            && self
-                .selected
-                .and_then(|id| crate::template::edit::shapes_go_into(&self.doc, id))
-                .is_none()
-        {
+        // In a template, a hole: once there is an outline for it to be in.
+        if self.editing.is_some() && crate::template::edit::outline_layer(&self.doc).is_none() {
             return;
         }
         // A kind a template doesn't offer (the one added last in a project, by its
@@ -121,6 +115,8 @@ impl ArtworkApp {
         layer.name = layers::random_name(&self.doc);
         let at = layers::insertion_path(&mut self.doc, self.selected);
         self.doc.insert(&at, Node::Layer(Box::new(layer)));
+        // In a template, a hole at the top of the list unless a holes group is selected.
+        crate::template::edit::settle(&mut self.doc, id);
         self.selected = Some(id);
         shape::sync(ctx, &mut self.doc, true);
     }
@@ -270,16 +266,10 @@ impl ArtworkApp {
     /// Adds an SVG file's shapes (and its groups) above the selection, at its true size
     /// unless larger than the page.
     pub(super) fn add_svg(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        // In a template, only into the element selected (or the one of the shape selected);
-        // never into the outline, a single shape.
-        if self.editing.is_some()
-            && self
-                .selected
-                .and_then(|id| crate::template::edit::shapes_go_into(&self.doc, id))
-                .is_none()
-        {
+        // In a template, holes: once there is an outline for them to be in.
+        if self.editing.is_some() && crate::template::edit::outline_layer(&self.doc).is_none() {
             self.messages
-                .push(tr!("ADD_SHAPE_SELECT_ELEMENT").to_owned());
+                .push(tr!("ADD_SHAPE_NEEDS_OUTLINE").to_owned());
             return;
         }
         let (page, center) = (self.doc.page_mm(), self.doc.page_center());
@@ -289,9 +279,17 @@ impl ArtworkApp {
                 // Bottom first, each just above the one before (not inside it, when it
                 // is a group); the top one ends selected.
                 let mut at = layers::insertion_path(&mut self.doc, self.selected);
-                for node in imported.nodes {
-                    self.selected = Some(node.id());
+                // At the top of a template's list, holes: shapes, out of their groups.
+                let nodes = if self.editing.is_some() && at.len() == 1 {
+                    crate::template::edit::flatten(imported.nodes)
+                } else {
+                    imported.nodes
+                };
+                for node in nodes {
+                    let id = node.id();
+                    self.selected = Some(id);
                     self.doc.insert(&at, node);
+                    crate::template::edit::settle(&mut self.doc, id);
                     if let Some(last) = at.last_mut() {
                         *last += 1;
                     }
@@ -526,6 +524,7 @@ impl ArtworkApp {
                     .push(tr!("TEMPLATE_PASTE_OUTSIDE_ELEMENT").to_owned());
                 return;
             }
+            crate::template::edit::settle(&mut self.doc, pasted.id);
         }
         self.dirty = true;
         if !pasted.foreign {

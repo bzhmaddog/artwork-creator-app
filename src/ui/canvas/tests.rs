@@ -52,8 +52,7 @@ fn revealing_frames_what_is_asked_about_with_room_around_it() {
 
 #[test]
 fn a_templates_add_shape_menu_offers_closed_kinds_only() {
-    let mut doc = crate::template::edit::new_document(Default::default());
-    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
+    let (mut doc, _, holes, _) = crate::template::edit::tests::outline_shape_doc();
     let mut c = Canvas::new(&mut doc);
     c.selected = Some(holes);
     c.frame(&mut doc, Vec::new());
@@ -80,11 +79,11 @@ fn a_templates_add_shape_menu_offers_closed_kinds_only() {
 }
 
 #[test]
-fn add_shape_is_grayed_out_on_the_outline() {
-    let (mut doc, outline, _, circle) = crate::template::edit::tests::outline_shape_doc();
-    let opens = |doc: &mut Document, selected: u64| {
+fn add_shape_is_grayed_out_until_there_is_an_outline() {
+    let (mut doc, outline, _, _) = crate::template::edit::tests::outline_shape_doc();
+    let opens = |doc: &mut Document, selected: Option<u64>| {
         let mut c = Canvas::new(doc);
-        c.selected = Some(selected);
+        c.selected = selected;
         c.frame(doc, Vec::new());
         for dx in (20..160).step_by(4) {
             let at = c.state.rect.min + vec2(dx as f32, 24.0);
@@ -98,8 +97,12 @@ fn add_shape_is_grayed_out_on_the_outline() {
         }
         false
     };
-    assert!(opens(&mut doc, circle), "into the holes element");
-    assert!(!opens(&mut doc, outline), "not into the outline");
+    // A hole goes at the top of the list, whatever is selected (the outline too).
+    assert!(opens(&mut doc, Some(outline)), "with the outline selected");
+    assert!(opens(&mut doc, None), "with nothing selected");
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
+    assert!(!opens(&mut doc, Some(holes)), "not without an outline");
 }
 
 #[test]

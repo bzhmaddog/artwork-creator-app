@@ -187,9 +187,12 @@ pub fn duplicate(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         g.element = None;
     }
     name_copy(doc, &mut copy);
-    *selected = Some(copy.id());
+    let id = copy.id();
+    *selected = Some(id);
     *path.last_mut().unwrap() += 1;
     doc.insert(&path, copy);
+    // In a template, a copy at the top of the list is a hole (the outline's too).
+    crate::template::edit::settle(doc, id);
     true
 }
 
@@ -588,12 +591,15 @@ pub fn drop_node(doc: &mut Document, id: u64, target: DropTarget) -> bool {
         }
     }
     doc.insert(&to, node);
+    // In a template, a shape moved to the top of the list is a hole, and one moved into
+    // a group is that group's.
+    crate::template::edit::settle(doc, id);
     true
 }
 
 /// Whether a drag-and-drop move is allowed. In a template (`template_mode`), elements
-/// stay at the top of the list and everything else inside an element: a shape goes from
-/// an element to another, never out of them.
+/// stay at the top of the list, and shapes go there (holes) or into a holes group (see
+/// [crate::template::edit::fits_in]).
 pub fn drop_allowed(doc: &Document, id: u64, target: DropTarget, template_mode: bool) -> bool {
     if !template_mode {
         return true;

@@ -402,6 +402,8 @@ pub fn draw_input(
                 } else {
                     let at_path = layers::insertion_path(doc, *selected);
                     doc.insert(&at_path, Node::Layer(Box::new(l)));
+                    // In a template, a hole at the top unless a holes group is selected.
+                    crate::template::edit::settle(doc, id);
                 }
                 *selected = Some(id);
                 d.layer = Some(id);

@@ -319,7 +319,12 @@ pub fn check_document(doc: &Document) -> Vec<Problem> {
         match node.element() {
             Some(tag) => {
                 let kind = tag.kind;
-                let element_name = node_name(node);
+                // The holes at the top of the list are one element, saved as "Holes".
+                let element_name = if crate::template::edit::is_root_hole(doc, node.id()) {
+                    translate(ElementKind::Holes.label())
+                } else {
+                    node_name(node)
+                };
                 let mut shapes = Vec::new();
                 let mut layers = Vec::new();
                 layers_of(node, &mut layers);

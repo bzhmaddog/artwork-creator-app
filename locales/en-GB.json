@@ -1,4 +1,5 @@
 {
+  "ADD_HOLES_GROUP_HINT": "Add a holes group: holes under one name and line colour (a row of buttons, the fasteners). Holes added while it, or one of its shapes, is selected go into it.",
   "ALIGN_CENTER_HORIZONTALLY": "Centre horizontally",
   "ALIGN_CENTER_VERTICALLY": "Centre vertically",
   "CENTER_TEMPLATE_PANEL_FAILED_TITLE": "Can't centre the panel",

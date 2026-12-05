@@ -815,7 +815,7 @@ pub fn show(
     // The template editor has nothing to paint or pick colors for: its own tools instead.
     let paintable = can_paint(doc, *selected);
     if doc.edited_template.is_some() {
-        template_bar(ui, doc, *selected, state, rect);
+        template_bar(ui, doc, state, rect);
     } else if tool_bar(ui, state, rect, paintable, has_paint(doc, *selected)) && paintable {
         changed |= clear_paint(doc, *selected);
     }
