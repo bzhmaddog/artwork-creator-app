@@ -3,10 +3,24 @@
 
 use super::*;
 
+/// How an image layer's texture is drawn: smoothly, at any zoom.
+pub(super) const IMAGE_TEXTURE: TextureOptions = TextureOptions {
+    mipmap_mode: Some(TextureFilter::Linear),
+    ..TextureOptions::LINEAR
+};
+
 impl ArtworkApp {
     /// Decodes a layer's image file into its full-size pixmap, preview pixmap and screen
     /// texture.
     pub(super) fn load_image(ctx: &egui::Context, layer: &mut Layer) -> Result<(), String> {
+        let color = Self::decode_image(layer)?;
+        layer.texture = Some(ctx.load_texture(format!("layer-{}", layer.id), color, IMAGE_TEXTURE));
+        Ok(())
+    }
+
+    /// What [Self::load_image] does but make the texture, which only the UI thread can: the
+    /// layer's pixmaps, and the image its texture is to be made of (see [IMAGE_TEXTURE]).
+    pub(super) fn decode_image(layer: &mut Layer) -> Result<ColorImage, String> {
         // The original bytes are kept, to be saved into project archives as they are.
         let data = match &layer.data {
             Some(data) => data.clone(),
@@ -31,17 +45,12 @@ impl ArtworkApp {
         );
         let preview = render::premultiplied_pixmap(&render::downscale(&display, MAX_PREVIEW_SIDE))
             .ok_or_else(invalid)?;
-        let options = TextureOptions {
-            mipmap_mode: Some(TextureFilter::Linear),
-            ..TextureOptions::LINEAR
-        };
-        layer.texture = Some(ctx.load_texture(format!("layer-{}", layer.id), color, options));
         layer.preview = Some(Arc::new(preview));
         layer.pixmap = Some(Arc::new(
             render::premultiplied_pixmap(&img).ok_or_else(invalid)?,
         ));
         layer.broken = false;
-        Ok(())
+        Ok(color)
     }
 
     /// Where a new text or shape layer goes: the template's center (the page's without

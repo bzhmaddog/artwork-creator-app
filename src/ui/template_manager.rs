@@ -32,6 +32,8 @@ const CARD_WIDTH: f32 = 196.0;
 const LARGE_WIDTH: f32 = 400.0;
 /// Height of a picture for its width: an A4 page in landscape, as most templates are.
 const PICTURE_RATIO: f32 = 210.0 / 297.0;
+/// Room left around a thumbnail or a preview inside its frame.
+const PICTURE_PADDING: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tab {
@@ -871,8 +873,8 @@ impl Manager {
     }
 }
 
-/// A thumbnail `width` wide, fitted in a page-shaped frame; the frame alone, a spinner
-/// in it while it is downloaded, empty when there is none or it can't be had.
+/// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide; the frame
+/// alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
 fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -881,7 +883,9 @@ fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
         .rect_filled(rect, 3.0, visuals.extreme_bg_color);
     match thumb {
         Shown::Ready(t) => {
-            let fitted = egui::Rect::from_center_size(rect.center(), fit(t.size_vec2(), size));
+            let room = rect.shrink(PICTURE_PADDING);
+            let fitted =
+                egui::Rect::from_center_size(room.center(), fit(t.size_vec2(), room.size()));
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(t.id(), fitted, uv, egui::Color32::WHITE);
         }
@@ -911,7 +915,7 @@ fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, 
         Shown::Missing => return,
     };
     let page = page_mm(t, template);
-    let room = rect.shrink(6.0);
+    let room = rect.shrink(PICTURE_PADDING);
     let fitted = fit(egui::vec2(page[0], page[1]), room.size());
     let page_rect = egui::Rect::from_center_size(room.center(), fitted);
     let scale = fitted.x / page[0].max(1.0);
@@ -1043,6 +1047,44 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("never done");
+    }
+
+    #[test]
+    fn a_thumbnail_is_fitted_in_its_frame_with_room_around_it() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let square = egui::ColorImage::filled([100, 100], egui::Color32::WHITE);
+            let t = ui.ctx().load_texture("thumb", square, Default::default());
+            picture(ui, &Shown::Ready(t), CARD_WIDTH);
+        });
+        out.textures_delta.clear();
+        let frame = (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(r) => Some(r.rect),
+                _ => None,
+            })
+            .expect("the frame");
+        let image = (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Mesh(m) => Some(m.calc_bounds()),
+                _ => None,
+            })
+            .expect("the thumbnail");
+        // A square in a landscape frame: as high as the frame less the padding, centered.
+        let high = frame.height() - 2.0 * PICTURE_PADDING;
+        assert!(
+            (image.height() - high).abs() < 0.01,
+            "{image:?} in {frame:?}"
+        );
+        assert!((image.width() - high).abs() < 0.01);
+        assert!((image.center() - frame.center()).length() < 0.01);
     }
 
     fn find(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> {

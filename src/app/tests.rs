@@ -6,6 +6,26 @@ use super::project_template::{
 use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
 
+#[test]
+fn an_image_layer_is_decoded_into_its_pixmaps_and_texture() {
+    let dir = std::env::temp_dir().join(format!("artwork-load-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("image.png");
+    image::RgbaImage::from_pixel(40, 10, image::Rgba([0, 128, 255, 255]))
+        .save(&file)
+        .unwrap();
+    let mut layer = Layer::new(1, "Image".to_owned(), file);
+    layer.broken = true;
+    let ctx = egui::Context::default();
+    let loaded = ArtworkApp::load_image(&ctx, &mut layer);
+    let _ = std::fs::remove_dir_all(&dir);
+    loaded.unwrap();
+    assert_eq!(layer.size_px, [40, 10]);
+    assert!(layer.data.is_some() && layer.pixmap.is_some() && layer.preview.is_some());
+    assert_eq!(layer.texture.as_ref().map(|t| t.size()), Some([40, 10]));
+    assert!(!layer.broken);
+}
+
 /// Draws the template selector with its list open, to look at it:
 /// `TEMPLATE_SELECTOR_PREVIEW=out.png cargo test template_selector_preview -- --ignored`.
 #[test]
