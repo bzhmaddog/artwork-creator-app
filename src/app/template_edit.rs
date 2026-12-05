@@ -329,7 +329,8 @@ impl ArtworkApp {
 
     /// While the template being edited is compared with its source: a bar at the bottom
     /// of the canvas to end it; Esc ends it too.
-    pub(super) fn source_compare_bar(&mut self, ctx: &egui::Context) {
+    /// `typing`: a text field had the keyboard as the frame began, so Esc was its.
+    pub(super) fn source_compare_bar(&mut self, ctx: &egui::Context, typing: bool) {
         if !self.editing.as_ref().is_some_and(|e| e.comparing.is_some()) {
             return;
         }
@@ -356,7 +357,9 @@ impl ArtworkApp {
                     });
             });
         // Not while typing in a field, which Esc leaves.
-        end |= !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        end |= !typing
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if end {
             self.toggle_source_compare();
         }
@@ -1486,7 +1489,7 @@ impl ArtworkApp {
 
     /// Whether **Detect shapes** or **Import shapes** is under way: running, asking a
     /// question, or waiting for the user's choices. Neither starts again meanwhile.
-    fn shapes_busy(&self) -> bool {
+    pub(super) fn shapes_busy(&self) -> bool {
         self.editing.as_ref().is_some_and(|e| {
             e.detect_choices.is_some()
                 || e.detecting.is_some()
@@ -1642,6 +1645,7 @@ impl ArtworkApp {
                 // An SVG file's shape, added only now: one step for Undo. Never a second
                 // outline.
                 if crate::template::edit::outline_layer(&self.doc).is_none()
+                    && crate::template::edit::outline_to_pick(&self.doc).is_none()
                     && let Some(layer) = p.pending.get(p.pick).cloned()
                 {
                     let id = crate::template::edit::make_outline_from(&mut self.doc, layer);
@@ -1651,13 +1655,14 @@ impl ArtworkApp {
                 }
             }
             ChoiceAct::Next => {
+                // Not a shape (a group added into the outline group): asked again.
                 if let Some(&keep) = p.shapes.get(p.pick)
                     && crate::template::edit::keep_outline(&mut self.doc, p.group, keep)
                 {
                     self.selected = Some(keep);
                     self.dirty = true;
+                    self.outline_picked();
                 }
-                self.outline_picked();
             }
             // Canceled (an SVG file's shapes): nothing was added.
             _ => {}
@@ -2107,7 +2112,12 @@ pub(super) fn sync_outline_pick(
             Some(p) => {
                 p.group = group;
                 if p.shapes != shapes {
-                    p.pick = p.pick.min(shapes.len() - 1);
+                    // The shape picked stays picked, wherever it now is; the first one if
+                    // it is gone.
+                    let picked = p.shapes.get(p.pick).copied();
+                    p.pick = (shapes.iter())
+                        .position(|&id| Some(id) == picked)
+                        .unwrap_or(0);
                     p.shapes = shapes;
                 }
             }
@@ -3057,9 +3067,36 @@ mod tests {
     }
 
     #[test]
+    fn the_shape_picked_stays_picked_when_another_goes() {
+        use crate::document::shape::{self, ShapeKind};
+        let (mut doc, outline, _, circle) = crate::template::edit::tests::outline_shape_doc();
+        let group =
+            crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+        let third = doc.alloc_id();
+        let extra = shape::new_layer(third, ShapeKind::Ellipse, [50.0, 50.0]);
+        let mut nodes = vec![Node::Layer(Box::new(extra))];
+        for id in [outline, circle] {
+            nodes.push(doc.remove(id).unwrap().1);
+        }
+        let g = doc.node_mut(group).and_then(Node::as_group_mut).unwrap();
+        g.children.extend(nodes);
+        let mut pick = None;
+        sync_outline_pick(&mut doc, &mut pick);
+        // The middle one picked; the one above it deleted.
+        let p = pick.as_mut().unwrap();
+        assert_eq!(p.shapes.len(), 3);
+        p.pick = 1;
+        let picked = p.shapes[1];
+        let above = p.shapes[0];
+        doc.remove(above);
+        sync_outline_pick(&mut doc, &mut pick);
+        let p = pick.as_ref().unwrap();
+        assert_eq!(p.shapes.len(), 2);
+        assert_eq!(p.shapes[p.pick], picked);
+    }
+
+    #[test]
     fn the_opening_pick_follows_the_outline_group() {
-        let entry_dir =
-            std::env::temp_dir().join(format!("artwork-pick-sync-{}", std::process::id()));
         let (mut doc, outline, _, circle) = crate::template::edit::tests::outline_shape_doc();
         let group =
             crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
@@ -3093,7 +3130,6 @@ mod tests {
         assert!(pick.is_none());
         assert!(doc.node(group).is_none());
         assert!(crate::template::edit::outline_layer(&doc).is_none());
-        std::fs::remove_dir_all(&entry_dir).ok();
     }
 
     #[test]

@@ -53,10 +53,9 @@ fn revealing_frames_what_is_asked_about_with_room_around_it() {
 #[test]
 fn a_templates_add_shape_menu_offers_closed_kinds_only() {
     let mut doc = crate::template::edit::new_document(Default::default());
-    let outline =
-        crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
     let mut c = Canvas::new(&mut doc);
-    c.selected = Some(outline);
+    c.selected = Some(holes);
     c.frame(&mut doc, Vec::new());
     // The Add shape button, after Select, Scale and a separator: found along the bar.
     let mut opened = false;

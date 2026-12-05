@@ -781,7 +781,9 @@ impl eframe::App for ArtworkApp {
         self.shortcuts(&ctx);
         self.layers_panel.keys = self.shortcuts.texts(&ctx);
         self.canvas.keys = self.layers_panel.keys.clone();
-        self.layers_panel.outline_coming = self.editing.is_some() && self.has_outline();
+        // Nor while another question is asked on the canvas.
+        self.layers_panel.outline_coming =
+            self.editing.is_some() && (self.has_outline() || self.shapes_busy());
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
         self.watch_template(&ctx);
@@ -918,8 +920,8 @@ impl eframe::App for ArtworkApp {
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
         self.compare_bar(&ctx);
-        self.import_compare_bar(&ctx);
-        self.source_compare_bar(&ctx);
+        self.import_compare_bar(&ctx, typing);
+        self.source_compare_bar(&ctx, typing);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_detect_modal(&ctx);

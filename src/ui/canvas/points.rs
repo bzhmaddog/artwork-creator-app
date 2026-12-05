@@ -392,7 +392,12 @@ pub fn draw_input(
                     shape::make_canvas(&mut l);
                 }
                 l.name = layers::random_name(doc);
-                if d.outline {
+                // The outline, unless the template got one meanwhile (Detect shapes,
+                // Import shapes): then a plain shape.
+                let outline = d.outline
+                    && crate::template::edit::outline_layer(doc).is_none()
+                    && crate::template::edit::outline_to_pick(doc).is_none();
+                if outline {
                     crate::template::edit::make_outline(doc, l);
                 } else {
                     let at_path = layers::insertion_path(doc, *selected);

@@ -499,6 +499,15 @@ fn a_copy_of_the_outline_is_a_plain_shape() {
         })
         .count();
     assert_eq!(outlines, 1);
+    // Nor is a copy of an older template's outline group an outline.
+    let group = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+    let mut selected = Some(group);
+    assert!(duplicate(&mut doc, &mut selected));
+    assert!(doc.node(selected.unwrap()).unwrap().element().is_none());
+    let text = clipboard.copy(&doc, Some(group)).unwrap();
+    let mut selected = Some(group);
+    let pasted = clipboard.paste(&mut doc, &mut selected, &text).unwrap();
+    assert!(doc.node(pasted.id).unwrap().element().is_none());
 }
 
 #[test]

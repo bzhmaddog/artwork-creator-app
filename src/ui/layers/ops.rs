@@ -179,6 +179,13 @@ pub fn duplicate(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         // A copy of the template's outline is a plain shape: a template has one outline.
         l.element = None;
     });
+    // Nor is a copy of an older template's outline group an outline.
+    if let Node::Group(g) = &mut copy
+        && g.element
+            .is_some_and(|t| t.kind == crate::template::ElementKind::Outline)
+    {
+        g.element = None;
+    }
     name_copy(doc, &mut copy);
     *selected = Some(copy.id());
     *path.last_mut().unwrap() += 1;

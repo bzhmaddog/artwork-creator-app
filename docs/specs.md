@@ -469,12 +469,14 @@ Import shapes are there too.
   outline. A new template has none. Path... reads the file's shape; when it has several,
   the bar described below asks which is the outline (**Cancel**, Esc, adds nothing), and
   when it has none, a message says so. Outline stays grayed out while that question is
-  asked, or while an outline polygon waits for its first point. Holes shapes are added from the canvas' tool bar
+  asked, while an outline polygon waits for its first point, and while Detect shapes or
+  Import shapes asks its own question. Holes shapes are added from the canvas' tool bar
   (see [Template tool bar](#template-tool-bar)); nothing goes into the outline: Add shape
   is grayed out while it is selected, and shapes can't be dropped on it. A copy of the
   outline (Duplicate, Paste) is a plain shape, in no element, not a second outline.
-- A template saved with an outline of several shapes (older apps allowed it) asks on
-  opening, before anything else, which one is the outline, in a bar at the bottom of the
+- An outline drawn in pieces whose ends meet (CAD's lines and arcs) opens as one shape,
+  as projects read it. A template saved with an outline of several shapes (older apps
+  allowed it) asks on opening, before anything else, which one is the outline, in a bar at the bottom of the
   canvas as Import shapes asks for the panel's outline: "Which shape is the template's
   outline?", each shape by its name and size, the one picked (or under the pointer) drawn
   dotted and all brought into view. **Done** (Enter) keeps it and deletes the others;

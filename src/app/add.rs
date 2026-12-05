@@ -367,7 +367,8 @@ impl ArtworkApp {
     /// menu): made at once, centered as a new shape; a polygon drawn point by point on the
     /// canvas; a path read from an SVG file, asked for.
     pub(super) fn add_outline(&mut self, ctx: &egui::Context, kind: ShapeKind) {
-        if self.editing.is_none() || self.has_outline() {
+        // Nor while Detect shapes or Import shapes asks a question on the canvas.
+        if self.editing.is_none() || self.has_outline() || self.shapes_busy() {
             return;
         }
         if kind == ShapeKind::Path {
@@ -414,7 +415,7 @@ impl ArtworkApp {
     /// Makes the template's outline from the SVG file at `path`: its shape, or the one
     /// of its shapes the user picks (see [Self::template_outline_pick_bar]).
     pub(super) fn add_outline_svg(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        if self.editing.is_none() || self.has_outline() {
+        if self.editing.is_none() || self.has_outline() || self.shapes_busy() {
             return;
         }
         use crate::template::edit::OutlineImport;

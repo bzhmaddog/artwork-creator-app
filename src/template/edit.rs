@@ -248,6 +248,13 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
     ];
     // The first element at the top of the list: the last in the stack.
     for (src, items) in read.into_iter().rev() {
+        // An outline drawn in pieces (CAD's lines and arcs) is one shape, as
+        // `template::load` makes it.
+        let items = if src.kind == ElementKind::Outline {
+            join_pieces(items)
+        } else {
+            items
+        };
         let color = src.color.unwrap_or_else(|| src.kind.default_color());
         let mut g = element_group(&mut doc, src.kind, translate(&src.name).to_owned(), color);
         for (id, item) in &items {
@@ -1275,6 +1282,25 @@ pub fn make_outline_from(doc: &mut Document, mut layer: Layer) -> u64 {
     make_outline(doc, layer)
 }
 
+/// `items` with their open outlines whose ends meet joined into longer ones, closed when
+/// they come back to their start (see [geom::join]). A piece joined to others loses its
+/// SVG id, which named it alone.
+fn join_pieces(items: Vec<(Option<String>, geom::Item)>) -> Vec<(Option<String>, geom::Item)> {
+    let is_piece = |i: &geom::Item| matches!(i, geom::Item::Outline { segs, closed: false } if !segs.is_empty());
+    if items.iter().filter(|(_, i)| is_piece(i)).count() < 2 {
+        return items;
+    }
+    let (pieces, mut out): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, i)| is_piece(i));
+    let segs = (pieces.into_iter())
+        .filter_map(|(_, i)| match i {
+            geom::Item::Outline { segs, .. } => Some(segs),
+            _ => None,
+        })
+        .collect();
+    out.extend(geom::join(segs).into_iter().map(|i| (None, i)));
+    out
+}
+
 /// What became of the shapes of an SVG file read to make the outline (Outline > Path
 /// from an SVG file, see [outline_from_import]).
 pub enum OutlineImport {
@@ -1322,9 +1348,15 @@ pub fn outline_to_pick(doc: &Document) -> Option<(u64, Vec<u64>)> {
 /// Makes shape `keep` of outline group `group` the outline, in the group's place, with
 /// its tag and name; the group's other shapes are deleted. Whether they were that.
 pub fn keep_outline(doc: &mut Document, group: u64, keep: u64) -> bool {
+    use crate::document::variables::use_count;
     let Some(i) = doc.layers.iter().position(|n| n.id() == group) else {
         return false;
     };
+    // The variables in use: those only the deleted shapes used go with them.
+    let names: Vec<String> = doc.variables.iter().map(|v| v.name.clone()).collect();
+    let used: Vec<String> = (names.into_iter())
+        .filter(|n| use_count(doc, n) > 0)
+        .collect();
     let Some(g) = doc.layers[i]
         .as_group_mut()
         .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
@@ -1345,6 +1377,10 @@ pub fn keep_outline(doc: &mut Document, group: u64, keep: u64) -> bool {
     if let Some(e) = doc.edited_template.as_deref_mut() {
         e.shape_ids.retain(|id, _| !gone.contains(id));
     }
+    let unused: Vec<String> = (used.into_iter())
+        .filter(|n| use_count(doc, n) == 0)
+        .collect();
+    doc.variables.retain(|v| !unused.contains(&v.name));
     true
 }
 
@@ -1357,14 +1393,15 @@ pub fn outline_layer(doc: &Document) -> Option<u64> {
 }
 
 /// The element group new shapes go into while node `id` is selected: that group, or the
-/// one holding it. None for the outline shape (it holds nothing), a shape in no element
-/// or the reference.
+/// one holding it. None for the outline (it holds nothing, nor does an older template's
+/// outline group waiting for its shape to be picked), a shape in no element or the
+/// reference.
 pub fn shapes_go_into(doc: &Document, id: u64) -> Option<u64> {
     let path = doc.path_of(id)?;
     doc.layers
         .get(*path.first()?)?
         .as_group()
-        .filter(|g| g.element.is_some())
+        .filter(|g| g.element.is_some_and(|t| t.kind != ElementKind::Outline))
         .map(|g| g.id)
 }
 
@@ -1609,6 +1646,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_outline_drawn_in_pieces_opens_as_one_shape() {
+        // Four lines meeting end to end, in no order, one of them drawn backward.
+        let pieces = r#"<path d="M 0 0 L 100 0"/><path d="M 0 60 L 0 0"/>
+            <path d="M 100 60 L 0 60"/><path d="M 100 60 L 100 0"/>"#;
+        let entry = svg_entry("pieces-outline", pieces);
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        assert_eq!(outline_to_pick(&doc), None);
+        let id = outline_layer(&doc).expect("an outline shape");
+        let found = crate::template::check::check_document(&doc);
+        assert!(!crate::template::check::has_errors(&found), "{found:?}");
+        assert!(doc.layer(id).is_some());
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
     fn an_odd_outline_group_still_opens() {
         let line = r#"<path id="outline-2" d="M 0 0 L 100 0"/>"#;
         let entry = svg_entry("odd-outline", &format!("{RECT}{line}"));
@@ -1774,6 +1826,10 @@ pub(crate) mod tests {
         assert_eq!(shapes_go_into(&doc, outline), None);
         assert_eq!(shapes_go_into(&doc, circle), Some(holes));
         assert_eq!(shapes_go_into(&doc, holes), Some(holes));
+        // Nor into an older template's outline group, waiting for its shape to be picked.
+        let mut doc = doc;
+        let group = add_element(&mut doc, ElementKind::Outline);
+        assert_eq!(shapes_go_into(&doc, group), None);
     }
 
     #[test]
