@@ -475,13 +475,21 @@ impl ArtworkApp {
         let from = self.doc.template.clone();
         self.start_template_editing(id, copy_of, from, doc);
         // An outline of several shapes: which one is the outline, asked first; the offer
-        // to simplify comes once it is answered.
+        // to simplify comes once it is answered, however it is.
         if let Some(editing) = &mut self.editing {
             sync_outline_pick(&mut self.doc, &mut editing.outline_pick);
             if editing.outline_pick.is_some() {
+                editing.simplify_after_pick = true;
                 return;
             }
         }
+        self.offer_simplify();
+    }
+
+    /// Opens the dialog offering to simplify the template's polygons that a rounded
+    /// rectangle or a circle follows closely, if it has any (see
+    /// [Self::template_simplify_modal]).
+    fn offer_simplify(&mut self) {
         let simplifiable = crate::template::edit::polygon_choices(&self.doc).len();
         if let Some(editing) = &mut self.editing {
             editing.offer_simplify = simplifiable;
@@ -598,6 +606,7 @@ impl ArtworkApp {
             confirm_end: false,
             confirm_detect: false,
             offer_simplify: 0,
+            simplify_after_pick: false,
             reference_to_import: None,
             detect_choices: None,
             detecting: None,
@@ -1601,18 +1610,24 @@ impl ArtworkApp {
     }
 
     /// Asks which shape of an outline group of several is the outline (see
-    /// [shape_outline_step]). Done keeps it and deletes the others, then offers to simplify
-    /// the template's polygons when it was just opened; Cancel (an SVG file's shapes only)
-    /// takes the group away.
-    pub(super) fn template_outline_pick_bar(&mut self, ctx: &egui::Context) {
+    /// [shape_outline_step]). Done keeps it and deletes the others; Cancel (an SVG file's
+    /// shapes only) adds nothing. Once the question asked when the template was opened
+    /// is over, however it ended, offers to simplify its polygons. `typing`: a text field
+    /// had the keyboard as the frame began, so Enter and Esc were its.
+    pub(super) fn template_outline_pick_bar(&mut self, ctx: &egui::Context, typing: bool) {
         // In step with the document: what Undo brings back is asked about again.
+        let mut ended = false;
         if let Some(editing) = &mut self.editing {
-            sync_outline_pick(&mut self.doc, &mut editing.outline_pick);
+            ended = sync_outline_pick(&mut self.doc, &mut editing.outline_pick);
+        }
+        if ended {
+            self.dirty = true;
+            self.outline_picked();
         }
         let Some(p) = self.editing.as_mut().and_then(|e| e.outline_pick.as_mut()) else {
             return;
         };
-        let Some(act) = shape_outline_step(ctx, p, &mut self.canvas, &self.doc) else {
+        let Some(act) = shape_outline_step(ctx, p, &mut self.canvas, &self.doc, typing) else {
             return;
         };
         let Some(p) = self.editing.as_mut().and_then(|e| e.outline_pick.take()) else {
@@ -1620,9 +1635,12 @@ impl ArtworkApp {
         };
         match act {
             ChoiceAct::Next if p.cancelable => {
-                // An SVG file's shape, added only now: one step for Undo.
-                if let Some(layer) = p.pending.get(p.pick).cloned() {
-                    let id = crate::template::edit::make_outline(&mut self.doc, layer);
+                // An SVG file's shape, added only now: one step for Undo. Never a second
+                // outline.
+                if crate::template::edit::outline_layer(&self.doc).is_none()
+                    && let Some(layer) = p.pending.get(p.pick).cloned()
+                {
+                    let id = crate::template::edit::make_outline_from(&mut self.doc, layer);
                     self.selected = Some(id);
                     self.dirty = true;
                     crate::document::shape::sync(ctx, &mut self.doc, true);
@@ -1635,15 +1653,22 @@ impl ArtworkApp {
                     self.selected = Some(keep);
                     self.dirty = true;
                 }
-                if !p.cancelable {
-                    let simplifiable = crate::template::edit::polygon_choices(&self.doc).len();
-                    if let Some(editing) = &mut self.editing {
-                        editing.offer_simplify = simplifiable;
-                    }
-                }
+                self.outline_picked();
             }
             // Canceled (an SVG file's shapes): nothing was added.
             _ => {}
+        }
+    }
+
+    /// The question which shape is the outline is over: the offer to simplify the
+    /// polygons, held back while it was asked on opening, comes now, once.
+    fn outline_picked(&mut self) {
+        if self
+            .editing
+            .as_mut()
+            .is_some_and(|e| std::mem::take(&mut e.simplify_after_pick))
+        {
+            self.offer_simplify();
         }
     }
 
@@ -1924,12 +1949,14 @@ pub(super) fn outline_step(
 /// Asks which shape of outline group `p.group` is the outline, in a bar at the bottom of
 /// the canvas as Import shapes asks for the panel's outline: the shape picked (or under the
 /// pointer) drawn dotted, all of them brought into view the first time. Returns the answer:
-/// Done (Enter), or Cancel (Esc) when `p.cancelable`.
+/// Done (Enter), or Cancel (Esc) when `p.cancelable`; not the keys while `typing` (a text
+/// field had the keyboard as the frame began: the Enter or Esc that leaves it is its).
 pub(super) fn shape_outline_step(
     ctx: &egui::Context,
     p: &mut ShapeOutlinePick,
     canvas: &mut crate::ui::canvas::CanvasState,
     doc: &crate::document::Document,
+    typing: bool,
 ) -> Option<ChoiceAct> {
     // The shapes offered: an SVG file's, kept aside, or the outline group's.
     let layers: Vec<Option<&crate::document::Layer>> = if p.pending.is_empty() {
@@ -1967,7 +1994,7 @@ pub(super) fn shape_outline_step(
         .show(ctx, |ui| {
             (act, hovered) = shape_outline_bar(ui, &labels, &mut p.pick, p.cancelable);
         });
-    if act.is_none() && !ctx.egui_wants_keyboard_input() {
+    if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
         ctx.input(|i| {
             if p.cancelable && i.key_pressed(egui::Key::Escape) {
                 act = Some(ChoiceAct::Cancel);
@@ -2059,14 +2086,15 @@ fn shape_outline_bar(
 /// Keeps the question which shape is the outline in step with the document: asked
 /// (not cancelable) while an outline group of several shapes is there, an older
 /// template's or one Undo brought back; its shapes read again. A group left with one
-/// shape makes it the outline; one left with none, or gone, ends the question. An SVG
-/// file's shapes, kept aside, aren't in the document: left as they are.
+/// shape makes it the outline; one left with none is taken away (no outline, which
+/// Outline adds again); gone, it ends the question. An SVG file's shapes, kept aside,
+/// aren't in the document: left as they are. Whether it ended the question.
 pub(super) fn sync_outline_pick(
     doc: &mut crate::document::Document,
     pick: &mut Option<ShapeOutlinePick>,
-) {
+) -> bool {
     if pick.as_ref().is_some_and(|p| p.cancelable) {
-        return;
+        return false;
     }
     match crate::template::edit::outline_to_pick(doc) {
         Some((group, shapes)) => match pick {
@@ -2092,19 +2120,27 @@ pub(super) fn sync_outline_pick(
             // Asked about, and left with one shape (the others deleted meanwhile): it is
             // the outline.
             let Some(p) = pick.take() else {
-                return;
+                return false;
             };
-            let only = (doc.node(p.group).and_then(Node::as_group)).and_then(|g| {
+            let left = (doc.node(p.group).and_then(Node::as_group)).map(|g| {
                 match g.children.as_slice() {
                     [Node::Layer(l)] => Some(l.id),
                     _ => None,
                 }
+                .ok_or(g.children.is_empty())
             });
-            if let Some(id) = only {
-                crate::template::edit::keep_outline(doc, p.group, id);
+            match left {
+                Some(Ok(id)) => {
+                    crate::template::edit::keep_outline(doc, p.group, id);
+                }
+                // Left empty: no outline, as such a group opens.
+                Some(Err(true)) => doc.layers.retain(|n| n.id() != p.group),
+                _ => {}
             }
+            return true;
         }
     }
+    false
 }
 
 /// The bar of **Import shapes**' question: which of `options` (the paths that could be the
@@ -3034,14 +3070,23 @@ mod tests {
         assert!(!p.cancelable);
         assert_eq!(p.shapes.len(), 2);
         // A shape deleted meanwhile: the one left is the outline, nothing to ask.
+        assert!(!sync_outline_pick(&mut doc, &mut pick));
         doc.remove(circle);
-        sync_outline_pick(&mut doc, &mut pick);
+        assert!(sync_outline_pick(&mut doc, &mut pick));
         assert!(pick.is_none());
         assert_eq!(crate::template::edit::outline_layer(&doc), Some(outline));
         // Undo brings the group back: asked again.
-        doc = snapshot;
+        doc = snapshot.clone();
         sync_outline_pick(&mut doc, &mut pick);
         assert!(pick.is_some());
+        // Every shape deleted meanwhile: the empty group goes too, no outline is left,
+        // and Outline can add one again.
+        doc.remove(circle);
+        doc.remove(outline);
+        assert!(sync_outline_pick(&mut doc, &mut pick));
+        assert!(pick.is_none());
+        assert!(doc.node(group).is_none());
+        assert!(crate::template::edit::outline_layer(&doc).is_none());
         std::fs::remove_dir_all(&entry_dir).ok();
     }
 
@@ -3077,7 +3122,7 @@ mod tests {
             };
             let mut act = None;
             let mut out = ctx.run_ui(input, |ui| {
-                act = shape_outline_step(ui.ctx(), p, canvas, &doc)
+                act = shape_outline_step(ui.ctx(), p, canvas, &doc, false)
             });
             out.textures_delta.clear();
             let texts: Vec<String> = (out.shapes.iter())
@@ -3108,6 +3153,18 @@ mod tests {
         assert_eq!(canvas.proposed.len(), 1);
         // Esc does nothing; Enter goes on.
         let (act, _) = frame(&mut p, &mut canvas, vec![key(egui::Key::Escape)]);
+        assert!(act.is_none());
+        // Not the Enter that ends typing in a field.
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![key(egui::Key::Enter)],
+            ..Default::default()
+        };
+        let mut act = None;
+        let mut out = ctx.run_ui(input, |ui| {
+            act = shape_outline_step(ui.ctx(), &mut p, &mut canvas, &doc, true)
+        });
+        out.textures_delta.clear();
         assert!(act.is_none());
         let (act, _) = frame(&mut p, &mut canvas, vec![key(egui::Key::Enter)]);
         assert_eq!(act, Some(ChoiceAct::Next));

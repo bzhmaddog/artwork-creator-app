@@ -367,7 +367,7 @@ impl ArtworkApp {
     /// menu): made at once, centered as a new shape; a polygon drawn point by point on the
     /// canvas; a path read from an SVG file, asked for.
     pub(super) fn add_outline(&mut self, ctx: &egui::Context, kind: ShapeKind) {
-        if self.editing.is_none() || crate::template::edit::outline_layer(&self.doc).is_some() {
+        if self.editing.is_none() || self.has_outline() {
             return;
         }
         if kind == ShapeKind::Path {
@@ -399,16 +399,34 @@ impl ArtworkApp {
         shape::sync(ctx, &mut self.doc, true);
     }
 
+    /// The template has an outline, or one is on its way: the shape picked among an SVG
+    /// file's, or a polygon waiting for its first point. Outline adds no other.
+    pub(super) fn has_outline(&self) -> bool {
+        crate::template::edit::outline_layer(&self.doc).is_some()
+            || crate::template::edit::outline_to_pick(&self.doc).is_some()
+            || self
+                .editing
+                .as_ref()
+                .is_some_and(|e| e.outline_pick.is_some())
+            || self.canvas.drawing.as_ref().is_some_and(|d| d.outline)
+    }
+
     /// Makes the template's outline from the SVG file at `path`: its shape, or the one
     /// of its shapes the user picks (see [Self::template_outline_pick_bar]).
     pub(super) fn add_outline_svg(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        if self.editing.is_none() || crate::template::edit::outline_layer(&self.doc).is_some() {
+        if self.editing.is_none() || self.has_outline() {
             return;
         }
         use crate::template::edit::OutlineImport;
         let (page, center) = (self.doc.page_mm(), self.doc.page_center());
-        let doc = &mut self.doc;
-        match crate::files::svg_import::import(path, page, center, &mut || doc.alloc_id()) {
+        // Ids of their own, not the document's: the shape kept gets one when it is added
+        // (see `outline_from_import`), so nothing changes until then, not even for Undo.
+        let mut scratch = 0;
+        let mut new_id = || {
+            scratch += 1;
+            scratch
+        };
+        match crate::files::svg_import::import(path, page, center, &mut new_id) {
             Ok(imported) => {
                 match crate::template::edit::outline_from_import(&mut self.doc, imported.nodes) {
                     OutlineImport::Made(id) => self.selected = Some(id),

@@ -468,7 +468,8 @@ Import shapes are there too.
   on the canvas. It is grayed out once the template has one: a template has a single
   outline. A new template has none. Path... reads the file's shape; when it has several,
   the bar described below asks which is the outline (**Cancel**, Esc, adds nothing), and
-  when it has none, a message says so. Holes shapes are added from the canvas' tool bar
+  when it has none, a message says so. Outline stays grayed out while that question is
+  asked, or while an outline polygon waits for its first point. Holes shapes are added from the canvas' tool bar
   (see [Template tool bar](#template-tool-bar)); nothing goes into the outline: Add shape
   is grayed out while it is selected, and shapes can't be dropped on it. A copy of the
   outline (Duplicate, Paste) is a plain shape, in no element, not a second outline.
@@ -477,8 +478,11 @@ Import shapes are there too.
   canvas as Import shapes asks for the panel's outline: "Which shape is the template's
   outline?", each shape by its name and size, the one picked (or under the pointer) drawn
   dotted and all brought into view. **Done** (Enter) keeps it and deletes the others;
-  it can't be canceled (Esc does nothing). The template is then modified, to be saved.
-  An outline holding no shape opens as no outline.
+  it can't be canceled (Esc does nothing). The Enter or Esc that ends typing in a field
+  is the field's, not the bar's. Moving or deleting its shapes meanwhile answers it: the
+  one left is the outline, and with none left the template has no outline. The template
+  is then modified, to be saved, and the offer to simplify its polygons comes once it is
+  answered. An outline holding no shape opens as no outline.
 - Beside it, **Detect shapes** (a magic wand) finds the outline and holes on the
   reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
   without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
@@ -1733,6 +1737,8 @@ The default keys:
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
 | Import shapes: go on with the outline picked | Enter, or Next |
 | Import shapes: add nothing | Esc, or Cancel |
+| Which shape is the template's outline: keep the one picked | Enter, or Done |
+| Which shape is the template's outline (an SVG file's shapes): add none | Esc, or Cancel |
 | Keep the reference's scale line level or plumb | Shift while placing its second point or dragging a point |
 | Place the reference's scale line without snapping | Alt while placing its second point or dragging a point |
 | Draw the reference's scale line or circle | Two clicks, or a drag from the first point to the second |

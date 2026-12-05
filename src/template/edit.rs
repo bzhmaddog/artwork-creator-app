@@ -1268,6 +1268,13 @@ pub fn make_outline(doc: &mut Document, mut layer: Layer) -> u64 {
     id
 }
 
+/// Makes `layer`, read from a file with ids not `doc`'s, the outline, with an id of
+/// `doc`'s. Returns it.
+pub fn make_outline_from(doc: &mut Document, mut layer: Layer) -> u64 {
+    layer.id = doc.alloc_id();
+    make_outline(doc, layer)
+}
+
 /// What became of the shapes of an SVG file read to make the outline (Outline > Path
 /// from an SVG file, see [outline_from_import]).
 pub enum OutlineImport {
@@ -1280,8 +1287,9 @@ pub enum OutlineImport {
     NoShape,
 }
 
-/// Makes the outline from `nodes`, an SVG file's shapes and groups: its one shape; or,
-/// when it has several, gives them back (out of their groups) for the user to pick one.
+/// Makes the outline from `nodes`, an SVG file's shapes and groups: its one shape, given
+/// an id of `doc`'s; or, when it has several, gives them back (out of their groups) for
+/// the user to pick one, their ids not `doc`'s (see [make_outline_from]).
 pub fn outline_from_import(doc: &mut Document, nodes: Vec<Node>) -> OutlineImport {
     let mut found = Vec::new();
     for node in &nodes {
@@ -1293,7 +1301,7 @@ pub fn outline_from_import(doc: &mut Document, nodes: Vec<Node>) -> OutlineImpor
         .collect();
     match shapes.len() {
         0 => OutlineImport::NoShape,
-        1 => OutlineImport::Made(make_outline(doc, shapes.remove(0))),
+        1 => OutlineImport::Made(make_outline_from(doc, shapes.remove(0))),
         _ => OutlineImport::Pick(shapes),
     }
 }
@@ -1679,11 +1687,13 @@ pub(crate) mod tests {
         assert!(doc.layers.is_empty());
         // One shape: the outline at once.
         let mut doc = new_document(TemplateConfig::default());
-        let a = shape::new_layer(doc.alloc_id(), ShapeKind::Rectangle, [100.0, 100.0]);
-        let id = a.id;
+        // The file's id isn't the document's: the outline gets one of the document's.
+        let a = shape::new_layer(1, ShapeKind::Rectangle, [100.0, 100.0]);
+        let next = doc.next_id;
         let made = outline_from_import(&mut doc, vec![Node::Layer(Box::new(a))]);
-        assert!(matches!(made, OutlineImport::Made(m) if m == id));
-        assert_eq!(outline_layer(&doc), Some(id));
+        assert!(matches!(made, OutlineImport::Made(m) if m == next));
+        assert_eq!(doc.next_id, next + 1);
+        assert_eq!(outline_layer(&doc), Some(next));
         // None: nothing added.
         let mut doc = new_document(TemplateConfig::default());
         assert!(matches!(

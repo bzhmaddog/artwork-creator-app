@@ -83,6 +83,10 @@ pub struct LayersPanel {
     pub keys: HashMap<Command, String>,
     /// A template is edited: only shapes are added, into its elements.
     pub template_mode: bool,
+    /// The edited template's outline is on its way (a shape to pick among an SVG file's,
+    /// a polygon waiting for its first point): Outline is grayed out as when it has one.
+    /// Set by the app.
+    pub outline_coming: bool,
     /// The layer list was clicked last: Up and Down step through its rows.
     pub list_focused: bool,
     /// Scroll the list to the selected row, chosen with the keyboard.
@@ -391,10 +395,11 @@ pub fn show(
         if state.template_mode {
             let button = tool_icon(ui, Tool::AddElement, true, tr!("ADD_ELEMENT_HINT"));
             // A template has one outline.
-            let has_outline = doc
-                .layers
-                .iter()
-                .any(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline));
+            let has_outline = state.outline_coming
+                || doc
+                    .layers
+                    .iter()
+                    .any(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline));
             egui::Popup::menu(&button).show(|ui| {
                 for kind in ElementKind::ALL {
                     // The outline is a single shape: its menu lists the kinds it can be.
