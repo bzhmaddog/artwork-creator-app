@@ -719,7 +719,18 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   asks "Which shape is the panel's trim line?" among the five largest, the one enclosing
   the most others picked to start with; the one picked, or the one under the pointer,
   is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
-  (Esc) adds nothing. The holes are the paths inside the trim line; those outside it,
+  (Esc) adds nothing. When the trim line then runs the other way from the template's
+  page (portrait on a landscape page, or landscape on a portrait one; a square one, or
+  a square page, never), the same bar asks "Turn the drawing?", saying which runs which
+  way: **Not turned**, **90° clockwise** (picked to start with), **180°** or **90°
+  counterclockwise**, as seen on the canvas, around the trim line's middle. The turn
+  picked, or the one under the pointer, is shown at once: the drawing shown as the
+  reference (see below) turns, and the trim line and its holes are drawn dotted where
+  they would go (all that shows when the template has a reference of its own, which
+  doesn't turn); every turn is brought into view. **Next** (Enter) goes on with the
+  drawing turned, **Cancel** (Esc) adds nothing. A rectangle is made unturned whatever
+  side it was drawn from: a turned panel's trim line comes in as a plain rectangle. The
+  holes are the paths inside the trim line; those outside it,
   those inside a hole (a button's cap drawn in it), and those under 2.5 mm across (text
   drawn as paths), as Detect shapes leaves them out, are left out, and the toast counts
   them. Each shape is made what it draws when it is exactly a circle or a rectangle
@@ -1783,6 +1794,7 @@ The default keys:
 | Detect shapes: add nothing | Esc, or Cancel |
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
 | Import shapes: go on with the trim line picked | Enter, or Next |
+| Import shapes: go on with the drawing turned as picked | Enter, or Next |
 | Import shapes: add nothing | Esc, or Cancel |
 | Which shape is the template's trim line: keep the one picked | Enter, or Done |
 | Which shape is the template's trim line (an SVG file's shapes): add none | Esc, or Cancel |

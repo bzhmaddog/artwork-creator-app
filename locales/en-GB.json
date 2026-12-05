@@ -66,6 +66,7 @@
   "TEXT_COLOR": "Colour",
   "TEXT_PATH_RADIUS_HINT": "Radius of the circle the first line's baseline follows. The layer is centred on the circle: snap its centre to a button's anchor to put the text around the button.",
   "TINT_MODE_COLORIZE": "Colourise",
+  "IMPORT_SHAPES_TURN_COUNTERCLOCKWISE": "90° anticlockwise",
   "VARIABLES_EMPTY": "No variables yet. Add one, then use it with a field's fx button, a colour picker or a text's link button.",
   "VARIABLE_KIND_COLOR": "Colour"
 }

@@ -945,6 +945,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rectangle_keeps_the_turn_it_was_saved_with() {
+        // 40 × 20 turned 60° (counter-clockwise, y up), drawn from its long side, as a
+        // template's file saves one: read back as it was, not as another description.
+        let (s, c) = (60f64.to_radians().sin(), 60f64.to_radians().cos());
+        let at = |x: f64, y: f64| [x * c - y * s, x * s + y * c];
+        let p = [at(0.0, 0.0), at(40.0, 0.0), at(40.0, 20.0), at(0.0, 20.0)];
+        let segs: Vec<Seg> = (0..4).map(|i| Seg::Line(p[i], p[(i + 1) % 4])).collect();
+        let Some(Made::Rect { size, rotation, .. }) = rectangle(&segs, frame()) else {
+            panic!();
+        };
+        assert!(
+            (size[0] - 40.0).abs() < 1e-4 && (size[1] - 20.0).abs() < 1e-4,
+            "{size:?}"
+        );
+        assert!((rotation + 60.0).abs() < 1e-4, "{rotation}");
+    }
+
+    #[test]
     fn rectangles_are_recognized_rounded_or_not() {
         let sq = |a: V, b: V| Seg::Line(a, b);
         let plain = vec![

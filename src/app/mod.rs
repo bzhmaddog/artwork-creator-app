@@ -7,6 +7,7 @@ mod panels;
 mod project_template;
 mod template_edit;
 mod template_import;
+mod template_turn;
 mod version_check;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
@@ -332,6 +333,9 @@ struct TemplateEditing {
     import_mode: Option<crate::template::edit::DetectMode>,
     /// Import shapes asks which of the drawing's paths is the outline.
     import_outline: Option<template_edit::OutlinePick>,
+    /// Import shapes asks how to turn the drawing, its trim line running the other way
+    /// from the page.
+    import_turn: Option<template_turn::TurnPick>,
     /// Import shapes shows the drawing it reads as the reference while it runs, the
     /// template having none: its layer id. Taken off when the import is canceled; once
     /// the shapes are added, `ask_keep_reference` asks whether to keep it. No undo step is
@@ -949,6 +953,7 @@ impl eframe::App for ArtworkApp {
         self.template_keep_reference_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
+        self.template_import_turn_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);

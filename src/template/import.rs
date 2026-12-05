@@ -450,6 +450,70 @@ pub fn prepare(items: Vec<Item>) -> Imported {
     }
 }
 
+/// A rectangle of `size` turned `rotation` degrees, described turned as little as it can be
+/// (at most 45°): a half turn is none, a quarter turn its sides swapped. A drawing's
+/// rectangle drawn from any side, or turned by **Import shapes**, comes in unturned.
+fn unturned(mut size: P2, rotation: f32) -> (P2, f32) {
+    let mut r = rotation.rem_euclid(180.0);
+    if r > 90.0 {
+        r -= 180.0;
+    }
+    if r.abs() > 45.0 {
+        r -= 90.0f32.copysign(r);
+        size.swap(0, 1);
+    }
+    (size, r + 0.0)
+}
+
+/// A quarter turn of a drawing, as seen on the canvas: how **Import shapes** turns one
+/// drawn the other way from the template's page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Turn {
+    #[default]
+    None,
+    Clockwise,
+    Half,
+    Counterclockwise,
+}
+
+impl Turn {
+    /// Every turn, in the order they are offered.
+    pub const ALL: [Turn; 4] = [
+        Turn::None,
+        Turn::Clockwise,
+        Turn::Half,
+        Turn::Counterclockwise,
+    ];
+
+    /// Clockwise on the canvas, in degrees, as `Transform::rotation_deg` counts them.
+    pub fn degrees(self) -> f32 {
+        90.0 * f32::from(self.quarters())
+    }
+
+    /// Clockwise quarter turns.
+    fn quarters(self) -> u8 {
+        match self {
+            Turn::None => 0,
+            Turn::Clockwise => 1,
+            Turn::Half => 2,
+            Turn::Counterclockwise => 3,
+        }
+    }
+}
+
+/// `p` turned clockwise on the canvas (points y up) by `quarters` quarter turns around
+/// `c`, exactly.
+fn turn_point(p: V, c: V, quarters: u8) -> V {
+    let (x, y) = (p[0] - c[0], p[1] - c[1]);
+    let [x, y] = match quarters % 4 {
+        0 => [x, y],
+        1 => [y, -x],
+        2 => [-x, -y],
+        _ => [-y, x],
+    };
+    [c[0] + x, c[1] + y]
+}
+
 impl Imported {
     /// The frame placing the middle of path `outline`'s bounds at `at` on the page.
     fn frame(&self, outline: usize, at: P2) -> Frame {
@@ -471,6 +535,68 @@ impl Imported {
             ((lo[0] + hi[0]) / 2.0) as f32,
             (-(lo[1] + hi[1]) / 2.0) as f32,
         ])
+    }
+
+    /// The drawing turned by `turn` around the middle of path `about`'s bounds, its paths
+    /// in the same order (indexes stay valid). Out of range: the same.
+    pub fn turned(&self, about: usize, turn: Turn) -> Imported {
+        let q = turn.quarters();
+        let Some(ring) = self.rings.get(about).filter(|_| q != 0) else {
+            return self.clone();
+        };
+        let (lo, hi) = bounds(ring);
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let f = |p: V| turn_point(p, c, q);
+        let seg = |s: &Seg| match *s {
+            Seg::Line(a, b) => Seg::Line(f(a), f(b)),
+            Seg::Arc { c, r, a0, sweep } => Seg::Arc {
+                c: f(c),
+                r,
+                a0: a0 - f64::from(q) * std::f64::consts::FRAC_PI_2,
+                sweep,
+            },
+            Seg::Cubic(p) => Seg::Cubic(p.map(f)),
+        };
+        let items = (self.items.iter())
+            .map(|item| match item {
+                Item::Outline { segs, closed } => Item::Outline {
+                    segs: segs.iter().map(seg).collect(),
+                    closed: *closed,
+                },
+                Item::Circle { c, r } => Item::Circle { c: f(*c), r: *r },
+                Item::Point(p) => Item::Point(f(*p)),
+            })
+            .collect();
+        Imported {
+            items,
+            rings: (self.rings.iter())
+                .map(|r| r.iter().map(|p| f(*p)).collect())
+                .collect(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether path `i`'s box is taller than wide (`Some(true)`) or wider than tall;
+    /// None when square (within 0.01 mm) or out of range.
+    pub fn is_portrait(&self, i: usize) -> Option<bool> {
+        let (lo, hi) = bounds(self.rings.get(i)?);
+        let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+        ((w - h).abs() > 0.01).then_some(h > w)
+    }
+
+    /// Path `outline` and the holes [Self::shapes] would take, in short lines, placed as
+    /// it places them (`outline`'s middle at `at`), on the page (y down): what a preview
+    /// draws.
+    pub fn outlines(&self, outline: usize, at: P2) -> Vec<Vec<P2>> {
+        if outline >= self.rings.len() {
+            return Vec::new();
+        }
+        let frame = self.frame(outline, at);
+        let (holes, _) = holes_of(&self.rings, outline);
+        std::iter::once(outline)
+            .chain(holes)
+            .map(|i| self.rings[i].iter().map(|p| frame.page(*p)).collect())
+            .collect()
     }
 
     /// Each path offered as the outline, as it would be made, placed where [Self::shapes]
@@ -548,6 +674,7 @@ impl Imported {
                 rotation,
                 radius,
             } => {
+                let (size, rotation) = unturned(size, rotation);
                 return vec![Placed::Rect {
                     center,
                     size,
@@ -967,5 +1094,83 @@ mod tests {
     fn a_file_of_another_kind_is_refused() {
         let path = written("panel.dxf", b"0\nEOF\n");
         assert!(read(&path).is_err());
+    }
+
+    fn rect_item(lo: V, hi: V) -> Item {
+        let c = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        Item::Outline {
+            segs: (0..4).map(|i| Seg::Line(c[i], c[(i + 1) % 4])).collect(),
+            closed: true,
+        }
+    }
+
+    fn near_p(a: P2, b: P2) -> bool {
+        (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+    }
+
+    /// A portrait 60 × 100 mm panel (y up) with a 10 mm hole 15 mm from its left and
+    /// 20 mm from its top.
+    fn portrait_panel() -> Imported {
+        prepare(vec![
+            rect_item([0.0, 0.0], [60.0, 100.0]),
+            Item::Circle {
+                c: [15.0, 80.0],
+                r: 5.0,
+            },
+        ])
+    }
+
+    #[test]
+    fn a_drawing_turns_around_its_trim_line() {
+        let read = portrait_panel();
+        let outline = read.candidates[0];
+        assert_eq!(read.is_portrait(outline), Some(true));
+        for (turn, size, hole) in [
+            (Turn::None, [60.0, 100.0], [-15.0, -30.0]),
+            (Turn::Clockwise, [100.0, 60.0], [30.0, -15.0]),
+            (Turn::Half, [60.0, 100.0], [15.0, 30.0]),
+            (Turn::Counterclockwise, [100.0, 60.0], [-30.0, 15.0]),
+        ] {
+            let t = read.turned(outline, turn);
+            assert_eq!(t.candidates, read.candidates);
+            let found = t.shapes(outline, [0.0, 0.0]);
+            let got = found.outline.as_ref().unwrap().dimensions_box();
+            assert!(near_p(got, size), "{turn:?} {got:?}");
+            // On the page, y down.
+            let got = found.groups[0][0].center();
+            assert!(near_p(got, hole), "{turn:?} {got:?}");
+        }
+        let turned = read.turned(outline, Turn::Clockwise);
+        assert_eq!(turned.is_portrait(outline), Some(false));
+    }
+
+    #[test]
+    fn a_square_trim_line_has_no_orientation() {
+        let read = prepare(vec![rect_item([0.0, 0.0], [50.0, 50.0])]);
+        assert_eq!(read.is_portrait(read.candidates[0]), None);
+        assert_eq!(read.is_portrait(99), None);
+    }
+
+    #[test]
+    fn the_outlines_shown_are_the_trim_line_and_its_holes_where_they_go() {
+        let read = portrait_panel();
+        let outline = read.candidates[0];
+        let rings = read
+            .turned(outline, Turn::Clockwise)
+            .outlines(outline, [100.0, 50.0]);
+        assert_eq!(rings.len(), 2);
+        let b = crate::template::edit::bounds(rings[0].iter().copied()).unwrap();
+        assert!(
+            near_p(b.0, [50.0, 20.0]) && near_p(b.1, [150.0, 80.0]),
+            "{b:?}"
+        );
+        let h = crate::template::edit::bounds(rings[1].iter().copied()).unwrap();
+        assert!(
+            near_p(
+                [(h.0[0] + h.1[0]) / 2.0, (h.0[1] + h.1[1]) / 2.0],
+                [130.0, 35.0]
+            ),
+            "{h:?}"
+        );
     }
 }
