@@ -1033,6 +1033,7 @@ mod tests {
             id: "cosmox-t16".into(),
             version: "1.0".into(),
             fingerprint: String::new(),
+            verified: false,
         });
         imported.rename(&imported_name("T16")).unwrap();
         assert_eq!(imported.name, named);
@@ -1063,6 +1064,7 @@ mod tests {
             id: "cosmox-t16".into(),
             version: "1.0".into(),
             fingerprint: String::new(),
+            verified: false,
         });
         make_editable_copy(&mut downloaded, &templates).unwrap();
         assert_eq!(downloaded.name, imported_name("T16"));

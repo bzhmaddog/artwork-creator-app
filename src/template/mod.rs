@@ -144,6 +144,12 @@ pub struct TemplateConfig {
     /// Which version of the template this is ("1.2"), shown to tell copies apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// This version was printed and checked on the controller: it fits. Tied to
+    /// `version`: the template properties clear it when the version changes. Not
+    /// written when false. An installed template's repository can say so too
+    /// (`repository::Source::verified`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub verified: bool,
     /// The template this one was made from, for a copy. One lacking its name or version
     /// is ignored.
     #[serde(
@@ -216,6 +222,10 @@ pub struct ReferenceConfig {
 
 fn full() -> f32 {
     1.0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn shown() -> bool {
@@ -441,6 +451,16 @@ impl TemplateEntry {
             Some(v) => format!("{v} - {}", self.name),
             None => self.name.clone(),
         }
+    }
+
+    /// Its version was printed and checked on the controller, as its `template.json`
+    /// says or, for one installed from a repository, as the repository said when it was
+    /// installed (its `source.json`: a version can be marked there after its release).
+    pub fn verified(&self) -> bool {
+        self.config.verified
+            || (self.origin == Origin::Installed
+                && crate::template::repository::Source::read(&self.folder)
+                    .is_some_and(|s| s.verified))
     }
 
     /// Path of the folder's `template.json`.
@@ -1510,6 +1530,46 @@ pub(crate) mod tests {
         let e = fixture();
         assert!(e.config_error.is_none(), "{:?}", e.config_error);
         assert_eq!(e.name, "Test stick");
+    }
+
+    #[test]
+    fn verified_comes_from_template_json_or_for_an_installed_one_its_source() {
+        let mut config = TemplateConfig::default();
+        assert!(!serde_json::to_string(&config).unwrap().contains("verified"));
+        config.verified = true;
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r#""verified":true"#), "{json}");
+        assert!(
+            serde_json::from_str::<TemplateConfig>(&json)
+                .unwrap()
+                .verified
+        );
+        // One installed from a repository: as its template.json or its source.json says.
+        let dir = std::env::temp_dir().join(format!("artwork-verified-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = t16();
+        assert!(!t.verified());
+        t.config.verified = true;
+        assert!(t.verified());
+        t.origin = Origin::Installed;
+        t.folder = dir.clone();
+        assert!(t.verified());
+        t.config.verified = false;
+        assert!(!t.verified());
+        let mut source = crate::template::repository::Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "cosmox-t16".into(),
+            version: "1.0".into(),
+            fingerprint: String::new(),
+            verified: true,
+        };
+        source.write(&dir).unwrap();
+        t.config.verified = false;
+        assert!(t.verified());
+        source.verified = false;
+        source.write(&dir).unwrap();
+        assert!(!t.verified());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
