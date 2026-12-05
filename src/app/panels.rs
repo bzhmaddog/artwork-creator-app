@@ -285,6 +285,9 @@ impl ArtworkApp {
         if let Some(edit) = out.edit {
             self.edit(ctx, edit);
         }
+        if let Some(kind) = out.add_outline {
+            self.add_outline(ctx, kind);
+        }
         if let Some(kind) = out.add_element {
             let id = crate::template::edit::add_element(&mut self.doc, kind);
             self.selected = Some(id);

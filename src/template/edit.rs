@@ -144,8 +144,8 @@ fn set_page(doc: &mut Document, size: P2) {
     };
 }
 
-/// A new template's document, of settings `config`: an empty outline element, on an A3
-/// page unless they say otherwise.
+/// A new template's document, of settings `config`: no element yet (the outline is added
+/// from the Element button), on an A3 page unless they say otherwise.
 pub fn new_document(config: TemplateConfig) -> Document {
     let mut doc = Document::default();
     let margin = 2.0 * MARGIN_MM as f32;
@@ -156,14 +156,6 @@ pub fn new_document(config: TemplateConfig) -> Document {
         reference: None,
     }));
     place(&mut doc);
-    let kind = ElementKind::Outline;
-    let g = element_group(
-        &mut doc,
-        kind,
-        translate(kind.label()).to_owned(),
-        kind.default_color(),
-    );
-    doc.layers.push(Node::Group(g));
     doc
 }
 
@@ -256,6 +248,13 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
     ];
     // The first element at the top of the list: the last in the stack.
     for (src, items) in read.into_iter().rev() {
+        // An outline drawn in pieces (CAD's lines and arcs) is one shape, as
+        // `template::load` makes it.
+        let items = if src.kind == ElementKind::Outline {
+            join_pieces(items)
+        } else {
+            items
+        };
         let color = src.color.unwrap_or_else(|| src.kind.default_color());
         let mut g = element_group(&mut doc, src.kind, translate(&src.name).to_owned(), color);
         for (id, item) in &items {
@@ -271,6 +270,20 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
             }
         }
         doc.layers.push(Node::Group(g));
+    }
+    // The outline is a shape of its own: its group's one shape. A group of none is no
+    // outline; one of several waits for the user to pick (see `outline_to_pick`).
+    let outline = doc.layers.iter().find_map(|n| {
+        n.as_group()
+            .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
+            .map(|g| (g.id, g.children.iter().map(Node::id).collect::<Vec<_>>()))
+    });
+    match outline {
+        Some((group, shapes)) if shapes.is_empty() => doc.layers.retain(|n| n.id() != group),
+        Some((group, shapes)) if shapes.len() == 1 => {
+            keep_outline(&mut doc, group, shapes[0]);
+        }
+        _ => {}
     }
     // At the top of the list, in sight.
     for item in &orphans {
@@ -400,24 +413,29 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     let doc = &doc;
     // Every layer must be a shape in an element.
     let mut stray = Vec::new();
-    let mut elements: Vec<(&Group, Vec<&Layer>)> = Vec::new();
+    // Each element: its name, its tag and its shapes.
+    let mut elements: Vec<(&str, ElementTag, Vec<&Layer>)> = Vec::new();
     for node in doc.layers.iter().rev() {
         if is_reference(doc, node.id()) {
             continue;
         }
         let mut layers = Vec::new();
         layers_of(node, &mut layers);
-        match node {
-            Node::Group(g) if g.element.is_some() => {
+        match node.element() {
+            Some(tag) => {
                 stray.extend(
                     layers
                         .iter()
                         .filter(|l| l.shape.is_none())
                         .map(|l| l.name.clone()),
                 );
-                elements.push((g, layers));
+                let name = match node {
+                    Node::Group(g) => g.name.as_str(),
+                    Node::Layer(l) => l.name.as_str(),
+                };
+                elements.push((name, tag, layers));
             }
-            _ => stray.extend(layers.iter().map(|l| l.name.clone())),
+            None => stray.extend(layers.iter().map(|l| l.name.clone())),
         }
     }
     if !stray.is_empty() {
@@ -425,7 +443,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     }
     let has_lines = elements
         .iter()
-        .any(|(_, layers)| layers.iter().any(|l| l.shape.is_some()));
+        .any(|(_, _, layers)| layers.iter().any(|l| l.shape.is_some()));
     if !has_lines {
         return Err(tr!("TEMPLATE_HAS_NO_LINES").to_owned());
     }
@@ -447,7 +465,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     let one_piece = |l: &Layer| geom::layer_items(l).len() == 1;
     let mut shape_ids = std::collections::BTreeMap::new();
     let mut used = std::collections::HashSet::new();
-    for l in elements.iter().flat_map(|(_, layers)| layers) {
+    for l in elements.iter().flat_map(|(_, _, layers)| layers) {
         if one_piece(l)
             && let Some(id) = known.get(&l.id)
             && used.insert(id.clone())
@@ -455,16 +473,15 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             shape_ids.insert(l.id, id.clone());
         }
     }
-    for (g, layers) in elements {
-        let Some(tag) = g.element else { continue };
-        let id = group_id(&g.name, &ids);
+    for (name, tag, layers) in elements {
+        let id = group_id(name, &ids);
         ids.push(id.clone());
         let [r, gr, b] = tag.color;
         configs.push(ElementConfig {
             kind: tag.kind,
             id: Some(id.clone()),
             dxf: None,
-            name: Some(g.name.clone()),
+            name: Some(name.to_owned()),
             color: Some(format!("#{r:02x}{gr:02x}{b:02x}")),
         });
         let mut items = Vec::new();
@@ -492,7 +509,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             item_ids.extend(std::iter::repeat_n(shape_id, mine.len()));
             items.extend(mine);
         }
-        drawn.push((g, tag, items, item_ids));
+        drawn.push((name, tag, items, item_ids));
     }
     // Where the SVG's top-left corner (that of all its items) is on the page.
     let origin = geom::items_bounds(drawn.iter().flat_map(|(_, _, i, _)| i))
@@ -500,13 +517,15 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     let svg: Vec<template_svg::Element> = drawn
         .into_iter()
         .zip(&ids)
-        .map(|((g, tag, items, shape_ids), id)| template_svg::Element {
-            id,
-            name: &g.name,
-            color: tag.color,
-            items,
-            ids: shape_ids,
-        })
+        .map(
+            |((name, tag, items, shape_ids), id)| template_svg::Element {
+                id,
+                name,
+                color: tag.color,
+                items,
+                ids: shape_ids,
+            },
+        )
         .collect();
     template_svg::write(&folder.join(SVG_FILE), &svg)?;
     let mut new = config.clone();
@@ -623,10 +642,7 @@ pub fn sync(doc: &mut Document) -> bool {
         if Some(node.id()) == reference {
             continue;
         }
-        let color = match node {
-            Node::Group(g) => g.element.map_or(ORPHAN_COLOR, |t| t.color),
-            Node::Layer(_) => ORPHAN_COLOR,
-        };
+        let color = node.element().map_or(ORPHAN_COLOR, |t| t.color);
         node.for_each_layer_mut(&mut |l| changed |= give_look(l, color));
     }
     changed
@@ -640,17 +656,15 @@ pub fn is_orphan(doc: &Document, id: u64) -> bool {
         && doc
             .layers
             .iter()
-            .any(|n| n.id() == id && n.as_group().is_none_or(|g| g.element.is_none()))
+            .any(|n| n.id() == id && n.element().is_none())
 }
 
 /// Whether node `id` may sit in the list at `parent` (the path of its group, empty for
 /// the top of the list): an element only at the top, anything else only inside an
-/// element. Shapes thus move from an element to another, never out of them.
+/// element group (the outline shape holds nothing). Shapes thus move from an element to
+/// another, never out of them.
 pub fn fits_in(doc: &Document, id: u64, parent: &[usize]) -> bool {
-    let is_element = doc
-        .node(id)
-        .and_then(Node::as_group)
-        .is_some_and(|g| g.element.is_some());
+    let is_element = doc.node(id).is_some_and(|n| n.element().is_some());
     match parent.first() {
         None => is_element,
         Some(&i) => {
@@ -937,7 +951,7 @@ fn link_sizes(
 pub enum DetectMode {
     /// Keeps them: the shapes found are added to them.
     Add,
-    /// Removes them first: the outline elements are emptied, the holes elements removed.
+    /// Removes them first: the outline and the holes elements are removed.
     Replace,
 }
 
@@ -947,14 +961,16 @@ pub enum DetectMode {
 pub fn polygon_choices(doc: &Document) -> Vec<(u64, template::detect::Choice)> {
     use template::detect::{Choice, Placed};
     let mut out = Vec::new();
-    for g in doc.layers.iter().filter_map(Node::as_group) {
-        let Some(element) = g.element else {
+    for node in &doc.layers {
+        let Some(element) = node.element() else {
             continue;
         };
-        for l in g.children.iter().filter_map(|n| match n {
-            Node::Layer(l) => Some(l),
-            _ => None,
-        }) {
+        // An element group's shapes, or the outline shape itself.
+        let layers: Vec<&Layer> = match node {
+            Node::Group(g) => g.children.iter().filter_map(Node::as_layer).collect(),
+            Node::Layer(l) => vec![l],
+        };
+        for l in layers {
             let polygon = l
                 .shape
                 .as_deref()
@@ -1039,9 +1055,9 @@ pub fn reshape(doc: &mut Document, id: u64, placed: &template::detect::Placed) -
 
 /// Whether one of the template's elements has shapes, which **Detect shapes** asks about.
 pub fn has_shapes(doc: &Document) -> bool {
-    doc.layers.iter().any(|n| {
-        n.as_group()
-            .is_some_and(|g| g.element.is_some() && !g.children.is_empty())
+    doc.layers.iter().any(|n| match n {
+        Node::Group(g) => g.element.is_some() && !g.children.is_empty(),
+        Node::Layer(l) => l.element.is_some(),
     })
 }
 
@@ -1077,10 +1093,11 @@ fn clear_elements(doc: &mut Document) {
         .into_iter()
         .filter(|n| made_by_detection(n) || use_count(doc, n) > 0)
         .collect();
+    // The outline shape goes; an outline group (one still waiting for its shape to be
+    // picked) is emptied.
     doc.layers.retain(|n| {
-        n.as_group()
-            .and_then(|g| g.element)
-            .is_none_or(|t| t.kind == ElementKind::Outline)
+        n.element()
+            .is_none_or(|t| t.kind == ElementKind::Outline && n.as_group().is_some())
     });
     for n in &mut doc.layers {
         if let Some(g) = n.as_group_mut()
@@ -1171,8 +1188,8 @@ pub fn describe_detected(p: &template::detect::Placed) -> String {
     }
 }
 
-/// Adds the shapes **Detect shapes** found: the outline into the outline element (made if
-/// there is none) when it is empty, and each group of holes as a holes element of its
+/// Adds the shapes **Detect shapes** found: the outline as the template's outline (see
+/// [make_outline]) when it has none, and each group of holes as a holes element of its
 /// own, named after its size, at the top of the list.
 pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Added {
     let mut added = Added {
@@ -1181,28 +1198,20 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
         ..Added::default()
     };
     if let Some(outline) = &found.outline {
-        let at = doc.layers.iter().position(|n| {
-            n.as_group()
-                .is_some_and(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
-        });
-        let at = match at {
-            Some(i) => i,
-            None => {
-                add_element(doc, ElementKind::Outline);
-                doc.layers.len() - 1
-            }
-        };
-        // Empty as [keeps_outline] sees it: no shape in it.
-        let id = doc.layers[at].id();
-        if element_bounds(doc, id).is_none() {
+        // Empty as [keeps_outline] sees it: no shape in it. An outline group without
+        // shapes gives way to the shape found.
+        if outline_bounds(doc).is_none() {
+            let empty: Vec<u64> = (doc.layers.iter())
+                .filter(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline))
+                .map(Node::id)
+                .collect();
+            doc.layers.retain(|n| !empty.contains(&n.id()));
             let mut layer = placed_layer(doc, outline);
             added.variables += link_sizes(doc, std::slice::from_mut(&mut layer), outline, |n| {
                 let name = variable_name("outline", "");
                 if n == 1 { name } else { format!("{name}{n}") }
             });
-            if let Some(g) = doc.layers[at].as_group_mut() {
-                g.children.push(Node::Layer(Box::new(layer)));
-            }
+            make_outline(doc, layer);
             added.shapes += 1;
         } else {
             added.outline_kept = true;
@@ -1252,10 +1261,154 @@ pub fn layer_centers(layer: &Layer) -> Vec<P2> {
         .collect()
 }
 
+/// Tags `layer` as the template's outline, named after the element, and puts it at the
+/// top of the list. Returns its id.
+pub fn make_outline(doc: &mut Document, mut layer: Layer) -> u64 {
+    let kind = ElementKind::Outline;
+    layer.element = Some(ElementTag {
+        kind,
+        color: kind.default_color(),
+    });
+    layer.name = translate(kind.label()).to_owned();
+    let id = layer.id;
+    doc.layers.push(Node::Layer(Box::new(layer)));
+    id
+}
+
+/// Makes `layer`, read from a file with ids not `doc`'s, the outline, with an id of
+/// `doc`'s. Returns it.
+pub fn make_outline_from(doc: &mut Document, mut layer: Layer) -> u64 {
+    layer.id = doc.alloc_id();
+    make_outline(doc, layer)
+}
+
+/// `items` with their open outlines whose ends meet joined into longer ones, closed when
+/// they come back to their start (see [geom::join]). A piece joined to others loses its
+/// SVG id, which named it alone.
+fn join_pieces(items: Vec<(Option<String>, geom::Item)>) -> Vec<(Option<String>, geom::Item)> {
+    let is_piece = |i: &geom::Item| matches!(i, geom::Item::Outline { segs, closed: false } if !segs.is_empty());
+    if items.iter().filter(|(_, i)| is_piece(i)).count() < 2 {
+        return items;
+    }
+    let (pieces, mut out): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, i)| is_piece(i));
+    let segs = (pieces.into_iter())
+        .filter_map(|(_, i)| match i {
+            geom::Item::Outline { segs, .. } => Some(segs),
+            _ => None,
+        })
+        .collect();
+    out.extend(geom::join(segs).into_iter().map(|i| (None, i)));
+    out
+}
+
+/// What became of the shapes of an SVG file read to make the outline (Outline > Path
+/// from an SVG file, see [outline_from_import]).
+pub enum OutlineImport {
+    /// Its one shape is the outline, of this id.
+    Made(u64),
+    /// Its shapes, kept aside for the user to pick the outline among them (nothing is
+    /// added until then).
+    Pick(Vec<Layer>),
+    /// It has no shape: nothing was added.
+    NoShape,
+}
+
+/// Makes the outline from `nodes`, an SVG file's shapes and groups: its one shape, given
+/// an id of `doc`'s; or, when it has several, gives them back (out of their groups) for
+/// the user to pick one, their ids not `doc`'s (see [make_outline_from]).
+pub fn outline_from_import(doc: &mut Document, nodes: Vec<Node>) -> OutlineImport {
+    let mut found = Vec::new();
+    for node in &nodes {
+        layers_of(node, &mut found);
+    }
+    let mut shapes: Vec<Layer> = (found.into_iter())
+        .filter(|l| l.shape.is_some())
+        .cloned()
+        .collect();
+    match shapes.len() {
+        0 => OutlineImport::NoShape,
+        1 => OutlineImport::Made(make_outline_from(doc, shapes.remove(0))),
+        _ => OutlineImport::Pick(shapes),
+    }
+}
+
+/// An outline group of several shapes, from a template saved so, waiting for the user to
+/// pick the one that is the outline: its id and its shapes' ids,
+/// top of the list first.
+pub fn outline_to_pick(doc: &Document) -> Option<(u64, Vec<u64>)> {
+    doc.layers.iter().find_map(|n| {
+        let g = n
+            .as_group()
+            .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))?;
+        let shapes: Vec<u64> = g.children.iter().rev().map(Node::id).collect();
+        (shapes.len() >= 2).then_some((g.id, shapes))
+    })
+}
+
+/// Makes shape `keep` of outline group `group` the outline, in the group's place, with
+/// its tag and name; the group's other shapes are deleted. Whether they were that.
+pub fn keep_outline(doc: &mut Document, group: u64, keep: u64) -> bool {
+    use crate::document::variables::use_count;
+    let Some(i) = doc.layers.iter().position(|n| n.id() == group) else {
+        return false;
+    };
+    // The variables in use: those only the deleted shapes used go with them.
+    let names: Vec<String> = doc.variables.iter().map(|v| v.name.clone()).collect();
+    let used: Vec<String> = (names.into_iter())
+        .filter(|n| use_count(doc, n) > 0)
+        .collect();
+    let Some(g) = doc.layers[i]
+        .as_group_mut()
+        .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
+    else {
+        return false;
+    };
+    let Some(at) = (g.children.iter()).position(|n| n.id() == keep && n.as_layer().is_some())
+    else {
+        return false;
+    };
+    let Node::Layer(mut layer) = g.children.remove(at) else {
+        return false;
+    };
+    let gone: Vec<u64> = g.children.iter().map(Node::id).collect();
+    layer.element = g.element;
+    layer.name = std::mem::take(&mut g.name);
+    doc.layers[i] = Node::Layer(layer);
+    if let Some(e) = doc.edited_template.as_deref_mut() {
+        e.shape_ids.retain(|id, _| !gone.contains(id));
+    }
+    let unused: Vec<String> = (used.into_iter())
+        .filter(|n| use_count(doc, n) == 0)
+        .collect();
+    doc.variables.retain(|v| !unused.contains(&v.name));
+    true
+}
+
+/// The outline shape: the top-level shape layer tagged as the outline element.
+pub fn outline_layer(doc: &Document) -> Option<u64> {
+    doc.layers.iter().find_map(|n| match n {
+        Node::Layer(l) if l.element.is_some_and(|t| t.kind == ElementKind::Outline) => Some(l.id),
+        _ => None,
+    })
+}
+
+/// The element group new shapes go into while node `id` is selected: that group, or the
+/// one holding it. None for the outline (it holds nothing, nor does an older template's
+/// outline group waiting for its shape to be picked), a shape in no element or the
+/// reference.
+pub fn shapes_go_into(doc: &Document, id: u64) -> Option<u64> {
+    let path = doc.path_of(id)?;
+    doc.layers
+        .get(*path.first()?)?
+        .as_group()
+        .filter(|g| g.element.is_some_and(|t| t.kind != ElementKind::Outline))
+        .map(|g| g.id)
+}
+
 /// The element a node is in, or is: the kind of its top-level group.
 pub fn element_of(doc: &Document, id: u64) -> Option<ElementTag> {
     let path = doc.path_of(id)?;
-    doc.layers.get(*path.first()?)?.as_group()?.element
+    doc.layers.get(*path.first()?)?.element()
 }
 
 /// The page area (mm, smallest corner then largest) the shapes of element `id` cover;
@@ -1269,9 +1422,10 @@ pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
             }
         }
     }
-    let g = doc.node(id)?.as_group().filter(|g| g.element.is_some())?;
+    let node = doc.layers.iter().find(|n| n.id() == id)?;
+    node.element()?;
     let mut corners = Vec::new();
-    collect(&g.children, &mut corners);
+    collect(std::slice::from_ref(node), &mut corners);
     bounds(corners)
 }
 
@@ -1279,9 +1433,9 @@ pub fn element_bounds(doc: &Document, id: u64) -> Option<(P2, P2)> {
 /// none when there is no outline element, or it has no shapes.
 pub fn outline_bounds(doc: &Document) -> Option<(P2, P2)> {
     let id = doc.layers.iter().find_map(|n| {
-        n.as_group()
-            .filter(|g| g.element.is_some_and(|t| t.kind == ElementKind::Outline))
-            .map(|g| g.id)
+        n.element()
+            .is_some_and(|t| t.kind == ElementKind::Outline)
+            .then(|| n.id())
     })?;
     element_bounds(doc, id)
 }
@@ -1333,28 +1487,432 @@ pub fn find_shapes(doc: &Document) -> Result<template::detect::Shapes, template:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A template with its outline as a shape of its own, a 296 × 196 mm rectangle, and a
+    /// holes element holding a circle inside it: (document, outline id, holes id, circle id).
+    pub(crate) fn outline_shape_doc() -> (Document, u64, u64, u64) {
+        use crate::template::detect::Placed;
+        let mut doc = new_document(TemplateConfig {
+            name: Some("Pad".into()),
+            description: Some("A pad".into()),
+            version: Some("1.0".into()),
+            ..Default::default()
+        });
+        doc.layers.retain(|n| n.element().is_none());
+        let rect = Placed::Rect {
+            center: [150.0, 100.0],
+            size: [296.0, 196.0],
+            rotation: 0.0,
+            radius: 0.0,
+        };
+        let mut outline = placed_layer(&mut doc, &rect);
+        outline.element = Some(ElementTag {
+            kind: ElementKind::Outline,
+            color: ElementKind::Outline.default_color(),
+        });
+        outline.name = translate(ElementKind::Outline.label()).to_owned();
+        let outline_id = outline.id;
+        let holes = add_element(&mut doc, ElementKind::Holes);
+        let circle = placed_layer(
+            &mut doc,
+            &Placed::Ellipse {
+                center: [150.0, 100.0],
+                size: [10.0, 10.0],
+                rotation: 0.0,
+            },
+        );
+        let circle_id = circle.id;
+        doc.node_mut(holes)
+            .and_then(Node::as_group_mut)
+            .unwrap()
+            .children
+            .push(Node::Layer(Box::new(circle)));
+        doc.layers.push(Node::Layer(Box::new(outline)));
+        sync(&mut doc);
+        (doc, outline_id, holes, circle_id)
+    }
+
+    /// A template in a folder of its own named `name`, its outline group holding
+    /// `outline` (SVG shapes), a holes element of one circle.
+    fn svg_entry(name: &str, outline: &str) -> TemplateEntry {
+        let dir = std::env::temp_dir().join(format!("artwork-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(CONFIG_FILE),
+            r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
+                 "elements": [ { "kind": "outline", "id": "outline" },
+                               { "kind": "holes", "id": "holes" } ] }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(SVG_FILE),
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+                     <g id="outline">{outline}</g>
+                     <g id="holes"><circle id="holes-1" cx="50" cy="30" r="3"/></g>
+                   </svg>"#
+            ),
+        )
+        .unwrap();
+        crate::template::read_entry(&dir).unwrap()
+    }
+
+    const RECT: &str = r#"<rect id="outline-1" x="0" y="0" width="100" height="60"/>"#;
+
+    #[test]
+    fn a_one_shape_outline_opens_as_a_top_level_shape() {
+        let entry = svg_entry("one-shape-outline", RECT);
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        let id = outline_layer(&doc).expect("an outline shape");
+        let layer = doc.layers.iter().find(|n| n.id() == id).unwrap();
+        assert_eq!(layer.as_layer().unwrap().name, "Outline");
+        let shape_ids = &doc.edited_template.as_ref().unwrap().shape_ids;
+        assert_eq!(shape_ids.get(&id).map(String::as_str), Some("outline-1"));
+        assert!(doc.layers.iter().any(|n| {
+            n.as_group()
+                .is_some_and(|g| g.element.is_some_and(|t| t.kind == ElementKind::Holes))
+        }));
+        assert_eq!(outline_to_pick(&doc), None);
+        let out = entry.folder.join("saved");
+        save(&doc, &out).unwrap();
+        let svg = std::fs::read_to_string(out.join(SVG_FILE)).unwrap();
+        assert!(svg.contains("<g id=\"outline\""), "{svg}");
+        assert!(svg.contains("id=\"outline-1\""), "{svg}");
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn outline_links_survive_save_and_open() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-outline-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(CONFIG_FILE),
+            r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
+                 "elements": [ { "kind": "outline", "id": "outline" } ],
+                 "variables": [ { "name": "padWidth", "kind": "length", "value": 100.0 } ],
+                 "bindings": { "outline-1": { "width": "padWidth" } },
+                 "bindings_origin": [0.0, 0.0] }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(SVG_FILE),
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+                     <g id="outline">{RECT}</g></svg>"#
+            ),
+        )
+        .unwrap();
+        let entry = crate::template::read_entry(&dir).unwrap();
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        let id = outline_layer(&doc).expect("an outline shape");
+        assert_eq!(doc.layer(id).unwrap().bindings[&Field::Width], "padWidth");
+        let out = dir.join("saved");
+        let saved = save(&doc, &out).unwrap();
+        // The links are in the file written (the settings given back leave them out:
+        // they stay in the document).
+        assert_eq!(
+            saved.shape_ids.get(&id).map(String::as_str),
+            Some("outline-1")
+        );
+        let written = crate::template::read_entry(&out).unwrap();
+        assert!(written.config.bindings.contains_key("outline-1"));
+        let again = open(&written, written.config.clone()).unwrap();
+        let id = outline_layer(&again).unwrap();
+        assert_eq!(again.layer(id).unwrap().bindings[&Field::Width], "padWidth");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_outline_of_several_shapes_waits_for_a_pick() {
+        let circle = r#"<circle id="outline-2" cx="50" cy="30" r="25"/>"#;
+        let entry = svg_entry("two-shape-outline", &format!("{RECT}{circle}"));
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        assert_eq!(outline_layer(&doc), None);
+        let (group, shapes) = outline_to_pick(&doc).expect("a pick to make");
+        assert_eq!(shapes.len(), 2);
+        let ids = doc.edited_template.as_ref().unwrap().shape_ids.clone();
+        let circle = *shapes.iter().find(|s| ids[s] == "outline-2").unwrap();
+        let rect = *shapes.iter().find(|s| ids[s] == "outline-1").unwrap();
+        assert!(keep_outline(&mut doc, group, circle));
+        assert_eq!(outline_layer(&doc), Some(circle));
+        assert!(doc.layer(rect).is_none());
+        assert!(doc.node(group).is_none());
+        assert_eq!(doc.layer(circle).unwrap().name, "Outline");
+        assert_eq!(outline_to_pick(&doc), None);
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn an_outline_drawn_in_pieces_opens_as_one_shape() {
+        // Four lines meeting end to end, in no order, one of them drawn backward.
+        let pieces = r#"<path d="M 0 0 L 100 0"/><path d="M 0 60 L 0 0"/>
+            <path d="M 100 60 L 0 60"/><path d="M 100 60 L 100 0"/>"#;
+        let entry = svg_entry("pieces-outline", pieces);
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        assert_eq!(outline_to_pick(&doc), None);
+        let id = outline_layer(&doc).expect("an outline shape");
+        let found = crate::template::check::check_document(&doc);
+        assert!(!crate::template::check::has_errors(&found), "{found:?}");
+        assert!(doc.layer(id).is_some());
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn an_odd_outline_group_still_opens() {
+        let line = r#"<path id="outline-2" d="M 0 0 L 100 0"/>"#;
+        let entry = svg_entry("odd-outline", &format!("{RECT}{line}"));
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let (group, shapes) = outline_to_pick(&doc).expect("a pick to make");
+        let ids = doc.edited_template.as_ref().unwrap().shape_ids.clone();
+        let line = *shapes
+            .iter()
+            .find(|s| ids.get(s).map(String::as_str) == Some("outline-2"))
+            .unwrap();
+        assert!(keep_outline(&mut doc, group, line));
+        let found = crate::template::check::check_document(&doc);
+        assert!(crate::template::check::has_errors(&found));
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn an_empty_outline_group_opens_as_no_outline() {
+        let entry = svg_entry("empty-outline", "");
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        assert_eq!(outline_layer(&doc), None);
+        assert_eq!(outline_to_pick(&doc), None);
+        assert!(
+            !doc.layers
+                .iter()
+                .any(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline))
+        );
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn a_new_template_has_no_outline() {
+        let doc = new_document(TemplateConfig::default());
+        assert!(!doc.layers.iter().any(|n| n.element().is_some()));
+    }
+
+    #[test]
+    fn undo_brings_the_outline_group_back() {
+        let circle = r#"<circle id="outline-2" cx="50" cy="30" r="25"/>"#;
+        let entry = svg_entry("undo-outline", &format!("{RECT}{circle}"));
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        let before = outline_to_pick(&doc).unwrap();
+        let snapshot = doc.clone();
+        assert!(keep_outline(&mut doc, before.0, before.1[0]));
+        doc = snapshot;
+        assert_eq!(outline_to_pick(&doc), Some(before));
+        std::fs::remove_dir_all(&entry.folder).ok();
+    }
+
+    #[test]
+    fn an_svg_of_several_shapes_waits_for_the_outline_pick() {
+        let mut doc = new_document(TemplateConfig::default());
+        let a = shape::new_layer(doc.alloc_id(), ShapeKind::Rectangle, [100.0, 100.0]);
+        let b = shape::new_layer(doc.alloc_id(), ShapeKind::Ellipse, [100.0, 100.0]);
+        // One of them in a group of the file.
+        let group = Group {
+            id: doc.alloc_id(),
+            name: "layer 1".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: vec![Node::Layer(Box::new(b))],
+            element: None,
+        };
+        let nodes = vec![Node::Layer(Box::new(a)), Node::Group(group)];
+        // Kept aside for the user's pick: nothing in the document until then, so the
+        // pick is one step for Undo, and Cancel leaves nothing behind.
+        let OutlineImport::Pick(shapes) = outline_from_import(&mut doc, nodes) else {
+            panic!("a pick to make");
+        };
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(outline_to_pick(&doc), None);
+        assert!(doc.layers.is_empty());
+        // One shape: the outline at once.
+        let mut doc = new_document(TemplateConfig::default());
+        // The file's id isn't the document's: the outline gets one of the document's.
+        let a = shape::new_layer(1, ShapeKind::Rectangle, [100.0, 100.0]);
+        let next = doc.next_id;
+        let made = outline_from_import(&mut doc, vec![Node::Layer(Box::new(a))]);
+        assert!(matches!(made, OutlineImport::Made(m) if m == next));
+        assert_eq!(doc.next_id, next + 1);
+        assert_eq!(outline_layer(&doc), Some(next));
+        // None: nothing added.
+        let mut doc = new_document(TemplateConfig::default());
+        assert!(matches!(
+            outline_from_import(&mut doc, Vec::new()),
+            OutlineImport::NoShape
+        ));
+        assert!(doc.layers.is_empty());
+    }
+
+    #[test]
+    fn make_outline_puts_a_tagged_shape_at_the_top() {
+        let mut doc = new_document(TemplateConfig::default());
+        let id = doc.alloc_id();
+        let layer = shape::new_layer(id, ShapeKind::Ellipse, [100.0, 100.0]);
+        assert_eq!(make_outline(&mut doc, layer), id);
+        assert_eq!(doc.layers.last().map(Node::id), Some(id));
+        assert_eq!(outline_layer(&doc), Some(id));
+        assert_eq!(doc.layer(id).unwrap().name, "Outline");
+    }
+
+    #[test]
+    fn detection_adds_the_outline_as_a_shape() {
+        use crate::template::detect::{Placed, Shapes};
+        let mut doc = new_document(TemplateConfig::default());
+        let found = Shapes {
+            outline: Some(Placed::Rect {
+                center: [150.0, 100.0],
+                size: [296.0, 196.0],
+                rotation: 0.0,
+                radius: 10.0,
+            }),
+            groups: Vec::new(),
+            unrecognized: 0,
+            ignored: 0,
+            choices: Vec::new(),
+        };
+        let added = add_detected(&mut doc, &found);
+        assert!(!added.outline_kept);
+        let id = outline_layer(&doc).expect("an outline shape");
+        assert!(
+            !doc.layers
+                .iter()
+                .any(|n| n.as_group().is_some_and(|g| g.element.is_some()))
+        );
+        let again = add_detected(&mut doc, &found);
+        assert!(again.outline_kept);
+        assert_eq!(outline_layer(&doc), Some(id));
+    }
+
+    #[test]
+    fn a_tagged_outline_layer_saves_as_an_outline_group() {
+        let (doc, outline, _, _) = outline_shape_doc();
+        let dir =
+            std::env::temp_dir().join(format!("artwork-outline-shape-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let saved = save(&doc, &dir).unwrap();
+        let svg = std::fs::read_to_string(dir.join(SVG_FILE)).unwrap();
+        assert!(svg.contains("<g id=\"outline\""), "{svg}");
+        assert_eq!(svg.matches("id=\"outline-").count(), 1, "{svg}");
+        assert_eq!(saved.config.elements[0].kind, ElementKind::Outline);
+        assert_eq!(saved.config.elements[0].name.as_deref(), Some("Outline"));
+        // The id variables link to.
+        assert_eq!(
+            saved.shape_ids.get(&outline).map(String::as_str),
+            Some("outline-1")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn nothing_goes_into_the_outline_layer() {
+        let (doc, outline, holes, circle) = outline_shape_doc();
+        let at = |id: u64| doc.path_of(id).unwrap()[0];
+        assert!(!fits_in(&doc, circle, &[at(outline)]));
+        assert!(!fits_in(&doc, outline, &[at(holes)]));
+        assert!(fits_in(&doc, outline, &[]));
+        assert!(fits_in(&doc, circle, &[at(holes)]));
+        assert_eq!(shapes_go_into(&doc, outline), None);
+        assert_eq!(shapes_go_into(&doc, circle), Some(holes));
+        assert_eq!(shapes_go_into(&doc, holes), Some(holes));
+        // Nor into an older template's outline group, waiting for its shape to be picked.
+        let mut doc = doc;
+        let group = add_element(&mut doc, ElementKind::Outline);
+        assert_eq!(shapes_go_into(&doc, group), None);
+    }
+
+    #[test]
+    fn the_outline_layer_is_no_orphan() {
+        let (mut doc, outline, _, _) = outline_shape_doc();
+        assert!(!is_orphan(&doc, outline));
+        doc.layer_mut(outline)
+            .unwrap()
+            .shape
+            .as_mut()
+            .unwrap()
+            .stroke_color = [1, 2, 3, 255];
+        assert!(sync(&mut doc));
+        let color = doc
+            .layer(outline)
+            .unwrap()
+            .shape
+            .as_ref()
+            .unwrap()
+            .stroke_color;
+        let [r, g, b] = ElementKind::Outline.default_color();
+        assert_eq!(color, [r, g, b, 255]);
+    }
+
+    #[test]
+    fn outline_lookups_find_a_tagged_layer() {
+        let (mut doc, outline, holes, _) = outline_shape_doc();
+        assert_eq!(
+            element_of(&doc, outline).map(|t| t.kind),
+            Some(ElementKind::Outline)
+        );
+        assert_eq!(outline_layer(&doc), Some(outline));
+        assert_eq!(element_bounds(&doc, outline), outline_bounds(&doc));
+        let (lo, hi) = outline_bounds(&doc).unwrap();
+        assert!((hi[0] - lo[0] - 296.0).abs() < 1.0, "{lo:?} {hi:?}");
+        assert!(keeps_outline(&doc, DetectMode::Add));
+        doc.layers.retain(|n| n.id() != holes);
+        assert!(has_shapes(&doc));
+    }
+
+    #[test]
+    fn polygon_choices_include_the_outline_layer() {
+        use crate::template::detect::Placed;
+        let (mut doc, outline, holes, _) = outline_shape_doc();
+        doc.layers.retain(|n| n.id() != holes);
+        let square = Placed::Polygon {
+            points: vec![[100.0, 50.0], [200.0, 50.0], [200.0, 150.0], [100.0, 150.0]],
+            handles: Vec::new(),
+        };
+        let mut layer = placed_layer(&mut doc, &square);
+        layer.id = outline;
+        layer.element = doc.layer(outline).unwrap().element;
+        *doc.layers.iter_mut().find(|n| n.id() == outline).unwrap() = Node::Layer(Box::new(layer));
+        let choices = polygon_choices(&doc);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].0, outline);
+        assert!(choices[0].1.outline);
+    }
 
     #[test]
     fn a_template_saved_from_the_editor_opens_the_same() {
         let source = crate::template::tests::fixture();
         let doc = open(&source, source.config.clone()).unwrap();
-        // One group per element, the first at the top of the list.
-        let groups: Vec<(&str, ElementKind, usize)> = doc
+        // One node per element (the outline a shape, the holes groups), the first at the
+        // top of the list.
+        let elements: Vec<ElementKind> = doc
             .layers
             .iter()
             .rev()
-            .filter_map(|n| n.as_group())
-            .map(|g| (g.name.as_str(), g.element.unwrap().kind, g.children.len()))
+            .filter_map(|n| n.element().map(|t| t.kind))
             .collect();
-        assert_eq!(groups[0].1, ElementKind::Outline);
-        assert_eq!(groups.len(), source.sources.len());
+        assert_eq!(elements[0], ElementKind::Outline);
+        assert!(
+            doc.layers
+                .iter()
+                .any(|n| n.as_layer().is_some_and(|l| l.element.is_some()))
+        );
+        assert_eq!(elements.len(), source.sources.len());
 
         let dir = std::env::temp_dir().join(format!("artwork-edit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let config = save(&doc, &dir).unwrap().config;
-        assert_eq!(config.elements.len(), groups.len());
+        assert_eq!(config.elements.len(), elements.len());
         let saved = crate::template::read_entry(&dir).unwrap();
         // All in template.svg, each element a group of it.
         assert!(
@@ -1796,30 +2354,34 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(CONFIG_FILE),
-            r#"{ "elements": [ { "kind": "outline", "id": "outline" } ] }"#,
+            r#"{ "elements": [ { "kind": "outline", "id": "outline" },
+                             { "kind": "holes", "id": "holes" } ] }"#,
         )
         .unwrap();
         std::fs::write(
             dir.join(SVG_FILE),
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
                  <g id="outline"><rect x="0" y="0" width="100" height="50"/></g>
+                 <g id="holes"><circle cx="80" cy="30" r="3"/></g>
                  <g id="unknown"><circle cx="20" cy="20" r="5"/></g>
                  <circle cx="60" cy="20" r="5"/>
                </svg>"#,
         )
         .unwrap();
         let entry = crate::template::read_entry(&dir).unwrap();
-        // Projects: the outline alone, its frame its own.
+        // Projects: the elements alone, the frame their own.
         let t = crate::template::load(&entry).unwrap();
-        assert_eq!(t.elements.len(), 1);
+        assert_eq!(t.elements.len(), 2);
         assert_eq!(t.elements[0].polylines.len(), 1);
         assert!((t.size_mm[0] - 100.0).abs() < 0.05);
-        // The editor: the element, then the two shapes in none at the top of the list.
+        // The editor: the elements, then the two shapes in none at the top of the list.
         let mut doc = open(&entry, entry.config.clone()).unwrap();
-        assert_eq!(doc.layers.len(), 3);
+        assert_eq!(doc.layers.len(), 4);
         let element = doc.layers[0].id();
-        let orphan = doc.layers[2].id();
-        assert!(doc.layers[1].as_layer().is_some() && doc.layers[2].as_layer().is_some());
+        let outline = outline_layer(&doc).unwrap();
+        assert_eq!(doc.layers[1].id(), outline);
+        let orphan = doc.layers[3].id();
+        assert!(doc.layers[2].as_layer().is_some() && doc.layers[3].as_layer().is_some());
         sync(&mut doc);
         let red = |d: &Document, id: u64| {
             d.node(id)
@@ -1839,6 +2401,8 @@ mod tests {
         // Into an element, never back out; the element stays at the top.
         use crate::ui::layers::{DropTarget, drop_allowed};
         assert!(drop_allowed(&doc, orphan, DropTarget::Into(element), true));
+        // Nothing goes into the outline shape.
+        assert!(!drop_allowed(&doc, orphan, DropTarget::Into(outline), true));
         assert!(!drop_allowed(
             &doc,
             element,
@@ -1847,6 +2411,7 @@ mod tests {
         ));
         crate::ui::layers::drop_node(&mut doc, orphan, DropTarget::Into(element));
         let shape = doc.layers[0].as_group().unwrap().children[0].id();
+        assert_ne!(shape, orphan);
         assert!(!is_orphan(&doc, orphan));
         assert!(!drop_allowed(
             &doc,
@@ -1859,7 +2424,7 @@ mod tests {
         assert!(drop_allowed(
             &doc,
             element,
-            DropTarget::Above(doc.layers[1].id()),
+            DropTarget::Above(doc.layers[2].id()),
             true
         ));
         sync(&mut doc);
@@ -2104,12 +2669,12 @@ mod tests {
             }
         );
         let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
-        assert_eq!(groups[0].children.len(), 1);
-        assert_eq!(groups[1].element.unwrap().kind, ElementKind::Holes);
-        assert_eq!(groups[1].children.len(), 2);
-        let l = groups[1].children[1].as_layer().unwrap();
+        // The outline a shape of its own, the holes a group.
+        assert!(outline_layer(&doc).is_some());
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Holes);
+        assert_eq!(groups[0].children.len(), 2);
+        let l = groups[0].children[1].as_layer().unwrap();
         let s = l.shape.as_deref().unwrap();
         assert_eq!((s.kind, s.size), (ShapeKind::Ellipse, [28.0, 28.0]));
         assert!((l.transform.center[0] - 90.0).abs() < 1e-3);
@@ -2227,17 +2792,17 @@ mod tests {
             (3, 2, 2)
         );
         let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
-        assert_eq!(groups[0].element.unwrap().kind, ElementKind::Outline);
-        assert_eq!(groups[1].name, "Holes 10.0 × 5.0 mm");
-        assert_eq!(groups[2].name, "Holes 24.0 × 13.0 mm");
+        assert!(outline_layer(&doc).is_some());
+        assert_eq!(groups[0].name, "Holes 10.0 × 5.0 mm");
+        assert_eq!(groups[1].name, "Holes 24.0 × 13.0 mm");
         assert_ne!(
-            groups[1].element.unwrap().color,
-            groups[2].element.unwrap().color
+            groups[0].element.unwrap().color,
+            groups[1].element.unwrap().color
         );
-        let ellipse = groups[1].children[0].as_layer().unwrap();
+        let ellipse = groups[0].children[0].as_layer().unwrap();
         assert_eq!(ellipse.shape.as_deref().unwrap().size, [10.0, 5.0]);
         assert_eq!(ellipse.transform.rotation_deg, 15.0);
-        let rect = groups[2].children[0]
+        let rect = groups[1].children[0]
             .as_layer()
             .unwrap()
             .shape
@@ -2274,8 +2839,14 @@ mod tests {
         assert!(!has_shapes(&doc));
         detect_shapes(&mut doc, DetectMode::Add).unwrap();
         assert!(has_shapes(&doc));
+        // The outline a shape of its own, the holes groups.
         let groups = |doc: &Document| doc.layers.iter().filter_map(Node::as_group).count();
-        assert_eq!(groups(&doc), 4);
+        let outlines = |doc: &Document| {
+            (doc.layers.iter())
+                .filter(|n| n.element().is_some_and(|t| t.kind == ElementKind::Outline))
+                .count()
+        };
+        assert_eq!((groups(&doc), outlines(&doc)), (3, 1));
         // Added again: the outline is kept, not even asked about; the holes come twice.
         let mut found = find_shapes(&doc).unwrap();
         assert!(found.outline.is_some() || found.choices.iter().any(|c| c.outline));
@@ -2286,17 +2857,14 @@ mod tests {
         assert!(replacing.outline.is_some() || replacing.choices.iter().any(|c| c.outline));
         let again = detect_shapes(&mut doc, DetectMode::Add).unwrap();
         assert!(again.outline_kept);
-        assert_eq!(groups(&doc), 7);
+        assert_eq!((groups(&doc), outlines(&doc)), (6, 1));
         // Replaced: as after the first time, the reference still there.
-        let outline = doc.layers[1].as_group().unwrap().id;
         let replaced = detect_shapes(&mut doc, DetectMode::Replace).unwrap();
         assert_eq!((replaced.shapes, replaced.elements), (5, 3));
         assert!(!replaced.outline_kept);
         // The variables of the shapes removed went with them: made again, same names.
         assert_eq!(doc.variables.len(), replaced.variables);
-        assert_eq!(groups(&doc), 4);
-        assert_eq!(doc.layers[1].as_group().unwrap().id, outline);
-        assert_eq!(doc.layers[1].as_group().unwrap().children.len(), 1);
+        assert_eq!((groups(&doc), outlines(&doc)), (3, 1));
         assert!(is_reference(&doc, reference));
         assert!(doc.layer(reference).is_some());
     }
@@ -2354,12 +2922,12 @@ mod tests {
         assert_eq!(value(&doc, "holes3_radius"), None);
         // Every circle of the group is linked to the diameter, both ways.
         let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
-        for c in &groups[1].children {
+        for c in &groups[0].children {
             let b = &c.as_layer().unwrap().bindings;
             assert_eq!(b[&Field::Width], "holes1_diameter");
             assert_eq!(b[&Field::Height], "holes1_diameter");
         }
-        let rect = &groups[2].children[0].as_layer().unwrap().bindings;
+        let rect = &groups[1].children[0].as_layer().unwrap().bindings;
         assert_eq!(rect[&Field::CornerRadius], "holes2_radius");
         assert_eq!(rect.len(), 3);
         // The links leave the shapes as they are, and a changed variable resizes them.
@@ -2374,7 +2942,7 @@ mod tests {
             .value = Value::Length(30.0);
         variables::apply(&mut doc, &mut applied, &[]);
         let groups: Vec<&Group> = doc.layers.iter().filter_map(Node::as_group).collect();
-        let s = groups[1].children[1]
+        let s = groups[0].children[1]
             .as_layer()
             .unwrap()
             .shape

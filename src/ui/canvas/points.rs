@@ -75,6 +75,9 @@ pub struct Drawing {
     pub kind: ShapeKind,
     /// A canvas to paint in: without fill or stroke, named so.
     pub canvas: bool,
+    /// The template's outline, a shape of its own at the top of the list (see
+    /// `template::edit::make_outline`).
+    pub outline: bool,
     /// The layer, once the first point is placed.
     pub layer: Option<u64>,
     /// The point placed by the press being held: dragging pulls out its handles.
@@ -91,6 +94,7 @@ impl Drawing {
         Self {
             kind,
             canvas: false,
+            outline: false,
             layer: None,
             pulling: None,
             last_press: None,
@@ -383,13 +387,22 @@ pub fn draw_input(
             Some(l) => out.changed |= shape::push_point(l, at),
             None => {
                 let id = doc.alloc_id();
-                let at_path = layers::insertion_path(doc, *selected);
                 let mut l = shape::new_drawn_layer(id, d.kind, at);
                 if d.canvas {
                     shape::make_canvas(&mut l);
                 }
                 l.name = layers::random_name(doc);
-                doc.insert(&at_path, Node::Layer(Box::new(l)));
+                // The outline, unless the template got one meanwhile (Detect shapes,
+                // Import shapes): then a plain shape.
+                let outline = d.outline
+                    && crate::template::edit::outline_layer(doc).is_none()
+                    && crate::template::edit::outline_to_pick(doc).is_none();
+                if outline {
+                    crate::template::edit::make_outline(doc, l);
+                } else {
+                    let at_path = layers::insertion_path(doc, *selected);
+                    doc.insert(&at_path, Node::Layer(Box::new(l)));
+                }
                 *selected = Some(id);
                 d.layer = Some(id);
                 out.changed = true;

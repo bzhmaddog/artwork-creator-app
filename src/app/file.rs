@@ -77,6 +77,7 @@ impl ArtworkApp {
                 }
                 return;
             }
+            Purpose::OutlineSvg => return self.add_outline_svg(ctx, &chosen),
             Purpose::TemplateReference => return self.set_template_reference(ctx, &chosen),
             Purpose::TemplateShapes => return self.import_template_shapes(ctx, &chosen),
             Purpose::Pattern(target) => return self.set_pattern(target, chosen),
@@ -118,6 +119,7 @@ impl ArtworkApp {
             Purpose::ExportTemplate => self.export_template(&path),
             Purpose::AddImages
             | Purpose::ImportSvg
+            | Purpose::OutlineSvg
             | Purpose::TemplateReference
             | Purpose::TemplateShapes
             | Purpose::Pattern(_)

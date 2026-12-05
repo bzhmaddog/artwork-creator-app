@@ -653,6 +653,23 @@ pub(super) fn properties(
                 |_| false,
                 |ui| {
                     prop_grid(ui, "layer_props").show(ui, |ui| {
+                        // The template's outline: its element's kind and line color.
+                        if let Some(tag) = &mut layer.element {
+                            ui.label(tr!("ELEMENT_KIND"));
+                            ui.label(translate(tag.kind.label()));
+                            ui.end_row();
+                            ui.label(tr!("ELEMENT_COLOR"));
+                            let [r, g, b] = tag.color;
+                            let mut c = [r, g, b, 255];
+                            if crate::ui::colors::button(ui, &mut c, false, None)
+                                .on_hover_text(tr!("ELEMENT_LINE_COLOR"))
+                                .changed()
+                            {
+                                tag.color = [c[0], c[1], c[2]];
+                                out.changed = true;
+                            }
+                            ui.end_row();
+                        }
                         if !plain || reference {
                             ui.label(tr!("OPACITY"));
                             out.changed |= ui

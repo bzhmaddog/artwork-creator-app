@@ -53,10 +53,9 @@ fn revealing_frames_what_is_asked_about_with_room_around_it() {
 #[test]
 fn a_templates_add_shape_menu_offers_closed_kinds_only() {
     let mut doc = crate::template::edit::new_document(Default::default());
-    let outline =
-        crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+    let holes = crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Holes);
     let mut c = Canvas::new(&mut doc);
-    c.selected = Some(outline);
+    c.selected = Some(holes);
     c.frame(&mut doc, Vec::new());
     // The Add shape button, after Select, Scale and a separator: found along the bar.
     let mut opened = false;
@@ -78,6 +77,29 @@ fn a_templates_add_shape_menu_offers_closed_kinds_only() {
     for kind in ["Line", "Polyline", "Star"] {
         assert!(c.text_at(kind).is_none(), "{kind}");
     }
+}
+
+#[test]
+fn add_shape_is_grayed_out_on_the_outline() {
+    let (mut doc, outline, _, circle) = crate::template::edit::tests::outline_shape_doc();
+    let opens = |doc: &mut Document, selected: u64| {
+        let mut c = Canvas::new(doc);
+        c.selected = Some(selected);
+        c.frame(doc, Vec::new());
+        for dx in (20..160).step_by(4) {
+            let at = c.state.rect.min + vec2(dx as f32, 24.0);
+            c.frame(doc, vec![Event::PointerMoved(at)]);
+            c.frame(doc, vec![Canvas::button(at, true)]);
+            c.frame(doc, vec![Canvas::button(at, false)]);
+            c.frame(doc, Vec::new());
+            if c.text_at("Rectangle").is_some() {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(opens(&mut doc, circle), "into the holes element");
+    assert!(!opens(&mut doc, outline), "not into the outline");
 }
 
 #[test]

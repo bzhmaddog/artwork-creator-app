@@ -648,7 +648,8 @@ impl ArtworkApp {
 
     /// While comparing an import with the installed template: the bar at the bottom of
     /// the canvas with the popup's choices; Esc goes back to the popup.
-    pub(super) fn import_compare_bar(&mut self, ctx: &egui::Context) {
+    /// `typing`: a text field had the keyboard as the frame began, so Esc was its.
+    pub(super) fn import_compare_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some(pending) = self
             .pending_import
             .as_mut()
@@ -658,7 +659,10 @@ impl ArtworkApp {
         };
         let (can_replace, text) = (pending.can_replace(), pending.text());
         // Not while typing in a field, which Esc leaves.
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !typing
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             pending.comparing = None;
         }
         let mut choice = ImportChoice::default();

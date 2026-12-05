@@ -514,6 +514,10 @@ pub struct Layer {
     /// Where the drawing of a shape layer stands.
     #[serde(skip)]
     pub shape_state: ShapeState,
+    /// In the template editor: the template element this shape is (the outline, a single
+    /// shape at the top of the list; holes are groups, see `Group::element`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<crate::template::ElementTag>,
 
     /// The image file's original bytes, saved into project archives as they are.
     #[serde(skip)]
@@ -586,6 +590,7 @@ impl Layer {
             text_state: TextState::default(),
             shape: None,
             shape_state: ShapeState::default(),
+            element: None,
             data: None,
             pixmap: None,
             preview: None,
@@ -965,6 +970,15 @@ impl Node {
         match self {
             Node::Group(g) => &mut g.clip,
             Node::Layer(l) => &mut l.clip,
+        }
+    }
+
+    /// The template element it is, in the template editor: an element group's, or the
+    /// outline shape's.
+    pub fn element(&self) -> Option<crate::template::ElementTag> {
+        match self {
+            Node::Group(g) => g.element,
+            Node::Layer(l) => l.element,
         }
     }
 
@@ -1423,6 +1437,55 @@ pub(crate) fn migrate_layer(l: &mut Layer) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn node_element_reads_groups_and_layers() {
+        use crate::template::{ElementKind, ElementTag};
+        let tag = ElementTag {
+            kind: ElementKind::Outline,
+            color: [255, 0, 0],
+        };
+        let mut layer = Layer::new(1, "Outline".into(), PathBuf::new());
+        assert_eq!(Node::Layer(Box::new(layer.clone())).element(), None);
+        layer.element = Some(tag);
+        let node = Node::Layer(Box::new(layer));
+        assert_eq!(node.element(), Some(tag));
+        let mut group = Document::default();
+        let id = group.alloc_id();
+        let g = Group {
+            id,
+            name: "Holes".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: BlendMode::Normal,
+            expanded: true,
+            children: Vec::new(),
+            element: Some(ElementTag {
+                kind: ElementKind::Holes,
+                color: [0, 0, 0],
+            }),
+        };
+        assert_eq!(Node::Group(g).element().unwrap().kind, ElementKind::Holes);
+    }
+
+    #[test]
+    fn a_layer_without_element_serializes_without_the_field() {
+        let layer = Layer::new(1, "Shape".into(), PathBuf::new());
+        let text = serde_json::to_string(&layer).unwrap();
+        assert!(!text.contains("\"element\""), "{text}");
+        let tagged = text.replacen(
+            '{',
+            r#"{"element":{"kind":"outline","color":[255,0,0]},"#,
+            1,
+        );
+        let back: Layer = serde_json::from_str(&tagged).unwrap();
+        assert_eq!(
+            back.element.map(|t| t.kind),
+            Some(crate::template::ElementKind::Outline)
+        );
+    }
+
     use super::*;
 
     fn close(a: P2, b: P2) -> bool {

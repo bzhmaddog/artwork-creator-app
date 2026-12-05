@@ -102,7 +102,16 @@ impl Clipboard {
         node.for_each_layer_mut(&mut |l| {
             l.transform.center[0] += d;
             l.transform.center[1] += d;
+            // A copy of the template's outline is a plain shape: a template has one.
+            l.element = None;
         });
+        // Nor is a copy of an older template's outline group an outline.
+        if let Node::Group(g) = &mut node
+            && g.element
+                .is_some_and(|t| t.kind == crate::template::ElementKind::Outline)
+        {
+            g.element = None;
+        }
         layers::give_fresh_ids(doc, &mut node);
         layers::name_copy(doc, &mut node);
         // From another project, its links name color and text variables this one may

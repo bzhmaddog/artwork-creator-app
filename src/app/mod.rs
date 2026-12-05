@@ -312,6 +312,9 @@ struct TemplateEditing {
     /// How many of the opened template's polygons could be simplified, while the dialog
     /// offering it is open (see `template_simplify_modal`); 0 otherwise.
     offer_simplify: usize,
+    /// The template was opened with an outline of several shapes: the offer to simplify
+    /// its polygons waits until the question which one is the outline is over.
+    simplify_after_pick: bool,
     /// A reference chosen that doesn't say its real size: ask whether to import it.
     reference_to_import: Option<Box<Layer>>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
@@ -326,6 +329,9 @@ struct TemplateEditing {
     import_mode: Option<crate::template::edit::DetectMode>,
     /// Import shapes asks which of the drawing's paths is the outline.
     import_outline: Option<template_edit::OutlinePick>,
+    /// An outline group of several shapes (an older template's, or an SVG file's): which
+    /// one is the outline.
+    outline_pick: Option<template_edit::ShapeOutlinePick>,
     /// A new template: its name field in Template properties takes the focus.
     name_first: bool,
     /// Export was asked with unsaved changes, or before it was ever saved: ask to save
@@ -733,6 +739,9 @@ impl eframe::App for ArtworkApp {
             self.choose_printer(frame);
         }
         let ctx = ui.ctx().clone();
+        // A text field has the keyboard: the Enter or Esc that leaves it this frame is
+        // its, not the bars' on the canvas.
+        let typing = ctx.egui_wants_keyboard_input();
         // The Page and Print panels' settings are saved as soon as they change, once
         // the button is let go (not at each step of a slider's drag): written only
         // when one differs from what is stored.
@@ -772,6 +781,9 @@ impl eframe::App for ArtworkApp {
         self.shortcuts(&ctx);
         self.layers_panel.keys = self.shortcuts.texts(&ctx);
         self.canvas.keys = self.layers_panel.keys.clone();
+        // Nor while another question is asked on the canvas.
+        self.layers_panel.outline_coming =
+            self.editing.is_some() && (self.has_outline() || self.shapes_busy());
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
         self.watch_template(&ctx);
@@ -908,15 +920,16 @@ impl eframe::App for ArtworkApp {
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
         self.compare_bar(&ctx);
-        self.import_compare_bar(&ctx);
-        self.source_compare_bar(&ctx);
+        self.import_compare_bar(&ctx, typing);
+        self.source_compare_bar(&ctx, typing);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_detect_modal(&ctx);
         self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
-        self.template_detect_choice_bar(&ctx);
-        self.template_import_outline_bar(&ctx);
+        self.template_detect_choice_bar(&ctx, typing);
+        self.template_import_outline_bar(&ctx, typing);
+        self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);
         self.template_version_modal(&ctx);
         self.recovery_modal(&ctx);

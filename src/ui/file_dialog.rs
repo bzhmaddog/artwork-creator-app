@@ -14,6 +14,8 @@ pub enum Purpose {
     AddImages,
     /// SVG files whose shapes are added as path layers.
     ImportSvg,
+    /// An SVG file whose shape (or one of its shapes, picked) is the template's outline.
+    OutlineSvg,
     /// The template's reference: a drawing, photo or PDF to draw it over.
     TemplateReference,
     /// A drawing (SVG or PDF) whose shapes are imported into the template.
