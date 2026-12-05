@@ -711,6 +711,7 @@ impl ArtworkApp {
             import_asked: false,
             import_mode: None,
             import_outline: None,
+            import_turn: None,
             import_reference: None,
             ask_keep_reference: false,
             outline_pick: None,
@@ -1474,11 +1475,9 @@ impl ArtworkApp {
             .and_then(|e| e.detect_choices.as_mut())
         else {
             // The outline asked about by Import shapes is drawn by its own bar.
-            if self
-                .editing
-                .as_ref()
-                .is_none_or(|e| e.import_outline.is_none() && e.outline_pick.is_none())
-            {
+            if self.editing.as_ref().is_none_or(|e| {
+                e.import_outline.is_none() && e.import_turn.is_none() && e.outline_pick.is_none()
+            }) {
                 self.canvas.proposed.clear();
             }
             return;
@@ -1606,6 +1605,7 @@ impl ArtworkApp {
             e.detect_choices.is_some()
                 || e.detecting.is_some()
                 || e.import_outline.is_some()
+                || e.import_turn.is_some()
                 || e.outline_pick.is_some()
                 || e.confirm_detect
                 || e.import_reference.is_some()
@@ -1689,7 +1689,7 @@ impl ArtworkApp {
 
     /// The reference Import shapes showed, taken off (the import canceled, or the user
     /// didn't keep it).
-    fn drop_import_reference(&mut self) {
+    pub(super) fn drop_import_reference(&mut self) {
         let Some(editing) = &mut self.editing else {
             return;
         };
@@ -1728,6 +1728,30 @@ impl ArtworkApp {
     /// The imported drawing's shapes, path `outline` its outline: added, or first the
     /// choices left to the user, as Detect shapes' (see [Self::template_detect_choice_bar]).
     fn import_with_outline(
+        &mut self,
+        ctx: &egui::Context,
+        imported: &crate::template::import::Imported,
+        outline: usize,
+        mode: crate::template::edit::DetectMode,
+    ) {
+        // Drawn the other way from the page: asked how to turn it first.
+        if let Some(portrait) = super::template_turn::needs_turn(
+            &self.doc,
+            imported,
+            outline,
+            mode,
+            self.import_reference_pending(),
+        ) {
+            self.ask_turn(ctx, imported.clone(), outline, mode, portrait);
+            return;
+        }
+        self.import_turned(ctx, imported, outline, mode);
+    }
+
+    /// The imported drawing's shapes, path `outline` its outline, the drawing turned as
+    /// asked (see [Self::template_import_turn_bar]): added, or first the choices left to
+    /// the user, as Detect shapes'.
+    pub(super) fn import_turned(
         &mut self,
         ctx: &egui::Context,
         imported: &crate::template::import::Imported,
@@ -3017,7 +3041,10 @@ mod tests {
     fn a_reference_not_decoded_is_saved_crossed_out() {
         let dir = std::env::temp_dir().join(format!("artwork-load-shown-{}", std::process::id()));
         let entry = template_with_reference(&dir);
-        let doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+        let mut doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+        // Moved since it was saved: saved where it is now when decoded, as it was when not.
+        let moved = crate::template::edit::reference_mut(&mut doc).unwrap();
+        moved.transform.center[0] += 1.0;
         let decoded = super::opened_fingerprint(&entry, &doc, false);
         let undecoded = super::opened_fingerprint(&entry, &doc, true);
         let saved = saved_fingerprint(&entry, &doc);

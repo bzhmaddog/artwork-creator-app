@@ -777,17 +777,22 @@ pub fn group(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
 
 /// Holes of the same kind and size (within [EXACT_SIZE_MM]) in groups, the largest
 /// first, their sizes kept as they are: for shapes read from a drawing, whose sizes are
-/// exact, unlike those measured on an image.
+/// exact, unlike those measured on an image. A shape turned a quarter, its sides
+/// swapped, is the same size.
 pub fn group_exact(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
     let same = |a: f32, b: f32| (a - b).abs() <= EXACT_SIZE_MM;
+    let sides = |p: &Placed| {
+        let [w, h] = p.size();
+        [w.min(h), w.max(h)]
+    };
     let mut groups: Vec<Vec<Placed>> = by_kind_and_size(
         holes,
         |p| p,
         |a, b| {
             !a.is_polygon()
                 && kind(a) == kind(b)
-                && same(a.size()[0], b.size()[0])
-                && same(a.size()[1], b.size()[1])
+                && same(sides(a)[0], sides(b)[0])
+                && same(sides(a)[1], sides(b)[1])
                 && same(radius_of(a), radius_of(b))
         },
     );
@@ -2627,6 +2632,23 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0][1].size()[0], 10.0);
         assert_eq!(group(vec![circle(0.0, 22.0), circle(30.0, 23.0)]).len(), 1);
+    }
+
+    #[test]
+    fn a_slot_drawn_from_its_short_side_is_the_same_hole() {
+        let slot = |x: f32, size: [f32; 2], rotation: f32| Placed::Rect {
+            center: [x, 0.0],
+            size,
+            rotation,
+            radius: 0.0,
+        };
+        // 40 × 20 mm turned 60°, read as 20 × 40 turned -30°.
+        let groups = group_exact(vec![
+            slot(0.0, [40.0, 20.0], 0.0),
+            slot(50.0, [20.0, 40.0], -30.0),
+        ]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0][1].size(), [20.0, 40.0]);
     }
 
     #[test]
