@@ -2502,6 +2502,24 @@ impl ReadTemplate {
     }
 }
 
+/// What saving `doc`, opened for editing, unchanged over the template `installed` gives
+/// (see [saved_fingerprint]), as it is shown: its reference crossed out when its image
+/// couldn't be `decoded` (see [ReadTemplate::into_document]).
+fn opened_fingerprint(
+    installed: &TemplateEntry,
+    doc: &Document,
+    undecoded: bool,
+) -> Option<String> {
+    if !undecoded {
+        return saved_fingerprint(installed, doc);
+    }
+    let mut shown = doc.clone();
+    if let Some(l) = crate::template::edit::reference_mut(&mut shown) {
+        l.broken = true;
+    }
+    saved_fingerprint(installed, &shown)
+}
+
 /// Share of the progress bar taken by reading the template's drawing; its reference's
 /// image takes the rest.
 const READ_DRAWING_SHARE: f32 = 0.2;
@@ -2535,18 +2553,8 @@ pub(super) fn read_for_editing(
             return Ok(None);
         }
     }
-    // As shown: a reference whose image couldn't be decoded crossed out (see
-    // [ReadTemplate::into_document]).
-    let opened_fingerprint = installed.and_then(|e| match undecoded {
-        Some(_) => {
-            let mut shown = doc.clone();
-            if let Some(l) = crate::template::edit::reference_mut(&mut shown) {
-                l.broken = true;
-            }
-            saved_fingerprint(e, &shown)
-        }
-        None => saved_fingerprint(e, &doc),
-    });
+    let opened_fingerprint =
+        installed.and_then(|e| opened_fingerprint(e, &doc, undecoded.is_some()));
     if progress.is_canceled() {
         return Ok(None);
     }
@@ -2841,6 +2849,22 @@ mod tests {
         let read = read.unwrap().unwrap();
         assert!(read.reference.is_none() && read.undecoded.is_none());
         assert!(crate::template::edit::reference(&read.doc).is_some_and(|l| l.broken));
+    }
+
+    #[test]
+    fn a_reference_not_decoded_is_saved_crossed_out() {
+        let dir = std::env::temp_dir().join(format!("artwork-load-shown-{}", std::process::id()));
+        let entry = template_with_reference(&dir);
+        let doc = crate::template::edit::open(&entry, entry.config.clone()).unwrap();
+        let decoded = super::opened_fingerprint(&entry, &doc, false);
+        let undecoded = super::opened_fingerprint(&entry, &doc, true);
+        let saved = saved_fingerprint(&entry, &doc);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(decoded, saved);
+        assert!(decoded.is_some() && undecoded.is_some());
+        assert_ne!(decoded, undecoded);
+        // The document itself is left as it was.
+        assert!(crate::template::edit::reference(&doc).is_some_and(|l| !l.broken));
     }
 
     /// The template of `read_for_editing`'s test, with a 30 x 20 pixel PNG reference, in a
