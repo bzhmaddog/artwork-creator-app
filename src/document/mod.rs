@@ -272,6 +272,39 @@ impl PageSize {
         PageSize::Custom,
     ];
 
+    /// The smallest named page (by area) that `size` (width, height in mm) fits on, and
+    /// the orientation it fits in: the one of its own shape when it fits in both. `None`
+    /// when it is larger than all of them.
+    pub fn smallest_fitting(size: P2) -> Option<(PageSize, Orientation)> {
+        // Room for rounding: a trim line drawn at the page's exact size fits.
+        const SLACK: f32 = 0.01;
+        let fits = |page: P2| size[0] <= page[0] + SLACK && size[1] <= page[1] + SLACK;
+        let own = if size[0] >= size[1] {
+            Orientation::Landscape
+        } else {
+            Orientation::Portrait
+        };
+        let other = match own {
+            Orientation::Landscape => Orientation::Portrait,
+            Orientation::Portrait => Orientation::Landscape,
+        };
+        Self::ALL
+            .into_iter()
+            .filter_map(|p| Some((p, p.portrait_mm()?)))
+            .filter_map(|(p, [w, h])| {
+                let mm = |o| match o {
+                    Orientation::Landscape => [h, w],
+                    Orientation::Portrait => [w, h],
+                };
+                [own, other]
+                    .into_iter()
+                    .find(|&o| fits(mm(o)))
+                    .map(|o| (p, o, w * h))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(p, o, _)| (p, o))
+    }
+
     /// Width and height in portrait orientation; `None` for a custom size.
     pub fn portrait_mm(self) -> Option<P2> {
         const INCH: f32 = 25.4;
@@ -1437,6 +1470,24 @@ pub(crate) fn migrate_layer(l: &mut Layer) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_smallest_page_a_size_fits_on() {
+        use super::{Orientation::*, PageSize, PageSize::*};
+        let fit = PageSize::smallest_fitting;
+        assert_eq!(fit([140.0, 200.0]), Some((A5, Portrait)));
+        assert_eq!(fit([200.0, 140.0]), Some((A5, Landscape)));
+        // Square: in landscape, both fitting.
+        assert_eq!(fit([100.0, 100.0]), Some((A5, Landscape)));
+        // Letter is smaller than A4, when it fits.
+        assert_eq!(fit([250.0, 180.0]), Some((Letter, Landscape)));
+        // Exactly A4, and too long for Letter.
+        assert_eq!(fit([297.0, 210.0]), Some((A4, Landscape)));
+        assert_eq!(fit([300.0, 200.0]), Some((Legal, Landscape)));
+        // Too wide one way, fits turned.
+        assert_eq!(fit([200.0, 420.0]), Some((Tabloid, Portrait)));
+        assert_eq!(fit([600.0, 100.0]), None);
+    }
+
     #[test]
     fn node_element_reads_groups_and_layers() {
         use crate::template::{ElementKind, ElementTag};

@@ -332,6 +332,13 @@ struct TemplateEditing {
     import_mode: Option<crate::template::edit::DetectMode>,
     /// Import shapes asks which of the drawing's paths is the outline.
     import_outline: Option<template_edit::OutlinePick>,
+    /// Import shapes shows the drawing it reads as the reference while it runs, the
+    /// template having none: its layer id. Taken off when the import is canceled; once
+    /// the shapes are added, `ask_keep_reference` asks whether to keep it. No undo step is
+    /// recorded meanwhile, so the import and the answer are one.
+    import_reference: Option<u64>,
+    /// Import shapes is over: ask whether to keep the drawing shown as the reference.
+    ask_keep_reference: bool,
     /// An outline group of several shapes (an older template's, or an SVG file's): which
     /// one is the outline.
     outline_pick: Option<template_edit::ShapeOutlinePick>,
@@ -516,6 +523,10 @@ impl ArtworkApp {
 
     /// Steps the project back one change (Ctrl+Z).
     fn undo(&mut self) {
+        // Import shapes showing its drawing as the reference: one step once answered.
+        if self.import_reference_pending() {
+            return;
+        }
         let before = self.snapshot_info();
         if self.history.undo(&mut self.doc) {
             self.after_restore(before);
@@ -524,6 +535,9 @@ impl ArtworkApp {
 
     /// Re-applies the last undone change.
     fn redo(&mut self) {
+        if self.import_reference_pending() {
+            return;
+        }
         let before = self.snapshot_info();
         if self.history.redo(&mut self.doc) {
             self.after_restore(before);
@@ -932,6 +946,7 @@ impl eframe::App for ArtworkApp {
         self.template_detect_modal(&ctx);
         self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
+        self.template_keep_reference_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
@@ -951,7 +966,11 @@ impl eframe::App for ArtworkApp {
         // Record a step once the edit is over: no button held, no text being typed. A
         // shape scaled by a drag that just ended takes its new size first, so the drag
         // and that are one step.
-        let finished = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
+        // While Import shapes shows a reference of its own, no step: the import and whether
+        // the reference is kept are one.
+        let finished = !ctx.input(|i| i.pointer.any_down())
+            && !ctx.egui_wants_keyboard_input()
+            && !self.import_reference_pending();
         // Linked fields follow their variables, and linked colors their color variables,
         // before shapes and texts are laid out.
         variables::apply(&mut self.doc, &mut self.applied, &self.canvas.held_layers());

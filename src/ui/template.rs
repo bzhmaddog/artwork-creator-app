@@ -3,7 +3,7 @@
 //! Provided templates are never changed: editing one makes a copy in the user's
 //! templates when saved.
 
-use egui::Ui;
+use egui::{Rect, Ui};
 
 use crate::app::{dialog, dialog_button_row};
 use crate::document::{CUSTOM_PAGE_RANGE_MM, Orientation, P2, PageSize};
@@ -276,6 +276,11 @@ pub struct PropertiesForm {
     page_error: Option<String>,
     /// The name field takes the focus when next shown (a new template, to be named).
     pub focus_name: bool,
+    /// Width and height of the template's trim line, in mm, for **Fit to trim line**;
+    /// `None` while it has none. Set before each `show`.
+    pub trim_size: Option<P2>,
+    /// Where **Fit to trim line** was last drawn.
+    fit_button: Rect,
 }
 
 impl PropertiesForm {
@@ -307,6 +312,8 @@ impl PropertiesForm {
             orientation,
             page_error,
             focus_name: false,
+            trim_size: None,
+            fit_button: Rect::NOTHING,
             config,
         }
     }
@@ -335,11 +342,42 @@ impl PropertiesForm {
         config
     }
 
-    /// The page rows of the grid.
+    /// **Fit to trim line**, an icon button: picks the smallest page the trim line fits on,
+    /// and the orientation it fits in. Grayed out without a trim line, or with one larger
+    /// than every page offered (its tooltip says why).
+    fn fit_to_trim_line_button(&mut self, ui: &mut Ui) {
+        let fit = self.trim_size.map(PageSize::smallest_fitting);
+        let tip = match fit {
+            None => tr!("FIT_PAGE_NO_TRIM_LINE_HINT"),
+            Some(None) => tr!("FIT_PAGE_TRIM_LINE_TOO_LARGE_HINT"),
+            Some(Some(_)) => tr!("FIT_PAGE_TO_TRIM_LINE_HINT"),
+        };
+        let side = crate::ui::tokens::ICON_TOOL;
+        let enabled = matches!(fit, Some(Some(_)));
+        let r = crate::ui::layers::flat_button(
+            ui,
+            egui::vec2(side, side),
+            enabled,
+            tip,
+            |p, rect, c| {
+                draw_fit_page(p, rect, c);
+            },
+        );
+        self.fit_button = r.rect;
+        if r.clicked()
+            && let Some(Some((page, orientation))) = fit
+        {
+            self.page = Some(page);
+            self.orientation = Some(orientation);
+        }
+    }
+
+    /// The page rows of the grid: the page size and orientation, and **Fit to trim line**
+    /// right of them, centered on both rows.
     fn page_rows(&mut self, ui: &mut Ui) {
         ui.label(tr!("PAGE_SECTION"));
-        ui.vertical(|ui| {
-            if let Some(value) = &self.page_error {
+        if let Some(value) = self.page_error.clone() {
+            ui.vertical(|ui| {
                 crate::ui::callout::callout_small(
                     ui,
                     crate::ui::callout::Tone::Warning,
@@ -348,53 +386,62 @@ impl PropertiesForm {
                 if ui.button(tr!("TEMPLATE_PAGE_RESET")).clicked() {
                     self.page_error = None;
                 }
-                return;
-            }
-            let custom = self.custom_mm;
-            let label = |p: Option<PageSize>| match p {
-                Some(p) => p.label(custom),
-                None => tr!("TEMPLATE_PAGE_NOT_SET").to_owned(),
-            };
-            egui::ComboBox::from_id_salt("template_page")
-                .width(FIELD_WIDTH.min(ui.available_width()))
-                .selected_text(label(self.page))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.page, None, label(None));
-                    for p in PageSize::ALL {
-                        ui.selectable_value(&mut self.page, Some(p), label(Some(p)));
-                    }
-                });
-            if self.page == Some(PageSize::Custom) {
-                ui.horizontal(|ui| {
-                    for (i, prefix) in [tr!("PAGE_CUSTOM_WIDTH"), tr!("PAGE_CUSTOM_HEIGHT")]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        crate::ui::layers::prefixed(ui, prefix, |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.custom_mm[i])
-                                    .range(CUSTOM_PAGE_RANGE_MM)
-                                    .speed(1.0)
-                                    .fixed_decimals(1),
-                            )
-                        });
-                    }
-                    crate::ui::layers::unit(ui, "mm");
-                });
-            }
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.orientation, None, tr!("TEMPLATE_PAGE_NOT_SET"));
-                ui.radio_value(
-                    &mut self.orientation,
-                    Some(Orientation::Landscape),
-                    tr!("PAGE_LANDSCAPE"),
-                );
-                ui.radio_value(
-                    &mut self.orientation,
-                    Some(Orientation::Portrait),
-                    tr!("PAGE_PORTRAIT"),
-                );
             });
+            ui.end_row();
+            return;
+        }
+        ui.horizontal(|ui| {
+            // Room left for the button after the field.
+            let reserved = crate::ui::tokens::ICON_TOOL + ui.spacing().item_spacing.x;
+            let width = FIELD_WIDTH.min(ui.available_width() - reserved).max(0.0);
+            ui.vertical(|ui| {
+                let custom = self.custom_mm;
+                let label = |p: Option<PageSize>| match p {
+                    Some(p) => p.label(custom),
+                    None => tr!("TEMPLATE_PAGE_NOT_SET").to_owned(),
+                };
+                egui::ComboBox::from_id_salt("template_page")
+                    .width(width)
+                    .selected_text(label(self.page))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.page, None, label(None));
+                        for p in PageSize::ALL {
+                            ui.selectable_value(&mut self.page, Some(p), label(Some(p)));
+                        }
+                    });
+                if self.page == Some(PageSize::Custom) {
+                    ui.horizontal(|ui| {
+                        for (i, prefix) in [tr!("PAGE_CUSTOM_WIDTH"), tr!("PAGE_CUSTOM_HEIGHT")]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            crate::ui::layers::prefixed(ui, prefix, |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.custom_mm[i])
+                                        .range(CUSTOM_PAGE_RANGE_MM)
+                                        .speed(1.0)
+                                        .fixed_decimals(1),
+                                )
+                            });
+                        }
+                        crate::ui::layers::unit(ui, "mm");
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.orientation, None, tr!("TEMPLATE_PAGE_NOT_SET"));
+                    ui.radio_value(
+                        &mut self.orientation,
+                        Some(Orientation::Landscape),
+                        tr!("PAGE_LANDSCAPE"),
+                    );
+                    ui.radio_value(
+                        &mut self.orientation,
+                        Some(Orientation::Portrait),
+                        tr!("PAGE_PORTRAIT"),
+                    );
+                });
+            });
+            self.fit_to_trim_line_button(ui);
         });
         ui.end_row();
     }
@@ -538,6 +585,30 @@ impl PropertiesForm {
     }
 }
 
+/// The **Fit to trim line** icon in `rect`, in color `c`: a small square in the corner of a
+/// large one, open at its top right where an arrow points out of it.
+pub fn draw_fit_page(p: &egui::Painter, rect: Rect, c: egui::Color32) {
+    let k = rect.center();
+    let at = |x: f32, y: f32| k + egui::vec2(x, y);
+    let s = egui::Stroke::new(crate::ui::tokens::STROKE, c);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(egui::Shape::line(
+            pts.iter().map(|&(x, y)| at(x, y)).collect(),
+            s,
+        ));
+    };
+    line(&[(1.5, -8.0), (-8.0, -8.0), (-8.0, -2.5)]);
+    line(&[(-1.5, 8.0), (8.0, 8.0), (8.0, -1.5)]);
+    p.rect_stroke(
+        Rect::from_min_max(at(-8.0, -0.5), at(-1.5, 6.0)),
+        0.0,
+        s,
+        egui::StrokeKind::Middle,
+    );
+    line(&[(0.5, -0.5), (6.5, -6.5)]);
+    line(&[(2.0, -6.5), (6.5, -6.5), (6.5, -2.0)]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,6 +718,80 @@ mod tests {
         let changed = changed.expect("the version typed");
         assert_ne!(changed.version.as_deref(), Some("1.0"));
         assert!(!changed.verified);
+    }
+
+    #[test]
+    fn fit_to_trim_line_picks_the_page() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        // A frame with `events`: the settings changed.
+        let run = |form: &mut PropertiesForm, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut changed = None;
+            let mut out = ctx.run_ui(input, |ui| changed = form.show(ui, None, "", None).0);
+            out.textures_delta.clear();
+            (changed, form.fit_button.center())
+        };
+        let click = |form: &mut PropertiesForm| {
+            let (_, at) = run(form, Vec::new());
+            assert!(form.fit_button.is_positive(), "the Fit to trim line button");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            run(form, vec![egui::Event::PointerMoved(at), button(true)]);
+            run(form, vec![button(false)]).0
+        };
+        let json = r#"{ "name": "X", "page": { "size": "A2", "orientation": "portrait" } }"#;
+        // Without a trim line, grayed out.
+        let mut form = PropertiesForm::new(&config(json));
+        assert_eq!(click(&mut form), None);
+        form.trim_size = Some([280.0, 200.0]);
+        let page = click(&mut form).expect("a new page").page.unwrap();
+        assert_eq!(page.size, Some(PageSizeConfig::Named("A4".into())));
+        assert_eq!(page.orientation.as_deref(), Some("landscape"));
+        // Larger than every page: grayed out.
+        let mut form = PropertiesForm::new(&config(json));
+        form.trim_size = Some([700.0, 100.0]);
+        assert_eq!(click(&mut form), None);
+    }
+
+    #[test]
+    fn the_page_rows_show_custom_sizes_and_a_page_not_understood() {
+        let ctx = egui::Context::default();
+        let texts = |form: &mut PropertiesForm| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let _ = form.show(ui, None, "", None);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let custom = r#"{ "name": "X", "page": { "size": [150, 90] } }"#;
+        let mut form = PropertiesForm::new(&config(custom));
+        assert_eq!(form.page, Some(PageSize::Custom));
+        let shown = texts(&mut form);
+        assert!(shown.iter().any(|t| t == "mm"), "{shown:?}");
+        assert!(
+            form.fit_button.is_positive(),
+            "the button next to the fields"
+        );
+        let odd = r#"{ "name": "X", "page": { "size": "B7" } }"#;
+        let mut form = PropertiesForm::new(&config(odd));
+        assert!(form.page_error.is_some());
+        let shown = texts(&mut form);
+        assert!(shown.iter().any(|t| t.contains("B7")), "{shown:?}");
+        assert!(!form.fit_button.is_positive(), "no button with the message");
     }
 
     #[test]

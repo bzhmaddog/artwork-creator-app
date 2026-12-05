@@ -7,6 +7,8 @@ mod drag;
 mod draw;
 mod handles;
 mod measure;
+#[cfg(test)]
+pub(crate) use measure::diameter_mark;
 mod navigate;
 mod rulers;
 mod snap;
@@ -66,6 +68,7 @@ const WARP_GRID: usize = 16;
 const ACCENT: Color32 = crate::ui::tokens::ACCENT;
 /// Color of the safe-area guide, apart from the template element colors.
 const SAFE_AREA_COLOR: Color32 = crate::ui::tokens::SAFE_AREA;
+const BLEED_LINE_COLOR: Color32 = crate::ui::tokens::BLEED_LINE;
 /// Longest side of the offscreen render of a semi-transparent group.
 const MAX_GROUP_PREVIEW_SIDE: f32 = 2048.0;
 /// How close (screen points) an image's center or corner must come to an anchor to snap.
@@ -327,6 +330,8 @@ pub struct CanvasState {
     pub safe_margin_mm: f32,
     /// The safe-area guide's rings in page mm, and the key they were made for.
     safe_area: Option<(u64, Vec<Vec<P2>>)>,
+    /// The bleed line's rings in page mm, and the key they were made for.
+    bleed_line: Option<(u64, Vec<Vec<P2>>)>,
     /// Mouse position on the page, for the status bar.
     pub cursor_mm: Option<P2>,
     /// Image centers, corners and edge middles snap to the centers of the template's
@@ -364,9 +369,11 @@ pub struct CanvasState {
     pub compare: Option<Compare>,
     /// Where the divider stands, as a fraction of the canvas' width.
     compare_split: f32,
-    /// The other version's cut preview and safe-area guide, kept apart from the project's.
+    /// The other version's cut preview, safe-area guide and bleed line, kept apart from
+    /// the project's.
     compare_cut_preview: Option<CutPreview>,
     compare_safe_area: Option<(u64, Vec<Vec<P2>>)>,
+    compare_bleed_line: Option<(u64, Vec<Vec<P2>>)>,
     /// Where the canvas is on screen, rulers left out.
     pub(crate) rect: Rect,
     /// Where the canvas is on screen, rulers included.
@@ -434,6 +441,7 @@ impl Default for CanvasState {
             cut_preview: None,
             safe_margin_mm: 0.0,
             safe_area: None,
+            bleed_line: None,
             cursor_mm: None,
             snap_to_centers: true,
             snapped: None,
@@ -451,6 +459,7 @@ impl Default for CanvasState {
             compare_split: 0.5,
             compare_cut_preview: None,
             compare_safe_area: None,
+            compare_bleed_line: None,
             rect: Rect::NOTHING,
             full_rect: Rect::NOTHING,
             bar_rect: Rect::NOTHING,

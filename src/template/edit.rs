@@ -810,6 +810,18 @@ pub fn reference(doc: &Document) -> Option<&Layer> {
     doc.layer(reference_id(doc)?)
 }
 
+/// Takes the template's reference off, if it is node `id`. Whether it was.
+pub fn remove_reference(doc: &mut Document, id: u64) -> bool {
+    if reference_id(doc) != Some(id) {
+        return false;
+    }
+    doc.remove(id);
+    if let Some(e) = &mut doc.edited_template {
+        e.reference = None;
+    }
+    true
+}
+
 /// The template's reference layer, to change.
 pub fn reference_mut(doc: &mut Document) -> Option<&mut Layer> {
     let id = reference_id(doc)?;
@@ -1594,6 +1606,27 @@ pub fn center_reference_panel(doc: &mut Document) -> Result<bool, template::dete
     let at = &mut layer.transform.center;
     *at = [at[0] + d[0], at[1] + d[1]];
     Ok(true)
+}
+
+/// Moves the reference and every shape together so that the middle of the trim line
+/// (the outline element's box) is in the middle of the page, as after **Detect shapes**
+/// added one: they keep their places on each other. Whether anything moved.
+pub fn center_on_page(doc: &mut Document) -> bool {
+    let Some((lo, hi)) = outline_bounds(doc) else {
+        return false;
+    };
+    let [w, h] = doc.page_mm();
+    let d = [
+        w / 2.0 - (lo[0] + hi[0]) / 2.0,
+        h / 2.0 - (lo[1] + hi[1]) / 2.0,
+    ];
+    if d[0].abs() <= 1e-3 && d[1].abs() <= 1e-3 {
+        return false;
+    }
+    move_layers(doc, d);
+    // Linked positions move with the shapes.
+    crate::document::variables::shift_positions(doc, d);
+    true
 }
 
 /// The smallest and largest corners of the area `points` cover; none for no points.
@@ -2771,6 +2804,52 @@ pub(crate) mod tests {
         ));
         assert!(center_reference_panel(&mut doc).unwrap());
         assert!(near(panel(&doc), [80.0, 70.0]), "{:?}", panel(&doc));
+    }
+
+    #[test]
+    fn a_detected_trim_line_and_the_reference_go_to_the_middle_of_the_page() {
+        use template::detect::Placed;
+        let mut doc = new_document(Default::default());
+        let mut layer = Layer::new(doc.alloc_id(), "r".into(), "r.png".into());
+        layer.size_px = [600, 400];
+        layer.transform.scale = [0.25; 2];
+        set_reference(&mut doc, layer);
+        let reference_at = |doc: &Document| reference(doc).unwrap().transform.center;
+        let before = reference_at(&doc);
+        let found = template::detect::Shapes {
+            outline: Some(Placed::Rect {
+                center: [80.0, 70.0],
+                size: [50.0, 50.0],
+                rotation: 0.0,
+                radius: 0.0,
+            }),
+            groups: vec![vec![Placed::Ellipse {
+                center: [90.0, 75.0],
+                size: [10.0, 10.0],
+                rotation: 0.0,
+            }]],
+            ..Default::default()
+        };
+        add_detected(&mut doc, &found);
+        assert!(center_on_page(&mut doc));
+        let near = |a: P2, b: P2| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+        let (lo, hi) = outline_bounds(&doc).unwrap();
+        let middle = doc.page_mm().map(|v| v / 2.0);
+        assert!(near([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], middle));
+        // The reference and the hole moved with it.
+        let d = [middle[0] - 80.0, middle[1] - 70.0];
+        assert!(near(
+            reference_at(&doc),
+            [before[0] + d[0], before[1] + d[1]]
+        ));
+        let hole = (doc.layers.iter())
+            .filter_map(Node::as_group)
+            .flat_map(|g| &g.children)
+            .find_map(Node::as_layer)
+            .unwrap();
+        assert!(near(hole.transform.center, [90.0 + d[0], 75.0 + d[1]]));
+        // Already there: nothing moves.
+        assert!(!center_on_page(&mut doc));
     }
 
     /// **Detect shapes** with the fit picked to start with wherever there is a choice.

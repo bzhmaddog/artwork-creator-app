@@ -551,7 +551,7 @@ pub fn generator_menu(ui: &mut Ui, key: u64, inst: &mut EffectInstance) -> bool 
 
 /// A magic wand icon button with tooltip `tip`: a new random result, with the same
 /// settings.
-fn regenerate_icon(ui: &mut Ui, enabled: bool, tip: &str) -> egui::Response {
+pub(crate) fn regenerate_icon(ui: &mut Ui, enabled: bool, tip: &str) -> egui::Response {
     let size = ui.spacing().interact_size.y;
     layers::flat_button(ui, vec2(size, size), enabled, tip, |p, rect, color| {
         draw_wand(p, rect.center(), size, color);

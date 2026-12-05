@@ -20,7 +20,7 @@ fn a_click_in_the_template_editor_picks_the_hole_under_it() {
     doc.edited_template = None;
     assert_eq!(super::layer_to_select(&doc, at), Some(outline));
 }
-use super::draw::paint_safe_area;
+use super::draw::{paint_bleed_line, paint_safe_area};
 use super::rulers::ruler_step;
 use super::*;
 
@@ -85,6 +85,55 @@ fn bringing_into_view_keeps_the_zoom_unless_it_must_change() {
         state.rect.contains(a) && state.rect.contains(b),
         "{a:?} {b:?}"
     );
+}
+
+#[test]
+fn bleed_line_is_outside_the_trim_line_and_inside_holes() {
+    use crate::template::Polyline;
+    let rect_poly = |lo: P2, hi: P2| Polyline {
+        points: vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]],
+        closed: true,
+    };
+    let element = |kind, poly| PlacedElement {
+        kind,
+        polylines: vec![poly],
+        centers: Vec::new(),
+    };
+    let elements = [
+        element(ElementKind::Outline, rect_poly([10.0, 10.0], [90.0, 40.0])),
+        element(ElementKind::Holes, rect_poly([20.0, 20.0], [30.0, 30.0])),
+    ];
+    let ctx = egui::Context::default();
+    let mut state = CanvasState::default();
+    state.cuts.clip_to_outline = true;
+    state.cuts.blank_holes = true;
+    let run = |state: &mut CanvasState| {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint_bleed_line(ui.painter(), &elements, state, rect);
+        });
+        out.textures_delta.clear();
+    };
+    run(&mut state);
+    assert!(state.bleed_line.is_none(), "no line without a bleed");
+    state.cuts.bleed_mm = 3.0;
+    run(&mut state);
+    let (_, rings) = state.bleed_line.as_ref().unwrap();
+    assert_eq!(rings.len(), 2);
+    let mut boxes: Vec<_> = rings
+        .iter()
+        .map(|r| {
+            crate::export::marks::bounds(&[Polyline {
+                points: r.clone(),
+                closed: true,
+            }])
+            .unwrap()
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    let near = |a: P2, b: P2| (a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05;
+    assert!(near(boxes[0].0, [7.0, 7.0]) && near(boxes[0].1, [93.0, 43.0]));
+    assert!(near(boxes[1].0, [23.0, 23.0]) && near(boxes[1].1, [27.0, 27.0]));
 }
 
 #[test]

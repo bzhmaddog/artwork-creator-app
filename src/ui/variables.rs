@@ -482,7 +482,12 @@ pub fn link_button(
 
 /// Paints a chain link in `rect`: two interlocked links, or, `broken`, two links apart
 /// with a crack between them.
-fn paint_link(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, broken: bool) {
+pub(crate) fn paint_link(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: egui::Color32,
+    broken: bool,
+) {
     paint_link_stroke(
         painter,
         rect,
