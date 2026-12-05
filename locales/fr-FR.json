@@ -958,7 +958,7 @@
   "TEMPLATE_PAGE_NOT_SET": "Non défini",
   "TEMPLATE_PAGE_NOT_UNDERSTOOD": "page : \"{value}\" n'est pas compris (tailles : A5, A4, A3, A2, Letter, Legal, Tabloid ou [largeur, hauteur] en mm ; orientations : landscape ou portrait)",
   "TEMPLATE_PAGE_RESET": "L'effacer",
-  "TEMPLATE_PASTE_OUTSIDE_ELEMENT": "Non collé : dans un gabarit, un groupe de formes va dans un groupe de trous. Sélectionnez-en un d'abord.",
+  "TEMPLATE_PASTE_OUTSIDE_ELEMENT": "Non collé : sa place n'est pas là. Dans un gabarit, les formes et les groupes de trous vont en haut de la liste, et les autres groupes de formes dans un groupe de trous.",
   "TEMPLATE_PROJECT_VERSION": "Copie de ce projet",
   "TEMPLATE_PROPERTIES_TITLE": "Propriétés du gabarit",
   "TEMPLATE_PROJECT_HINT": "Conservé dans ce projet seulement : non installé",

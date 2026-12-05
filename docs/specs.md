@@ -472,16 +472,18 @@ groups are added in the Elements panel, and Detect shapes and Import shapes are 
   at the top of the list share one: setting it on one sets it on all). Elements and
   shapes are renamed in the list, as layers are (double-click or F2). `template.svg` keeps
   the outline in a group of its own, and the holes at the top of the list in one group,
-  `artwork-creator-root-holes` (named "Holes"), as before, so every version of the app reads them; that group
-  opens as holes at the top of the list again.
+  `artwork-creator-root-holes` (named "Holes" in every language), in their order, so
+  every version of the app reads them; that group opens as holes at the top of the list
+  again.
 - The first button of the panel's toolbar, **Outline** (a rounded rectangle drawn bold),
   is a menu of the shapes the outline can be, as Add shape offers them (Rectangle,
   Ellipse, Polygon, Regular polygon, and Path... from an SVG file): the shape made is the
   outline, a polygon drawn point by point on the canvas. It is grayed out once the
   template has one (its tooltip says why): a template has a single outline. A new
   template has none. Beside it, **Holes group** (a folder with a plus) adds an empty
-  holes group, selected, for the holes added next. Path... reads the file's shape; when it has several,
-  the bar described below asks which is the outline (**Cancel**, Esc, adds nothing), and
+  holes group, selected, for the holes added next. Path... reads the file's shape; when
+  it has several, the bar described below asks which is the outline (**Cancel**, Esc,
+  adds nothing), and
   when it has none, a message says so. Outline stays grayed out while that question is
   asked, while an outline polygon waits for its first point, and while Detect shapes or
   Import shapes asks its own question. Holes are added from the canvas' tool bar (see

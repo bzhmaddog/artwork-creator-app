@@ -45,10 +45,10 @@ struct Harness {
     added_outline: Option<ShapeKind>,
     /// The Holes group button was clicked.
     added_holes_group: bool,
-    /// Detect shapes was clicked (beside the Element button, or in the reference's
+    /// Detect shapes was clicked (in the Elements panel's toolbar, or in the reference's
     /// Properties).
     detect_shapes: bool,
-    /// Import shapes was clicked, beside the Element button.
+    /// Import shapes was clicked, in the Elements panel's toolbar.
     import_shapes: bool,
     /// The Template properties panel's Reference section is drawn above the others.
     reference_section: bool,

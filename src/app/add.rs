@@ -370,9 +370,9 @@ impl ArtworkApp {
         );
     }
 
-    /// Adds the template's outline, a single shape of `kind` (the Element button's Outline
-    /// menu): made at once, centered as a new shape; a polygon drawn point by point on the
-    /// canvas; a path read from an SVG file, asked for.
+    /// Adds the template's outline, a single shape of `kind` (the Outline button's menu):
+    /// made at once, centered as a new shape; a polygon drawn point by point on the canvas;
+    /// a path read from an SVG file, asked for.
     pub(super) fn add_outline(&mut self, ctx: &egui::Context, kind: ShapeKind) {
         // Nor while Detect shapes or Import shapes asks a question on the canvas.
         if self.editing.is_none() || self.has_outline() || self.shapes_busy() {

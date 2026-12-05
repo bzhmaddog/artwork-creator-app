@@ -958,7 +958,7 @@
   "TEMPLATE_PAGE_NOT_SET": "Not set",
   "TEMPLATE_PAGE_NOT_UNDERSTOOD": "page: \"{value}\" is not understood (sizes: A5, A4, A3, A2, Letter, Legal, Tabloid or [width, height] in mm; orientations: landscape or portrait)",
   "TEMPLATE_PAGE_RESET": "Clear it",
-  "TEMPLATE_PASTE_OUTSIDE_ELEMENT": "Not pasted: in a template, a group of shapes goes into a holes group. Select one first.",
+  "TEMPLATE_PASTE_OUTSIDE_ELEMENT": "Not pasted: it has no place there. In a template, shapes and holes groups go at the top of the list, and other groups of shapes into a holes group.",
   "TEMPLATE_PROJECT_VERSION": "This project's copy",
   "TEMPLATE_PROPERTIES_TITLE": "Template properties",
   "TEMPLATE_PROJECT_HINT": "Kept in this project only: not installed",

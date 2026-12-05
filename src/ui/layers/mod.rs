@@ -216,7 +216,7 @@ pub struct LayersOutput {
     pub edit: Option<Edit>,
     /// The Holes group button was clicked: add a holes group to the template.
     pub add_holes_group: bool,
-    /// A shape kind was picked from the Element button's Outline menu: add the outline,
+    /// A shape kind was picked from the Outline button's menu: add the outline,
     /// a shape of that kind.
     pub add_outline: Option<ShapeKind>,
     /// The Reference section's Choose button was clicked: choose the template's reference
@@ -225,10 +225,10 @@ pub struct LayersOutput {
     /// Set scale... was clicked in the reference's Properties: measure a known length on
     /// it.
     pub scale_reference: bool,
-    /// Detect shapes was clicked (beside the Element button): add the shapes found on the
+    /// Detect shapes was clicked (in the Elements panel's toolbar): add the shapes found on the
     /// reference.
     pub detect_shapes: bool,
-    /// Import shapes was clicked (beside the Element button): read them from a drawing.
+    /// Import shapes was clicked (in the Elements panel's toolbar): read them from a drawing.
     pub import_shapes: bool,
     /// Center the panel was clicked in the Reference section: move the reference so the
     /// panel on it is in the middle of the page.

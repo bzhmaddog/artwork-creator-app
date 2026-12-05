@@ -145,7 +145,7 @@ fn set_page(doc: &mut Document, size: P2) {
 }
 
 /// A new template's document, of settings `config`: no element yet (the outline is added
-/// from the Element button), on an A3 page unless they say otherwise.
+/// with the Elements panel's Outline button), on an A3 page unless they say otherwise.
 pub fn new_document(config: TemplateConfig) -> Document {
     let mut doc = Document::default();
     let margin = 2.0 * MARGIN_MM as f32;
@@ -425,7 +425,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     // Every layer must be a shape in an element.
     let mut stray = Vec::new();
     // Each element: its name, its tag and its shapes. The holes at the top of the list
-    // are one element, in their group (`ROOT_HOLES_ID`), where the first of them is.
+    // are one element, in their group (`ROOT_HOLES_ID`), where the first of them is,
+    // in stack order (bottom first) as a group's shapes are, which `open` keeps. Its
+    // name is the kind's translation key, shown translated in whatever language.
     let mut elements: Vec<(&str, ElementTag, Vec<&Layer>)> = Vec::new();
     let mut root_holes: Option<usize> = None;
     for node in doc.layers.iter().rev() {
@@ -437,10 +439,13 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
         match node.element() {
             Some(tag) if tag.kind == ElementKind::Holes && matches!(node, Node::Layer(_)) => {
                 match root_holes {
-                    Some(i) => elements[i].2.extend(layers),
+                    // Walked from the top: each one goes below those before it.
+                    Some(i) => {
+                        elements[i].2.splice(0..0, layers);
+                    }
                     None => {
                         root_holes = Some(elements.len());
-                        elements.push((translate(ElementKind::Holes.label()), tag, layers));
+                        elements.push((ElementKind::Holes.label(), tag, layers));
                     }
                 }
             }
@@ -1970,11 +1975,27 @@ pub(crate) mod tests {
         assert_eq!(holes.len(), 2, "{holes:?}");
         assert!(holes.contains(&ROOT_HOLES_ID.to_owned()), "{holes:?}");
         assert!(holes.contains(&"holes".to_owned()), "{holes:?}");
+        let root = saved
+            .config
+            .elements
+            .iter()
+            .find(|e| e.id.as_deref() == Some(ROOT_HOLES_ID));
+        // Named by the kind's translation key, not in the saving user's language.
+        assert_eq!(
+            root.unwrap().name.as_deref(),
+            Some(ElementKind::Holes.label())
+        );
         let again = open(&crate::template::read_entry(&out).unwrap(), saved.config).unwrap();
-        let roots = (again.layers.iter())
-            .filter(|n| is_root_hole(&again, n.id()))
-            .count();
-        assert_eq!(roots, 2);
+        // The holes at the top of the list, in stack order, by width: as they were.
+        let widths = |doc: &Document| -> Vec<i32> {
+            (doc.layers.iter())
+                .filter(|n| is_root_hole(doc, n.id()))
+                .filter_map(|n| n.as_layer()?.shape.as_ref())
+                .map(|s| s.size[0].round() as i32)
+                .collect()
+        };
+        assert_eq!(widths(&doc).len(), 2);
+        assert_eq!(widths(&again), widths(&doc));
         let groups = (again.layers.iter())
             .filter(|n| n.as_group().is_some_and(|g| g.children.len() == 1))
             .count();
