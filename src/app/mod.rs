@@ -701,6 +701,11 @@ impl ArtworkApp {
 
 impl crate::ui::panels::Contents for ArtworkApp {
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<f32> {
+        // Nothing changes while the template opened is read, not even in a panel's own
+        // window, which the progress window doesn't cover.
+        if self.template_loading() {
+            ui.disable();
+        }
         self.panel_body(ui, id)
     }
 

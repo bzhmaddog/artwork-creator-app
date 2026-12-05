@@ -370,7 +370,8 @@ show the panel. What is checked:
   The editor shows at once, while the template opened is read in the background (a large
   reference image takes a moment), with a progress window as an export has (what it is
   doing: reading the shapes, loading the reference image; the time taken; and
-  **Cancel**, back to the project); nothing can be changed meanwhile, and the questions
+  **Cancel**, back to the project); nothing can be changed meanwhile, in the panels in
+  windows of their own too, and of the shortcuts only Quit's works; the questions
   that come with opening a template (which shape is the outline, simplifying its
   polygons) come once it is read.
   **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do

@@ -461,11 +461,15 @@ impl ArtworkApp {
         // The editor at once, empty, while the template is read on a thread of its own
         // (a large reference takes a moment): see [Self::template_load_window].
         let entry = entry.clone();
+        // What saving it unchanged gives is worked out on that thread too.
+        let installed = id.as_deref().and_then(|id| self.installed(id)).cloned();
         let from = self.doc.template.clone();
         let empty = crate::template::edit::new_document(config.clone());
-        self.start_template_editing(id, copy_of, from, empty);
+        if !self.begin_template_editing(id, copy_of, from, empty, (None, None)) {
+            return;
+        }
         if let Some(editing) = &mut self.editing {
-            editing.loading = Some(LoadJob::start(entry, config));
+            editing.loading = Some(LoadJob::start(entry, config, installed));
         }
     }
 
@@ -510,12 +514,9 @@ impl ArtworkApp {
     /// it had been opened at once, then what follows opening it: what is wrong with its
     /// reference, which shape is the outline when it has several, and the offer to
     /// simplify its polygons.
-    fn template_read(&mut self, ctx: &egui::Context, read: ReadTemplate) {
+    fn template_read(&mut self, ctx: &egui::Context, mut read: ReadTemplate) {
+        let (last_saved, opened_fingerprint) = (read.last_saved, read.opened_fingerprint.take());
         let (doc, toast, message) = read.into_document(ctx);
-        let id = self.editing.as_ref().and_then(|e| e.id.clone());
-        let installed = id.as_deref().and_then(|id| self.installed(id));
-        let last_saved = installed.and_then(|e| modified_time(&e.config_path()));
-        let opened_fingerprint = installed.and_then(|e| saved_fingerprint(e, &doc));
         let Some(editing) = &mut self.editing else {
             return;
         };
@@ -642,12 +643,30 @@ impl ArtworkApp {
         if self.editing.is_some() {
             return;
         }
-        let config_before = crate::template::edit::config(&doc)
-            .cloned()
-            .unwrap_or_default();
         let installed = id.as_deref().and_then(|id| self.installed(id));
         let last_saved = installed.and_then(|e| modified_time(&e.config_path()));
         let opened_fingerprint = installed.and_then(|e| saved_fingerprint(e, &doc));
+        self.begin_template_editing(id, copy_of, from, doc, (last_saved, opened_fingerprint));
+    }
+
+    /// What [Self::start_template_editing] does, with when the template's settings were
+    /// last saved and what saving it unchanged gives (`opened`) already known. Returns
+    /// whether editing started: not when a template is already edited.
+    fn begin_template_editing(
+        &mut self,
+        id: Option<String>,
+        copy_of: Option<TemplateEntry>,
+        from: Option<String>,
+        doc: Document,
+        opened: (Option<SystemTime>, Option<String>),
+    ) -> bool {
+        if self.editing.is_some() {
+            return false;
+        }
+        let (last_saved, opened_fingerprint) = opened;
+        let config_before = crate::template::edit::config(&doc)
+            .cloned()
+            .unwrap_or_default();
         let history = History::new(&doc);
         let project = std::mem::replace(&mut self.doc, doc);
         let history = std::mem::replace(&mut self.history, history);
@@ -683,6 +702,7 @@ impl ArtworkApp {
             version_question: None,
         });
         self.after_switching_documents();
+        true
     }
 
     /// Writes the template being edited into its folder of the user's templates (a new
@@ -2377,11 +2397,18 @@ pub(super) enum Loaded {
 
 impl LoadJob {
     /// Starts reading the template `entry` for the editor, with settings `config`, on a
-    /// thread of its own (see [read_for_editing]).
-    pub(super) fn start(entry: TemplateEntry, config: template::TemplateConfig) -> Self {
+    /// thread of its own (see [read_for_editing]); `installed`, the user's template it
+    /// saves over, if any.
+    pub(super) fn start(
+        entry: TemplateEntry,
+        config: template::TemplateConfig,
+        installed: Option<TemplateEntry>,
+    ) -> Self {
         let progress = export::Progress::default();
         let shared = progress.clone();
-        let job = std::thread::spawn(move || read_for_editing(&entry, config, &shared));
+        let job = std::thread::spawn(move || {
+            read_for_editing(&entry, config, installed.as_ref(), &shared)
+        });
         Self {
             job: Some(job),
             progress,
@@ -2389,12 +2416,15 @@ impl LoadJob {
         }
     }
 
-    /// What reading gave, once its thread has finished; `None` while it runs.
+    /// What reading gave, once its thread has finished; `None` while it runs. Canceled
+    /// once Cancel was clicked, even when the thread had read it all by then.
     pub(super) fn poll(&mut self) -> Option<Loaded> {
         if self.job.as_ref().is_some_and(|j| !j.is_finished()) {
             return None;
         }
+        let canceled = self.progress.is_canceled();
         Some(match self.job.take().map(std::thread::JoinHandle::join) {
+            Some(Ok(Ok(Some(_)))) if canceled => Loaded::Canceled,
             Some(Ok(Ok(Some(read)))) => Loaded::Read(Box::new(read)),
             Some(Ok(Ok(None))) => Loaded::Canceled,
             Some(Ok(Err(e))) => Loaded::Failed(e),
@@ -2430,6 +2460,10 @@ pub(super) struct ReadTemplate {
     reference: Option<ColorImage>,
     /// Why its reference's image, read, couldn't be decoded.
     undecoded: Option<String>,
+    /// When the settings of the user's template it saves over were last saved.
+    last_saved: Option<SystemTime>,
+    /// What saving it unchanged over that template gives (see [saved_fingerprint]).
+    opened_fingerprint: Option<String>,
 }
 
 impl ReadTemplate {
@@ -2444,6 +2478,7 @@ impl ReadTemplate {
             mut doc,
             reference,
             undecoded,
+            ..
         } = self;
         let mut toast = None;
         if let Some(l) = crate::template::edit::reference_mut(&mut doc) {
@@ -2473,11 +2508,13 @@ const READ_DRAWING_SHARE: f32 = 0.2;
 
 /// The template `entry` opened for editing with settings `config` (see
 /// [crate::template::edit::open]), its reference's image decoded: all but its texture,
-/// which only the UI thread can make. Says how far it is in `progress`; `None` once
+/// which only the UI thread can make, and what saving it unchanged over `installed`, the
+/// user's template it saves over, gives. Says how far it is in `progress`; `None` once
 /// canceled there.
 pub(super) fn read_for_editing(
     entry: &TemplateEntry,
     config: template::TemplateConfig,
+    installed: Option<&TemplateEntry>,
     progress: &export::Progress,
 ) -> Result<Option<ReadTemplate>, String> {
     progress.set(tr!("OPEN_TEMPLATE_STEP_DRAWING"), 0.0);
@@ -2498,11 +2535,28 @@ pub(super) fn read_for_editing(
             return Ok(None);
         }
     }
+    // As shown: a reference whose image couldn't be decoded crossed out (see
+    // [ReadTemplate::into_document]).
+    let opened_fingerprint = installed.and_then(|e| match undecoded {
+        Some(_) => {
+            let mut shown = doc.clone();
+            if let Some(l) = crate::template::edit::reference_mut(&mut shown) {
+                l.broken = true;
+            }
+            saved_fingerprint(e, &shown)
+        }
+        None => saved_fingerprint(e, &doc),
+    });
+    if progress.is_canceled() {
+        return Ok(None);
+    }
     progress.set(tr!("EXPORT_STEP_DONE"), 1.0);
     Ok(Some(ReadTemplate {
         doc,
         reference,
         undecoded,
+        last_saved: installed.and_then(|e| modified_time(&e.config_path())),
+        opened_fingerprint,
     }))
 }
 
@@ -2756,9 +2810,16 @@ mod tests {
         let entry = crate::template::read_entry(&folder).unwrap();
 
         let progress = export::Progress::default();
-        let read = super::read_for_editing(&entry, entry.config.clone(), &progress)
+        let read = super::read_for_editing(&entry, entry.config.clone(), Some(&entry), &progress)
             .unwrap()
             .expect("not canceled");
+        // What saving it unchanged gives, worked out here too.
+        assert!(read.last_saved.is_some());
+        assert_eq!(
+            read.opened_fingerprint,
+            saved_fingerprint(&entry, &read.doc)
+        );
+        assert!(read.opened_fingerprint.is_some());
         // Decoded off the UI thread: only the texture is left to make.
         assert_eq!(read.reference.as_ref().map(|c| c.size), Some([30, 20]));
         assert!(read.undecoded.is_none());
@@ -2769,13 +2830,13 @@ mod tests {
         // Canceled: nothing comes.
         let canceled = export::Progress::default();
         canceled.cancel();
-        let read = super::read_for_editing(&entry, entry.config.clone(), &canceled).unwrap();
+        let read = super::read_for_editing(&entry, entry.config.clone(), None, &canceled).unwrap();
         assert!(read.is_none());
 
         // A reference that can't be read: shown crossed out, the template read all the same.
         std::fs::write(folder.join("reference.png"), b"not a png").unwrap();
         let entry = crate::template::read_entry(&folder).unwrap();
-        let read = super::read_for_editing(&entry, entry.config.clone(), &progress);
+        let read = super::read_for_editing(&entry, entry.config.clone(), None, &progress);
         let _ = std::fs::remove_dir_all(&dir);
         let read = read.unwrap().unwrap();
         assert!(read.reference.is_none() && read.undecoded.is_none());
@@ -2826,7 +2887,7 @@ mod tests {
     fn a_template_read_in_the_background_comes_with_its_reference_texture() {
         let dir = std::env::temp_dir().join(format!("artwork-load-job-{}", std::process::id()));
         let entry = template_with_reference(&dir);
-        let mut job = super::LoadJob::start(entry.clone(), entry.config.clone());
+        let mut job = super::LoadJob::start(entry.clone(), entry.config.clone(), None);
         let loaded = finished(&mut job);
         let _ = std::fs::remove_dir_all(&dir);
         let super::Loaded::Read(read) = loaded else {
@@ -2856,6 +2917,8 @@ mod tests {
             doc: doc.clone(),
             reference: None,
             undecoded: undecoded.map(str::to_owned),
+            last_saved: None,
+            opened_fingerprint: None,
         };
         // Read but not decoded: a message, no toast.
         let (opened, toast, message) = read(&doc, Some("bad")).into_document(&ctx);
@@ -2888,6 +2951,23 @@ mod tests {
             failed(job_giving(|| panic!("read"))),
             tr!("OPEN_TEMPLATE_FAILED_UNEXPECTEDLY")
         );
+    }
+
+    #[test]
+    fn cancel_wins_over_a_read_that_finished_meanwhile() {
+        let source = crate::template::tests::fixture();
+        let doc = crate::template::edit::open(&source, source.config.clone()).unwrap();
+        let mut job = job_giving(move || {
+            Ok(Some(super::ReadTemplate {
+                doc,
+                reference: None,
+                undecoded: None,
+                last_saved: None,
+                opened_fingerprint: None,
+            }))
+        });
+        job.progress.cancel();
+        assert!(matches!(finished(&mut job), super::Loaded::Canceled));
     }
 
     #[test]

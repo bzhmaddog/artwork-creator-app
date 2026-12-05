@@ -227,15 +227,15 @@ impl ArtworkApp {
     /// Keyboard shortcuts. Only the File ones work while a text field has focus. Off
     /// while the Keyboard shortcuts window is open, which takes the keys.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        // Nothing to act on while the template opened is read.
-        if self.shortcuts_editor.is_some() || self.template_loading() {
+        if self.shortcuts_editor.is_some() {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();
         for command in self.shortcuts.pressed(ctx, typing) {
             self.run_command(ctx, command);
         }
-        if typing {
+        // Nothing to act on while the template opened is read.
+        if typing || self.template_loading() {
             return;
         }
         // egui turns Ctrl+X, C and V (and their Windows alternatives) into events.
@@ -356,6 +356,11 @@ impl ArtworkApp {
 
     /// Does what a shortcut's command does.
     pub(super) fn run_command(&mut self, ctx: &egui::Context, command: Command) {
+        // While the template opened is read, nothing but Quit: what is shown meanwhile is
+        // replaced once it is read.
+        if self.template_loading() && command != Command::Quit {
+            return;
+        }
         // While a template is edited: Save saves it; the commands about the project, its
         // template, images, texts and paint do nothing.
         if self.editing.is_some() {
