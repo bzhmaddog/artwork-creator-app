@@ -68,5 +68,6 @@
   "TINT_MODE_COLORIZE": "Colourise",
   "IMPORT_SHAPES_TURN_COUNTERCLOCKWISE": "90° anticlockwise",
   "VARIABLES_EMPTY": "No variables yet. Add one, then use it with a field's fx button, a colour picker or a text's link button.",
-  "VARIABLE_KIND_COLOR": "Colour"
+  "VARIABLE_KIND_COLOR": "Colour",
+  "DXF_UNITS_MM": "Millimetres"
 }

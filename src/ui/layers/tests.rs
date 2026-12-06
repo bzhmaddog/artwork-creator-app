@@ -1845,12 +1845,15 @@ fn add_shape_holes_group_then_detect_and_import_shapes_are_in_the_toolbar() {
     for (source, detects) in [
         ("plate.png", true),
         ("plate.svg", true),
-        ("plate.dxf", false),
+        ("plate.dxf", true),
+        ("broken.png", false),
     ] {
         let mut doc = crate::template::edit::new_document(Default::default());
         let mut layer = Layer::new(doc.alloc_id(), source.into(), source.into());
         layer.size_px = [600, 400];
         layer.data = Some(std::sync::Arc::new(Vec::new()));
+        // A reference whose file is missing: nothing to detect shapes on.
+        layer.broken = source.starts_with("broken");
         crate::template::edit::set_reference(&mut doc, layer);
         let mut h = Harness::new(doc);
         h.state.template_mode = true;

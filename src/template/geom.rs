@@ -237,89 +237,315 @@ fn spline_cubic(s: &Spline) -> Option<[V; 4]> {
         })
 }
 
-/// What a DXF file draws, in mm (`units` is mm per drawing unit when `template.json`
-/// sets it), its open pieces joined into outlines where their ends meet.
+/// A 2D affine map: `[x, y]` goes to `[m[0][0] x + m[0][1] y + m[0][2],
+/// m[1][0] x + m[1][1] y + m[1][2]]`.
+pub(crate) type Affine = [[f64; 3]; 2];
+
+const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+/// Blocks inside blocks are read this deep, no further: a block may insert itself.
+const MAX_BLOCK_DEPTH: u8 = 16;
+/// Most entities read from one file, blocks expanded: a panel's drawing is a few hundred.
+const MAX_ENTITIES: usize = 200_000;
+
+fn apply(m: &Affine, p: V) -> V {
+    [
+        m[0][0] * p[0] + m[0][1] * p[1] + m[0][2],
+        m[1][0] * p[0] + m[1][1] * p[1] + m[1][2],
+    ]
+}
+
+/// `a` after `b`.
+fn compose(a: &Affine, b: &Affine) -> Affine {
+    let mut out = [[0.0; 3]; 2];
+    for (i, row) in out.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = a[i][0] * b[0][j] + a[i][1] * b[1][j] + if j == 2 { a[i][2] } else { 0.0 };
+        }
+    }
+    out
+}
+
+/// When `m` keeps shapes (turns, moves, scales evenly, maybe mirrors): its scale, and
+/// whether it mirrors.
+fn similarity(m: &Affine) -> Option<(f64, bool)> {
+    let (a, b) = ([m[0][0], m[1][0]], [m[0][1], m[1][1]]);
+    let (la, lb) = (len(a), len(b));
+    // Within a millionth: a reference's transform is kept in f32.
+    let fits = la > 0.0 && (la - lb).abs() <= 1e-6 * la && dot(a, b).abs() <= 1e-6 * la * lb;
+    fits.then(|| (la, cross(a, b) < 0.0))
+}
+
+/// The pieces of an ellipse around `c`, its major axis `major` (from the center), its
+/// minor axis `ratio` times as long, counter-clockwise from parameter `t0` to `t1`
+/// (radians): one cubic Bezier per quarter turn at most.
+fn ellipse_segs(c: V, major: V, ratio: f64, t0: f64, t1: f64) -> Vec<Seg> {
+    let minor = mul([-major[1], major[0]], ratio);
+    let m: Affine = [[major[0], minor[0], c[0]], [major[1], minor[1], c[1]]];
+    let unit = Seg::Arc {
+        c: [0.0, 0.0],
+        r: 1.0,
+        a0: t0,
+        sweep: t1 - t0,
+    };
+    unit.cubics()
+        .into_iter()
+        .map(|p| Seg::Cubic(p.map(|q| apply(&m, q))))
+        .collect()
+}
+
+/// `s` moved by `m`: an arc stays an arc when `m` keeps shapes, else is drawn in
+/// Beziers.
+fn seg_through(s: &Seg, m: &Affine) -> Vec<Seg> {
+    match *s {
+        Seg::Line(a, b) => vec![Seg::Line(apply(m, a), apply(m, b))],
+        Seg::Cubic(p) => vec![Seg::Cubic(p.map(|q| apply(m, q)))],
+        Seg::Arc { c, r, a0, sweep } => match similarity(m) {
+            Some((k, mirrored)) => {
+                let d = [a0.cos(), a0.sin()];
+                let d = [
+                    m[0][0] * d[0] + m[0][1] * d[1],
+                    m[1][0] * d[0] + m[1][1] * d[1],
+                ];
+                vec![Seg::Arc {
+                    c: apply(m, c),
+                    r: r * k,
+                    a0: d[1].atan2(d[0]),
+                    sweep: if mirrored { -sweep } else { sweep },
+                }]
+            }
+            None => s
+                .cubics()
+                .into_iter()
+                .map(|p| Seg::Cubic(p.map(|q| apply(m, q))))
+                .collect(),
+        },
+    }
+}
+
+/// `item` moved by `m`: a circle stays a circle when `m` keeps shapes, else is a
+/// closed outline (an ellipse).
+pub(crate) fn item_through(item: Item, m: &Affine) -> Item {
+    match item {
+        Item::Point(p) => Item::Point(apply(m, p)),
+        Item::Circle { c, r } => match similarity(m) {
+            Some((k, _)) => Item::Circle {
+                c: apply(m, c),
+                r: r * k,
+            },
+            None => Item::Outline {
+                segs: seg_through(
+                    &Seg::Arc {
+                        c,
+                        r,
+                        a0: 0.0,
+                        sweep: TAU,
+                    },
+                    m,
+                ),
+                closed: true,
+            },
+        },
+        Item::Outline { segs, closed } => Item::Outline {
+            segs: segs.iter().flat_map(|s| seg_through(s, m)).collect(),
+            closed,
+        },
+    }
+}
+
+/// What a DXF's entities draw, blocks expanded: closed items, and open pieces to join.
+struct DxfReader<'a> {
+    blocks: std::collections::HashMap<&'a str, &'a dxf::Block>,
+    items: Vec<Item>,
+    pieces: Vec<Vec<Seg>>,
+    /// Entities read so far, against [MAX_ENTITIES].
+    count: usize,
+}
+
+impl<'a> DxfReader<'a> {
+    fn item(&mut self, item: Item, m: &Affine) {
+        self.items.push(item_through(item, m));
+    }
+
+    fn piece(&mut self, segs: Vec<Seg>, m: &Affine) {
+        self.pieces
+            .push(segs.iter().flat_map(|s| seg_through(s, m)).collect());
+    }
+
+    /// Reads `entities`, moved by `m`, `depth` blocks deep.
+    fn read(
+        &mut self,
+        entities: impl Iterator<Item = &'a dxf::entities::Entity>,
+        m: &Affine,
+        depth: u8,
+    ) {
+        let poly = |verts: &[(V, f64)], closed: bool| -> Vec<Seg> {
+            let mut segs: Vec<Seg> = verts
+                .windows(2)
+                .map(|w| Seg::bulged(w[0].0, w[1].0, w[0].1))
+                .collect();
+            if closed
+                && let (Some(first), Some(last)) = (verts.first(), verts.last())
+                && verts.len() > 1
+                && !near(first.0, last.0, 1e-9)
+            {
+                segs.push(Seg::bulged(last.0, first.0, last.1));
+            }
+            segs
+        };
+        for entity in entities {
+            if self.count >= MAX_ENTITIES {
+                return;
+            }
+            self.count += 1;
+            match &entity.specific {
+                EntityType::ModelPoint(p) => {
+                    self.item(Item::Point([p.location.x, p.location.y]), m)
+                }
+                EntityType::Circle(c) => self.item(
+                    Item::Circle {
+                        c: [c.center.x, c.center.y],
+                        r: c.radius,
+                    },
+                    m,
+                ),
+                EntityType::Line(l) => {
+                    self.piece(vec![Seg::Line([l.p1.x, l.p1.y], [l.p2.x, l.p2.y])], m)
+                }
+                EntityType::Arc(a) => {
+                    let (s, mut e) = (a.start_angle.to_radians(), a.end_angle.to_radians());
+                    if e <= s {
+                        e += TAU;
+                    }
+                    self.piece(
+                        vec![Seg::Arc {
+                            c: [a.center.x, a.center.y],
+                            r: a.radius,
+                            a0: s,
+                            sweep: e - s,
+                        }],
+                        m,
+                    );
+                }
+                EntityType::Ellipse(e) => {
+                    let (t0, mut t1) = (e.start_parameter, e.end_parameter);
+                    if t1 <= t0 {
+                        t1 += TAU;
+                    }
+                    let (c, major) = ([e.center.x, e.center.y], [e.major_axis.x, e.major_axis.y]);
+                    let full = (t1 - t0 - TAU).abs() < 1e-9;
+                    if full && (e.minor_axis_ratio - 1.0).abs() < 1e-9 {
+                        self.item(Item::Circle { c, r: len(major) }, m);
+                    } else {
+                        let segs = ellipse_segs(c, major, e.minor_axis_ratio, t0, t1);
+                        if full {
+                            self.item(Item::Outline { segs, closed: true }, m);
+                        } else {
+                            self.piece(segs, m);
+                        }
+                    }
+                }
+                EntityType::LwPolyline(pl) => {
+                    let verts: Vec<_> = pl.vertices.iter().map(|v| ([v.x, v.y], v.bulge)).collect();
+                    let segs = poly(&verts, pl.is_closed());
+                    if pl.is_closed() {
+                        self.item(Item::Outline { segs, closed: true }, m);
+                    } else {
+                        self.piece(segs, m);
+                    }
+                }
+                EntityType::Polyline(pl) => {
+                    if pl.flags & (16 | 64) != 0 {
+                        continue;
+                    }
+                    let verts: Vec<_> = pl
+                        .vertices()
+                        .map(|v| ([v.location.x, v.location.y], v.bulge))
+                        .collect();
+                    let segs = poly(&verts, pl.is_closed());
+                    if pl.is_closed() {
+                        self.item(Item::Outline { segs, closed: true }, m);
+                    } else {
+                        self.piece(segs, m);
+                    }
+                }
+                EntityType::Spline(s) => match spline_cubic(s) {
+                    Some(c) => self.piece(vec![Seg::Cubic(c)], m),
+                    None => {
+                        let ctrl: Vec<V> = s.control_points.iter().map(|p| [p.x, p.y]).collect();
+                        let pts =
+                            spline_points(s.degree_of_curve.max(1) as usize, &s.knot_values, &ctrl);
+                        let segs: Vec<Seg> =
+                            pts.windows(2).map(|w| Seg::Line(w[0], w[1])).collect();
+                        if s.is_closed() {
+                            self.item(Item::Outline { segs, closed: true }, m);
+                        } else {
+                            self.piece(segs, m);
+                        }
+                    }
+                },
+                EntityType::Insert(ins) => {
+                    let Some(block) = self.blocks.get(ins.name.as_str()).copied() else {
+                        continue;
+                    };
+                    if depth >= MAX_BLOCK_DEPTH {
+                        continue;
+                    }
+                    let (s, c) = ins.rotation.to_radians().sin_cos();
+                    let (sx, sy) = (ins.x_scale_factor, ins.y_scale_factor);
+                    let b = [block.base_point.x, block.base_point.y];
+                    for col in 0..ins.column_count.max(1) {
+                        for row in 0..ins.row_count.max(1) {
+                            // Each copy counts, so that copies of an empty block stop too.
+                            if self.count >= MAX_ENTITIES {
+                                return;
+                            }
+                            self.count += 1;
+                            // Columns and rows run along the insert's turned axes.
+                            let off = [
+                                col as f64 * ins.column_spacing,
+                                row as f64 * ins.row_spacing,
+                            ];
+                            let at = [
+                                ins.location.x + c * off[0] - s * off[1],
+                                ins.location.y + s * off[0] + c * off[1],
+                            ];
+                            let local: Affine = [
+                                [c * sx, -s * sy, at[0] - (c * sx * b[0] - s * sy * b[1])],
+                                [s * sx, c * sy, at[1] - (s * sx * b[0] + c * sy * b[1])],
+                            ];
+                            self.read(block.entities.iter(), &compose(m, &local), depth + 1);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// What a DXF file draws in model space, blocks expanded (as each INSERT places them), in
+/// mm (`units` is mm per drawing unit when `template.json` sets it), its open pieces
+/// joined into outlines where their ends meet.
 pub fn read(path: &Path, units: Option<f64>) -> Result<Vec<Item>, String> {
     let drawing = dxf::Drawing::load_file(path)
         .map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
     let k = units.unwrap_or_else(|| crate::template::mm_per_unit(&drawing));
-    let mut items = Vec::new();
-    let mut pieces: Vec<Vec<Seg>> = Vec::new();
-    let poly = |verts: &[(V, f64)], closed: bool| -> Vec<Seg> {
-        let mut segs: Vec<Seg> = verts
-            .windows(2)
-            .map(|w| Seg::bulged(w[0].0, w[1].0, w[0].1))
-            .collect();
-        if closed
-            && let (Some(first), Some(last)) = (verts.first(), verts.last())
-            && verts.len() > 1
-            && !near(first.0, last.0, 1e-9)
-        {
-            segs.push(Seg::bulged(last.0, first.0, last.1));
-        }
-        segs
+    let mut reader = DxfReader {
+        blocks: drawing.blocks().map(|b| (b.name.as_str(), b)).collect(),
+        items: Vec::new(),
+        pieces: Vec::new(),
+        count: 0,
     };
-    for entity in drawing.entities() {
-        match &entity.specific {
-            EntityType::ModelPoint(p) => items.push(Item::Point([p.location.x, p.location.y])),
-            EntityType::Circle(c) => items.push(Item::Circle {
-                c: [c.center.x, c.center.y],
-                r: c.radius,
-            }),
-            EntityType::Line(l) => pieces.push(vec![Seg::Line([l.p1.x, l.p1.y], [l.p2.x, l.p2.y])]),
-            EntityType::Arc(a) => {
-                let (s, mut e) = (a.start_angle.to_radians(), a.end_angle.to_radians());
-                if e <= s {
-                    e += TAU;
-                }
-                pieces.push(vec![Seg::Arc {
-                    c: [a.center.x, a.center.y],
-                    r: a.radius,
-                    a0: s,
-                    sweep: e - s,
-                }]);
-            }
-            EntityType::LwPolyline(pl) => {
-                let verts: Vec<_> = pl.vertices.iter().map(|v| ([v.x, v.y], v.bulge)).collect();
-                let segs = poly(&verts, pl.is_closed());
-                if pl.is_closed() {
-                    items.push(Item::Outline { segs, closed: true });
-                } else {
-                    pieces.push(segs);
-                }
-            }
-            EntityType::Polyline(pl) => {
-                if pl.flags & (16 | 64) != 0 {
-                    continue;
-                }
-                let verts: Vec<_> = pl
-                    .vertices()
-                    .map(|v| ([v.location.x, v.location.y], v.bulge))
-                    .collect();
-                let segs = poly(&verts, pl.is_closed());
-                if pl.is_closed() {
-                    items.push(Item::Outline { segs, closed: true });
-                } else {
-                    pieces.push(segs);
-                }
-            }
-            EntityType::Spline(s) => match spline_cubic(s) {
-                Some(c) => pieces.push(vec![Seg::Cubic(c)]),
-                None => {
-                    let ctrl: Vec<V> = s.control_points.iter().map(|p| [p.x, p.y]).collect();
-                    let pts =
-                        spline_points(s.degree_of_curve.max(1) as usize, &s.knot_values, &ctrl);
-                    let segs: Vec<Seg> = pts.windows(2).map(|w| Seg::Line(w[0], w[1])).collect();
-                    if s.is_closed() {
-                        items.push(Item::Outline { segs, closed: true });
-                    } else {
-                        pieces.push(segs);
-                    }
-                }
-            },
-            _ => {}
-        }
-    }
+    reader.read(
+        drawing.entities().filter(|e| !e.common.is_in_paper_space),
+        &IDENTITY,
+        0,
+    );
+    let DxfReader {
+        mut items,
+        mut pieces,
+        ..
+    } = reader;
     pieces.retain(|p| !p.is_empty());
     items.extend(join(pieces));
     // To mm.
@@ -399,6 +625,76 @@ pub fn join(mut open: Vec<Vec<Seg>>) -> Vec<Item> {
         }
     }
     out
+}
+
+/// Open pieces smaller than this across (mm) that touch nothing else are stray marks
+/// (as an exporter leaves at the origin, one per layer): out of a drawing's frame.
+const STRAY_MM: f64 = 2.5;
+/// A drawing's frame is grown on each side by this much of its larger side.
+const FRAME_MARGIN: f64 = 0.001;
+/// A unitless DXF wider or taller than this in inches (mm) is guessed to be in mm.
+const LARGEST_IN_INCHES_MM: f64 = 1000.0;
+
+/// The frame a DXF drawing of `items` is shown in: their bounds, leaving out stray
+/// marks (open pieces under [STRAY_MM] across touching no other item), grown on each side
+/// by [FRAME_MARGIN] of its larger side (a share of the drawing, so the frame lies the
+/// same in any units). None when nothing is left.
+pub fn drawing_frame(items: &[Item]) -> Option<(V, V)> {
+    frame_with(items, STRAY_MM)
+}
+
+/// The frame of the DXF at `path` (see [drawing_frame]), its `items` read at `units` mm
+/// per drawing unit (as its header says when None). Stray marks are those under
+/// [STRAY_MM] at the file's own units (its header's, or for a unitless file the guess of
+/// [unitless_guess]), whatever units it is read at: the frame then lies the same in any
+/// units, so a reference shown at the units answered and the import reading it agree.
+pub fn dxf_frame(path: &Path, items: &[Item], units: Option<f64>) -> Option<(V, V)> {
+    let header = dxf::Drawing::load_file(path)
+        .map(|d| crate::template::mm_per_unit(&d))
+        .unwrap_or(25.4);
+    let own = unitless_guess(path).unwrap_or(header);
+    frame_with(items, STRAY_MM * units.unwrap_or(header) / own)
+}
+
+/// [drawing_frame], stray marks being open pieces under `stray` across.
+fn frame_with(items: &[Item], stray: f64) -> Option<(V, V)> {
+    let small = |i: &Item| {
+        matches!(i, Item::Outline { closed: false, .. })
+            && items_bounds(std::slice::from_ref(i))
+                .is_some_and(|(lo, hi)| (hi[0] - lo[0]).max(hi[1] - lo[1]) < stray)
+    };
+    let (marks, kept): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| small(i));
+    let boxes: Vec<(V, V)> = kept
+        .iter()
+        .filter_map(|i| items_bounds(std::iter::once(*i)))
+        .collect();
+    let touches = |(lo, hi): (V, V)| {
+        boxes.iter().any(|(l, h)| {
+            lo[0] <= h[0] + TOLERANCE
+                && l[0] <= hi[0] + TOLERANCE
+                && lo[1] <= h[1] + TOLERANCE
+                && l[1] <= hi[1] + TOLERANCE
+        })
+    };
+    let marks = marks
+        .into_iter()
+        .filter(|i| items_bounds(std::iter::once(*i)).is_some_and(touches));
+    let (lo, hi) = items_bounds(kept.into_iter().chain(marks))?;
+    let pad = FRAME_MARGIN * (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    Some(([lo[0] - pad, lo[1] - pad], [hi[0] + pad, hi[1] + pad]))
+}
+
+/// For a DXF that doesn't say its units, the guessed mm per unit: inches (25.4), unless
+/// in inches it would be wider or taller than [LARGEST_IN_INCHES_MM] (then mm, 1).
+/// None when it says its units, or can't be read.
+pub fn unitless_guess(path: &Path) -> Option<f64> {
+    let drawing = dxf::Drawing::load_file(path).ok()?;
+    if drawing.header.default_drawing_units != dxf::enums::Units::Unitless {
+        return None;
+    }
+    let (lo, hi) = drawing_frame(&read(path, Some(25.4)).ok()?).unwrap_or_default();
+    let large = (hi[0] - lo[0]).max(hi[1] - lo[1]) > LARGEST_IN_INCHES_MM;
+    Some(if large { 1.0 } else { 25.4 })
 }
 
 /// A shape as the editor makes it: what it is, and where, on the page (mm, y down).
@@ -1066,5 +1362,430 @@ mod tests {
         );
         assert!(near(*pts.last().unwrap(), [4.0, 0.0], 1e-9));
         assert!(near(pts[8], [2.0, 1.5], 1e-9), "{:?}", pts[8]);
+    }
+
+    // ---- DXF drawings: blocks, ellipses, paper space ----
+
+    use dxf::entities::{
+        Circle as DxfCircle, Ellipse, Entity, Insert, Line as DxfLine, LwPolyline,
+    };
+    use dxf::{Block, LwPolylineVertex, Point as DxfPoint, Vector as DxfVector};
+
+    /// A DXF in mm, R2000, made by `build`, saved under the temp folder as `name`.
+    fn dxf_file(name: &str, build: impl FnOnce(&mut dxf::Drawing)) -> std::path::PathBuf {
+        let mut d = dxf::Drawing::new();
+        d.header.version = dxf::enums::AcadVersion::R2000;
+        d.header.default_drawing_units = dxf::enums::Units::Millimeters;
+        build(&mut d);
+        let dir = std::env::temp_dir().join(format!("artwork-geom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        d.save_file(&path).unwrap();
+        path
+    }
+
+    fn circle_entity(c: V, r: f64) -> Entity {
+        Entity::new(EntityType::Circle(DxfCircle::new(
+            DxfPoint::new(c[0], c[1], 0.0),
+            r,
+        )))
+    }
+
+    fn rect_entity(lo: V, w: f64, h: f64) -> Entity {
+        let mut pl = LwPolyline::default();
+        pl.set_is_closed(true);
+        pl.vertices = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]
+            .iter()
+            .map(|p| LwPolylineVertex {
+                x: lo[0] + p[0],
+                y: lo[1] + p[1],
+                ..Default::default()
+            })
+            .collect();
+        Entity::new(EntityType::LwPolyline(pl))
+    }
+
+    fn block(name: &str, base: V, entities: Vec<Entity>) -> Block {
+        Block {
+            name: name.into(),
+            base_point: DxfPoint::new(base[0], base[1], 0.0),
+            entities,
+            ..Default::default()
+        }
+    }
+
+    fn insert(name: &str, at: V, scale: V, rotation: f64) -> Insert {
+        Insert {
+            name: name.into(),
+            location: DxfPoint::new(at[0], at[1], 0.0),
+            x_scale_factor: scale[0],
+            y_scale_factor: scale[1],
+            rotation,
+            ..Default::default()
+        }
+    }
+
+    fn circles_of(items: &[Item]) -> Vec<(V, f64)> {
+        let mut out: Vec<(V, f64)> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Circle { c, r } => Some((*c, *r)),
+                _ => None,
+            })
+            .collect();
+        out.sort_by(|a, b| (a.0[0], a.0[1]).partial_cmp(&(b.0[0], b.0[1])).unwrap());
+        out
+    }
+
+    fn outlines_of(items: &[Item]) -> Vec<(bool, (V, V))> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Outline { closed, .. } => {
+                    Some((*closed, items_bounds(std::slice::from_ref(i)).unwrap()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn near_v(a: V, b: V) -> bool {
+        near(a, b, 0.01)
+    }
+
+    #[test]
+    fn a_block_is_read_where_each_insert_places_it() {
+        let path = dxf_file("block.dxf", |d| {
+            d.add_block(block(
+                "B",
+                [5.0, 5.0],
+                vec![
+                    circle_entity([5.0, 5.0], 2.0),
+                    rect_entity([5.0, 5.0], 4.0, 2.0),
+                ],
+            ));
+            for i in [
+                insert("B", [100.0, 0.0], [1.0, 1.0], 0.0),
+                insert("B", [0.0, 100.0], [2.0, 2.0], 90.0),
+            ] {
+                d.add_entity(Entity::new(EntityType::Insert(i)));
+            }
+        });
+        let items = read(&path, None).unwrap();
+        let circles = circles_of(&items);
+        assert_eq!(circles.len(), 2, "{items:?}");
+        assert!(near_v(circles[0].0, [0.0, 100.0]) && (circles[0].1 - 4.0).abs() < 1e-9);
+        assert!(near_v(circles[1].0, [100.0, 0.0]) && (circles[1].1 - 2.0).abs() < 1e-9);
+        let rects = outlines_of(&items);
+        assert_eq!(rects.len(), 2);
+        assert!(rects.iter().all(|(closed, _)| *closed));
+        assert!(
+            rects
+                .iter()
+                .any(|(_, (lo, hi))| near_v(*lo, [100.0, 0.0]) && near_v(*hi, [104.0, 2.0]))
+        );
+        assert!(
+            rects
+                .iter()
+                .any(|(_, (lo, hi))| near_v(*lo, [-4.0, 100.0]) && near_v(*hi, [0.0, 108.0]))
+        );
+    }
+
+    #[test]
+    fn nested_and_arrayed_inserts_are_expanded() {
+        let path = dxf_file("nested.dxf", |d| {
+            d.add_block(block(
+                "Inner",
+                [0.0, 0.0],
+                vec![circle_entity([0.0, 0.0], 1.0)],
+            ));
+            let inner = insert("Inner", [10.0, 0.0], [1.0, 1.0], 0.0);
+            d.add_block(block(
+                "Outer",
+                [0.0, 0.0],
+                vec![Entity::new(EntityType::Insert(inner))],
+            ));
+            let mut outer = insert("Outer", [0.0, 0.0], [1.0, 1.0], 0.0);
+            outer.column_count = 2;
+            outer.row_count = 3;
+            outer.column_spacing = 50.0;
+            outer.row_spacing = 20.0;
+            d.add_entity(Entity::new(EntityType::Insert(outer)));
+        });
+        let circles = circles_of(&read(&path, None).unwrap());
+        let mut want = vec![];
+        for i in 0..2 {
+            for j in 0..3 {
+                want.push([10.0 + 50.0 * i as f64, 20.0 * j as f64]);
+            }
+        }
+        assert_eq!(circles.len(), 6, "{circles:?}");
+        for w in want {
+            assert!(
+                circles.iter().any(|(c, _)| near_v(*c, w)),
+                "{w:?} in {circles:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_that_inserts_itself_stops() {
+        let path = dxf_file("loop.dxf", |d| {
+            let me = insert("Loop", [1.0, 0.0], [1.0, 1.0], 0.0);
+            d.add_block(block(
+                "Loop",
+                [0.0, 0.0],
+                vec![
+                    circle_entity([0.0, 0.0], 1.0),
+                    Entity::new(EntityType::Insert(me)),
+                ],
+            ));
+            d.add_entity(Entity::new(EntityType::Insert(insert(
+                "Loop",
+                [0.0, 0.0],
+                [1.0, 1.0],
+                0.0,
+            ))));
+        });
+        let items = read(&path, None).unwrap();
+        let n = circles_of(&items).len();
+        assert!((1..=17).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn a_mirrored_or_unevenly_scaled_circle_becomes_an_ellipse_outline() {
+        let path = dxf_file("mirror.dxf", |d| {
+            d.add_block(block(
+                "C",
+                [0.0, 0.0],
+                vec![circle_entity([5.0, 0.0], 10.0)],
+            ));
+            d.add_entity(Entity::new(EntityType::Insert(insert(
+                "C",
+                [0.0, 0.0],
+                [-1.0, 1.0],
+                0.0,
+            ))));
+            d.add_entity(Entity::new(EntityType::Insert(insert(
+                "C",
+                [0.0, 100.0],
+                [2.0, 1.0],
+                0.0,
+            ))));
+        });
+        let items = read(&path, None).unwrap();
+        let circles = circles_of(&items);
+        assert_eq!(circles.len(), 1, "{items:?}");
+        assert!(near_v(circles[0].0, [-5.0, 0.0]) && (circles[0].1 - 10.0).abs() < 1e-9);
+        let outlines = outlines_of(&items);
+        assert_eq!(outlines.len(), 1);
+        let (closed, (lo, hi)) = outlines[0];
+        assert!(closed);
+        assert!(
+            near_v(lo, [-10.0, 90.0]) && near_v(hi, [30.0, 110.0]),
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_arc_keeps_its_side() {
+        // A quarter arc r 10 around the origin from 0° to 90°, mirrored in x: from
+        // (-10, 0) to (0, 10), bulging to the upper left.
+        let path = dxf_file("arc.dxf", |d| {
+            let arc = dxf::entities::Arc::new(DxfPoint::origin(), 10.0, 0.0, 90.0);
+            d.add_block(block(
+                "A",
+                [0.0, 0.0],
+                vec![Entity::new(EntityType::Arc(arc))],
+            ));
+            d.add_entity(Entity::new(EntityType::Insert(insert(
+                "A",
+                [0.0, 0.0],
+                [-1.0, 1.0],
+                0.0,
+            ))));
+        });
+        let items = read(&path, None).unwrap();
+        let [
+            Item::Outline {
+                segs,
+                closed: false,
+            },
+        ] = items.as_slice()
+        else {
+            panic!("{items:?}");
+        };
+        let ends = [segs[0].start(), segs[segs.len() - 1].end()];
+        assert!(
+            ends.iter().any(|p| near_v(*p, [-10.0, 0.0]))
+                && ends.iter().any(|p| near_v(*p, [0.0, 10.0]))
+        );
+        let (lo, hi) = items_bounds(&items).unwrap();
+        assert!(
+            near_v(lo, [-10.0, 0.0]) && near_v(hi, [0.0, 10.0]),
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn ellipses_are_read() {
+        let ellipse = |major: V, ratio: f64, t: (f64, f64)| {
+            let e = Ellipse {
+                center: DxfPoint::origin(),
+                major_axis: DxfVector::new(major[0], major[1], 0.0),
+                normal: DxfVector::z_axis(),
+                minor_axis_ratio: ratio,
+                start_parameter: t.0,
+                end_parameter: t.1,
+            };
+            Entity::new(EntityType::Ellipse(e))
+        };
+        let round = dxf_file("round.dxf", |d| {
+            d.add_entity(ellipse([10.0, 0.0], 1.0, (0.0, TAU)));
+        });
+        let items = read(&round, None).unwrap();
+        let circles = circles_of(&items);
+        assert_eq!(circles.len(), 1, "{items:?}");
+        assert!((circles[0].1 - 10.0).abs() < 1e-9);
+
+        let tall = dxf_file("tall.dxf", |d| {
+            d.add_entity(ellipse([0.0, 20.0], 0.5, (0.0, TAU)));
+        });
+        let outlines = outlines_of(&read(&tall, None).unwrap());
+        assert_eq!(outlines.len(), 1);
+        let (closed, (lo, hi)) = outlines[0];
+        assert!(
+            closed && near_v(lo, [-10.0, -20.0]) && near_v(hi, [10.0, 20.0]),
+            "{lo:?} {hi:?}"
+        );
+
+        // Half of it, closed by a line between its ends.
+        let half = dxf_file("half.dxf", |d| {
+            d.add_entity(ellipse([0.0, 20.0], 0.5, (0.0, PI)));
+            let line = DxfLine::new(
+                DxfPoint::new(0.0, -20.0, 0.0),
+                DxfPoint::new(0.0, 20.0, 0.0),
+            );
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        });
+        let outlines = outlines_of(&read(&half, None).unwrap());
+        assert_eq!(outlines.len(), 1, "{outlines:?}");
+        let (closed, (lo, hi)) = outlines[0];
+        assert!(
+            closed && near_v(lo, [-10.0, -20.0]) && near_v(hi, [0.0, 20.0]),
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn paper_space_entities_are_left_out() {
+        let path = dxf_file("paper.dxf", |d| {
+            d.add_entity(circle_entity([0.0, 0.0], 1.0));
+            let mut on_paper = circle_entity([50.0, 0.0], 1.0);
+            on_paper.common.is_in_paper_space = true;
+            d.add_entity(on_paper);
+        });
+        let circles = circles_of(&read(&path, None).unwrap());
+        assert_eq!(circles.len(), 1);
+        assert!(near_v(circles[0].0, [0.0, 0.0]));
+    }
+
+    const C16: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/drawings/C16.dxf"
+    );
+
+    #[test]
+    fn stray_marks_are_left_out_of_a_drawings_frame() {
+        let items = read(Path::new(C16), Some(1.0)).unwrap();
+        let (lo, hi) = drawing_frame(&items).unwrap();
+        // 634 x 460, grown by 0.634 on each side.
+        assert!((hi[0] - lo[0] - 635.268).abs() < 0.01, "{lo:?} {hi:?}");
+        assert!((hi[1] - lo[1] - 461.268).abs() < 0.01, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn a_short_line_that_touches_the_drawing_is_kept_in_its_frame() {
+        let path = dxf_file("tick.dxf", |d| {
+            d.add_entity(rect_entity([0.0, 0.0], 10.0, 10.0));
+            let line = DxfLine::new(
+                DxfPoint::new(10.0, 10.0, 0.0),
+                DxfPoint::new(12.0, 10.0, 0.0),
+            );
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        });
+        let (lo, hi) = drawing_frame(&read(&path, None).unwrap()).unwrap();
+        let pad = 0.012;
+        assert!(
+            near_v(lo, [-pad, -pad]) && near_v(hi, [12.0 + pad, 10.0 + pad]),
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn a_drawing_of_stray_marks_only_has_no_frame() {
+        let path = dxf_file("strays.dxf", |d| {
+            let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(2.0, 0.0, 0.0));
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        });
+        assert_eq!(drawing_frame(&read(&path, None).unwrap()), None);
+    }
+
+    #[test]
+    fn a_unitless_drawing_is_guessed_from_its_size() {
+        assert_eq!(unitless_guess(Path::new(C16)), Some(1.0));
+        let small = dxf_file("small-unitless.dxf", |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
+        });
+        assert_eq!(unitless_guess(&small), Some(25.4));
+        let in_mm = dxf_file("in-mm.dxf", |d| {
+            d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
+        });
+        assert_eq!(unitless_guess(&in_mm), None);
+    }
+
+    /// A unitless drawing: a closed 100 x 60 rectangle at x 200, and a line `stray` units
+    /// long at the origin.
+    fn unitless_with_stray(name: &str, stray: f64) -> std::path::PathBuf {
+        dxf_file(name, |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([200.0, 0.0], 100.0, 60.0));
+            let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(stray, 0.0, 0.0));
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        })
+    }
+
+    #[test]
+    fn a_drawings_frame_is_the_same_in_any_units() {
+        for stray in [0.5, 2.0, 50.0] {
+            let path = unitless_with_stray(&format!("frame-{stray}.dxf"), stray);
+            let frame = |u| dxf_frame(&path, &read(&path, Some(u)).unwrap(), Some(u)).unwrap();
+            let ((lo, hi), (li, hi_in)) = (frame(1.0), frame(25.4));
+            let scaled = |p: V| mul(p, 25.4);
+            assert!(
+                near(scaled(lo), li, 1e-6) && near(scaled(hi), hi_in, 1e-6),
+                "{stray}: {lo:?} {hi:?} vs {li:?} {hi_in:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_array_of_empty_blocks_stops_at_the_entity_budget() {
+        // 30000 x 30000 copies of a block holding 30000 x 30000 copies of an empty one.
+        let path = dxf_file("arrays.dxf", |d| {
+            d.add_block(block("Empty", [0.0, 0.0], vec![]));
+            let mut inner = insert("Empty", [0.0, 0.0], [1.0, 1.0], 0.0);
+            (inner.column_count, inner.row_count) = (30000, 30000);
+            d.add_block(block(
+                "Grid",
+                [0.0, 0.0],
+                vec![Entity::new(EntityType::Insert(inner))],
+            ));
+            let mut outer = insert("Grid", [0.0, 0.0], [1.0, 1.0], 0.0);
+            (outer.column_count, outer.row_count) = (30000, 30000);
+            d.add_entity(Entity::new(EntityType::Insert(outer)));
+        });
+        assert!(read(&path, None).unwrap().is_empty());
     }
 }

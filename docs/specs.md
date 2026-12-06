@@ -510,10 +510,10 @@ shapes are there too.
   is then modified, to be saved, and the offer to simplify its polygons comes once it is
   answered. A trim line holding no shape opens as no trim line.
 - After them, past a separator, **Detect shapes** (a magic wand) finds the trim line and holes on the
-  reference, an image or a drawing (SVG, PDF), and adds them as elements; grayed out
-  without a reference, or for a DXF one (its tooltip says why). Then **Import shapes...**
-  (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG or a
-  PDF of paths, and needs no reference. See [Reference](#reference) for both.
+  reference, an image or a drawing (SVG, DXF, PDF), and adds them as elements; grayed out
+  without a reference (its tooltip says why). Then **Import shapes...**
+  (a sheet with a hole drawn on it) reads them from a drawing of the panel, an SVG, a DXF
+  or a PDF of paths, and needs no reference. See [Reference](#reference) for both.
 - There are no canvases, groups or stacking order: Group, Ungroup and the move buttons are
   left out.
 - A click on the canvas selects the smallest shape under it, so clicking inside a button
@@ -570,9 +570,12 @@ its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered
 on the template. A file that doesn't say its real size (an image without a resolution, an
-SVG without a width and height in mm, cm, in, pt, pc or Q, a DXF without units, taken
-in inches) gets a warning first: **Import** (at its guessed size, to be typed in the
-Reference section or set with **Set scale**) or **Cancel** (the reference it had stays).
+SVG without a width and height in mm, cm, in, pt, pc or Q) gets a warning first:
+**Import** (at its guessed size, to be typed in the Reference section or set with
+**Set scale**) or **Cancel** (the reference it had stays). A DXF without units is asked
+about instead, as Import shapes asks (see [Reference](#reference)): **Millimeters** or
+**Inches**, the guess from its size selected, then **Import**, or **Cancel** (the reference it had
+stays).
 
 - Everything about it is in the **Reference** section, at the bottom of the Template
   properties panel: its file (an eye that hides it, the file's name, its
@@ -703,8 +706,8 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   made, known by their names, that nothing uses any more; then the shapes found added;
   nothing is removed if the image can't be read). A toast says what was added; Undo
   removes it all.
-- **Detect shapes** on a drawing (an SVG reference, or a PDF whose first page draws no
-  image) reads its paths as **Import shapes** does (below): the trim line asked about first
+- **Detect shapes** on a drawing (an SVG or DXF reference, or a PDF whose first page draws
+  no image) reads its paths as **Import shapes** does (below): the trim line asked about first
   when several paths could be it, small paths and those inside a hole left out, exact
   shapes and close fits; but the shapes go where the reference shows them, at its place,
   size and turn, rather than in the middle of the template (then moved with it, as below),
@@ -712,7 +715,14 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
 - **Import shapes...** reads the shapes from a drawing of the panel rather than finding
   them on an image: an SVG (at its true size: its units, `px` at 96 per inch), or a PDF
   made of paths (its first page, 72 points to the inch, as a vendor or a CAD program
-  exports a panel; a PDF holding a scan is a reference for Detect shapes). It needs no
+  exports a panel; a PDF holding a scan is a reference for Detect shapes), or a DXF
+  (its model space, at the units its header says; blocks read where each insert places
+  them, turned, scaled or mirrored; ellipses read; text, hatches and dimensions left out).
+  A DXF that doesn't say its units (as AutoCAD R14 and older files don't) is asked about
+  first, in a dialog: "{file} doesn't say its units", **Millimeters** or **Inches** as
+  radio buttons, the guess from its size selected and said under it (millimeters when it
+  would be over 1 m wide or tall in inches, else inches), then **Import**, or **Cancel**
+  (Esc too), which imports nothing. It needs no
   reference. Its closed paths are read, filled or stroked; lines that don't close, text
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
@@ -756,7 +766,12 @@ Reference section or set with **Set scale**) or **Cancel** (the reference it had
   goes. Once the shapes are added, a dialog asks "Keep {file} as the template's
   reference?": **Keep as reference**, or **Remove** (Esc too); the shapes stay either
   way. The import and the answer are one step for Undo. A drawing whose size isn't known
-  isn't shown: the import goes on as without it.
+  isn't shown: the import goes on as without it; a DXF whose units were asked is shown
+  at the units answered.
+- A DXF, as a reference or read by Import shapes, is framed by what it draws, leaving out
+  stray marks: open lines under 2.5 mm across that touch nothing else (as some exporters
+  leave at the origin, one per layer), measured at the file's own units (its header's, or
+  the guess for one without), so the frame is the same whatever units it is read at; the frame has a margin of 0.1 % of its larger side.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.

@@ -72,7 +72,7 @@ const REGIONS_SHARE: f32 = 0.4;
 /// Why shapes can't be detected on an image, or the panel found on it to center it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
-    /// Not an image file (a DXF, an SVG, a PDF of paths only: drawings are read by
+    /// Not an image file (a DXF, an SVG, a PDF of paths only: drawings, read by
     /// `template::import`), or not loaded.
     NotImage,
     /// Fewer than [MIN_SIDE] pixels wide or high.
@@ -530,7 +530,7 @@ fn alike(a: &Placed, b: &Placed) -> bool {
 }
 
 /// Whether shapes can be detected on the reference `layer`: an image [reads_as_image],
-/// or a drawing whose paths are read (an SVG, a PDF of paths: see
+/// or a drawing whose paths are read (an SVG, a DXF, a PDF of paths: see
 /// `template::import::is_drawing`).
 pub fn can_detect(layer: &Layer) -> bool {
     reads_as_image(layer) || crate::template::import::is_drawing(layer)
@@ -2490,12 +2490,13 @@ mod tests {
     }
 
     #[test]
-    fn png_jpeg_and_pdf_references_are_read_and_svg_dxf_not_as_images() {
+    fn png_jpeg_and_pdf_references_are_read_and_svg_dxf_as_drawings() {
         let png = || sample_plate_png();
         assert!(can_detect(&reference("a.PNG", png(), [600, 400], 0.25)));
         assert!(can_detect(&reference("a.jpeg", png(), [600, 400], 0.25)));
+        // A DXF's paths, as an SVG's.
         let dxf = reference("a.dxf", png(), [600, 400], 0.25);
-        assert!(!can_detect(&dxf));
+        assert!(can_detect(&dxf) && !reads_as_image(&dxf));
         // A PDF's image only when it draws one; its paths otherwise (see
         // `template::import`), as an SVG's.
         let mut pdf = reference("a.pdf", png(), [600, 400], 0.25);

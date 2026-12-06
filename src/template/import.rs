@@ -1,9 +1,10 @@
 //! The template editor's **Import shapes**: a template's shapes read from a drawing of
-//! the panel, an SVG or a PDF made of paths (as vendors and CAD programs export them),
+//! the panel, an SVG, a DXF or a PDF made of paths (as vendors and CAD programs export them),
 //! rather than found on an image as **Detect shapes** does (see `template::detect`).
 //!
 //! The file's closed paths are read in mm (an SVG at its true size, a PDF's first page at
-//! 72 points to the inch); lines that don't close, text and images are left out, and a
+//! 72 points to the inch, a DXF at its header's units or those the user gave, see
+//! `geom::read`); lines that don't close, text and images are left out, and a
 //! path drawn twice (filled, then stroked) counts once. The largest paths are offered as
 //! the outline, the one enclosing the most others first: the user confirms it. The paths inside it
 //! are the holes; one inside a hole (a button's cap) and one smaller than 2.5 mm across
@@ -22,7 +23,7 @@ use crate::template::detect::{self, Choice, Placed, Shapes};
 use crate::template::geom::{self, Frame, Item, Made, Seg, V};
 
 /// The files shapes can be imported from.
-pub const EXTENSIONS: &[&str] = &["svg", "svgz", "pdf"];
+pub const EXTENSIONS: &[&str] = &["svg", "svgz", "pdf", "dxf"];
 /// Largest file read: a panel's drawing is a few shapes.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Most paths offered as the outline.
@@ -58,20 +59,23 @@ pub struct Imported {
 }
 
 /// Whether `layer`, the template's reference, is a drawing whose paths [on_reference]
-/// reads: an SVG, or a PDF that draws no image (a scan, which is read as an image).
+/// reads: an SVG, a DXF, or a PDF that draws no image (a scan, which is read as an image).
 pub fn is_drawing(layer: &crate::document::Layer) -> bool {
     let ext = layer
         .source
         .extension()
         .map(|x| x.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    !layer.broken && (matches!(ext.as_str(), "svg" | "svgz") || ext == "pdf" && !layer.pdf_image)
+    !layer.broken
+        && (matches!(ext.as_str(), "svg" | "svgz" | "dxf") || ext == "pdf" && !layer.pdf_image)
 }
 
 /// The paths of reference `layer`'s file (see [is_drawing]) where the reference shows
 /// them on the page, at its place, size and turn: for **Detect shapes** on a drawing.
 pub fn on_reference(layer: &crate::document::Layer) -> Result<Imported, String> {
-    let (items, size) = read_page(&layer.source)?;
+    // A DXF at its header's units: where its paths lie in its frame doesn't depend on
+    // them (see `geom::dxf_frame`), and the reference's size is its layer's.
+    let (items, size) = read_page(&layer.source, None)?;
     let m = layer.affine();
     let px = layer.size_px.map(f64::from);
     // From the file's top-left corner (y up) to the image's pixels, then to the page
@@ -81,7 +85,18 @@ pub fn on_reference(layer: &crate::document::Layer) -> Result<Imported, String> 
         let q = m.apply([pixel[0] as f32, pixel[1] as f32]);
         [f64::from(q[0]), -f64::from(q[1])]
     };
-    let mut imported = prepare(mapped(items, to_page));
+    let dxf = (layer.source.extension()).is_some_and(|x| x.eq_ignore_ascii_case("dxf"));
+    let items = if dxf {
+        // Its arcs kept as arcs: the same map, exactly (it is affine).
+        let s = [px[0] / size[0], px[1] / size[1]];
+        let [a, b, c, d, e, f] = [m.a, m.b, m.c, m.d, m.e, m.f].map(f64::from);
+        let to_page = [[a * s[0], -c * s[1], e], [-b * s[0], d * s[1], -f]];
+        let moved = |i| geom::item_through(i, &to_page);
+        items.into_iter().map(moved).collect()
+    } else {
+        mapped(items, to_page)
+    };
+    let mut imported = prepare(items);
     imported.in_place = true;
     Ok(imported)
 }
@@ -123,14 +138,16 @@ fn mapped(items: Vec<Item>, f: impl Fn(V) -> V) -> Vec<Item> {
         .collect()
 }
 
-/// The paths of the SVG or PDF at `path`, in mm, y up.
-pub fn read(path: &Path) -> Result<Vec<Item>, String> {
-    read_page(path).map(|(items, _)| items)
+/// The paths of the SVG, PDF or DXF at `path`, in mm, y up; a DXF's at `units` mm per
+/// drawing unit when given, else as its header says (`units` is ignored for the others).
+pub fn read(path: &Path, units: Option<f64>) -> Result<Vec<Item>, String> {
+    read_page(path, units).map(|(items, _)| items)
 }
 
-/// As [read], with the size of the SVG's canvas or the PDF's page, in mm, the paths' 0
-/// at its top-left corner (y up: those on it are below 0).
-fn read_page(path: &Path) -> Result<(Vec<Item>, V), String> {
+/// As [read], with the size of the SVG's canvas, the PDF's page or the DXF's frame (see
+/// `geom::dxf_frame`; none, and no paths, for a DXF of stray marks only), in mm, the paths' 0 at its top-left corner (y up: those on it
+/// are below 0).
+fn read_page(path: &Path, units: Option<f64>) -> Result<(Vec<Item>, V), String> {
     let cannot = |e: &dyn std::fmt::Display| tr!("CANNOT_READ_FILE", path = path.display(), e = e);
     let ext = path
         .extension()
@@ -148,6 +165,24 @@ fn read_page(path: &Path) -> Result<(Vec<Item>, V), String> {
             }
             let data = std::fs::read(path).map_err(|e| cannot(&e))?;
             pdf_items(data).map_err(|e| cannot(&e))
+        }
+        "dxf" => {
+            let size = std::fs::metadata(path).map_err(|e| cannot(&e))?.len();
+            if size > MAX_FILE_BYTES {
+                return Err(cannot(&"too large"));
+            }
+            let items = geom::read(path, units)?;
+            // Nothing but stray marks: no closed path either (said by the caller).
+            let Some((lo, hi)) = geom::dxf_frame(path, &items, units) else {
+                return Ok((Vec::new(), [0.0; 2]));
+            };
+            // Moved only: arcs stay arcs.
+            let to_corner = [[1.0, 0.0, -lo[0]], [0.0, 1.0, -hi[1]]];
+            let items = items
+                .into_iter()
+                .map(|i| geom::item_through(i, &to_corner))
+                .collect();
+            Ok((items, [hi[0] - lo[0], hi[1] - lo[1]]))
         }
         _ => Err(cannot(&"?")),
     }
@@ -762,7 +797,7 @@ mod tests {
     #[test]
     fn an_svg_panel_comes_as_its_outline_and_holes_grouped_by_size() {
         let path = written("panel.svg", PANEL.as_bytes());
-        let imported = prepare(read(&path).unwrap());
+        let imported = prepare(read(&path, None).unwrap());
         // The line that doesn't close.
         assert_eq!(imported.ignored, 1);
         let outline = imported.candidates[0];
@@ -819,7 +854,7 @@ mod tests {
     #[test]
     fn another_outline_takes_only_the_paths_inside_it() {
         let path = written("panel2.svg", PANEL.as_bytes());
-        let imported = prepare(read(&path).unwrap());
+        let imported = prepare(read(&path, None).unwrap());
         assert!(imported.candidates.len() > 1);
         // A Ø30 hole as the outline: only its cap is inside it.
         let hole = (imported.candidates.iter().copied())
@@ -882,7 +917,7 @@ mod tests {
         let content =
             format!("1 w 0 0 72 36 re S\n{circle} f\n{circle} S\nBT /F1 6 Tf 2 2 Td (A) Tj ET");
         let path = written("panel.pdf", &small_pdf(72, 36, &content));
-        let imported = prepare(read(&path).unwrap());
+        let imported = prepare(read(&path, None).unwrap());
         assert_eq!(imported.items.len(), 2, "{:?}", imported.items);
         let shapes = imported.shapes(imported.candidates[0], [0.0; 2]);
         let Some(Placed::Rect { size, .. }) = shapes.outline else {
@@ -909,7 +944,7 @@ mod tests {
     fn imported_shapes_are_added_as_detected_ones_around_the_outline_kept() {
         use crate::template::edit::{self, DetectMode};
         let path = written("panel3.svg", PANEL.as_bytes());
-        let imported = prepare(read(&path).unwrap());
+        let imported = prepare(read(&path, None).unwrap());
         let outline = imported.candidates[0];
         let mut doc = edit::new_document(Default::default());
         let at = edit::import_center(&doc, DetectMode::Add);
@@ -945,7 +980,7 @@ mod tests {
   <path d="M 50 55 L 51.5 55 L 51.5 57 L 50 57 Z"/>
 </svg>"#;
         let path = written("bleed.svg", svg.as_bytes());
-        let imported = prepare(read(&path).unwrap());
+        let imported = prepare(read(&path, None).unwrap());
         // The bleed line encloses the most: offered first; the user picks the panel.
         let describe = |i: usize| {
             let o = imported.shapes(i, [0.0; 2]).outline;
@@ -1068,7 +1103,7 @@ mod tests {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
   <path d="M 4 0 L 36 0 C 37.6 0 40 2.4 40 4 L 40 16 C 40 17.6 37.6 20 36 20 L 4 20 C 2.4 20 0 17.6 0 16 L 0 4 C 0 2.4 2.4 0 4 0 Z"/>
 </svg>"#;
-        let imported = prepare(read(&written("not-round.svg", svg.as_bytes())).unwrap());
+        let imported = prepare(read(&written("not-round.svg", svg.as_bytes()), None).unwrap());
         let shapes = imported.shapes(imported.candidates[0], [0.0; 2]);
         assert!(shapes.outline.is_none());
         let [choice] = &shapes.choices[..] else {
@@ -1086,15 +1121,15 @@ mod tests {
     #[test]
     fn a_pdf_s_open_lines_are_left_out() {
         let pdf = small_pdf(80, 40, "1 w 1 1 70 34 re S 5 5 m 30 5 l S");
-        let imported = prepare(read(&written("open.pdf", &pdf)).unwrap());
+        let imported = prepare(read(&written("open.pdf", &pdf), None).unwrap());
         assert_eq!(imported.candidates.len(), 1);
         assert_eq!(imported.ignored, 1);
     }
 
     #[test]
     fn a_file_of_another_kind_is_refused() {
-        let path = written("panel.dxf", b"0\nEOF\n");
-        assert!(read(&path).is_err());
+        let path = written("panel.dwg", b"AC1032");
+        assert!(read(&path, None).is_err());
     }
 
     fn rect_item(lo: V, hi: V) -> Item {
@@ -1178,5 +1213,111 @@ mod tests {
             ),
             "{h:?}"
         );
+    }
+
+    const C16: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/drawings/C16.dxf"
+    );
+
+    /// The candidate of `imported` made a rectangle about `size` (mm) across.
+    fn rect_candidate(imported: &Imported, size: P2) -> usize {
+        (imported.candidates.iter().copied())
+            .find(|&i| {
+                matches!(imported.shapes(i, [0.0; 2]).outline,
+                    Some(Placed::Rect { size: s, .. })
+                        if (s[0] - size[0]).abs() < 0.1 && (s[1] - size[1]).abs() < 0.1)
+            })
+            .unwrap_or_else(|| panic!("no {size:?} in {:?}", imported.candidate_shapes([0.0; 2])))
+    }
+
+    #[test]
+    fn the_c16_vendor_drawing_imports_its_panel() {
+        let imported = prepare(read(Path::new(C16), Some(1.0)).unwrap());
+        // The case first: it encloses the most.
+        let first = imported.shapes(imported.candidates[0], [0.0; 2]).outline;
+        assert!(
+            matches!(first, Some(Placed::Rect { size, .. }) if (size[0] - 634.0).abs() < 0.01 && (size[1] - 460.0).abs() < 0.01),
+            "{first:?}"
+        );
+        // The top plate, from lines and arcs joined: an exact rounded rectangle.
+        let plate = rect_candidate(&imported, [293.19, 140.30]);
+        let shapes = imported.shapes(plate, [0.0; 2]);
+        let Some(Placed::Rect { radius, .. }) = shapes.outline else {
+            panic!("{:?}", shapes.outline);
+        };
+        assert!((radius - 1.9).abs() < 1e-3, "{radius}");
+        let groups = sizes(&shapes);
+        assert_eq!(groups.len(), 3, "{groups:?}");
+        let has = |n: usize, text: &str| groups.iter().any(|(m, t)| *m == n && t == text);
+        assert!(has(15, "Circle Ø26.6 mm"), "{groups:?}");
+        assert!(has(1, "Circle Ø29.0 mm"), "{groups:?}");
+        assert!(has(4, "Circle Ø5.7 mm"), "{groups:?}");
+        assert!(shapes.choices.is_empty(), "{:?}", shapes.choices);
+    }
+
+    #[test]
+    fn a_dxf_drawing_is_read_where_its_reference_shows_it() {
+        let mut layer = crate::template::reference::load_with_units(1, Path::new(C16), Some(1.0))
+            .unwrap()
+            .layer;
+        assert!(is_drawing(&layer));
+        layer.transform.center = [20.0, 30.0];
+        // The plate's middle is 11.88 mm left of the frame's, 88.18 mm above it.
+        let want = [20.0 - 11.8826, 30.0 - 88.1774];
+        let plate_at = |layer: &crate::document::Layer, k: f32| {
+            let imported = on_reference(layer).unwrap();
+            let plate = rect_candidate(&imported, [293.19 * k, 140.30 * k]);
+            imported.shapes(plate, [0.0; 2]).outline.unwrap().center()
+        };
+        let c = plate_at(&layer, 1.0);
+        assert!(
+            (c[0] - want[0]).abs() < 0.02 && (c[1] - want[1]).abs() < 0.02,
+            "{c:?}"
+        );
+        // Scaled twice as large by the user: still where the reference shows it.
+        layer.transform.scale = layer.transform.scale.map(|s| s * 2.0);
+        let c = plate_at(&layer, 2.0);
+        let want = [20.0 - 2.0 * 11.8826, 30.0 - 2.0 * 88.1774];
+        assert!(
+            (c[0] - want[0]).abs() < 0.04 && (c[1] - want[1]).abs() < 0.04,
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn a_unitless_dxf_reference_with_a_stray_mark_is_read_where_it_shows() {
+        // A 100 x 60 rectangle at x 200 and a 0.5 unit line at the origin, shown in mm:
+        // the line is a stray mark however the file is read, so the rectangle is the
+        // middle of the reference.
+        let mut d = dxf::Drawing::new();
+        d.header.version = dxf::enums::AcadVersion::R2000;
+        d.header.default_drawing_units = dxf::enums::Units::Unitless;
+        let mut pl = dxf::entities::LwPolyline::default();
+        pl.set_is_closed(true);
+        pl.vertices = [[200.0, 0.0], [300.0, 0.0], [300.0, 60.0], [200.0, 60.0]]
+            .iter()
+            .map(|p| dxf::LwPolylineVertex {
+                x: p[0],
+                y: p[1],
+                ..Default::default()
+            })
+            .collect();
+        d.add_entity(dxf::entities::Entity::new(
+            dxf::entities::EntityType::LwPolyline(pl),
+        ));
+        let line = dxf::entities::Line::new(dxf::Point::origin(), dxf::Point::new(0.5, 0.0, 0.0));
+        d.add_entity(dxf::entities::Entity::new(dxf::entities::EntityType::Line(
+            line,
+        )));
+        let path = written("stray.dxf", b"");
+        d.save_file(&path).unwrap();
+        let layer = crate::template::reference::load_with_units(1, &path, Some(1.0))
+            .unwrap()
+            .layer;
+        let imported = on_reference(&layer).unwrap();
+        let rect = rect_candidate(&imported, [100.0, 60.0]);
+        let c = imported.shapes(rect, [0.0; 2]).outline.unwrap().center();
+        assert!(c[0].abs() < 0.02 && c[1].abs() < 0.02, "{c:?}");
     }
 }

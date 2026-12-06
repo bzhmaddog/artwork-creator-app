@@ -343,6 +343,8 @@ struct TemplateEditing {
     import_reference: Option<u64>,
     /// Import shapes is over: ask whether to keep the drawing shown as the reference.
     ask_keep_reference: bool,
+    /// Import shapes asks the units of a DXF that doesn't say them before reading it.
+    ask_units: Option<template_edit::UnitsAsk>,
     /// An outline group of several shapes (an older template's, or an SVG file's): which
     /// one is the outline.
     outline_pick: Option<template_edit::ShapeOutlinePick>,
@@ -951,6 +953,7 @@ impl eframe::App for ArtworkApp {
         self.template_simplify_modal(&ctx);
         self.template_reference_size_modal(&ctx);
         self.template_keep_reference_modal(&ctx);
+        self.template_units_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
         self.template_import_turn_bar(&ctx, typing);
