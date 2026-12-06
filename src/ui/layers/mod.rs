@@ -97,6 +97,12 @@ pub struct LayersPanel {
     /// In the template editor, each shape as the template was last saved (or opened),
     /// by layer id: Reset puts a shape back to it. Set by the app.
     pub saved_shapes: HashMap<u64, SavedShape>,
+    /// Detect shapes or Import shapes is running or asking: Center the panel waits. Set
+    /// by the app.
+    pub shapes_busy: bool,
+    /// In the template editor, the reference as the template was last saved (or opened):
+    /// the reference section's Reset puts its position back to it. Set by the app.
+    pub saved_reference: Option<SavedReference>,
     /// The row whose name is being typed in the list, and the name typed.
     pub renaming: Option<Renaming>,
 }
@@ -129,6 +135,22 @@ impl LayersPanel {
 pub struct SavedShape {
     pub transform: crate::document::Transform,
     pub shape: crate::document::shape::Shape,
+}
+
+/// The template's reference as last saved: its layer (saving keeps its id, a file
+/// chosen since has another), and where it was.
+#[derive(Clone, Debug)]
+pub struct SavedReference {
+    pub id: u64,
+    pub center: P2,
+}
+
+/// The template's reference of `doc` as it is, for [LayersPanel::saved_reference].
+pub fn saved_reference(doc: &Document) -> Option<SavedReference> {
+    crate::template::edit::reference(doc).map(|l| SavedReference {
+        id: l.id,
+        center: l.transform.center,
+    })
 }
 
 /// The template's shapes of `doc` as they are, for [LayersPanel::saved_shapes].

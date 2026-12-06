@@ -280,6 +280,61 @@ fn the_reference_is_set_in_its_section_not_among_the_elements() {
 }
 
 #[test]
+fn the_reference_goes_back_where_it_was_last_saved() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+    layer.size_px = [600, 400];
+    crate::template::edit::set_reference(&mut doc, layer);
+    crate::template::edit::reference_mut(&mut doc)
+        .unwrap()
+        .transform
+        .center = [10.0, 20.0];
+    let mut h = Harness::new(doc);
+    h.state.template_mode = true;
+    h.reference_section = true;
+    h.state.saved_reference = saved_reference(&h.doc);
+    let center = |h: &Harness| {
+        crate::template::edit::reference(&h.doc)
+            .unwrap()
+            .transform
+            .center
+    };
+    // Clicks along the row after the position's unit, where its arrow is, until the
+    // reference moves.
+    let click_arrow = |h: &mut Harness| {
+        let labels = h.frame(vec![]);
+        let row = labels.iter().find(|(t, _)| t == "Position").unwrap().1.y;
+        let mm = (labels.iter())
+            .find(|(t, p)| t == "mm" && (p.y - row).abs() < 4.0)
+            .unwrap()
+            .1;
+        let before = center(h);
+        for dx in (12..60).step_by(4) {
+            h.click(Pos2::new(mm.x + dx as f32, mm.y + 6.0));
+            if center(h) != before {
+                return;
+            }
+        }
+    };
+    crate::template::edit::reference_mut(&mut h.doc)
+        .unwrap()
+        .transform
+        .center = [55.0, -3.0];
+    click_arrow(&mut h);
+    assert_eq!(center(&h), [10.0, 20.0]);
+    // Another file chosen since: not saved, nothing to go back to.
+    let mut other = Layer::new(h.doc.alloc_id(), "other.png".into(), "other.png".into());
+    other.size_px = [600, 400];
+    crate::template::edit::set_reference(&mut h.doc, other);
+    crate::template::edit::reference_mut(&mut h.doc)
+        .unwrap()
+        .transform
+        .center = [70.0, 80.0];
+    click_arrow(&mut h);
+    assert_eq!(center(&h), [70.0, 80.0]);
+}
+
+#[test]
 fn the_reference_aligns_with_the_page_edges_and_middle() {
     let mut doc = crate::template::edit::new_document(Default::default());
     let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
@@ -1845,12 +1900,15 @@ fn add_shape_holes_group_then_detect_and_import_shapes_are_in_the_toolbar() {
     for (source, detects) in [
         ("plate.png", true),
         ("plate.svg", true),
-        ("plate.dxf", false),
+        ("plate.dxf", true),
+        ("broken.png", false),
     ] {
         let mut doc = crate::template::edit::new_document(Default::default());
         let mut layer = Layer::new(doc.alloc_id(), source.into(), source.into());
         layer.size_px = [600, 400];
         layer.data = Some(std::sync::Arc::new(Vec::new()));
+        // A reference whose file is missing: nothing to detect shapes on.
+        layer.broken = source.starts_with("broken");
         crate::template::edit::set_reference(&mut doc, layer);
         let mut h = Harness::new(doc);
         h.state.template_mode = true;

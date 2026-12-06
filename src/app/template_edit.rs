@@ -96,6 +96,60 @@ pub(super) fn keep_reference_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
     })
 }
 
+/// The question asked before a DXF that doesn't say its units is read (by **Import
+/// shapes**, or as the reference): millimeters or inches as radio buttons, `pick` (mm per
+/// unit, the guess `guess` to start with, said under it), then Cancel and Import at the
+/// right. Returns (import, cancel).
+pub(super) fn units_body(
+    ui: &mut egui::Ui,
+    file: &str,
+    guess: f64,
+    pick: &mut f64,
+) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.strong(tr!("DXF_UNITS_QUESTION", file = file));
+    ui.add_space(4.0);
+    ui.label(tr!("DXF_UNITS_TEXT"));
+    ui.add_space(6.0);
+    for (k, label) in [(1.0, tr!("DXF_UNITS_MM")), (25.4, tr!("DXF_UNITS_INCHES"))] {
+        ui.radio_value(pick, k, label);
+        if k == guess {
+            ui.indent(label, |ui| ui.weak(tr!("DXF_UNITS_GUESSED")));
+        }
+        ui.add_space(4.0);
+    }
+    ui.add_space(4.0);
+    crate::app::dialog_buttons(ui, tr!("DXF_UNITS_IMPORT"), true)
+}
+
+/// For a DXF that doesn't say its units, the mm per unit guessed for it, to be asked
+/// about before it is read (see [units_body]); None for any other drawing.
+pub(super) fn units_question(path: &Path) -> Option<f64> {
+    let dxf = path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("dxf"));
+    dxf.then(|| crate::template::geom::unitless_guess(path))
+        .flatten()
+}
+
+/// What a DXF that doesn't say its units was chosen for, asked them first.
+pub(super) enum UnitsFor {
+    /// **Import shapes**, its shapes added or replacing the template's.
+    Import(crate::template::edit::DetectMode),
+    /// The template's reference.
+    Reference,
+}
+
+/// A DXF that doesn't say its units, waiting for them (see [units_body]).
+pub(super) struct UnitsAsk {
+    pub path: PathBuf,
+    pub then: UnitsFor,
+    /// mm per unit guessed: selected to start with.
+    pub guess: f64,
+    /// mm per unit selected.
+    pub pick: f64,
+}
+
 /// The name of the file at `path`, or the whole path when it has none.
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -521,6 +575,18 @@ impl ArtworkApp {
         self.editing.as_ref().is_some_and(|e| e.loading.is_some())
     }
 
+    /// Nothing can be done but answer the question at hand: while the template opened is
+    /// read, or while Center the panel asks which shape is the panel (the reference must
+    /// stay as it was read for it). Panels, menus, the canvas, shortcuts and dropped files
+    /// do nothing meanwhile.
+    pub(super) fn app_locked(&self) -> bool {
+        self.template_loading()
+            || self
+                .editing
+                .as_ref()
+                .is_some_and(|e| e.center_pick.is_some())
+    }
+
     /// The window shown while the template opened for editing is read (see
     /// [LoadJob::window]).
     pub(super) fn template_load_window(&self, ctx: &egui::Context) {
@@ -714,6 +780,8 @@ impl ArtworkApp {
             import_turn: None,
             import_reference: None,
             ask_keep_reference: false,
+            ask_units: None,
+            center_pick: None,
             outline_pick: None,
             name_first: false,
             confirm_export: false,
@@ -807,6 +875,7 @@ impl ArtworkApp {
                 }
                 self.history.mark_saved(&self.doc);
                 self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
+                self.layers_panel.saved_reference = crate::ui::layers::saved_reference(&self.doc);
                 if let Some(editing) = &mut self.editing {
                     editing.id = Some(id);
                     editing.copy_of = None;
@@ -1250,7 +1319,25 @@ impl ArtworkApp {
     /// Moves the reference so the panel found on it lines up with the template's outline,
     /// or the page's middle without one (see `template::edit::center_reference_panel`); a
     /// toast says why when no panel is found.
-    pub(super) fn center_template_panel(&mut self) {
+    pub(super) fn center_template_panel(&mut self, ctx: &egui::Context) {
+        if self.shapes_busy() {
+            return;
+        }
+        // A drawing: its paths read, the one that is the panel asked when several can be.
+        match center_question(&self.doc) {
+            Some(Ok(middle)) => {
+                self.dirty |= crate::template::edit::center_reference_at(&mut self.doc, middle);
+                return;
+            }
+            Some(Err(pick)) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.center_pick = Some(*pick);
+                }
+                ctx.request_repaint();
+                return;
+            }
+            None => {}
+        }
         match crate::template::edit::center_reference_panel(&mut self.doc) {
             Ok(moved) => self.dirty |= moved,
             Err(problem) => self.toasts.push(Toast::new(
@@ -1295,7 +1382,7 @@ impl ArtworkApp {
                 .toasts
                 .push(detect_toast(&Err(Problem::NotImage), false));
         };
-        // A drawing (an SVG, a PDF of paths): its paths read, as Import shapes reads them,
+        // A drawing (an SVG, a DXF, a PDF of paths): its paths read, as Import shapes reads them,
         // where the reference lies.
         if crate::template::import::is_drawing(&reference) {
             let title = tr!("DETECT_SHAPES_FAILED_TITLE");
@@ -1476,7 +1563,10 @@ impl ArtworkApp {
         else {
             // The outline asked about by Import shapes is drawn by its own bar.
             if self.editing.as_ref().is_none_or(|e| {
-                e.import_outline.is_none() && e.import_turn.is_none() && e.outline_pick.is_none()
+                e.import_outline.is_none()
+                    && e.import_turn.is_none()
+                    && e.outline_pick.is_none()
+                    && e.center_pick.is_none()
             }) {
                 self.canvas.proposed.clear();
             }
@@ -1610,10 +1700,12 @@ impl ArtworkApp {
                 || e.confirm_detect
                 || e.import_reference.is_some()
                 || e.ask_keep_reference
+                || e.ask_units.is_some()
+                || e.center_pick.is_some()
         })
     }
 
-    /// Opens the dialog to choose the drawing (SVG or PDF) **Import shapes** reads.
+    /// Opens the dialog to choose the drawing (SVG, PDF or DXF) **Import shapes** reads.
     /// When the template already has shapes, asks first whether to add the shapes read to
     /// them or replace them (see [Self::template_detect_modal]), as Detect shapes does.
     pub(super) fn pick_template_shapes(&mut self, ctx: &egui::Context) {
@@ -1661,12 +1753,63 @@ impl ArtworkApp {
             return;
         };
         let mode = (editing.import_mode.take()).unwrap_or(crate::template::edit::DetectMode::Add);
-        match read_drawing(path) {
+        // A DXF that doesn't say its units: asked first (see [Self::template_units_modal]).
+        if let Some(guess) = units_question(path) {
+            editing.ask_units = Some(UnitsAsk {
+                path: path.to_owned(),
+                then: UnitsFor::Import(mode),
+                guess,
+                pick: guess,
+            });
+            return;
+        }
+        self.import_template_shapes_in(ctx, path, mode, None);
+    }
+
+    /// [Self::import_template_shapes] once its units are known: a DXF read at `units` mm
+    /// per drawing unit when given.
+    fn import_template_shapes_in(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        mode: crate::template::edit::DetectMode,
+        units: Option<f64>,
+    ) {
+        match read_drawing(path, units) {
             Ok(imported) => {
-                let imported = self.show_import_reference(ctx, path).unwrap_or(imported);
+                let imported = (self.show_import_reference(ctx, path, units)).unwrap_or(imported);
                 self.import_shapes_now(ctx, imported, mode);
             }
             Err(toast) => self.toasts.push(toast),
+        }
+    }
+
+    /// The question asked before Import shapes reads a DXF that doesn't say its units, or
+    /// it is made the reference: millimeters or inches (the guess selected to start with),
+    /// then Import, or Cancel (nothing imported, the reference it had stays).
+    pub(super) fn template_units_modal(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.editing.as_mut().and_then(|e| e.ask_units.as_mut()) else {
+            return;
+        };
+        let file = file_name(&ask.path);
+        let mut answer = (false, false);
+        let response = dialog(ctx, "import_units").show(ctx, |ui| {
+            answer = units_body(ui, &file, ask.guess, &mut ask.pick);
+        });
+        let (import, cancel) = answer;
+        if !(import || cancel || response.should_close()) {
+            return;
+        }
+        let Some(ask) = self.editing.as_mut().and_then(|e| e.ask_units.take()) else {
+            return;
+        };
+        if !import {
+            return;
+        }
+        let units = Some(ask.pick);
+        match ask.then {
+            UnitsFor::Import(mode) => self.import_template_shapes_in(ctx, &ask.path, mode, units),
+            UnitsFor::Reference => self.load_template_reference(ctx, &ask.path, units),
         }
     }
 
@@ -1678,9 +1821,10 @@ impl ArtworkApp {
         &mut self,
         ctx: &egui::Context,
         path: &Path,
+        units: Option<f64>,
     ) -> Option<crate::template::import::Imported> {
         self.editing.as_ref()?;
-        let (id, read) = show_drawing_as_reference(&mut self.doc, ctx, path)?;
+        let (id, read) = show_drawing_as_reference(&mut self.doc, ctx, path, units)?;
         if let Some(editing) = &mut self.editing {
             editing.import_reference = Some(id);
         }
@@ -1797,11 +1941,33 @@ impl ArtworkApp {
             return;
         };
         if act == ChoiceAct::Next
+            && let PickFor::Import(mode) = p.purpose
             && let Some(&(outline, _)) = p.options.get(p.pick)
         {
-            self.import_with_outline(ctx, &p.imported, outline, p.mode);
+            self.import_with_outline(ctx, &p.imported, outline, mode);
         } else {
             self.drop_import_reference();
+        }
+    }
+
+    /// **Center the panel**'s question which path of the drawing reference is the panel
+    /// (see [center_question]), in a bar as Import shapes asks for the trim line: Center
+    /// lines it up, Cancel (Esc) leaves the reference where it is. `typing`: a text field
+    /// had the keyboard as the frame began, so Enter and Esc were its.
+    pub(super) fn template_center_pick_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        let Some(p) = self.editing.as_mut().and_then(|e| e.center_pick.as_mut()) else {
+            return;
+        };
+        let Some(act) = outline_step(ctx, p, &mut self.canvas, typing) else {
+            return;
+        };
+        let Some(p) = self.editing.as_mut().and_then(|e| e.center_pick.take()) else {
+            return;
+        };
+        if act == ChoiceAct::Next
+            && let Some(middle) = (p.options.get(p.pick)).and_then(|&(i, _)| p.imported.middle(i))
+        {
+            self.dirty |= crate::template::edit::center_reference_at(&mut self.doc, middle);
         }
     }
 
@@ -1891,11 +2057,32 @@ impl ArtworkApp {
     /// Makes the file at `path` the reference of the template being edited, in place of
     /// the one it had, and selects it.
     pub(super) fn set_template_reference(&mut self, ctx: &egui::Context, path: &Path) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        // A DXF that doesn't say its units: asked first (see [Self::template_units_modal]),
+        // rather than warned about the size guessed.
+        if let Some(guess) = units_question(path) {
+            editing.ask_units = Some(UnitsAsk {
+                path: path.to_owned(),
+                then: UnitsFor::Reference,
+                guess,
+                pick: guess,
+            });
+            return;
+        }
+        self.load_template_reference(ctx, path, None);
+    }
+
+    /// [Self::set_template_reference] once its units are known: a DXF read at `units` mm
+    /// per drawing unit when given.
+    fn load_template_reference(&mut self, ctx: &egui::Context, path: &Path, units: Option<f64>) {
         if self.editing.is_none() {
             return;
         }
         let id = self.doc.alloc_id();
-        let (mut layer, size_guessed) = match crate::template::reference::load(id, path) {
+        let loaded = crate::template::reference::load_with_units(id, path, units);
+        let (mut layer, size_guessed) = match loaded {
             Ok(l) => (l.layer, l.size_guessed),
             Err(e) => return self.messages.push(e),
         };
@@ -2098,20 +2285,22 @@ pub(super) fn choice_bar(
     (act, hovered)
 }
 
-/// Shows the drawing at `path` as the reference of the template `doc`, centered on it,
-/// and reads its paths where it shows them: (the reference's layer id, the paths). None,
+/// Shows the drawing at `path` as the reference of the template `doc`, centered on it
+/// (a DXF at `units` mm per drawing unit when given), and reads its paths where it
+/// shows them: (the reference's layer id, the paths). None,
 /// no layer added (an id may be used up), when the template has a reference, or the
 /// drawing can't be shown at its true size or has no closed path.
 pub(super) fn show_drawing_as_reference(
     doc: &mut Document,
     ctx: &egui::Context,
     path: &Path,
+    units: Option<f64>,
 ) -> Option<(u64, crate::template::import::Imported)> {
     use crate::template::{edit, import};
     if edit::reference(doc).is_some() {
         return None;
     }
-    let loaded = crate::template::reference::load(doc.alloc_id(), path).ok()?;
+    let loaded = crate::template::reference::load_with_units(doc.alloc_id(), path, units).ok()?;
     if loaded.size_guessed {
         return None;
     }
@@ -2145,12 +2334,16 @@ pub(super) fn move_reference_to(
     Some(read)
 }
 
-/// The drawing at `path` read for **Import shapes**, its paths prepared; or the toast
-/// saying why there is nothing to import (unreadable, or no closed path).
-pub(super) fn read_drawing(path: &Path) -> Result<crate::template::import::Imported, Toast> {
+/// The drawing at `path` read for **Import shapes** (a DXF at `units` mm per drawing
+/// unit when given), its paths prepared; or the toast saying why there is nothing to
+/// import (unreadable, or no closed path).
+pub(super) fn read_drawing(
+    path: &Path,
+    units: Option<f64>,
+) -> Result<crate::template::import::Imported, Toast> {
     let key = "import_shapes";
     let title = tr!("IMPORT_SHAPES_FAILED_TITLE");
-    let imported = match crate::template::import::read(path) {
+    let imported = match crate::template::import::read(path, units) {
         Ok(items) => crate::template::import::prepare(items),
         Err(e) => return Err(Toast::new(key, Intent::Error, title, &e)),
     };
@@ -2181,7 +2374,7 @@ pub(super) fn outline_step(
         .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
-            (act, hovered) = outline_bar(ui, &p.options, &mut p.pick);
+            (act, hovered) = outline_bar(ui, p.purpose, &p.options, &mut p.pick);
         });
     if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
         ctx.input(|i| {
@@ -2421,23 +2614,86 @@ pub(super) fn sync_outline_pick(
     false
 }
 
+/// **Center the panel** on a drawing reference (an SVG, a DXF, a PDF of paths) of `doc`:
+/// its closed paths read where it shows them (see `template::import::on_reference`), and
+/// the question which one is the panel, the one nearest the trim line's size picked to
+/// start with (without a trim line, the one enclosing the most); or, when only one can
+/// be, its middle on the page. None for an image, or a drawing whose paths can't be read
+/// or that has no closed path: its panel is then found on its image.
+pub(super) fn center_question(
+    doc: &crate::document::Document,
+) -> Option<Result<crate::document::P2, Box<OutlinePick>>> {
+    use crate::template::{edit, import};
+    let layer = edit::reference(doc).filter(|l| import::is_drawing(l))?;
+    let imported = import::on_reference(layer).ok()?;
+    let options = imported.candidate_shapes([0.0; 2]);
+    if let [(only, _)] = options[..] {
+        return imported.middle(only).map(Ok);
+    }
+    if options.is_empty() {
+        return None;
+    }
+    let trim = edit::outline_bounds(doc).map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1]]);
+    let pick = trim.map_or(0, |size| nearest_in_size(&options, size));
+    Some(Err(Box::new(OutlinePick {
+        imported,
+        options,
+        pick,
+        purpose: PickFor::Center,
+        revealed: false,
+    })))
+}
+
+/// Of `options`, the one whose box is nearest `size` (mm), by the ratios of their widths
+/// and heights.
+fn nearest_in_size(
+    options: &[(usize, crate::template::detect::Placed)],
+    size: crate::document::P2,
+) -> usize {
+    let off = |placed: &crate::template::detect::Placed| {
+        crate::template::edit::bounds(placed.outline()).map_or(f32::INFINITY, |(lo, hi)| {
+            let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+            (w / size[0]).ln().abs() + (h / size[1]).ln().abs()
+        })
+    };
+    (0..options.len())
+        .min_by(|&a, &b| off(&options[a].1).total_cmp(&off(&options[b].1)))
+        .unwrap_or(0)
+}
+
 /// The bar of **Import shapes**' question: which of `options` (the paths that could be the
-/// outline, as shapes) is the panel's outline, `pick` the one picked; Next and Cancel.
+/// outline, as shapes) is the panel's outline, `pick` the one picked; Next and Cancel. Or,
+/// for `purpose` [PickFor::Center], which is the panel to center: Center and Cancel.
 /// Returns what was clicked and the option under the pointer.
 pub(super) fn outline_bar(
     ui: &mut egui::Ui,
+    purpose: PickFor,
     options: &[(usize, crate::template::detect::Placed)],
     pick: &mut usize,
 ) -> (Option<ChoiceAct>, Option<usize>) {
     let (mut act, mut hovered) = (None, None);
+    let (question, text, next, cancel_hint) = match purpose {
+        PickFor::Import(_) => (
+            tr!("IMPORT_SHAPES_OUTLINE_QUESTION"),
+            tr!("IMPORT_SHAPES_OUTLINE_TEXT"),
+            tr!("DETECT_SHAPES_NEXT"),
+            tr!("IMPORT_SHAPES_CANCEL_HINT"),
+        ),
+        PickFor::Center => (
+            tr!("CENTER_PANEL_PICK_QUESTION"),
+            tr!("CENTER_PANEL_PICK_TEXT"),
+            tr!("CENTER_PANEL_PICK_DONE"),
+            tr!("CENTER_PANEL_PICK_CANCEL_HINT"),
+        ),
+    };
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
         .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
         .show(ui, |ui| {
             ui.set_max_width(520.0);
-            ui.strong(tr!("IMPORT_SHAPES_OUTLINE_QUESTION"));
-            ui.label(tr!("IMPORT_SHAPES_OUTLINE_TEXT"));
+            ui.strong(question);
+            ui.label(text);
             ui.add_space(6.0);
             for (i, (_, option)) in options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
@@ -2447,14 +2703,11 @@ pub(super) fn outline_bar(
             }
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                if ui.button(tr!("DETECT_SHAPES_NEXT")).clicked() {
+                if ui.button(next).clicked() {
                     act = Some(ChoiceAct::Next);
                 }
                 at_left_edge(ui, |ui| {
-                    let hint = crate::ui::shortcuts::with_key(
-                        tr!("IMPORT_SHAPES_CANCEL_HINT"),
-                        Some(&"Esc".to_owned()),
-                    );
+                    let hint = crate::ui::shortcuts::with_key(cancel_hint, Some(&"Esc".to_owned()));
                     if ui.button(tr!("CANCEL")).on_hover_text(hint).clicked() {
                         act = Some(ChoiceAct::Cancel);
                     }
@@ -2483,14 +2736,24 @@ pub(super) struct ShapeOutlinePick {
     pub(super) cancelable: bool,
 }
 
-/// **Import shapes** waiting for the user to say which path is the outline.
+/// What a path is picked for in an [OutlinePick].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PickFor {
+    /// **Import shapes**' trim line, the shapes then added as the mode says.
+    Import(crate::template::edit::DetectMode),
+    /// **Center the panel**: the panel on a drawing reference (see [center_question]).
+    Center,
+}
+
+/// **Import shapes** or **Center the panel** waiting for the user to say which path is
+/// the outline, or the panel.
 pub(super) struct OutlinePick {
     pub(super) imported: crate::template::import::Imported,
     /// The paths offered, as indexes in `imported.items`, each as the shape it makes.
     pub(super) options: Vec<(usize, crate::template::detect::Placed)>,
     /// The one picked, in `options`.
     pub(super) pick: usize,
-    pub(super) mode: crate::template::edit::DetectMode,
+    pub(super) purpose: PickFor,
     /// The paths offered were brought into view.
     pub(super) revealed: bool,
 }
@@ -2513,7 +2776,7 @@ impl OutlinePick {
             imported,
             options,
             pick: 0,
-            mode,
+            purpose: PickFor::Import(mode),
             revealed: false,
         }))
     }
@@ -3812,7 +4075,7 @@ mod tests {
         );
         let mut doc = edit::new_document(Default::default());
         let path = drawing("panel.svg", &panel);
-        let (id, read) = show_drawing_as_reference(&mut doc, &ctx, &path).expect("shown");
+        let (id, read) = show_drawing_as_reference(&mut doc, &ctx, &path, None).expect("shown");
         assert_eq!(edit::reference(&doc).map(|l| l.id), Some(id));
         assert!(edit::reference(&doc).unwrap().texture.is_some());
         // Moved: the picked path's middle where asked, read again there.
@@ -3835,20 +4098,25 @@ mod tests {
         assert_eq!(edit::reference(&doc).unwrap().transform.center, before);
         std::fs::write(&path, &panel).unwrap();
         // A template with a reference keeps it.
-        assert!(show_drawing_as_reference(&mut doc, &ctx, &path).is_none());
+        assert!(show_drawing_as_reference(&mut doc, &ctx, &path, None).is_none());
         assert_eq!(edit::reference(&doc).map(|l| l.id), Some(id));
         // Nothing closed on it, or a size it doesn't say: not shown, nothing left.
         let mut doc = edit::new_document(Default::default());
         let lines =
             format!(r#"{SVG_HEAD}<line x1="0" y1="0" x2="50" y2="0" stroke="black"/></svg>"#);
-        assert!(show_drawing_as_reference(&mut doc, &ctx, &drawing("open.svg", &lines)).is_none());
+        assert!(
+            show_drawing_as_reference(&mut doc, &ctx, &drawing("open.svg", &lines), None).is_none()
+        );
         assert!(edit::reference(&doc).is_none());
         let no_size = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect x="10" y="10" width="100" height="60"/></svg>"#;
         assert!(
-            show_drawing_as_reference(&mut doc, &ctx, &drawing("unsized.svg", no_size)).is_none()
+            show_drawing_as_reference(&mut doc, &ctx, &drawing("unsized.svg", no_size), None)
+                .is_none()
         );
         assert!(edit::reference(&doc).is_none());
-        assert!(show_drawing_as_reference(&mut doc, &ctx, &drawing("gone.svg", "")).is_none());
+        assert!(
+            show_drawing_as_reference(&mut doc, &ctx, &drawing("gone.svg", ""), None).is_none()
+        );
     }
 
     #[test]
@@ -3879,19 +4147,19 @@ mod tests {
 
     #[test]
     fn import_shapes_reads_the_drawing_or_says_why_not() {
-        let t = read_drawing(&drawing("missing.svg", "")).unwrap_err();
+        let t = read_drawing(&drawing("missing.svg", ""), None).unwrap_err();
         assert_eq!(t.intent, Intent::Error);
         assert_eq!(t.title, tr!("IMPORT_SHAPES_FAILED_TITLE"));
         let lines =
             format!(r#"{SVG_HEAD}<line x1="0" y1="0" x2="50" y2="0" stroke="black"/></svg>"#);
-        let t = read_drawing(&drawing("lines.svg", &lines)).unwrap_err();
+        let t = read_drawing(&drawing("lines.svg", &lines), None).unwrap_err();
         assert_eq!(t.intent, Intent::Warning);
         assert_eq!(t.text, tr!("IMPORT_SHAPES_NO_CLOSED_PATH"));
         // One closed path: it is the outline, nothing to ask.
         let one = format!(r#"{SVG_HEAD}<rect x="0" y="0" width="100" height="60"/></svg>"#);
         let doc = crate::template::edit::new_document(Default::default());
         let add = crate::template::edit::DetectMode::Add;
-        let imported = read_drawing(&drawing("one.svg", &one)).unwrap();
+        let imported = read_drawing(&drawing("one.svg", &one), None).unwrap();
         let (_, only) = OutlinePick::new(&doc, imported, add).ok().unwrap();
         assert_eq!(only, 0);
     }
@@ -4064,7 +4332,7 @@ mod tests {
               <rect x="10" y="10" width="30" height="20"/><circle cx="70" cy="30" r="8"/></svg>"#
         );
         let doc = crate::template::edit::new_document(Default::default());
-        let imported = read_drawing(&drawing("panel.svg", &svg)).unwrap();
+        let imported = read_drawing(&drawing("panel.svg", &svg), None).unwrap();
         let mode = crate::template::edit::DetectMode::Add;
         let Err(mut pick) = OutlinePick::new(&doc, imported, mode) else {
             panic!("asked")
@@ -4224,5 +4492,135 @@ mod tests {
         crate::template::edit::set_config(&mut changed, config);
         let fp = saved_fingerprint(&t16, &changed).expect("still saves");
         assert_ne!(fp, opened);
+    }
+
+    const C16: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/drawings/C16.dxf"
+    );
+
+    #[test]
+    fn a_unitless_dxf_is_asked_its_units_with_a_guess() {
+        assert_eq!(units_question(Path::new(C16)), Some(1.0));
+        let svg = format!(r#"{SVG_HEAD}<rect x="10" y="10" width="100" height="60"/></svg>"#);
+        assert_eq!(units_question(&drawing("units.svg", &svg)), None);
+        // A DXF that says its units: read as it says.
+        let mut d = dxf::Drawing::new();
+        // R12, the default, has no units in its header.
+        d.header.version = dxf::enums::AcadVersion::R2000;
+        d.header.default_drawing_units = dxf::enums::Units::Millimeters;
+        let circle = dxf::entities::Circle::new(dxf::Point::origin(), 5.0);
+        d.add_entity(dxf::entities::Entity::new(
+            dxf::entities::EntityType::Circle(circle),
+        ));
+        let mm = drawing("in-mm.dxf", "");
+        d.save_file(&mm).unwrap();
+        assert_eq!(units_question(&mm), None);
+    }
+
+    #[test]
+    fn a_unitless_dxf_is_shown_as_the_reference_at_the_units_given() {
+        use crate::template::edit;
+        let ctx = egui::Context::default();
+        // C16 is drawn 4096 px wide: as large as a graphics card takes.
+        let input = egui::RawInput {
+            max_texture_side: Some(8192),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |_| {}).textures_delta.clear();
+        let mut doc = edit::new_document(Default::default());
+        // Its size a guess: not shown.
+        assert!(show_drawing_as_reference(&mut doc, &ctx, Path::new(C16), None).is_none());
+        assert!(edit::reference(&doc).is_none());
+        let (_, read) =
+            show_drawing_as_reference(&mut doc, &ctx, Path::new(C16), Some(1.0)).expect("shown");
+        let l = edit::reference(&doc).unwrap();
+        let width = l.size_px[0] as f32 * l.transform.scale[0];
+        assert!((width - 635.27).abs() < 0.05, "{width}");
+        assert_eq!(read.candidates.len(), 5);
+    }
+
+    #[test]
+    fn the_units_question_names_the_file_and_offers_millimeters_or_inches() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        let mut pick = 1.0;
+        for _ in 0..2 {
+            let mut answer = (true, true);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "u").show(ui.ctx(), |ui| {
+                    answer = units_body(ui, "C16.dxf", 1.0, &mut pick);
+                });
+            });
+            out.textures_delta.clear();
+            assert_eq!(answer, (false, false), "nothing clicked");
+            assert_eq!(pick, 1.0, "the guess stays selected");
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        let has = |text: &str| texts.iter().any(|t| t.contains(text));
+        assert!(has("C16.dxf"), "{texts:?}");
+        assert!(has(tr!("DXF_UNITS_MM")), "{texts:?}");
+        assert!(has(tr!("DXF_UNITS_INCHES")), "{texts:?}");
+        assert!(has(tr!("DXF_UNITS_GUESSED")), "{texts:?}");
+        assert!(has(tr!("DXF_UNITS_IMPORT")), "{texts:?}");
+        assert!(has(tr!("CANCEL")), "{texts:?}");
+    }
+
+    #[test]
+    fn center_the_panel_asks_which_shape_of_a_drawing_is_the_panel() {
+        use crate::template::{edit, import};
+        let mut doc = edit::new_document(Default::default());
+        let layer =
+            crate::template::reference::load_with_units(doc.alloc_id(), Path::new(C16), Some(1.0))
+                .unwrap()
+                .layer;
+        edit::set_reference(&mut doc, layer);
+        // No trim line: the case, enclosing the most, picked to start with.
+        let Some(Err(pick)) = center_question(&doc) else {
+            panic!("asked");
+        };
+        assert_eq!(pick.purpose, PickFor::Center);
+        assert_eq!(pick.options.len(), 5);
+        assert_eq!(pick.pick, 0);
+        // The top plate's size: it is the one picked.
+        let plate = nearest_in_size(&pick.options, [293.2, 140.3]);
+        let (lo, hi) = edit::bounds(pick.options[plate].1.outline()).unwrap();
+        assert!((hi[0] - lo[0] - 293.2).abs() < 0.1, "{lo:?} {hi:?}");
+        // Picked: the plate's middle in the middle of the page, the case off it.
+        let middle = pick.imported.middle(pick.options[plate].0).unwrap();
+        assert!(edit::center_reference_at(&mut doc, middle));
+        let read = import::on_reference(edit::reference(&doc).unwrap()).unwrap();
+        let now = read.middle(pick.options[plate].0).unwrap();
+        let page = doc.page_mm().map(|v| v / 2.0);
+        assert!(
+            (now[0] - page[0]).abs() < 0.05 && (now[1] - page[1]).abs() < 0.05,
+            "{now:?}"
+        );
+        // An image: no question, its panel found on the image.
+        let mut png = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+        png.size_px = [600, 400];
+        edit::set_reference(&mut doc, png);
+        assert!(center_question(&doc).is_none());
+    }
+
+    #[test]
+    fn a_dxf_of_stray_marks_only_has_no_closed_shape() {
+        let mut d = dxf::Drawing::new();
+        d.header.version = dxf::enums::AcadVersion::R2000;
+        d.header.default_drawing_units = dxf::enums::Units::Millimeters;
+        let line = dxf::entities::Line::new(dxf::Point::origin(), dxf::Point::new(2.0, 0.0, 0.0));
+        d.add_entity(dxf::entities::Entity::new(dxf::entities::EntityType::Line(
+            line,
+        )));
+        let path = drawing("strays-only.dxf", "");
+        d.save_file(&path).unwrap();
+        let t = read_drawing(&path, None).unwrap_err();
+        assert_eq!(t.intent, Intent::Warning);
+        assert_eq!(t.text, tr!("IMPORT_SHAPES_NO_CLOSED_PATH"));
     }
 }

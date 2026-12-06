@@ -1583,29 +1583,38 @@ pub fn outline_bounds(doc: &Document) -> Option<(P2, P2)> {
     element_bounds(doc, id)
 }
 
-/// **Center the panel**: moves the reference so the panel found on it (see
-/// [template::detect::panel_center]) lines up with the template's outline, middle on
-/// middle, or with the page's middle when there is no outline yet. Whether it moved;
-/// fails with why no panel was found.
+/// **Center the panel**: moves the reference so the panel found on its image (see
+/// [template::detect::panel_center]) lines up as [center_reference_at] says. Whether it
+/// moved; fails with why no panel was found.
 pub fn center_reference_panel(doc: &mut Document) -> Result<bool, template::detect::Problem> {
+    let Some(layer) = reference(doc) else {
+        return Ok(false);
+    };
+    let c = template::detect::panel_center(layer)?;
+    Ok(center_reference_at(doc, c))
+}
+
+/// Moves the reference so that its point at `c` on the page (the panel's middle) lines
+/// up with the template's outline, middle on middle, or with the page's middle when there
+/// is no outline yet. Whether it moved.
+pub fn center_reference_at(doc: &mut Document, c: P2) -> bool {
     let target = match outline_bounds(doc) {
         Some((lo, hi)) => [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
         None => doc.page_mm().map(|v| v / 2.0),
     };
-    let Some(id) = reference(doc).map(|l| l.id) else {
-        return Ok(false);
+    let Some(layer) = reference(doc)
+        .map(|l| l.id)
+        .and_then(|id| doc.layer_mut(id))
+    else {
+        return false;
     };
-    let Some(layer) = doc.layer_mut(id) else {
-        return Ok(false);
-    };
-    let c = template::detect::panel_center(layer)?;
     let d = [target[0] - c[0], target[1] - c[1]];
     if d[0].abs() <= 1e-3 && d[1].abs() <= 1e-3 {
-        return Ok(false);
+        return false;
     }
     let at = &mut layer.transform.center;
     *at = [at[0] + d[0], at[1] + d[1]];
-    Ok(true)
+    true
 }
 
 /// Moves the reference and every shape together so that the middle of the trim line

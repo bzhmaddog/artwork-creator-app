@@ -44,7 +44,13 @@ pub fn layer(id: u64, path: &Path) -> Result<Layer, String> {
 
 /// As [layer], saying also whether its size is a guess.
 pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
-    let r = render(path)?;
+    load_with_units(id, path, None)
+}
+
+/// As [load], a DXF read at `units` mm per drawing unit when given (its size then no
+/// guess), else as its header says. `units` is ignored for other files.
+pub fn load_with_units(id: u64, path: &Path, units: Option<f64>) -> Result<Loaded, String> {
+    let r = render(path, units)?;
     let file = path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
@@ -68,13 +74,24 @@ pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
     })
 }
 
-/// The size of the file at `path` in mm, as [load] places it: its true size, or the guess
-/// for an image that doesn't say its resolution. None if it can't be read.
-pub fn file_size_mm(path: &Path) -> Option<P2> {
-    render(path).ok().map(|r| r.size_mm)
+/// The sizes the file at `path` may truly have in mm, as [load] places it: its true size,
+/// or the guess for an image that doesn't say its resolution; for a DXF that doesn't say
+/// its units, in inches then in millimeters (its frame lies the same in any units: see
+/// `template::geom::dxf_frame`). Empty if it can't be read.
+pub fn file_sizes_mm(path: &Path) -> Vec<P2> {
+    let Ok(r) = render(path, None) else {
+        return Vec::new();
+    };
+    let unitless = (path.extension()).is_some_and(|x| x.eq_ignore_ascii_case("dxf"))
+        && crate::template::geom::unitless_guess(path).is_some();
+    let mut sizes = vec![r.size_mm];
+    if unitless {
+        sizes.push(r.size_mm.map(|v| v / 25.4));
+    }
+    sizes
 }
 
-fn render(path: &Path) -> Result<Rendered, String> {
+fn render(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     let fail = |e: &dyn std::fmt::Display| tr!("CANNOT_OPEN_FILE", path = path.display(), e = e);
     let data = std::fs::read(path).map_err(|e| fail(&e))?;
     let ext = path
@@ -86,7 +103,7 @@ fn render(path: &Path) -> Result<Rendered, String> {
         "jpg" | "jpeg" => jpeg(&data).map_err(|e| fail(&e)),
         "svg" => svg(&data).map_err(|e| fail(&e)),
         "pdf" => pdf(data).map_err(|e| fail(&e)),
-        "dxf" => dxf(path).map_err(|e| fail(&e)),
+        "dxf" => dxf(path, units).map_err(|e| fail(&e)),
         _ => Err(fail(&"?")),
     }
 }
@@ -341,18 +358,22 @@ fn draws_image(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
     spy.0
 }
 
-/// Its lines drawn in black, with a margin of a line's width around them.
-fn dxf(path: &Path) -> Result<Rendered, String> {
-    let items = crate::template::geom::read(path, None)?;
-    // A drawing without units is taken in inches (see `template::mm_per_unit`): a guess.
-    let guessed = dxf::Drawing::load_file(path)
-        .is_ok_and(|d| d.header.default_drawing_units == dxf::enums::Units::Unitless);
-    let (lo, hi) = crate::template::geom::items_bounds(&items).ok_or("empty")?;
-    let pad = DXF_LINE_MM;
-    let mm = [hi[0] - lo[0] + 2.0 * pad, hi[1] - lo[1] + 2.0 * pad];
+/// Its lines drawn in black on white paper, as a PDF is shown (transparent, they would be
+/// black on a dark canvas), in its frame (see `template::geom::dxf_frame`), at
+/// `units` mm per drawing unit when given, else as its header says.
+fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
+    let items = crate::template::geom::read(path, units)?;
+    // A drawing without units is taken in inches (see `template::mm_per_unit`): a guess,
+    // unless the units were given.
+    let guessed = units.is_none()
+        && dxf::Drawing::load_file(path)
+            .is_ok_and(|d| d.header.default_drawing_units == dxf::enums::Units::Unitless);
+    let (lo, hi) = crate::template::geom::dxf_frame(path, &items, units).ok_or("empty")?;
+    let mm = [hi[0] - lo[0], hi[1] - lo[1]];
     let k = px_per_mm(mm);
     let px = size_px(mm, k);
     let mut pixmap = tiny_skia::Pixmap::new(px[0], px[1]).ok_or("empty")?;
+    pixmap.fill(tiny_skia::Color::WHITE);
     let paint = tiny_skia::Paint {
         anti_alias: true,
         ..Default::default()
@@ -362,12 +383,7 @@ fn dxf(path: &Path) -> Result<Rendered, String> {
         ..Default::default()
     };
     // Items are y up.
-    let at = |[x, y]: [f64; 2]| {
-        (
-            ((x - lo[0] + pad) * k) as f32,
-            ((hi[1] - y + pad) * k) as f32,
-        )
-    };
+    let at = |[x, y]: [f64; 2]| (((x - lo[0]) * k) as f32, ((hi[1] - y) * k) as f32);
     for (points, closed) in crate::template::item_paths(&items) {
         let mut pb = tiny_skia::PathBuilder::new();
         for (i, p) in points.iter().enumerate() {
@@ -769,5 +785,42 @@ mod tests {
         assert!(l.pdf_image);
         assert!(crate::template::detect::can_detect(&l));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_dxf_reference_is_shown_at_its_frame_and_the_units_given() {
+        let c16 = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/drawings/C16.dxf"
+        ));
+        let mm = |l: &Loaded| {
+            [
+                l.layer.size_px[0] as f32 * l.layer.transform.scale[0],
+                l.layer.size_px[1] as f32 * l.layer.transform.scale[1],
+            ]
+        };
+        let given = load_with_units(1, c16, Some(1.0)).unwrap();
+        assert!(!given.size_guessed);
+        let size = mm(&given);
+        assert!(
+            (size[0] - 635.27).abs() < 0.05 && (size[1] - 461.27).abs() < 0.05,
+            "{size:?}"
+        );
+        let guessed = load(1, c16).unwrap();
+        assert!(guessed.size_guessed);
+        let inches = mm(&guessed);
+        assert!((inches[0] / size[0] - 25.4).abs() < 0.01, "{inches:?}");
+    }
+
+    #[test]
+    fn a_dxf_reference_is_drawn_on_white_paper() {
+        let c16 = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/drawings/C16.dxf"
+        ));
+        let png = dxf(c16, Some(1.0)).unwrap().png;
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        // A corner, off the drawing's lines: opaque white, not see-through.
+        assert_eq!(img.get_pixel(1, 1).0, [255, 255, 255, 255]);
     }
 }

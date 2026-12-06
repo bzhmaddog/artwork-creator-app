@@ -87,6 +87,30 @@ pub fn reference_section(
                         .changed();
                     }
                     unit(ui, "mm");
+                    // Back to where it was last saved; nothing to go back to for a file
+                    // chosen since.
+                    let saved = (state.saved_reference.as_ref())
+                        .filter(|s| s.id == layer.id)
+                        .map(|s| s.center);
+                    let now = layer.transform.center;
+                    let differs = saved.is_some_and(|s| {
+                        (s[0] - now[0]).abs() > 0.005 || (s[1] - now[1]).abs() > 0.005
+                    });
+                    let tip = match saved {
+                        Some(s) if differs => tr!(
+                            "TEMPLATE_REFERENCE_RESET_POSITION_HINT",
+                            x = format!("{:.2}", s[0]),
+                            y = format!("{:.2}", s[1])
+                        ),
+                        Some(_) => tr!("TEMPLATE_REFERENCE_POSITION_IS_SAVED").to_owned(),
+                        None => tr!("TEMPLATE_REFERENCE_POSITION_NOT_SAVED").to_owned(),
+                    };
+                    if field_icon(ui, Tool::Reset, differs, &tip).clicked()
+                        && let Some(s) = saved.filter(|_| differs)
+                    {
+                        layer.transform.center = s;
+                        out.changed = true;
+                    }
                 });
                 ui.end_row();
 
@@ -103,7 +127,8 @@ pub fn reference_section(
                     // margins around the panel differ.
                     ui.separator();
                     let hint = tr!("CENTER_TEMPLATE_PANEL_HINT");
-                    out.center_panel |= tool_button(ui, Tool::CenterPanel, !layer.broken, hint);
+                    let can = !layer.broken && !state.shapes_busy;
+                    out.center_panel |= tool_button(ui, Tool::CenterPanel, can, hint);
                 });
                 ui.end_row();
 
@@ -124,7 +149,7 @@ pub fn reference_section(
                     });
                     unit(ui, "mm");
                     // Back to the size the file gives (after Set scale, or a size typed).
-                    if let Some(file) = file_size(ui, &layer.source) {
+                    if let Some(file) = true_size(&file_sizes(ui, &layer.source), layer.size_mm()) {
                         let [w, h] = layer.size_mm();
                         let differs = (w - file[0]).abs() > 0.005 || (h - file[1]).abs() > 0.005;
                         let tip = if differs {
@@ -226,16 +251,26 @@ fn align_reference(layer: &mut Layer, how: Align, page: P2) -> bool {
     true
 }
 
-/// The size the reference's file at `path` gives, in mm (see
-/// `template::reference::file_size_mm`): read once, then kept in the context's memory.
-fn file_size(ui: &Ui, path: &std::path::Path) -> Option<P2> {
+/// The sizes the reference's file at `path` may give, in mm (see
+/// `template::reference::file_sizes_mm`): read once, then kept in the context's memory.
+fn file_sizes(ui: &Ui, path: &std::path::Path) -> Vec<P2> {
     let id = egui::Id::unique("template_reference_file_size").with(path);
-    if let Some(size) = ui.data(|d| d.get_temp::<Option<P2>>(id)) {
-        return size;
+    if let Some(sizes) = ui.data(|d| d.get_temp::<Vec<P2>>(id)) {
+        return sizes;
     }
-    let size = crate::template::reference::file_size_mm(path);
-    ui.data_mut(|d| d.insert_temp(id, size));
-    size
+    let sizes = crate::template::reference::file_sizes_mm(path);
+    ui.data_mut(|d| d.insert_temp(id, sizes.clone()));
+    sizes
+}
+
+/// Of `sizes` (mm), the one closest to the size `shown`, by their ratio: a DXF without
+/// units, answered in millimeters or in inches when it was chosen, keeps that answer.
+fn true_size(sizes: &[P2], shown: P2) -> Option<P2> {
+    let off = |s: &P2| (shown[0] / s[0]).ln().abs();
+    sizes
+        .iter()
+        .copied()
+        .min_by(|a, b| off(a).total_cmp(&off(b)))
 }
 
 /// Gives the reference the size `size` (mm) again, its center and rotation kept.
@@ -247,6 +282,25 @@ fn reset_size(layer: &mut Layer, size: P2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_unitless_dxf_resets_to_the_units_it_was_shown_in() {
+        let c16 = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/drawings/C16.dxf"
+        ));
+        let sizes = crate::template::reference::file_sizes_mm(c16);
+        assert_eq!(sizes.len(), 2, "{sizes:?}");
+        // Shown in millimeters, then scaled a little: back to its size in millimeters.
+        let mm = true_size(&sizes, [700.0, 500.0]).unwrap();
+        assert!((mm[0] - 635.27).abs() < 0.05, "{mm:?}");
+        // Shown in inches: back to its size in inches.
+        let inches = true_size(&sizes, [15_000.0, 11_000.0]).unwrap();
+        assert!((inches[0] - 635.27 * 25.4).abs() < 1.0, "{inches:?}");
+        // Any other file: its one size.
+        assert_eq!(true_size(&[[10.0, 5.0]], [400.0, 200.0]), Some([10.0, 5.0]));
+        assert_eq!(true_size(&[], [400.0, 200.0]), None);
+    }
 
     #[test]
     fn the_reference_lines_up_with_the_page_as_drawn() {
