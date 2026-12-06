@@ -778,26 +778,84 @@ pub fn group(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
 /// Holes of the same kind and size (within [EXACT_SIZE_MM]) in groups, the largest
 /// first, their sizes kept as they are: for shapes read from a drawing, whose sizes are
 /// exact, unlike those measured on an image. A shape turned a quarter, its sides
-/// swapped, is the same size.
+/// swapped, is the same size. Polygons are grouped when they are the same shape (see
+/// [same_polygon]).
 pub fn group_exact(holes: Vec<Placed>) -> Vec<Vec<Placed>> {
     let same = |a: f32, b: f32| (a - b).abs() <= EXACT_SIZE_MM;
     let sides = |p: &Placed| {
         let [w, h] = p.size();
         [w.min(h), w.max(h)]
     };
+    let (polygons, shapes): (Vec<Placed>, Vec<Placed>) =
+        holes.into_iter().partition(Placed::is_polygon);
     let mut groups: Vec<Vec<Placed>> = by_kind_and_size(
-        holes,
+        shapes,
         |p| p,
         |a, b| {
-            !a.is_polygon()
-                && kind(a) == kind(b)
+            kind(a) == kind(b)
                 && same(sides(a)[0], sides(b)[0])
                 && same(sides(a)[1], sides(b)[1])
                 && same(radius_of(a), radius_of(b))
         },
     );
+    // Each with the first group of its shape: two shapes the same size needn't be the
+    // same, so the same ones may not come in a row.
+    let mut alike: Vec<Vec<Placed>> = Vec::new();
+    for p in polygons {
+        match alike.iter_mut().find(|g| same_polygon(&g[0], &p)) {
+            Some(g) => g.push(p),
+            None => alike.push(vec![p]),
+        }
+    }
+    groups.extend(alike);
     groups.sort_by(|a, b| area(&b[0]).total_cmp(&area(&a[0])));
     groups
+}
+
+/// Whether polygons `a` and `b` are the same shape: one moved onto the other (not
+/// turned nor mirrored), each corner, and its curve's handles, on the other's within
+/// [EXACT_SIZE_MM], counting from any of its corners, and either way round (a drawing's
+/// copies of a shape may be drawn one way or the other).
+fn same_polygon(a: &Placed, b: &Placed) -> bool {
+    let (
+        Placed::Polygon {
+            points: pa,
+            handles: ha,
+        },
+        Placed::Polygon {
+            points: pb,
+            handles: hb,
+        },
+    ) = (a, b)
+    else {
+        return false;
+    };
+    let n = pa.len();
+    if n == 0 || pb.len() != n || ha.len() != hb.len() {
+        return false;
+    }
+    let (ca, cb) = (a.center(), b.center());
+    let near =
+        |p: P2, q: P2| (p[0] - q[0]).abs() <= EXACT_SIZE_MM && (p[1] - q[1]).abs() <= EXACT_SIZE_MM;
+    let at = |p: P2, c: P2| [p[0] - c[0], p[1] - c[1]];
+    // `b`'s corner `j`, its handles in and out, walked forward or backward (then its
+    // corners in the reverse order, each one's in handle its out one).
+    let b_corner = |j: usize, back: bool| {
+        let j = if back { n - 1 - j } else { j };
+        let h = hb.get(j).map(|&[i, o]| if back { [o, i] } else { [i, o] });
+        (at(pb[j], cb), h)
+    };
+    let corner = |i: usize, j: usize, back: bool| {
+        let (p, h) = b_corner(j, back);
+        near(at(pa[i], ca), p)
+            && match (ha.get(i), h) {
+                (Some(a), Some(b)) => near(a[0], b[0]) && near(a[1], b[1]),
+                _ => true,
+            }
+    };
+    [false, true]
+        .into_iter()
+        .any(|back| (0..n).any(|k| (0..n).all(|i| corner(i, (i + k) % n, back))))
 }
 
 /// Sizes read from a drawing this close (mm) are one size.
@@ -2633,6 +2691,78 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0][1].size()[0], 10.0);
         assert_eq!(group(vec![circle(0.0, 22.0), circle(30.0, 23.0)]).len(), 1);
+    }
+
+    #[test]
+    fn polygons_read_from_a_drawing_are_grouped_when_they_are_the_same_shape() {
+        let poly = |corners: &[[f32; 2]], at: [f32; 2], start: usize| {
+            let mut points: Vec<P2> = (corners.iter())
+                .map(|p| [p[0] + at[0], p[1] + at[1]])
+                .collect();
+            points.rotate_left(start);
+            Placed::Polygon {
+                points,
+                handles: Vec::new(),
+            }
+        };
+        let l = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 20.0],
+            [0.0, 20.0],
+        ];
+        // The same bounds, another shape.
+        let thin = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 5.0],
+            [5.0, 5.0],
+            [5.0, 20.0],
+            [0.0, 20.0],
+        ];
+        // Mirrored: its corner on the other side.
+        let mirrored = l.map(|[x, y]| [20.0 - x, y]);
+        let groups = group_exact(vec![
+            poly(&l, [0.0, 0.0], 0),
+            poly(&thin, [30.0, 0.0], 0),
+            // Moved, and drawn from another corner.
+            poly(&l, [60.0, 40.0], 3),
+            poly(&mirrored, [90.0, 0.0], 0),
+            poly(&l, [120.0, 0.0], 0),
+        ]);
+        let counts: Vec<usize> = groups.iter().map(Vec::len).collect();
+        assert_eq!(counts.iter().sum::<usize>(), 5);
+        assert_eq!(counts.iter().filter(|&&n| n == 3).count(), 1, "{counts:?}");
+        assert_eq!(groups.len(), 3, "{counts:?}");
+        // Curved sides: the same only with the same handles.
+        let curved = |at: f32, h: f32| Placed::Polygon {
+            points: vec![[at, 0.0], [at + 10.0, 0.0], [at + 10.0, 10.0]],
+            handles: vec![[[0.0, 0.0], [h, 0.0]], [[0.0; 2]; 2], [[0.0; 2]; 2]],
+        };
+        assert_eq!(
+            group_exact(vec![curved(0.0, 2.0), curved(20.0, 2.0)]).len(),
+            1
+        );
+        assert_eq!(
+            group_exact(vec![curved(0.0, 2.0), curved(20.0, 3.0)]).len(),
+            2
+        );
+        // Drawn the other way round: its corners in the reverse order, each one's
+        // handles swapped.
+        let reversed = |at: f32, h: f32| Placed::Polygon {
+            points: vec![[at + 10.0, 10.0], [at + 10.0, 0.0], [at, 0.0]],
+            handles: vec![[[0.0; 2]; 2], [[0.0; 2]; 2], [[h, 0.0], [0.0, 0.0]]],
+        };
+        assert_eq!(
+            group_exact(vec![curved(0.0, 2.0), reversed(20.0, 2.0)]).len(),
+            1
+        );
+        assert_eq!(
+            group_exact(vec![curved(0.0, 2.0), reversed(20.0, 3.0)]).len(),
+            2
+        );
     }
 
     #[test]

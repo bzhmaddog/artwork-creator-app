@@ -13,7 +13,8 @@
 //! otherwise the ellipse or rounded rectangle that follows it closely, taken without
 //! asking when it is within [EXACT_FIT_MM], else asked about against the path itself; a
 //! path nothing follows stays as it is, curves and all. The holes are then grouped by
-//! kind and size, as detected ones.
+//! kind and size, as detected ones, and paths left as they are by shape (the same
+//! corners and curves, moved, drawn from any corner either way round).
 
 use std::path::Path;
 
@@ -24,6 +25,8 @@ use crate::template::geom::{self, Frame, Item, Made, Seg, V};
 
 /// The files shapes can be imported from.
 pub const EXTENSIONS: &[&str] = &["svg", "svgz", "pdf", "dxf"];
+/// As [EXTENSIONS], with DWG when a converter is installed (see `template::dwg`).
+pub const EXTENSIONS_WITH_DWG: &[&str] = &["svg", "svgz", "pdf", "dxf", "dwg"];
 /// Largest file read: a panel's drawing is a few shapes.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Most paths offered as the outline.

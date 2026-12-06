@@ -70,11 +70,35 @@ const REFERENCE_FILTERS: &[Filter] = &[Filter::new(
     tr_noop!("FILTER_TEMPLATE_REFERENCE"),
     crate::template::reference::EXTENSIONS,
 )];
+/// [REFERENCE_FILTERS] with DWG, when a converter is installed (see `template::dwg`).
+const REFERENCE_FILTERS_WITH_DWG: &[Filter] = &[Filter::new(
+    tr_noop!("FILTER_TEMPLATE_REFERENCE_WITH_DWG"),
+    crate::template::reference::EXTENSIONS_WITH_DWG,
+)];
 /// The drawings Import shapes reads.
 const SHAPES_FILTERS: &[Filter] = &[Filter::new(
     tr_noop!("FILTER_TEMPLATE_SHAPES"),
     crate::template::import::EXTENSIONS,
 )];
+/// [SHAPES_FILTERS] with DWG, when a converter is installed (see `template::dwg`).
+const SHAPES_FILTERS_WITH_DWG: &[Filter] = &[Filter::new(
+    tr_noop!("FILTER_TEMPLATE_SHAPES_WITH_DWG"),
+    crate::template::import::EXTENSIONS_WITH_DWG,
+)];
+
+/// `filters`, or `with_dwg` when a DWG converter is installed: DWG files are offered
+/// only when they can be read. Looked for each time a dialog opens, so that one installed
+/// meanwhile is found.
+fn with_dwg_if_readable(
+    filters: &'static [Filter],
+    with_dwg: &'static [Filter],
+) -> &'static [Filter] {
+    if crate::template::dwg::find().is_some() {
+        with_dwg
+    } else {
+        filters
+    }
+}
 const EXPORT_FILTERS: &[Filter] = &[Filter::new("PNG / PDF / SVG", &["png", "pdf", "svg"])];
 /// Template archives, to import and export.
 const TEMPLATE_ARCHIVE_FILTERS: &[Filter] = &[Filter::new(

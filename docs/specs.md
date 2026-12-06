@@ -565,15 +565,15 @@ shapes are there too.
 ### Reference
 
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
-Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it; a DXF's lines in black on white paper too), shown at
+Template properties panel takes a DXF, DWG, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it; a DXF's lines in black on white paper too; a DWG, when a converter is installed, converted to a DXF first, see [DWG files](#dwg-files)), shown at
 its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered
 on the template. A file that doesn't say its real size (an image without a resolution, an
 SVG without a width and height in mm, cm, in, pt, pc or Q) gets a warning first:
 **Import** (at its guessed size, to be typed in the Reference section or set with
-**Set scale**) or **Cancel** (the reference it had stays). A DXF without units is asked
-about instead, as Import shapes asks (see [Reference](#reference)): **Millimeters** or
+**Set scale**) or **Cancel** (the reference it had stays). A DXF without units, or one
+saying inches that would be over 1 m in them, is asked about instead, as Import shapes asks (see [Reference](#reference)): **Millimeters** or
 **Inches**, the guess from its size selected, then **Import**, or **Cancel** (the reference it had
 stays).
 
@@ -728,12 +728,17 @@ stays).
   made of paths (its first page, 72 points to the inch, as a vendor or a CAD program
   exports a panel; a PDF holding a scan is a reference for Detect shapes), or a DXF
   (its model space, at the units its header says; blocks read where each insert places
-  them, turned, scaled or mirrored; ellipses read; text, hatches and dimensions left out).
+  them, turned, scaled or mirrored; ellipses read; text, hatches and dimensions left out),
+  or a DWG when a converter is installed (converted to a DXF first, see
+  [DWG files](#dwg-files)).
   A DXF that doesn't say its units (as AutoCAD R14 and older files don't) is asked about
   first, in a dialog: "{file} doesn't say its units", **Millimeters** or **Inches** as
   radio buttons, the guess from its size selected and said under it (millimeters when it
   would be over 1 m wide or tall in inches, else inches), then **Import**, or **Cancel**
-  (Esc too), which imports nothing. It needs no
+  (Esc too), which imports nothing. So is one whose header says inches but that would be
+  over 1 m wide or tall in them (drawn in millimeters in a drawing set to inches, as a
+  DWG made from an imperial template often is): "{file} says it is drawn in inches, which
+  would make it {w} × {h} m", **Millimeters** guessed. It needs no
   reference. Its closed paths are read, filled or stroked; lines that don't close, text
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
@@ -761,7 +766,10 @@ stays).
   Beziers); one that follows it less closely, within the tolerance of polygons offered as
   rectangles (2 % of its shorter side, 0.1 mm at least), is asked about in Detect shapes'
   choices bar, against the path as it is drawn; a path nothing follows (a D-shaped hole)
-  is kept as it is, its curves too, in a holes element of its own. The rest is as Detect
+  is kept as it is, its curves too, in a holes element of its own ("Hole 23.7 × 26.1 mm"),
+  shared with the paths of the same shape: the same corners and curves within 0.01 mm,
+  moved (not turned nor mirrored), drawn from any corner, one way round or the other
+  ("Holes 23.7 × 26.1 mm", without size variables). The rest is as Detect
   shapes: the trim line is added as the template's trim line when it has none, the holes into one
   holes element per kind and size with size variables, the template's shapes added to or
   replaced (the same question, asked before the file dialog opens when the template
@@ -786,6 +794,26 @@ stays).
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do.
+
+
+### DWG files
+
+A DWG (AutoCAD's own format) is taken wherever a DXF is: as the reference, and by
+**Import shapes**, when a converter is installed on the computer. The app doesn't read
+DWG itself, nor ship a converter: the converter turns the file into a DXF, which is then
+read as any DXF (its units asked about as a DXF's are). The converter is LibreDWG's
+`dwg2dxf` on the `PATH`, else the ODA File Converter (on the `PATH`, or where its
+installer puts it). The file dialogs of **Choose...** (Reference) and **Import shapes...**
+offer DWG files ("DXF, DWG, SVG, PNG, JPEG, PDF") only when one is found, looked for
+each time a dialog opens, so one installed while the app runs is found. The DXF is kept
+in the cache's `dwg` folder, named by the DWG's SHA-256 and its own name (`R16.dxf` for
+`R16.dwg`), and a DWG converted once isn't converted again; the reference's copy in the
+template folder is that DXF. The dialogs asked about it as it is chosen (its units,
+keeping it as the reference after Import shapes) name the DWG, the file the user chose.
+The DXF's OBJECTS and THUMBNAILIMAGE sections are left out: nothing in them is read, and
+what LibreDWG writes there doesn't read. When the converter fails (or was removed since
+the dialog opened), a message says so (and suggests saving the drawing as a DXF from the
+CAD program).
 
 ### Saving
 

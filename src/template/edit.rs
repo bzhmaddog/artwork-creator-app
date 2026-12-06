@@ -1386,6 +1386,11 @@ pub fn add_detected(doc: &mut Document, found: &template::detect::Shapes) -> Add
             | template::detect::Placed::Rect { size: s, .. } => {
                 tr!("DETECTED_HOLES", w = size(s[0]), h = size(s[1]))
             }
+            // Several polygons of the same shape (see `detect::group_exact`): holes.
+            template::detect::Placed::Polygon { .. } if holes.len() > 1 => {
+                let s = first.dimensions_box();
+                tr!("DETECTED_HOLES", w = size(s[0]), h = size(s[1]))
+            }
             template::detect::Placed::Polygon { .. } => {
                 let s = first.dimensions_box();
                 tr!("DETECTED_POLYGON_HOLE", w = size(s[0]), h = size(s[1]))

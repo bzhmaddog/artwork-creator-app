@@ -78,8 +78,22 @@ impl ArtworkApp {
                 return;
             }
             Purpose::OutlineSvg => return self.add_outline_svg(ctx, &chosen),
-            Purpose::TemplateReference => return self.set_template_reference(ctx, &chosen),
-            Purpose::TemplateShapes => return self.import_template_shapes(ctx, &chosen),
+            Purpose::TemplateReference | Purpose::TemplateShapes => {
+                // A DWG is read as the DXF a converter turns it into.
+                let chosen = if crate::template::dwg::is_dwg(&chosen) {
+                    match crate::template::dwg::to_dxf(&chosen) {
+                        Ok(dxf) => dxf,
+                        Err(e) => return self.messages.push(e),
+                    }
+                } else {
+                    chosen
+                };
+                return if purpose == Purpose::TemplateReference {
+                    self.set_template_reference(ctx, &chosen)
+                } else {
+                    self.import_template_shapes(ctx, &chosen)
+                };
+            }
             Purpose::Pattern(target) => return self.set_pattern(target, chosen),
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),
