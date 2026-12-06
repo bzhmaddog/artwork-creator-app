@@ -11,6 +11,7 @@ work goes on.
 - **Manage templates**, the rest of the Installed tab: each card's problems (what the
   template check finds), and **Use in project**, **Edit...** and **Open folder** beside
   Export... and Delete...; **New template...** beside Import template... at the top.
+- **Import shapes from DWG and DXF** drawings, beside the files it reads today.
 
 ## Further features
 

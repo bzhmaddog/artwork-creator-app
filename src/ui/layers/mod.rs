@@ -339,12 +339,15 @@ fn rename_field(ui: &mut Ui, rn: &mut Renaming, name: &mut String, stop: &mut bo
         edit.store(ui.ctx(), id);
         return false;
     }
-    // Esc stays with the field, so that nothing else (ending a comparison) takes it.
+    // Esc stays with the field, so that nothing else (ending a comparison) takes it, and
+    // so do the arrow keys, which move the cursor rather than the focus.
     ui.memory_mut(|m| {
         m.set_focus_lock_filter(
             id,
             egui::EventFilter {
                 escape: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
                 ..Default::default()
             },
         )

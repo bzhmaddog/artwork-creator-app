@@ -646,6 +646,36 @@ fn name_field_gives_up_focus_on_a_press_elsewhere() {
 }
 
 #[test]
+fn arrow_keys_move_the_cursor_in_the_name_field_not_the_focus() {
+    let mut h = Harness::new(doc_with(vec![named(1, "alpha"), named(2, "beta")]));
+    h.selected = Some(2);
+    h.state.rename(Some(2));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let focused = h.ctx.memory(|m| m.focused());
+    assert!(focused.is_some());
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for k in [
+        egui::Key::ArrowLeft,
+        egui::Key::ArrowRight,
+        egui::Key::ArrowUp,
+        egui::Key::ArrowDown,
+    ] {
+        h.frame(vec![key(k)]);
+        h.frame(vec![]);
+        assert_eq!(h.ctx.memory(|m| m.focused()), focused, "{k:?}");
+        assert!(h.state.renaming.is_some(), "{k:?}");
+    }
+    assert_eq!(name_of(&h.doc, 2).as_deref(), Some("beta"));
+}
+
+#[test]
 fn new_layers_get_two_random_words_not_used_yet() {
     let mut doc = Document::default();
     for k in 0..40 {
