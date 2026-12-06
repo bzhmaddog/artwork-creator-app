@@ -345,6 +345,8 @@ struct TemplateEditing {
     ask_keep_reference: bool,
     /// Import shapes asks the units of a DXF that doesn't say them before reading it.
     ask_units: Option<template_edit::UnitsAsk>,
+    /// Center the panel asks which path of the drawing reference is the panel.
+    center_pick: Option<template_edit::OutlinePick>,
     /// An outline group of several shapes (an older template's, or an SVG file's): which
     /// one is the outline.
     outline_pick: Option<template_edit::ShapeOutlinePick>,
@@ -960,6 +962,7 @@ impl eframe::App for ArtworkApp {
         self.template_units_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
+        self.template_center_pick_bar(&ctx, typing);
         self.template_import_turn_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);

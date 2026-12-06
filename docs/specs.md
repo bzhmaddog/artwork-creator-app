@@ -586,9 +586,15 @@ stays).
   middle down and bottom edge; then **Center the panel**, which moves it so the panel
   found on it lines up with the template's trim line (the middle of the trim line element's
   shapes), or is in the middle of the page when there is no trim line yet, whatever the
-  margins around the panel in the image; only moved, never scaled or turned: the middle of the box of the largest region of the panel's tone, found as Detect
-  shapes finds the trim line, on the image reduced to 2048 px; any reference, an image or a
-  drawing as shown; Undo goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
+  margins around the panel in the image; only moved, never scaled or turned. On a drawing
+  (an SVG, a DXF, a PDF of paths) its closed paths are read, as Detect shapes reads them,
+  and when several could be the panel a bar at the bottom of the canvas asks which one,
+  as Import shapes asks for the trim line: the one nearest the trim line's size picked to
+  start with (without a trim line, the one enclosing the most), drawn dotted, **Center**
+  (Enter) or **Cancel** (Esc, the reference left where it is). On an image, or a drawing
+  whose paths can't be read: the middle of the box of the largest region of the panel's
+  tone, found as Detect shapes finds the trim line, on the image reduced to 2048 px. Undo
+  goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units, for a DXF without units in millimeters or in inches, whichever is
   nearer its size; grayed out when it is at that size) and rotation, then

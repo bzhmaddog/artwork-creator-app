@@ -769,6 +769,7 @@ impl ArtworkApp {
             import_reference: None,
             ask_keep_reference: false,
             ask_units: None,
+            center_pick: None,
             outline_pick: None,
             name_first: false,
             confirm_export: false,
@@ -1306,7 +1307,25 @@ impl ArtworkApp {
     /// Moves the reference so the panel found on it lines up with the template's outline,
     /// or the page's middle without one (see `template::edit::center_reference_panel`); a
     /// toast says why when no panel is found.
-    pub(super) fn center_template_panel(&mut self) {
+    pub(super) fn center_template_panel(&mut self, ctx: &egui::Context) {
+        if self.shapes_busy() {
+            return;
+        }
+        // A drawing: its paths read, the one that is the panel asked when several can be.
+        match center_question(&self.doc) {
+            Some(Ok(middle)) => {
+                self.dirty |= crate::template::edit::center_reference_at(&mut self.doc, middle);
+                return;
+            }
+            Some(Err(pick)) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.center_pick = Some(*pick);
+                }
+                ctx.request_repaint();
+                return;
+            }
+            None => {}
+        }
         match crate::template::edit::center_reference_panel(&mut self.doc) {
             Ok(moved) => self.dirty |= moved,
             Err(problem) => self.toasts.push(Toast::new(
@@ -1667,6 +1686,7 @@ impl ArtworkApp {
                 || e.import_reference.is_some()
                 || e.ask_keep_reference
                 || e.ask_units.is_some()
+                || e.center_pick.is_some()
         })
     }
 
@@ -1906,11 +1926,33 @@ impl ArtworkApp {
             return;
         };
         if act == ChoiceAct::Next
+            && let PickFor::Import(mode) = p.purpose
             && let Some(&(outline, _)) = p.options.get(p.pick)
         {
-            self.import_with_outline(ctx, &p.imported, outline, p.mode);
+            self.import_with_outline(ctx, &p.imported, outline, mode);
         } else {
             self.drop_import_reference();
+        }
+    }
+
+    /// **Center the panel**'s question which path of the drawing reference is the panel
+    /// (see [center_question]), in a bar as Import shapes asks for the trim line: Center
+    /// lines it up, Cancel (Esc) leaves the reference where it is. `typing`: a text field
+    /// had the keyboard as the frame began, so Enter and Esc were its.
+    pub(super) fn template_center_pick_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        let Some(p) = self.editing.as_mut().and_then(|e| e.center_pick.as_mut()) else {
+            return;
+        };
+        let Some(act) = outline_step(ctx, p, &mut self.canvas, typing) else {
+            return;
+        };
+        let Some(p) = self.editing.as_mut().and_then(|e| e.center_pick.take()) else {
+            return;
+        };
+        if act == ChoiceAct::Next
+            && let Some(middle) = (p.options.get(p.pick)).and_then(|&(i, _)| p.imported.middle(i))
+        {
+            self.dirty |= crate::template::edit::center_reference_at(&mut self.doc, middle);
         }
     }
 
@@ -2317,7 +2359,7 @@ pub(super) fn outline_step(
         .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
-            (act, hovered) = outline_bar(ui, &p.options, &mut p.pick);
+            (act, hovered) = outline_bar(ui, p.purpose, &p.options, &mut p.pick);
         });
     if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
         ctx.input(|i| {
@@ -2557,23 +2599,86 @@ pub(super) fn sync_outline_pick(
     false
 }
 
+/// **Center the panel** on a drawing reference (an SVG, a DXF, a PDF of paths) of `doc`:
+/// its closed paths read where it shows them (see `template::import::on_reference`), and
+/// the question which one is the panel, the one nearest the trim line's size picked to
+/// start with (without a trim line, the one enclosing the most); or, when only one can
+/// be, its middle on the page. None for an image, or a drawing whose paths can't be read
+/// or that has no closed path: its panel is then found on its image.
+pub(super) fn center_question(
+    doc: &crate::document::Document,
+) -> Option<Result<crate::document::P2, Box<OutlinePick>>> {
+    use crate::template::{edit, import};
+    let layer = edit::reference(doc).filter(|l| import::is_drawing(l))?;
+    let imported = import::on_reference(layer).ok()?;
+    let options = imported.candidate_shapes([0.0; 2]);
+    if let [(only, _)] = options[..] {
+        return imported.middle(only).map(Ok);
+    }
+    if options.is_empty() {
+        return None;
+    }
+    let trim = edit::outline_bounds(doc).map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1]]);
+    let pick = trim.map_or(0, |size| nearest_in_size(&options, size));
+    Some(Err(Box::new(OutlinePick {
+        imported,
+        options,
+        pick,
+        purpose: PickFor::Center,
+        revealed: false,
+    })))
+}
+
+/// Of `options`, the one whose box is nearest `size` (mm), by the ratios of their widths
+/// and heights.
+fn nearest_in_size(
+    options: &[(usize, crate::template::detect::Placed)],
+    size: crate::document::P2,
+) -> usize {
+    let off = |placed: &crate::template::detect::Placed| {
+        crate::template::edit::bounds(placed.outline()).map_or(f32::INFINITY, |(lo, hi)| {
+            let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+            (w / size[0]).ln().abs() + (h / size[1]).ln().abs()
+        })
+    };
+    (0..options.len())
+        .min_by(|&a, &b| off(&options[a].1).total_cmp(&off(&options[b].1)))
+        .unwrap_or(0)
+}
+
 /// The bar of **Import shapes**' question: which of `options` (the paths that could be the
-/// outline, as shapes) is the panel's outline, `pick` the one picked; Next and Cancel.
+/// outline, as shapes) is the panel's outline, `pick` the one picked; Next and Cancel. Or,
+/// for `purpose` [PickFor::Center], which is the panel to center: Center and Cancel.
 /// Returns what was clicked and the option under the pointer.
 pub(super) fn outline_bar(
     ui: &mut egui::Ui,
+    purpose: PickFor,
     options: &[(usize, crate::template::detect::Placed)],
     pick: &mut usize,
 ) -> (Option<ChoiceAct>, Option<usize>) {
     let (mut act, mut hovered) = (None, None);
+    let (question, text, next, cancel_hint) = match purpose {
+        PickFor::Import(_) => (
+            tr!("IMPORT_SHAPES_OUTLINE_QUESTION"),
+            tr!("IMPORT_SHAPES_OUTLINE_TEXT"),
+            tr!("DETECT_SHAPES_NEXT"),
+            tr!("IMPORT_SHAPES_CANCEL_HINT"),
+        ),
+        PickFor::Center => (
+            tr!("CENTER_PANEL_PICK_QUESTION"),
+            tr!("CENTER_PANEL_PICK_TEXT"),
+            tr!("CENTER_PANEL_PICK_DONE"),
+            tr!("CENTER_PANEL_PICK_CANCEL_HINT"),
+        ),
+    };
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
         .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
         .show(ui, |ui| {
             ui.set_max_width(520.0);
-            ui.strong(tr!("IMPORT_SHAPES_OUTLINE_QUESTION"));
-            ui.label(tr!("IMPORT_SHAPES_OUTLINE_TEXT"));
+            ui.strong(question);
+            ui.label(text);
             ui.add_space(6.0);
             for (i, (_, option)) in options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
@@ -2583,14 +2688,11 @@ pub(super) fn outline_bar(
             }
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                if ui.button(tr!("DETECT_SHAPES_NEXT")).clicked() {
+                if ui.button(next).clicked() {
                     act = Some(ChoiceAct::Next);
                 }
                 at_left_edge(ui, |ui| {
-                    let hint = crate::ui::shortcuts::with_key(
-                        tr!("IMPORT_SHAPES_CANCEL_HINT"),
-                        Some(&"Esc".to_owned()),
-                    );
+                    let hint = crate::ui::shortcuts::with_key(cancel_hint, Some(&"Esc".to_owned()));
                     if ui.button(tr!("CANCEL")).on_hover_text(hint).clicked() {
                         act = Some(ChoiceAct::Cancel);
                     }
@@ -2619,14 +2721,24 @@ pub(super) struct ShapeOutlinePick {
     pub(super) cancelable: bool,
 }
 
-/// **Import shapes** waiting for the user to say which path is the outline.
+/// What a path is picked for in an [OutlinePick].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PickFor {
+    /// **Import shapes**' trim line, the shapes then added as the mode says.
+    Import(crate::template::edit::DetectMode),
+    /// **Center the panel**: the panel on a drawing reference (see [center_question]).
+    Center,
+}
+
+/// **Import shapes** or **Center the panel** waiting for the user to say which path is
+/// the outline, or the panel.
 pub(super) struct OutlinePick {
     pub(super) imported: crate::template::import::Imported,
     /// The paths offered, as indexes in `imported.items`, each as the shape it makes.
     pub(super) options: Vec<(usize, crate::template::detect::Placed)>,
     /// The one picked, in `options`.
     pub(super) pick: usize,
-    pub(super) mode: crate::template::edit::DetectMode,
+    pub(super) purpose: PickFor,
     /// The paths offered were brought into view.
     pub(super) revealed: bool,
 }
@@ -2649,7 +2761,7 @@ impl OutlinePick {
             imported,
             options,
             pick: 0,
-            mode,
+            purpose: PickFor::Import(mode),
             revealed: false,
         }))
     }
@@ -4442,6 +4554,43 @@ mod tests {
         assert!(has(tr!("DXF_UNITS_GUESSED")), "{texts:?}");
         assert!(has(tr!("DXF_UNITS_IMPORT")), "{texts:?}");
         assert!(has(tr!("CANCEL")), "{texts:?}");
+    }
+
+    #[test]
+    fn center_the_panel_asks_which_shape_of_a_drawing_is_the_panel() {
+        use crate::template::{edit, import};
+        let mut doc = edit::new_document(Default::default());
+        let layer =
+            crate::template::reference::load_with_units(doc.alloc_id(), Path::new(C16), Some(1.0))
+                .unwrap()
+                .layer;
+        edit::set_reference(&mut doc, layer);
+        // No trim line: the case, enclosing the most, picked to start with.
+        let Some(Err(pick)) = center_question(&doc) else {
+            panic!("asked");
+        };
+        assert_eq!(pick.purpose, PickFor::Center);
+        assert_eq!(pick.options.len(), 5);
+        assert_eq!(pick.pick, 0);
+        // The top plate's size: it is the one picked.
+        let plate = nearest_in_size(&pick.options, [293.2, 140.3]);
+        let (lo, hi) = edit::bounds(pick.options[plate].1.outline()).unwrap();
+        assert!((hi[0] - lo[0] - 293.2).abs() < 0.1, "{lo:?} {hi:?}");
+        // Picked: the plate's middle in the middle of the page, the case off it.
+        let middle = pick.imported.middle(pick.options[plate].0).unwrap();
+        assert!(edit::center_reference_at(&mut doc, middle));
+        let read = import::on_reference(edit::reference(&doc).unwrap()).unwrap();
+        let now = read.middle(pick.options[plate].0).unwrap();
+        let page = doc.page_mm().map(|v| v / 2.0);
+        assert!(
+            (now[0] - page[0]).abs() < 0.05 && (now[1] - page[1]).abs() < 0.05,
+            "{now:?}"
+        );
+        // An image: no question, its panel found on the image.
+        let mut png = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+        png.size_px = [600, 400];
+        edit::set_reference(&mut doc, png);
+        assert!(center_question(&doc).is_none());
     }
 
     #[test]

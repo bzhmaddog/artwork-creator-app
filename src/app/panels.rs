@@ -309,7 +309,7 @@ impl ArtworkApp {
             self.pick_template_shapes(ctx);
         }
         if out.center_panel {
-            self.center_template_panel();
+            self.center_template_panel(ctx);
         }
     }
 
