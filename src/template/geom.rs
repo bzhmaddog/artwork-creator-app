@@ -242,6 +242,8 @@ fn spline_cubic(s: &Spline) -> Option<[V; 4]> {
 pub(crate) type Affine = [[f64; 3]; 2];
 
 const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+/// x the other way: an entity's own plane seen from its back (its extrusion along -Z).
+const MIRROR_X: Affine = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 /// Blocks inside blocks are read this deep, no further: a block may insert itself.
 const MAX_BLOCK_DEPTH: u8 = 16;
 /// Most entities read from one file, blocks expanded: a panel's drawing is a few hundred.
@@ -352,9 +354,22 @@ pub(crate) fn item_through(item: Item, m: &Affine) -> Item {
     }
 }
 
+/// Whether `e` lies in its own plane (an arc, a circle, a 2D polyline, an insert) seen
+/// from its back: its extrusion along -Z, its x running the world's other way.
+fn seen_from_back(e: &EntityType) -> bool {
+    match e {
+        EntityType::Circle(c) => c.normal.z < 0.0,
+        EntityType::Arc(a) => a.normal.z < 0.0,
+        EntityType::LwPolyline(p) => p.extrusion_direction.z < 0.0,
+        EntityType::Polyline(p) => p.normal.z < 0.0,
+        EntityType::Insert(i) => i.extrusion_direction.z < 0.0,
+        _ => false,
+    }
+}
+
 /// What a DXF's entities draw, blocks expanded: closed items, and open pieces to join.
 struct DxfReader<'a> {
-    blocks: std::collections::HashMap<&'a str, &'a dxf::Block>,
+    blocks: std::collections::HashMap<String, &'a dxf::Block>,
     items: Vec<Item>,
     pieces: Vec<Vec<Seg>>,
     /// Entities read so far, against [MAX_ENTITIES].
@@ -397,6 +412,15 @@ impl<'a> DxfReader<'a> {
                 return;
             }
             self.count += 1;
+            // Drawn on its plane's back (as a CAD program mirroring a part writes it):
+            // its coordinates there run with x the other way.
+            let back;
+            let m = if seen_from_back(&entity.specific) {
+                back = compose(m, &MIRROR_X);
+                &back
+            } else {
+                m
+            };
             match &entity.specific {
                 EntityType::ModelPoint(p) => {
                     self.item(Item::Point([p.location.x, p.location.y]), m)
@@ -436,7 +460,14 @@ impl<'a> DxfReader<'a> {
                     if full && (e.minor_axis_ratio - 1.0).abs() < 1e-9 {
                         self.item(Item::Circle { c, r: len(major) }, m);
                     } else {
-                        let segs = ellipse_segs(c, major, e.minor_axis_ratio, t0, t1);
+                        // Its center and axes are the world's, but it turns clockwise
+                        // seen from its normal's back: its minor axis the other side.
+                        let ratio = if e.normal.z < 0.0 {
+                            -e.minor_axis_ratio
+                        } else {
+                            e.minor_axis_ratio
+                        };
+                        let segs = ellipse_segs(c, major, ratio, t0, t1);
                         if full {
                             self.item(Item::Outline { segs, closed: true }, m);
                         } else {
@@ -484,7 +515,8 @@ impl<'a> DxfReader<'a> {
                     }
                 },
                 EntityType::Insert(ins) => {
-                    let Some(block) = self.blocks.get(ins.name.as_str()).copied() else {
+                    let name = ins.name.to_uppercase();
+                    let Some(block) = self.blocks.get(name.as_str()).copied() else {
                         continue;
                     };
                     if depth >= MAX_BLOCK_DEPTH {
@@ -531,7 +563,11 @@ pub fn read(path: &Path, units: Option<f64>) -> Result<Vec<Item>, String> {
         .map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
     let k = units.unwrap_or_else(|| crate::template::mm_per_unit(&drawing));
     let mut reader = DxfReader {
-        blocks: drawing.blocks().map(|b| (b.name.as_str(), b)).collect(),
+        // Block names are read in any case, as CAD programs do.
+        blocks: drawing
+            .blocks()
+            .map(|b| (b.name.to_uppercase(), b))
+            .collect(),
         items: Vec::new(),
         pieces: Vec::new(),
         count: 0,
@@ -635,16 +671,10 @@ const FRAME_MARGIN: f64 = 0.001;
 /// A unitless DXF wider or taller than this in inches (mm) is guessed to be in mm.
 const LARGEST_IN_INCHES_MM: f64 = 1000.0;
 
-/// The frame a DXF drawing of `items` is shown in: their bounds, leaving out stray
-/// marks (open pieces under [STRAY_MM] across touching no other item), grown on each side
-/// by [FRAME_MARGIN] of its larger side (a share of the drawing, so the frame lies the
-/// same in any units). None when nothing is left.
-pub fn drawing_frame(items: &[Item]) -> Option<(V, V)> {
-    frame_with(items, STRAY_MM)
-}
-
-/// The frame of the DXF at `path` (see [drawing_frame]), its `items` read at `units` mm
-/// per drawing unit (as its header says when None). Stray marks are those under
+/// The frame of the DXF at `path`, its `items` read at `units` mm per drawing unit (as
+/// its header says when None): their bounds, leaving out stray marks (open pieces and
+/// points touching no other item), grown on each side by [FRAME_MARGIN] of its larger
+/// side. None when nothing is left. Stray marks are those under
 /// [STRAY_MM] at the file's own units (its header's, or for a unitless file the guess of
 /// [unitless_guess]), whatever units it is read at: the frame then lies the same in any
 /// units, so a reference shown at the units answered and the import reading it agree.
@@ -653,13 +683,16 @@ pub fn dxf_frame(path: &Path, items: &[Item], units: Option<f64>) -> Option<(V, 
         .map(|d| crate::template::mm_per_unit(&d))
         .unwrap_or(25.4);
     let own = unitless_guess(path).unwrap_or(header);
-    frame_with(items, STRAY_MM * units.unwrap_or(header) / own)
+    frame_with(items, units.unwrap_or(header) / own)
 }
 
-/// [drawing_frame], stray marks being open pieces under `stray` across.
-fn frame_with(items: &[Item], stray: f64) -> Option<(V, V)> {
+/// [dxf_frame], its items `k` times as large as at the units stray marks are
+/// measured in: marks under [STRAY_MM] across, touching within [TOLERANCE], at those.
+fn frame_with(items: &[Item], k: f64) -> Option<(V, V)> {
+    let (stray, tol) = (STRAY_MM * k, TOLERANCE * k);
+    // Points too: a mark of no size.
     let small = |i: &Item| {
-        matches!(i, Item::Outline { closed: false, .. })
+        matches!(i, Item::Outline { closed: false, .. } | Item::Point(_))
             && items_bounds(std::slice::from_ref(i))
                 .is_some_and(|(lo, hi)| (hi[0] - lo[0]).max(hi[1] - lo[1]) < stray)
     };
@@ -670,10 +703,7 @@ fn frame_with(items: &[Item], stray: f64) -> Option<(V, V)> {
         .collect();
     let touches = |(lo, hi): (V, V)| {
         boxes.iter().any(|(l, h)| {
-            lo[0] <= h[0] + TOLERANCE
-                && l[0] <= hi[0] + TOLERANCE
-                && lo[1] <= h[1] + TOLERANCE
-                && l[1] <= hi[1] + TOLERANCE
+            lo[0] <= h[0] + tol && l[0] <= hi[0] + tol && lo[1] <= h[1] + tol && l[1] <= hi[1] + tol
         })
     };
     let marks = marks
@@ -692,7 +722,9 @@ pub fn unitless_guess(path: &Path) -> Option<f64> {
     if drawing.header.default_drawing_units != dxf::enums::Units::Unitless {
         return None;
     }
-    let (lo, hi) = drawing_frame(&read(path, Some(25.4)).ok()?).unwrap_or_default();
+    // Its stray marks as `dxf_frame` finds them when it is guessed to be in mm (read in
+    // inches here, so 25.4 times as large): the frame shown then is the one measured.
+    let (lo, hi) = frame_with(&read(path, Some(25.4)).ok()?, 25.4).unwrap_or_default();
     let large = (hi[0] - lo[0]).max(hi[1] - lo[1]) > LARGEST_IN_INCHES_MM;
     Some(if large { 1.0 } else { 25.4 })
 }
@@ -1698,7 +1730,7 @@ mod tests {
     #[test]
     fn stray_marks_are_left_out_of_a_drawings_frame() {
         let items = read(Path::new(C16), Some(1.0)).unwrap();
-        let (lo, hi) = drawing_frame(&items).unwrap();
+        let (lo, hi) = dxf_frame(Path::new(C16), &items, Some(1.0)).unwrap();
         // 634 x 460, grown by 0.634 on each side.
         assert!((hi[0] - lo[0] - 635.268).abs() < 0.01, "{lo:?} {hi:?}");
         assert!((hi[1] - lo[1] - 461.268).abs() < 0.01, "{lo:?} {hi:?}");
@@ -1714,7 +1746,7 @@ mod tests {
             );
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        let (lo, hi) = drawing_frame(&read(&path, None).unwrap()).unwrap();
+        let (lo, hi) = dxf_frame(&path, &read(&path, None).unwrap(), None).unwrap();
         let pad = 0.012;
         assert!(
             near_v(lo, [-pad, -pad]) && near_v(hi, [12.0 + pad, 10.0 + pad]),
@@ -1728,7 +1760,7 @@ mod tests {
             let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(2.0, 0.0, 0.0));
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        assert_eq!(drawing_frame(&read(&path, None).unwrap()), None);
+        assert_eq!(dxf_frame(&path, &read(&path, None).unwrap(), None), None);
     }
 
     #[test]
@@ -1754,6 +1786,109 @@ mod tests {
             let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(stray, 0.0, 0.0));
             d.add_entity(Entity::new(EntityType::Line(line)));
         })
+    }
+
+    #[test]
+    fn entities_drawn_on_their_planes_back_are_mirrored() {
+        let back = DxfVector::new(0.0, 0.0, -1.0);
+        let path = dxf_file("back.dxf", |d| {
+            // A circle at (10, 5) in its plane: at (-10, 5) in the world.
+            let mut c = DxfCircle::new(DxfPoint::new(10.0, 5.0, 0.0), 2.0);
+            c.normal = back.clone();
+            d.add_entity(Entity::new(EntityType::Circle(c)));
+            // A block of a circle at its origin, inserted at (100, 0): at (-100, 0).
+            d.add_block(block(
+                "Dot",
+                [0.0, 0.0],
+                vec![circle_entity([0.0, 0.0], 1.0)],
+            ));
+            let mut ins = insert("Dot", [100.0, 0.0], [1.0, 1.0], 0.0);
+            ins.extrusion_direction = back.clone();
+            d.add_entity(Entity::new(EntityType::Insert(ins)));
+            // A quarter ellipse from its major axis's end: clockwise seen from the front.
+            let mut e = Ellipse {
+                center: DxfPoint::new(0.0, 50.0, 0.0),
+                major_axis: DxfVector::new(10.0, 0.0, 0.0),
+                minor_axis_ratio: 0.5,
+                start_parameter: 0.0,
+                end_parameter: std::f64::consts::FRAC_PI_2,
+                ..Default::default()
+            };
+            e.normal = back.clone();
+            d.add_entity(Entity::new(EntityType::Ellipse(e)));
+        });
+        let items = read(&path, None).unwrap();
+        let circles = circles_of(&items);
+        assert!(
+            circles
+                .iter()
+                .any(|(c, r)| near_v(*c, [-10.0, 5.0]) && (r - 2.0).abs() < 1e-9),
+            "{circles:?}"
+        );
+        assert!(
+            circles
+                .iter()
+                .any(|(c, r)| near_v(*c, [-100.0, 0.0]) && (r - 1.0).abs() < 1e-9),
+            "{circles:?}"
+        );
+        let quarter = items
+            .iter()
+            .find_map(|i| match i {
+                Item::Outline {
+                    segs,
+                    closed: false,
+                } => Some(segs),
+                _ => None,
+            })
+            .expect("the quarter ellipse");
+        let ends = [quarter[0].start(), quarter[quarter.len() - 1].end()];
+        assert!(
+            near_v(ends[0], [10.0, 50.0]) && near_v(ends[1], [0.0, 45.0]),
+            "{ends:?}"
+        );
+    }
+
+    #[test]
+    fn block_names_are_read_in_any_case() {
+        let path = dxf_file("case.dxf", |d| {
+            d.add_block(block(
+                "Hole_M3",
+                [0.0, 0.0],
+                vec![circle_entity([0.0, 0.0], 1.5)],
+            ));
+            let ins = insert("HOLE_M3", [20.0, 10.0], [1.0, 1.0], 0.0);
+            d.add_entity(Entity::new(EntityType::Insert(ins)));
+        });
+        assert_eq!(circles_of(&read(&path, None).unwrap()).len(), 1);
+    }
+
+    #[test]
+    fn a_point_away_from_the_drawing_is_a_stray_mark() {
+        let path = dxf_file("point.dxf", |d| {
+            d.add_entity(rect_entity([200.0, 0.0], 100.0, 60.0));
+            let p = dxf::entities::ModelPoint::new(DxfPoint::origin());
+            d.add_entity(Entity::new(EntityType::ModelPoint(p)));
+        });
+        let (lo, _) = dxf_frame(&path, &read(&path, None).unwrap(), None).unwrap();
+        assert!(lo[0] > 199.0, "{lo:?}");
+    }
+
+    #[test]
+    fn a_mark_touching_the_drawing_is_kept_in_any_units() {
+        // A line 0.005 units from the rectangle: touching it in any units it is read at.
+        let path = dxf_file("near.dxf", |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([200.0, 0.0], 100.0, 60.0));
+            let line = DxfLine::new(
+                DxfPoint::new(199.0, 0.0, 0.0),
+                DxfPoint::new(199.995, 0.0, 0.0),
+            );
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        });
+        for u in [1.0, 25.4] {
+            let (lo, _) = dxf_frame(&path, &read(&path, Some(u)).unwrap(), Some(u)).unwrap();
+            assert!(lo[0] < 199.0 * u, "{u}: {lo:?}");
+        }
     }
 
     #[test]

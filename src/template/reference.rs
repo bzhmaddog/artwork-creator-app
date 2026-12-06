@@ -347,7 +347,7 @@ fn draws_image(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
     spy.0
 }
 
-/// Its lines drawn in black, in its frame (see `template::geom::drawing_frame`), at
+/// Its lines drawn in black, in its frame (see `template::geom::dxf_frame`), at
 /// `units` mm per drawing unit when given, else as its header says.
 fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     let items = crate::template::geom::read(path, units)?;

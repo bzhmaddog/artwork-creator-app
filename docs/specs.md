@@ -769,8 +769,8 @@ stays).
   isn't shown: the import goes on as without it; a DXF whose units were asked is shown
   at the units answered.
 - A DXF, as a reference or read by Import shapes, is framed by what it draws, leaving out
-  stray marks: open lines under 2.5 mm across that touch nothing else (as some exporters
-  leave at the origin, one per layer), measured at the file's own units (its header's, or
+  stray marks: open lines under 2.5 mm across and points that touch nothing else (as some
+  exporters leave at the origin, one per layer), measured at the file's own units (its header's, or
   the guess for one without), so the frame is the same whatever units it is read at; the frame has a margin of 0.1 % of its larger side.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
