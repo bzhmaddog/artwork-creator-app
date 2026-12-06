@@ -565,7 +565,7 @@ shapes are there too.
 ### Reference
 
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
-Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it), shown at
+Template properties panel takes a DXF, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it; a DXF's lines in black on white paper too), shown at
 its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered

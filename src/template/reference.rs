@@ -358,7 +358,8 @@ fn draws_image(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
     spy.0
 }
 
-/// Its lines drawn in black, in its frame (see `template::geom::dxf_frame`), at
+/// Its lines drawn in black on white paper, as a PDF is shown (transparent, they would be
+/// black on a dark canvas), in its frame (see `template::geom::dxf_frame`), at
 /// `units` mm per drawing unit when given, else as its header says.
 fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     let items = crate::template::geom::read(path, units)?;
@@ -372,6 +373,7 @@ fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     let k = px_per_mm(mm);
     let px = size_px(mm, k);
     let mut pixmap = tiny_skia::Pixmap::new(px[0], px[1]).ok_or("empty")?;
+    pixmap.fill(tiny_skia::Color::WHITE);
     let paint = tiny_skia::Paint {
         anti_alias: true,
         ..Default::default()
@@ -808,5 +810,17 @@ mod tests {
         assert!(guessed.size_guessed);
         let inches = mm(&guessed);
         assert!((inches[0] / size[0] - 25.4).abs() < 0.01, "{inches:?}");
+    }
+
+    #[test]
+    fn a_dxf_reference_is_drawn_on_white_paper() {
+        let c16 = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/drawings/C16.dxf"
+        ));
+        let png = dxf(c16, Some(1.0)).unwrap().png;
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        // A corner, off the drawing's lines: opaque white, not see-through.
+        assert_eq!(img.get_pixel(1, 1).0, [255, 255, 255, 255]);
     }
 }
