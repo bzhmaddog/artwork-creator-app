@@ -579,7 +579,9 @@ stays).
 
 - Everything about it is in the **Reference** section, at the bottom of the Template
   properties panel: its file (an eye that hides it, the file's name, its
-  path in the tooltip), opacity, position (and under it, **Align**: six buttons lining it up,
+  path in the tooltip), opacity, position (a circular arrow after it puts it back where it
+  was when the template was last saved or opened; grayed out when it is there, or for a
+  file chosen since and not saved yet; and under it, **Align**: six buttons lining it up,
   as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
   middle down and bottom edge; then **Center the panel**, which moves it so the panel
   found on it lines up with the template's trim line (the middle of the trim line element's
@@ -588,7 +590,8 @@ stays).
   shapes finds the trim line, on the image reduced to 2048 px; any reference, an image or a
   drawing as shown; Undo goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
-  drawing's units; grayed out when it is at that size) and rotation, then
+  drawing's units, for a DXF without units in millimeters or in inches, whichever is
+  nearer its size; grayed out when it is at that size) and rotation, then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
   Choose... button when there is none. **Set scale** is in the canvas' tool bar (see
   [Template tool bar](#template-tool-bar)), **Detect shapes** and **Import shapes** in the

@@ -862,6 +862,7 @@ impl ArtworkApp {
                 }
                 self.history.mark_saved(&self.doc);
                 self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
+                self.layers_panel.saved_reference = crate::ui::layers::saved_reference(&self.doc);
                 if let Some(editing) = &mut self.editing {
                     editing.id = Some(id);
                     editing.copy_of = None;

@@ -74,10 +74,21 @@ pub fn load_with_units(id: u64, path: &Path, units: Option<f64>) -> Result<Loade
     })
 }
 
-/// The size of the file at `path` in mm, as [load] places it: its true size, or the guess
-/// for an image that doesn't say its resolution. None if it can't be read.
-pub fn file_size_mm(path: &Path) -> Option<P2> {
-    render(path, None).ok().map(|r| r.size_mm)
+/// The sizes the file at `path` may truly have in mm, as [load] places it: its true size,
+/// or the guess for an image that doesn't say its resolution; for a DXF that doesn't say
+/// its units, in inches then in millimeters (its frame lies the same in any units: see
+/// `template::geom::dxf_frame`). Empty if it can't be read.
+pub fn file_sizes_mm(path: &Path) -> Vec<P2> {
+    let Ok(r) = render(path, None) else {
+        return Vec::new();
+    };
+    let unitless = (path.extension()).is_some_and(|x| x.eq_ignore_ascii_case("dxf"))
+        && crate::template::geom::unitless_guess(path).is_some();
+    let mut sizes = vec![r.size_mm];
+    if unitless {
+        sizes.push(r.size_mm.map(|v| v / 25.4));
+    }
+    sizes
 }
 
 fn render(path: &Path, units: Option<f64>) -> Result<Rendered, String> {

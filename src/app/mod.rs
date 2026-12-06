@@ -638,6 +638,10 @@ impl ArtworkApp {
         } else {
             Default::default()
         };
+        // And the reference's position.
+        self.layers_panel.saved_reference = editing
+            .then(|| layers::saved_reference(&self.doc))
+            .flatten();
         self.comparing = None;
         self.applied.clear();
         self.canvas.fit_pending = true;
