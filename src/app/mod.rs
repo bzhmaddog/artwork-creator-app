@@ -728,8 +728,9 @@ impl ArtworkApp {
 impl crate::ui::panels::Contents for ArtworkApp {
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<f32> {
         // Nothing changes while the template opened is read, not even in a panel's own
-        // window, which the progress window doesn't cover.
-        if self.template_loading() {
+        // window, which the progress window doesn't cover; nor while a question locks
+        // the app.
+        if self.app_locked() {
             ui.disable();
         }
         self.panel_body(ui, id)
@@ -795,7 +796,7 @@ impl eframe::App for ArtworkApp {
                 .collect()
         });
         // Not into the template being read, which replaces what is shown meanwhile.
-        if !dropped.is_empty() && !self.template_loading() {
+        if !dropped.is_empty() && !self.app_locked() {
             self.add_dropped(&ctx, dropped);
         }
         self.guard_close(&ctx);
@@ -819,6 +820,7 @@ impl eframe::App for ArtworkApp {
         // Nor while another question is asked on the canvas.
         self.layers_panel.outline_coming =
             self.editing.is_some() && (self.has_outline() || self.shapes_busy());
+        self.layers_panel.shapes_busy = self.editing.is_some() && self.shapes_busy();
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
         self.poll_template_load(&ctx);
@@ -828,11 +830,22 @@ impl eframe::App for ArtworkApp {
 
         let elements = self.elements();
 
-        egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
+        let locked = self.app_locked();
+        egui::Panel::top("menu_bar").show(ui, |ui| {
+            if locked {
+                ui.disable();
+            }
+            self.menu_bar(ui)
+        });
         if self.editing.is_some() {
             egui::Panel::top("template_bar")
                 .frame(egui::Frame::NONE)
-                .show(ui, |ui| self.template_bar(ui));
+                .show(ui, |ui| {
+                    if locked {
+                        ui.disable();
+                    }
+                    self.template_bar(ui)
+                });
         }
         let status = egui::Panel::bottom("status")
             .show(ui, |ui| self.status_bar(ui, &elements))
@@ -909,6 +922,10 @@ impl eframe::App for ArtworkApp {
             }),
         };
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            // Seen, not acted on, while a question locks the app.
+            if locked {
+                ui.disable();
+            }
             self.dirty |= canvas::show(
                 ui,
                 &mut self.doc,

@@ -361,7 +361,8 @@ fn seen_from_back(e: &EntityType) -> bool {
         EntityType::Circle(c) => c.normal.z < 0.0,
         EntityType::Arc(a) => a.normal.z < 0.0,
         EntityType::LwPolyline(p) => p.extrusion_direction.z < 0.0,
-        EntityType::Polyline(p) => p.normal.z < 0.0,
+        // A 3D polyline's vertices are the world's already.
+        EntityType::Polyline(p) => p.normal.z < 0.0 && p.flags & 8 == 0,
         EntityType::Insert(i) => i.extrusion_direction.z < 0.0,
         _ => false,
     }
@@ -722,9 +723,10 @@ pub fn unitless_guess(path: &Path) -> Option<f64> {
     if drawing.header.default_drawing_units != dxf::enums::Units::Unitless {
         return None;
     }
-    // Its stray marks as `dxf_frame` finds them when it is guessed to be in mm (read in
-    // inches here, so 25.4 times as large): the frame shown then is the one measured.
-    let (lo, hi) = frame_with(&read(path, Some(25.4)).ok()?, 25.4).unwrap_or_default();
+    // Inches only when the frame shown in inches (its stray marks under 2.5 mm, as
+    // `dxf_frame` finds them then) is no larger: in millimeters, fewer marks are stray
+    // and the frame is smaller still.
+    let (lo, hi) = frame_with(&read(path, Some(25.4)).ok()?, 1.0).unwrap_or_default();
     let large = (hi[0] - lo[0]).max(hi[1] - lo[1]) > LARGEST_IN_INCHES_MM;
     Some(if large { 1.0 } else { 25.4 })
 }
@@ -1889,6 +1891,30 @@ mod tests {
             let (lo, _) = dxf_frame(&path, &read(&path, Some(u)).unwrap(), Some(u)).unwrap();
             assert!(lo[0] < 199.0 * u, "{u}: {lo:?}");
         }
+    }
+
+    #[test]
+    fn the_units_guess_agrees_with_the_frame_shown() {
+        // A 30-unit panel far from a 1-unit line: in inches the line is 25.4 mm, no stray
+        // mark, and the frame 13.5 m wide; in millimeters it is one. Millimeters guessed,
+        // and shown without it.
+        let path = dxf_file("guess-frame.dxf", |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([500.0, 0.0], 30.0, 20.0));
+            let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(1.0, 0.0, 0.0));
+            d.add_entity(Entity::new(EntityType::Line(line)));
+        });
+        assert_eq!(unitless_guess(&path), Some(1.0));
+        let (lo, hi) = dxf_frame(&path, &read(&path, Some(1.0)).unwrap(), Some(1.0)).unwrap();
+        assert!(hi[0] - lo[0] < 31.0, "{lo:?} {hi:?}");
+        // Small and alone: inches, and the frame shown in inches under a meter.
+        let small = dxf_file("guess-small.dxf", |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
+        });
+        assert_eq!(unitless_guess(&small), Some(25.4));
+        let (lo, hi) = dxf_frame(&small, &read(&small, Some(25.4)).unwrap(), Some(25.4)).unwrap();
+        assert!(hi[0] - lo[0] < 1000.0, "{lo:?} {hi:?}");
     }
 
     #[test]

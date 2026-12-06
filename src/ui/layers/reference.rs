@@ -90,7 +90,7 @@ pub fn reference_section(
                     // Back to where it was last saved; nothing to go back to for a file
                     // chosen since.
                     let saved = (state.saved_reference.as_ref())
-                        .filter(|s| s.source == layer.source)
+                        .filter(|s| s.id == layer.id)
                         .map(|s| s.center);
                     let now = layer.transform.center;
                     let differs = saved.is_some_and(|s| {
@@ -127,7 +127,8 @@ pub fn reference_section(
                     // margins around the panel differ.
                     ui.separator();
                     let hint = tr!("CENTER_TEMPLATE_PANEL_HINT");
-                    out.center_panel |= tool_button(ui, Tool::CenterPanel, !layer.broken, hint);
+                    let can = !layer.broken && !state.shapes_busy;
+                    out.center_panel |= tool_button(ui, Tool::CenterPanel, can, hint);
                 });
                 ui.end_row();
 

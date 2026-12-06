@@ -575,6 +575,18 @@ impl ArtworkApp {
         self.editing.as_ref().is_some_and(|e| e.loading.is_some())
     }
 
+    /// Nothing can be done but answer the question at hand: while the template opened is
+    /// read, or while Center the panel asks which shape is the panel (the reference must
+    /// stay as it was read for it). Panels, menus, the canvas, shortcuts and dropped files
+    /// do nothing meanwhile.
+    pub(super) fn app_locked(&self) -> bool {
+        self.template_loading()
+            || self
+                .editing
+                .as_ref()
+                .is_some_and(|e| e.center_pick.is_some())
+    }
+
     /// The window shown while the template opened for editing is read (see
     /// [LoadJob::window]).
     pub(super) fn template_load_window(&self, ctx: &egui::Context) {
@@ -1551,7 +1563,10 @@ impl ArtworkApp {
         else {
             // The outline asked about by Import shapes is drawn by its own bar.
             if self.editing.as_ref().is_none_or(|e| {
-                e.import_outline.is_none() && e.import_turn.is_none() && e.outline_pick.is_none()
+                e.import_outline.is_none()
+                    && e.import_turn.is_none()
+                    && e.outline_pick.is_none()
+                    && e.center_pick.is_none()
             }) {
                 self.canvas.proposed.clear();
             }

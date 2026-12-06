@@ -591,7 +591,9 @@ stays).
   and when several could be the panel a bar at the bottom of the canvas asks which one,
   as Import shapes asks for the trim line: the one nearest the trim line's size picked to
   start with (without a trim line, the one enclosing the most), drawn dotted, **Center**
-  (Enter) or **Cancel** (Esc, the reference left where it is). On an image, or a drawing
+  (Enter) or **Cancel** (Esc, the reference left where it is); nothing else can be done
+  while it is asked (panels, menus, the canvas and shortcuts wait), so the reference stays
+  as it was read. Grayed out while Detect shapes or Import shapes runs or asks. On an image, or a drawing
   whose paths can't be read: the middle of the box of the largest region of the panel's
   tone, found as Detect shapes finds the trim line, on the image reduced to 2048 px. Undo
   goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
