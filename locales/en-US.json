@@ -1152,5 +1152,5 @@
   "DWG_CONVERTER_REMEMBER_HINT": "Use this converter from now on without asking; Edit > Preferences changes it",
   "DWG_CONVERT": "Convert",
   "PREFERENCES_DWG_PREFERRED": "Preferred converter",
-  "PREFERENCES_DWG_PREFERRED_HINT": "The converter picked first when a DWG asks which one to use, and the one used when it doesn't ask"
+  "PREFERENCES_DWG_PREFERRED_HINT": "The converter picked first when a DWG asks which one to use"
 }

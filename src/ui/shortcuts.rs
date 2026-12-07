@@ -390,9 +390,12 @@ impl Command {
         )
     }
 
-    /// Works while a text field has the focus (with Ctrl or Alt): the File commands.
+    /// Works while a text field has the focus (with Ctrl or Alt): the File commands,
+    /// Preferences and its Keyboard shortcuts.
     fn works_while_typing(self) -> bool {
-        self.group() == Group::File || self == Command::KeyboardShortcuts
+        self.group() == Group::File
+            || self == Command::Preferences
+            || self == Command::KeyboardShortcuts
     }
 
     /// Its name in the saved settings; stays the same across versions.

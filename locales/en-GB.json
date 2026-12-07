@@ -70,5 +70,6 @@
   "IMPORT_SHAPES_TURN_COUNTERCLOCKWISE": "90° anticlockwise",
   "VARIABLES_EMPTY": "No variables yet. Add one, then use it with a field's fx button, a colour picker or a text's link button.",
   "VARIABLE_KIND_COLOR": "Colour",
-  "DXF_UNITS_MM": "Millimetres"
+  "DXF_UNITS_MM": "Millimetres",
+  "DXF_UNITS_SAY_INCHES_WHY": "In inches, though, it would be far too large for a panel: drawings made from an imperial template often say inches while being drawn in millimetres."
 }

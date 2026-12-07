@@ -180,7 +180,10 @@ fn to_dxf_with(
     find: impl FnOnce() -> Option<Converter>,
 ) -> Result<PathBuf, String> {
     progress.set(tr!("DWG_CONVERTING"), 0.0);
-    let converter = find().ok_or_else(|| tr!("DWG_CONVERTER_MISSING"))?;
+    let Some(converter) = find() else {
+        // No converter: a DXF either one made before still opens.
+        return converted_before(path).ok_or_else(|| tr!("DWG_CONVERTER_MISSING").to_string());
+    };
     let dxf = dxf_path(path, &converter)?;
     if dxf.is_file() {
         return Ok(dxf);
@@ -190,6 +193,19 @@ fn to_dxf_with(
         tr!("DWG_NOT_CONVERTED", file = file, e = e)
     })?;
     Ok(dxf)
+}
+
+/// The DXF that a converter of either kind made of the DWG at `path` before, if one is
+/// in the cache (dwg2dxf's first).
+fn converted_before(path: &Path) -> Option<PathBuf> {
+    let kinds = [
+        Converter::LibreDwg(PathBuf::new()),
+        Converter::Oda(PathBuf::new()),
+    ];
+    kinds
+        .iter()
+        .filter_map(|c| dxf_path(path, c).ok())
+        .find(|dxf| dxf.is_file())
 }
 
 /// For a DXF that [to_dxf] made (in the cache's `dwg` folder), the name of the DWG it was
@@ -605,6 +621,7 @@ mod tests {
 
     #[test]
     fn the_converter_chosen_is_kept() {
+        let _settings = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = chosen();
         set_chosen(Some(PathBuf::from("/opt/dwg2dxf")));
         assert_eq!(chosen(), Some(PathBuf::from("/opt/dwg2dxf")));
@@ -873,6 +890,9 @@ cp "$1/$7" "$2/in.dxf""#;
         std::fs::create_dir_all(dxf.parent().unwrap()).unwrap();
         std::fs::write(&dxf, "0\nEOF\n").unwrap();
         let found = to_dxf_with(&dwg, &Progress::default(), || Some(libre.clone()));
+        assert_eq!(found.unwrap(), dxf);
+        // With no converter installed, it still opens.
+        let found = to_dxf_with(&dwg, &Progress::default(), || None);
         assert_eq!(found.unwrap(), dxf);
         // The ODA File Converter makes a DXF of its own, not the one dwg2dxf made.
         let oda = Converter::Oda(dir.join("not-run"));

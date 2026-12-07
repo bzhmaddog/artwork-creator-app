@@ -1152,5 +1152,5 @@
   "DWG_CONVERTER_REMEMBER_HINT": "Utiliser ce convertisseur désormais sans demander ; Édition > Préférences permet de le changer",
   "DWG_CONVERT": "Convertir",
   "PREFERENCES_DWG_PREFERRED": "Convertisseur préféré",
-  "PREFERENCES_DWG_PREFERRED_HINT": "Le convertisseur sélectionné d'office quand un DWG demande lequel utiliser, et celui utilisé quand il ne le demande pas"
+  "PREFERENCES_DWG_PREFERRED_HINT": "Le convertisseur sélectionné d'office quand un DWG demande lequel utiliser"
 }

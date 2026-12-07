@@ -3039,8 +3039,6 @@ pub(super) struct DetectJob {
 
 type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
 
-/// A DWG chosen as the reference or for Import shapes, converted to a DXF on a thread of
-/// its own (see [ArtworkApp::poll_dwg_conversion]): canceled when dropped (editing ended).
 /// A DWG to convert, waiting for the converter to use (see `dwg_converter_modal`).
 pub(super) struct ConverterAsk {
     /// What the DXF is for: the reference, or Import shapes.
@@ -3108,6 +3106,8 @@ fn converter_question(
     Some(installed()).filter(|all| all.len() > 1)
 }
 
+/// A DWG chosen as the reference or for Import shapes, converted to a DXF on a thread of
+/// its own (see [ArtworkApp::poll_dwg_conversion]): canceled when dropped (editing ended).
 pub(super) struct ConvertJob {
     job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
     progress: export::Progress,

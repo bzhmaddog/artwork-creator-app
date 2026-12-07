@@ -155,9 +155,8 @@ title closes the window.
   installed. A converter chosen that is no longer there is said in a warning, and the one
   found, if any, is used meanwhile. When none is found, a callout says what to install.
 - **Preferred converter** (shown when both converters are installed): the one picked first
-  when a DWG asks which converter to use, and the one used when it doesn't ask (a
-  converter is chosen above). dwg2dxf until another is preferred. Unlike **Choose...**,
-  it doesn't stop the question.
+  when a DWG asks which converter to use. dwg2dxf until another is preferred. Unlike
+  **Choose...**, it doesn't stop the question.
 
 ## Projects
 
@@ -850,7 +849,8 @@ a progress window as an export has ("Converting R16.dwg", the time taken and Can
 converter still running after 2 minutes has hung, and is stopped. The DXF is kept in the
 cache's `dwg` folder, named by the SHA-256 of the DWG and the converter, and by the DWG's
 own name (`R16.dxf` for `R16.dwg`): a DWG converted once by a converter isn't converted
-again by it, and each converter's DXF is kept apart; a DXF the converter didn't
+again by it, and each converter's DXF is kept apart (with no converter installed, the DXF
+either one made before still opens); a DXF the converter didn't
 write to its end (it crashed or was stopped) isn't kept. The reference's copy in the
 template folder is that DXF. The dialogs asked about it as it is chosen (its units,
 keeping it as the reference after Import shapes) name the DWG, the file the user chose.
