@@ -14,6 +14,7 @@ pub mod archive;
 pub mod check;
 pub mod controllers;
 pub mod detect;
+pub mod dwg;
 pub mod edit;
 pub mod geom;
 pub mod import;

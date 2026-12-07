@@ -150,7 +150,7 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   the bar's title; Next (the last one's says what it does) at the right, Back on its
   left, Cancel at the left edge; Enter goes on and Esc cancels.
 - A job that makes the user wait (Export, Print, Detect shapes, opening a template for
-  editing) shows a modal progress
+  editing, converting a DWG) shows a modal progress
   window: its title, then `ui::progress::show`, what is being done at the left with how
   far it is ("42%") at its right and a thin bar under them (`PROGRESS` high, nearly square
   corners `RADIUS_PROGRESS`, the selection color on a button's gray), then the time

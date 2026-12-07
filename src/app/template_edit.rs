@@ -96,18 +96,27 @@ pub(super) fn keep_reference_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
     })
 }
 
-/// The question asked before a DXF that doesn't say its units is read (by **Import
-/// shapes**, or as the reference): millimeters or inches as radio buttons, `pick` (mm per
-/// unit, the guess `guess` to start with, said under it), then Cancel and Import at the
-/// right. Returns (import, cancel).
+/// The question asked before a DXF whose units are in doubt is read (by **Import
+/// shapes**, or as the reference): that it doesn't say them, or that it says inches,
+/// giving its size in meters then (`says_inches`, in mm), then millimeters or inches as
+/// radio buttons, `pick` (mm per unit, the guess `guess` to start with, said under
+/// it), then Cancel and Import at the right. Returns (import, cancel).
 pub(super) fn units_body(
     ui: &mut egui::Ui,
     file: &str,
+    says_inches: Option<[f64; 2]>,
     guess: f64,
     pick: &mut f64,
 ) -> (bool, bool) {
     ui.set_max_width(420.0);
-    ui.strong(tr!("DXF_UNITS_QUESTION", file = file));
+    let question = match says_inches {
+        None => tr!("DXF_UNITS_QUESTION", file = file),
+        Some([w, h]) => {
+            let m = |mm: f64| format!("{:.1}", mm / 1000.0);
+            tr!("DXF_UNITS_SAY_INCHES", file = file, w = m(w), h = m(h))
+        }
+    };
+    ui.strong(question);
     ui.add_space(4.0);
     ui.label(tr!("DXF_UNITS_TEXT"));
     ui.add_space(6.0);
@@ -122,13 +131,14 @@ pub(super) fn units_body(
     crate::app::dialog_buttons(ui, tr!("DXF_UNITS_IMPORT"), true)
 }
 
-/// For a DXF that doesn't say its units, the mm per unit guessed for it, to be asked
-/// about before it is read (see [units_body]); None for any other drawing.
-pub(super) fn units_question(path: &Path) -> Option<f64> {
+/// For a DXF whose units are in doubt (it doesn't say them, or says inches but would be
+/// huge in them: see `geom::units_doubt`), the doubt, to be asked about before it is
+/// read (see [units_body]); None for any other drawing.
+pub(super) fn units_question(path: &Path) -> Option<crate::template::geom::UnitsDoubt> {
     let dxf = path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("dxf"));
-    dxf.then(|| crate::template::geom::unitless_guess(path))
+    dxf.then(|| crate::template::geom::units_doubt(path))
         .flatten()
 }
 
@@ -140,18 +150,24 @@ pub(super) enum UnitsFor {
     Reference,
 }
 
-/// A DXF that doesn't say its units, waiting for them (see [units_body]).
+/// A DXF whose units are in doubt, waiting for them (see [units_body]).
 pub(super) struct UnitsAsk {
     pub path: PathBuf,
     pub then: UnitsFor,
+    /// Its size in mm read in inches, when its header says inches.
+    pub says_inches: Option<[f64; 2]>,
     /// mm per unit guessed: selected to start with.
     pub guess: f64,
     /// mm per unit selected.
     pub pick: f64,
 }
 
-/// The name of the file at `path`, or the whole path when it has none.
+/// The name of the file at `path`, or the whole path when it has none. A DXF converted
+/// from a DWG is named after the DWG: the file the user chose.
 fn file_name(path: &Path) -> String {
+    if let Some(dwg) = crate::template::dwg::converted_from(path) {
+        return dwg;
+    }
     path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -773,6 +789,7 @@ impl ArtworkApp {
             reference_to_import: None,
             detect_choices: None,
             detecting: None,
+            converting: None,
             loading: None,
             import_asked: false,
             import_mode: None,
@@ -1702,7 +1719,88 @@ impl ArtworkApp {
                 || e.ask_keep_reference
                 || e.ask_units.is_some()
                 || e.center_pick.is_some()
+                || e.converting.is_some()
         })
+    }
+
+    /// Converts the DWG at `path` to a DXF on a thread of its own (the converter can take
+    /// a while, or hang: see `template::dwg`), the DXF then read as `purpose` says, as
+    /// the reference or by Import shapes (see [Self::poll_dwg_conversion]).
+    pub(super) fn convert_dwg(&mut self, ctx: &egui::Context, purpose: Purpose, path: PathBuf) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        if editing.converting.is_some() {
+            return;
+        }
+        let progress = export::Progress::default();
+        let shared = progress.clone();
+        let file = file_name(&path);
+        let job = std::thread::spawn(move || crate::template::dwg::to_dxf(&path, &shared));
+        editing.converting = Some(ConvertJob {
+            job: Some(job),
+            progress,
+            purpose,
+            file,
+            started: Instant::now(),
+        });
+        ctx.request_repaint();
+    }
+
+    /// Once a DWG is converted (see [Self::convert_dwg]): its DXF read as the reference or
+    /// by Import shapes, or a message saying why it couldn't be converted. Nothing when
+    /// it was canceled.
+    pub(super) fn poll_dwg_conversion(&mut self, ctx: &egui::Context) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let Some(running) = &mut editing.converting else {
+            return;
+        };
+        if running.job.as_ref().is_some_and(|j| !j.is_finished()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        let canceled = running.progress.is_canceled();
+        let (purpose, file) = (running.purpose, running.file.clone());
+        let result = running.job.take().map(std::thread::JoinHandle::join);
+        // Over before the DXF is read: Import shapes doesn't start while it runs.
+        editing.converting = None;
+        if canceled {
+            return;
+        }
+        match result {
+            Some(Ok(Ok(dxf))) if purpose == Purpose::TemplateReference => {
+                self.set_template_reference(ctx, &dxf);
+            }
+            Some(Ok(Ok(dxf))) => self.import_template_shapes(ctx, &dxf),
+            Some(Ok(Err(e))) => self.messages.push(e),
+            Some(Err(_)) | None => {
+                let e = tr!("DWG_CONVERSION_FAILED_UNEXPECTEDLY");
+                self.messages
+                    .push(tr!("DWG_NOT_CONVERTED", file = file, e = e));
+            }
+        }
+    }
+
+    /// The window shown while a DWG is converted, as while exporting: what it is doing,
+    /// a progress bar, the time taken and Cancel. Modal: nothing else is chosen meanwhile.
+    pub(super) fn dwg_progress_window(&self, ctx: &egui::Context) {
+        let Some(running) = self.editing.as_ref().and_then(|e| e.converting.as_ref()) else {
+            return;
+        };
+        let (fraction, stage) = running.progress.get();
+        let canceling = running.progress.is_canceled();
+        let seconds = running.started.elapsed().as_secs_f32();
+        let title = tr!("DWG_CONVERTING_TITLE", file = running.file);
+        let mut cancel = false;
+        crate::app::dialog(ctx, "dwg-progress").show(ctx, |ui| {
+            let progress = (stage.as_str(), fraction);
+            cancel = crate::ui::progress::window(ui, &title, progress, seconds, canceling);
+        });
+        if cancel {
+            running.progress.cancel();
+        }
     }
 
     /// Opens the dialog to choose the drawing (SVG, PDF or DXF) **Import shapes** reads.
@@ -1735,7 +1833,7 @@ impl ArtworkApp {
                 title: tr!("IMPORT_TEMPLATE_SHAPES_DIALOG_TITLE"),
                 save: false,
                 multiple: false,
-                filters: SHAPES_FILTERS,
+                filters: with_dwg_if_readable(SHAPES_FILTERS, SHAPES_FILTERS_WITH_DWG),
                 default_name: String::new(),
             },
         );
@@ -1753,10 +1851,12 @@ impl ArtworkApp {
             return;
         };
         let mode = (editing.import_mode.take()).unwrap_or(crate::template::edit::DetectMode::Add);
-        // A DXF that doesn't say its units: asked first (see [Self::template_units_modal]).
-        if let Some(guess) = units_question(path) {
+        // A DXF whose units are in doubt: asked first (see [Self::template_units_modal]).
+        if let Some(doubt) = units_question(path) {
+            let guess = doubt.guess;
             editing.ask_units = Some(UnitsAsk {
                 path: path.to_owned(),
+                says_inches: doubt.says_inches,
                 then: UnitsFor::Import(mode),
                 guess,
                 pick: guess,
@@ -1794,7 +1894,7 @@ impl ArtworkApp {
         let file = file_name(&ask.path);
         let mut answer = (false, false);
         let response = dialog(ctx, "import_units").show(ctx, |ui| {
-            answer = units_body(ui, &file, ask.guess, &mut ask.pick);
+            answer = units_body(ui, &file, ask.says_inches, ask.guess, &mut ask.pick);
         });
         let (import, cancel) = answer;
         if !(import || cancel || response.should_close()) {
@@ -2048,7 +2148,7 @@ impl ArtworkApp {
                 title: tr!("TEMPLATE_REFERENCE_DIALOG_TITLE"),
                 save: false,
                 multiple: false,
-                filters: REFERENCE_FILTERS,
+                filters: with_dwg_if_readable(REFERENCE_FILTERS, REFERENCE_FILTERS_WITH_DWG),
                 default_name: String::new(),
             },
         );
@@ -2060,11 +2160,13 @@ impl ArtworkApp {
         let Some(editing) = &mut self.editing else {
             return;
         };
-        // A DXF that doesn't say its units: asked first (see [Self::template_units_modal]),
+        // A DXF whose units are in doubt: asked first (see [Self::template_units_modal]),
         // rather than warned about the size guessed.
-        if let Some(guess) = units_question(path) {
+        if let Some(doubt) = units_question(path) {
+            let guess = doubt.guess;
             editing.ask_units = Some(UnitsAsk {
                 path: path.to_owned(),
+                says_inches: doubt.says_inches,
                 then: UnitsFor::Reference,
                 guess,
                 pick: guess,
@@ -2822,6 +2924,24 @@ pub(super) struct DetectJob {
 
 type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
 
+/// A DWG chosen as the reference or for Import shapes, converted to a DXF on a thread of
+/// its own (see [ArtworkApp::poll_dwg_conversion]): canceled when dropped (editing ended).
+pub(super) struct ConvertJob {
+    job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
+    progress: export::Progress,
+    /// What the DXF is for: the reference, or Import shapes.
+    purpose: Purpose,
+    /// The DWG's name.
+    file: String,
+    started: Instant,
+}
+
+impl Drop for ConvertJob {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
+
 /// A template opened for editing, read on a thread of its own (see
 /// [ArtworkApp::poll_template_load]): canceled when dropped (editing ended).
 pub(super) struct LoadJob {
@@ -3249,6 +3369,21 @@ fn detect_toast(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dwg_conversion_is_canceled_once_editing_ends() {
+        let progress = export::Progress::default();
+        let job = super::ConvertJob {
+            job: None,
+            progress: progress.clone(),
+            purpose: super::Purpose::TemplateShapes,
+            file: "panel.dwg".to_owned(),
+            started: std::time::Instant::now(),
+        };
+        assert!(!progress.is_canceled());
+        drop(job);
+        assert!(progress.is_canceled());
+    }
+
     #[test]
     fn a_template_is_read_for_the_editor_with_its_reference_decoded_or_not_once_canceled() {
         let source = crate::template::tests::fixture();
@@ -4501,7 +4636,8 @@ mod tests {
 
     #[test]
     fn a_unitless_dxf_is_asked_its_units_with_a_guess() {
-        assert_eq!(units_question(Path::new(C16)), Some(1.0));
+        let doubt = units_question(Path::new(C16)).map(|d| (d.guess, d.says_inches));
+        assert_eq!(doubt, Some((1.0, None)));
         let svg = format!(r#"{SVG_HEAD}<rect x="10" y="10" width="100" height="60"/></svg>"#);
         assert_eq!(units_question(&drawing("units.svg", &svg)), None);
         // A DXF that says its units: read as it says.
@@ -4541,6 +4677,45 @@ mod tests {
     }
 
     #[test]
+    fn the_dialogs_name_a_converted_dwg_after_itself() {
+        let cache = crate::cache_dir().unwrap().join("dwg");
+        assert_eq!(file_name(&cache.join("ab12").join("R16.dxf")), "R16.dwg");
+        assert_eq!(file_name(Path::new("/drawings/R16.dxf")), "R16.dxf");
+    }
+
+    #[test]
+    fn a_dxf_that_says_inches_is_asked_with_its_size_in_them() {
+        let ctx = egui::Context::default();
+        let mut pick = 1.0;
+        let mut texts = Vec::new();
+        // The first frame sizes the dialog; the second draws it.
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "u").show(ui.ctx(), |ui| {
+                    units_body(ui, "R16.dxf", Some([7533.4, 4993.4]), 1.0, &mut pick);
+                });
+            });
+            out.textures_delta.clear();
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<String>>();
+        }
+        let question = tr!(
+            "DXF_UNITS_SAY_INCHES",
+            file = "R16.dxf",
+            w = "7.5",
+            h = "5.0"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains(question.as_str())),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn the_units_question_names_the_file_and_offers_millimeters_or_inches() {
         let ctx = egui::Context::default();
         let mut texts = Vec::new();
@@ -4549,7 +4724,7 @@ mod tests {
             let mut answer = (true, true);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 dialog(ui.ctx(), "u").show(ui.ctx(), |ui| {
-                    answer = units_body(ui, "C16.dxf", 1.0, &mut pick);
+                    answer = units_body(ui, "C16.dxf", None, 1.0, &mut pick);
                 });
             });
             out.textures_delta.clear();

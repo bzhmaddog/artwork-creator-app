@@ -78,8 +78,24 @@ impl ArtworkApp {
                 return;
             }
             Purpose::OutlineSvg => return self.add_outline_svg(ctx, &chosen),
-            Purpose::TemplateReference => return self.set_template_reference(ctx, &chosen),
-            Purpose::TemplateShapes => return self.import_template_shapes(ctx, &chosen),
+            Purpose::TemplateReference | Purpose::TemplateShapes => {
+                // Nothing while a DWG converts, nor Import shapes while shapes are being
+                // read (see `import_template_shapes`): checked before a DWG is converted.
+                let converting = (self.editing.as_ref()).is_some_and(|e| e.converting.is_some());
+                if converting || (purpose == Purpose::TemplateShapes && self.shapes_busy()) {
+                    return;
+                }
+                // A DWG is read as the DXF a converter turns it into, on a thread of its
+                // own (see `convert_dwg`).
+                if crate::template::dwg::is_dwg(&chosen) {
+                    return self.convert_dwg(ctx, purpose, chosen);
+                }
+                return if purpose == Purpose::TemplateReference {
+                    self.set_template_reference(ctx, &chosen)
+                } else {
+                    self.import_template_shapes(ctx, &chosen)
+                };
+            }
             Purpose::Pattern(target) => return self.set_pattern(target, chosen),
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),

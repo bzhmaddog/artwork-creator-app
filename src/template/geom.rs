@@ -676,14 +676,14 @@ const LARGEST_IN_INCHES_MM: f64 = 1000.0;
 /// its header says when None): their bounds, leaving out stray marks (open pieces and
 /// points touching no other item), grown on each side by [FRAME_MARGIN] of its larger
 /// side. None when nothing is left. Stray marks are those under
-/// [STRAY_MM] at the file's own units (its header's, or for a unitless file the guess of
-/// [unitless_guess]), whatever units it is read at: the frame then lies the same in any
+/// [STRAY_MM] at the file's own units (its header's, or for a file whose units are in
+/// doubt the guess of [units_guess]), whatever units it is read at: the frame then lies the same in any
 /// units, so a reference shown at the units answered and the import reading it agree.
 pub fn dxf_frame(path: &Path, items: &[Item], units: Option<f64>) -> Option<(V, V)> {
     let header = dxf::Drawing::load_file(path)
         .map(|d| crate::template::mm_per_unit(&d))
         .unwrap_or(25.4);
-    let own = unitless_guess(path).unwrap_or(header);
+    let own = units_guess(path).unwrap_or(header);
     frame_with(items, units.unwrap_or(header) / own)
 }
 
@@ -715,20 +715,50 @@ fn frame_with(items: &[Item], k: f64) -> Option<(V, V)> {
     Some(([lo[0] - pad, lo[1] - pad], [hi[0] + pad, hi[1] + pad]))
 }
 
-/// For a DXF that doesn't say its units, the guessed mm per unit: inches (25.4), unless
-/// in inches it would be wider or taller than [LARGEST_IN_INCHES_MM] (then mm, 1).
-/// None when it says its units, or can't be read.
-pub fn unitless_guess(path: &Path) -> Option<f64> {
+/// A DXF whose units are to be asked about: see [units_doubt].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnitsDoubt {
+    /// The mm per unit guessed: inches (25.4), or millimeters (1).
+    pub guess: f64,
+    /// Its size in mm read in inches, when its header says inches (else it says none).
+    pub says_inches: Option<V>,
+}
+
+/// For a DXF whose units are in doubt, the guessed mm per unit (see [units_doubt]).
+pub fn units_guess(path: &Path) -> Option<f64> {
+    units_doubt(path).map(|d| d.guess)
+}
+
+/// Whether the units of the DXF at `path` are in doubt, and the guess. One that doesn't
+/// say them is guessed in inches, unless in inches it would be wider or taller than
+/// [LARGEST_IN_INCHES_MM] (then in millimeters). One that says inches but would be that
+/// large in them was drawn in millimeters in a drawing set to inches (as a DWG made from
+/// an imperial template often is): millimeters guessed. None when its units aren't in
+/// doubt, or it can't be read.
+pub fn units_doubt(path: &Path) -> Option<UnitsDoubt> {
     let drawing = dxf::Drawing::load_file(path).ok()?;
-    if drawing.header.default_drawing_units != dxf::enums::Units::Unitless {
-        return None;
-    }
+    let says_inches = match drawing.header.default_drawing_units {
+        dxf::enums::Units::Unitless => false,
+        dxf::enums::Units::Inches => true,
+        _ => return None,
+    };
     // Inches only when the frame shown in inches (its stray marks under 2.5 mm, as
     // `dxf_frame` finds them then) is no larger: in millimeters, fewer marks are stray
     // and the frame is smaller still.
     let (lo, hi) = frame_with(&read(path, Some(25.4)).ok()?, 1.0).unwrap_or_default();
-    let large = (hi[0] - lo[0]).max(hi[1] - lo[1]) > LARGEST_IN_INCHES_MM;
-    Some(if large { 1.0 } else { 25.4 })
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    let large = size[0].max(size[1]) > LARGEST_IN_INCHES_MM;
+    match (says_inches, large) {
+        (false, _) => Some(UnitsDoubt {
+            guess: if large { 1.0 } else { 25.4 },
+            says_inches: None,
+        }),
+        (true, true) => Some(UnitsDoubt {
+            guess: 1.0,
+            says_inches: Some(size),
+        }),
+        (true, false) => None,
+    }
 }
 
 /// A shape as the editor makes it: what it is, and where, on the page (mm, y down).
@@ -1767,16 +1797,43 @@ mod tests {
 
     #[test]
     fn a_unitless_drawing_is_guessed_from_its_size() {
-        assert_eq!(unitless_guess(Path::new(C16)), Some(1.0));
+        assert_eq!(units_guess(Path::new(C16)), Some(1.0));
         let small = dxf_file("small-unitless.dxf", |d| {
             d.header.default_drawing_units = dxf::enums::Units::Unitless;
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(unitless_guess(&small), Some(25.4));
+        assert_eq!(units_guess(&small), Some(25.4));
         let in_mm = dxf_file("in-mm.dxf", |d| {
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(unitless_guess(&in_mm), None);
+        assert_eq!(units_guess(&in_mm), None);
+    }
+
+    #[test]
+    fn a_drawing_that_says_inches_but_would_be_huge_in_them_is_in_doubt() {
+        let in_inches = |name: &str, side: f64| {
+            dxf_file(name, |d| {
+                d.header.default_drawing_units = dxf::enums::Units::Inches;
+                d.add_entity(rect_entity([0.0, 0.0], side, side / 2.0));
+            })
+        };
+        // A 30 x 15 in panel: as it says.
+        assert_eq!(units_doubt(&in_inches("inches-panel.dxf", 30.0)), None);
+        // 300 x 150 "in" (7.6 m): a 300 x 150 mm panel in a drawing set to inches.
+        let doubt = units_doubt(&in_inches("inches-huge.dxf", 300.0)).unwrap();
+        assert_eq!(doubt.guess, 1.0);
+        let [w, h] = doubt.says_inches.unwrap();
+        assert!(
+            (w - 7620.0).abs() < 20.0 && (h - 3810.0).abs() < 20.0,
+            "{w} {h}"
+        );
+        // A unitless one says nothing.
+        let small = dxf_file("unitless-doubt.dxf", |d| {
+            d.header.default_drawing_units = dxf::enums::Units::Unitless;
+            d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
+        });
+        let doubt = units_doubt(&small).unwrap();
+        assert_eq!((doubt.guess, doubt.says_inches), (25.4, None));
     }
 
     /// A unitless drawing: a closed 100 x 60 rectangle at x 200, and a line `stray` units
@@ -1904,7 +1961,7 @@ mod tests {
             let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(1.0, 0.0, 0.0));
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        assert_eq!(unitless_guess(&path), Some(1.0));
+        assert_eq!(units_guess(&path), Some(1.0));
         let (lo, hi) = dxf_frame(&path, &read(&path, Some(1.0)).unwrap(), Some(1.0)).unwrap();
         assert!(hi[0] - lo[0] < 31.0, "{lo:?} {hi:?}");
         // Small and alone: inches, and the frame shown in inches under a meter.
@@ -1912,7 +1969,7 @@ mod tests {
             d.header.default_drawing_units = dxf::enums::Units::Unitless;
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(unitless_guess(&small), Some(25.4));
+        assert_eq!(units_guess(&small), Some(25.4));
         let (lo, hi) = dxf_frame(&small, &read(&small, Some(25.4)).unwrap(), Some(25.4)).unwrap();
         assert!(hi[0] - lo[0] < 1000.0, "{lo:?} {hi:?}");
     }
