@@ -7,16 +7,25 @@
 //! and [CONVERSION] (so a file converted once isn't converted again) and by the DWG's own
 //! name (the dialogs show the DWG's: see [converted_from]). Its OBJECTS and
 //! THUMBNAILIMAGE sections are left out (see [DROPPED_SECTIONS]).
+//!
+//! The conversion runs on a thread of the caller's, the app showing a progress window
+//! meanwhile: its Cancel, or [TIME_LIMIT], stops the converter.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
+use crate::export::Progress;
 use crate::i18n::tr;
 
 /// The extension of a DWG file.
 pub const EXTENSION: &str = "dwg";
 /// Largest file converted: a panel's drawing is a few shapes.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Longest a converter may run: a panel's drawing converts in seconds, so one still
+/// running then has hung (the ODA File Converter, a Qt program, can stall without a
+/// display), and is stopped.
+const TIME_LIMIT: Duration = Duration::from_secs(120);
 /// The DXF version the ODA File Converter writes (LibreDWG's keeps the DWG's).
 const ODA_VERSION: &str = "ACAD2018";
 /// How the DXF is made from the DWG: part of its name in the cache, raised when that
@@ -43,8 +52,10 @@ pub fn is_dwg(path: &Path) -> bool {
 }
 
 /// The DXF the DWG at `path` converts to (see the module's doc), converted now unless
-/// it was before. Fails when no converter is installed, or it can't convert the file.
-pub fn to_dxf(path: &Path) -> Result<PathBuf, String> {
+/// it was before, saying so in `progress` and stopped when it is canceled (the result is
+/// then of no use). Fails when no converter is installed, or it can't convert the file.
+pub fn to_dxf(path: &Path, progress: &Progress) -> Result<PathBuf, String> {
+    progress.set(tr!("DWG_CONVERTING"), 0.0);
     let cannot_open =
         |e: &dyn std::fmt::Display| tr!("CANNOT_OPEN_FILE", path = path.display(), e = e);
     let size = std::fs::metadata(path).map_err(|e| cannot_open(&e))?.len();
@@ -63,7 +74,7 @@ pub fn to_dxf(path: &Path) -> Result<PathBuf, String> {
         return Ok(dxf);
     }
     let converter = find().ok_or_else(|| tr!("DWG_CONVERTER_MISSING"))?;
-    convert(&converter, path, &dxf).map_err(|e| {
+    convert(&converter, path, &dxf, progress, TIME_LIMIT).map_err(|e| {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         tr!("DWG_NOT_CONVERTED", file = file, e = e)
     })?;
@@ -156,13 +167,20 @@ fn version(name: &str) -> Vec<u64> {
 
 /// Converts the DWG at `dwg` to the DXF `dxf` with `converter`: written to a folder of
 /// its own next to `dxf`'s, then moved, so that a conversion that fails or is stopped
-/// leaves no DXF behind.
-pub fn convert(converter: &Converter, dwg: &Path, dxf: &Path) -> Result<(), String> {
+/// leaves no DXF behind. The converter is stopped once `progress` is canceled, or after
+/// `limit`.
+fn convert(
+    converter: &Converter,
+    dwg: &Path,
+    dxf: &Path,
+    progress: &Progress,
+    limit: Duration,
+) -> Result<(), String> {
     let dir = dxf.parent().ok_or("no folder")?;
     let work = dir.with_extension("part");
     std::fs::remove_dir_all(&work).ok();
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let result = convert_in(converter, dwg, &work).and_then(|out| {
+    let result = convert_in(converter, dwg, &work, progress, limit).and_then(|out| {
         let text = std::fs::read(&out).map_err(|e| e.to_string())?;
         std::fs::write(&out, without_sections(&text, DROPPED_SECTIONS))
             .map_err(|e| e.to_string())?;
@@ -173,10 +191,17 @@ pub fn convert(converter: &Converter, dwg: &Path, dxf: &Path) -> Result<(), Stri
     result
 }
 
-/// Converts `dwg` into the empty folder `work`, returning the DXF written.
-fn convert_in(converter: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf, String> {
+/// Converts `dwg` into the empty folder `work`, returning the DXF written (see
+/// [convert]).
+fn convert_in(
+    converter: &Converter,
+    dwg: &Path,
+    work: &Path,
+    progress: &Progress,
+    limit: Duration,
+) -> Result<PathBuf, String> {
     let out = work.join("out.dxf");
-    let mut cmd = match converter {
+    let cmd = match converter {
         Converter::LibreDwg(program) => {
             let mut cmd = Command::new(program);
             cmd.arg("-y").arg("-o").arg(&out).arg(dwg);
@@ -194,35 +219,84 @@ fn convert_in(converter: &Converter, dwg: &Path, work: &Path) -> Result<PathBuf,
             cmd.arg(&input)
                 .arg(&output)
                 .args([ODA_VERSION, "DXF", "0", "1", "in.dwg"]);
-            return run(cmd).and_then(|()| written(output.join("in.dxf")));
+            return run(cmd, work, progress, limit)
+                .map_err(String::from)
+                .and_then(|()| written(output.join("in.dxf")));
         }
     };
-    cmd.stdin(std::process::Stdio::null());
     // dwg2dxf says what it couldn't read but still writes the rest, ending in an error
-    // then: the DXF it wrote is what counts.
-    let ran = run(cmd);
-    written(out).map_err(|e| ran.err().unwrap_or(e))
+    // then: the DXF it wrote is what counts, unless it was stopped.
+    match run(cmd, work, progress, limit) {
+        Err(Stop::Stopped(e)) => Err(e),
+        ran => written(out).map_err(|e| match ran {
+            Err(Stop::Failed(f)) => f,
+            _ => e,
+        }),
+    }
 }
 
-/// Runs `cmd`, its output kept for the error it ends with.
-fn run(mut cmd: Command) -> Result<(), String> {
+/// Why a converter's run failed.
+enum Stop {
+    /// It ended in an error: its status and the last line it wrote.
+    Failed(String),
+    /// It was stopped: canceled, or over its time limit.
+    Stopped(String),
+}
+
+impl From<Stop> for String {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Failed(e) | Stop::Stopped(e) => e,
+        }
+    }
+}
+
+/// Runs `cmd`, what it writes kept in `work` (a file, not a pipe, that it can't fill
+/// and hang on) for the error it ends with. Killed once `progress` is canceled, or once
+/// it has run for `limit`.
+fn run(mut cmd: Command, work: &Path, progress: &Progress, limit: Duration) -> Result<(), Stop> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // No console window shown.
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    if out.status.success() {
+    let failed = |e: std::io::Error| Stop::Failed(e.to_string());
+    let log = work.join("converter.log");
+    let file = std::fs::File::create(&log).map_err(failed)?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(file);
+    let mut child = cmd.spawn().map_err(failed)?;
+    let started = Instant::now();
+    let status = loop {
+        let stop = match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if progress.is_canceled() => Stop::Stopped("canceled".to_owned()),
+            Ok(None) if started.elapsed() >= limit => {
+                Stop::Stopped(tr!("DWG_CONVERSION_TIMED_OUT", s = limit.as_secs()))
+            }
+            Ok(None) => {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            Err(e) => failed(e),
+        };
+        child.kill().ok();
+        child.wait().ok();
+        return Err(stop);
+    };
+    if status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr);
+    let text = std::fs::read(&log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
     let last = text
         .lines()
         .rev()
         .find(|l| !l.trim().is_empty())
         .unwrap_or_default();
-    Err(format!("{} {}", out.status, last.trim()).trim().to_owned())
+    Err(Stop::Failed(
+        format!("{status} {}", last.trim()).trim().to_owned(),
+    ))
 }
 
 /// The DXF `text` without its sections named `names`. Read as code/value line pairs,
@@ -397,7 +471,14 @@ mod tests {
         let dwg = dir.join("panel.dwg");
         std::fs::write(&dwg, "0\nEOF\n").unwrap();
         let dxf = dir.join("cache/abc/panel.dxf");
-        convert(&Converter::LibreDwg(program), &dwg, &dxf).unwrap();
+        convert(
+            &Converter::LibreDwg(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&dxf).unwrap(), "0\nEOF\n");
         assert!(!dir.join("cache/abc.part").exists());
     }
@@ -414,8 +495,55 @@ mod tests {
         let dwg = dir.join("panel.dwg");
         std::fs::write(&dwg, "x").unwrap();
         let dxf = dir.join("cache/abc/panel.dxf");
-        let err = convert(&Converter::LibreDwg(program), &dwg, &dxf).unwrap_err();
+        let err = convert(
+            &Converter::LibreDwg(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap_err();
         assert!(err.contains("Segmentation fault"), "{err}");
+        assert!(!dxf.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_converter_that_hangs_is_stopped_after_the_time_limit() {
+        let dir = temp("hang");
+        let program = script(&dir, "dwg2dxf", "exec sleep 30");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "x").unwrap();
+        let dxf = dir.join("cache/abc/panel.dxf");
+        let started = Instant::now();
+        let limit = Duration::from_millis(200);
+        let err = convert(
+            &Converter::LibreDwg(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            limit,
+        )
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(err, tr!("DWG_CONVERSION_TIMED_OUT", s = 0));
+        assert!(!dxf.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_canceled_conversion_stops_the_converter() {
+        let dir = temp("cancel");
+        let program = script(&dir, "dwg2dxf", "cp \"$4\" \"$3\"; exec sleep 30");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "0\nEOF\n").unwrap();
+        let dxf = dir.join("cache/abc/panel.dxf");
+        let progress = Progress::default();
+        progress.cancel();
+        let started = Instant::now();
+        let converter = Converter::LibreDwg(program);
+        assert!(convert(&converter, &dwg, &dxf, &progress, TIME_LIMIT).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
         assert!(!dxf.exists());
     }
 
@@ -427,7 +555,14 @@ mod tests {
         let dwg = dir.join("panel.dwg");
         std::fs::write(&dwg, "x").unwrap();
         let dxf = dir.join("cache/abc/panel.dxf");
-        let err = convert(&Converter::LibreDwg(program), &dwg, &dxf).unwrap_err();
+        let err = convert(
+            &Converter::LibreDwg(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap_err();
         assert!(err.contains("ERROR 0x800"), "{err}");
         assert!(!dxf.exists());
         assert!(!dir.join("cache/abc.part").exists());
@@ -444,7 +579,14 @@ cp "$1/$7" "$2/in.dxf""#;
         let dwg = dir.join("R16 face.dwg");
         std::fs::write(&dwg, "drawing\n0\nEOF\n").unwrap();
         let dxf = dir.join("cache/abc/R16 face.dxf");
-        convert(&Converter::Oda(program), &dwg, &dxf).unwrap();
+        convert(
+            &Converter::Oda(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&dxf).unwrap(), "drawing\n0\nEOF\n");
     }
 }

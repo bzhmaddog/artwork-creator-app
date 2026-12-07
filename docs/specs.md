@@ -803,12 +803,15 @@ A DWG (AutoCAD's own format) is taken wherever a DXF is: as the reference, and b
 DWG itself, nor ship a converter: the converter turns the file into a DXF, which is then
 read as any DXF (its units asked about as a DXF's are). The converter is LibreDWG's
 `dwg2dxf` on the `PATH` (on macOS, in Homebrew's folders too), else the ODA File
-Converter (on the `PATH`, or where its installer puts it, the newest version first). The file dialogs of **Choose...** (Reference) and **Import shapes...**
-offer DWG files ("DXF, DWG, SVG, PNG, JPEG, PDF") only when one is found, looked for
-each time a dialog opens, so one installed while the app runs is found. The DXF is kept
-in the cache's `dwg` folder, named by the DWG's SHA-256 and its own name (`R16.dxf` for
+Converter (on the `PATH`, or where its installer puts it, the newest version first). The
+file dialogs of **Choose...** (Reference) and **Import shapes...** offer DWG files ("DXF,
+DWG, SVG, PNG, JPEG, PDF") only when one is found, looked for each time a dialog opens,
+so one installed while the app runs is found. The conversion runs in the background, with
+a progress window as an export has ("Converting R16.dwg", the time taken and Cancel); a
+converter still running after 2 minutes has hung, and is stopped. The DXF is kept in the
+cache's `dwg` folder, named by the DWG's SHA-256 and its own name (`R16.dxf` for
 `R16.dwg`), and a DWG converted once isn't converted again; a DXF the converter didn't
-write to its end (it crashed or was stopped) isn't kept; the reference's copy in the
+write to its end (it crashed or was stopped) isn't kept. The reference's copy in the
 template folder is that DXF. The dialogs asked about it as it is chosen (its units,
 keeping it as the reference after Import shapes) name the DWG, the file the user chose.
 The DXF's OBJECTS and THUMBNAILIMAGE sections are left out: nothing in them is read, and

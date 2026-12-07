@@ -79,20 +79,17 @@ impl ArtworkApp {
             }
             Purpose::OutlineSvg => return self.add_outline_svg(ctx, &chosen),
             Purpose::TemplateReference | Purpose::TemplateShapes => {
-                // Import shapes is dropped while shapes are being read (see
-                // `import_template_shapes`): checked before a DWG is converted for it.
-                if purpose == Purpose::TemplateShapes && self.shapes_busy() {
+                // Nothing while a DWG converts, nor Import shapes while shapes are being
+                // read (see `import_template_shapes`): checked before a DWG is converted.
+                let converting = (self.editing.as_ref()).is_some_and(|e| e.converting.is_some());
+                if converting || (purpose == Purpose::TemplateShapes && self.shapes_busy()) {
                     return;
                 }
-                // A DWG is read as the DXF a converter turns it into.
-                let chosen = if crate::template::dwg::is_dwg(&chosen) {
-                    match crate::template::dwg::to_dxf(&chosen) {
-                        Ok(dxf) => dxf,
-                        Err(e) => return self.messages.push(e),
-                    }
-                } else {
-                    chosen
-                };
+                // A DWG is read as the DXF a converter turns it into, on a thread of its
+                // own (see `convert_dwg`).
+                if crate::template::dwg::is_dwg(&chosen) {
+                    return self.convert_dwg(ctx, purpose, chosen);
+                }
                 return if purpose == Purpose::TemplateReference {
                     self.set_template_reference(ctx, &chosen)
                 } else {

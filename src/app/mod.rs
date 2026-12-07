@@ -346,6 +346,9 @@ struct TemplateEditing {
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
     detecting: Option<template_edit::DetectJob>,
+    /// A DWG chosen as the reference or for Import shapes, converted on a thread of its
+    /// own.
+    converting: Option<template_edit::ConvertJob>,
     /// The template opened, being read on a thread of its own: the editor shows it once
     /// read.
     loading: Option<template_edit::LoadJob>,
@@ -847,6 +850,7 @@ impl eframe::App for ArtworkApp {
         self.layers_panel.shapes_busy = self.editing.is_some() && self.shapes_busy();
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
+        self.poll_dwg_conversion(&ctx);
         self.poll_template_load(&ctx);
         self.watch_template(&ctx);
         // Undo, redo or a reload may have changed effects or images.
@@ -971,6 +975,7 @@ impl eframe::App for ArtworkApp {
         self.print_window(&ctx);
         self.export_progress_window(&ctx);
         self.detect_progress_window(&ctx);
+        self.dwg_progress_window(&ctx);
         self.template_load_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);

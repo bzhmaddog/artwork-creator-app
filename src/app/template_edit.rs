@@ -789,6 +789,7 @@ impl ArtworkApp {
             reference_to_import: None,
             detect_choices: None,
             detecting: None,
+            converting: None,
             loading: None,
             import_asked: false,
             import_mode: None,
@@ -1718,7 +1719,88 @@ impl ArtworkApp {
                 || e.ask_keep_reference
                 || e.ask_units.is_some()
                 || e.center_pick.is_some()
+                || e.converting.is_some()
         })
+    }
+
+    /// Converts the DWG at `path` to a DXF on a thread of its own (the converter can take
+    /// a while, or hang: see `template::dwg`), the DXF then read as `purpose` says, as
+    /// the reference or by Import shapes (see [Self::poll_dwg_conversion]).
+    pub(super) fn convert_dwg(&mut self, ctx: &egui::Context, purpose: Purpose, path: PathBuf) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        if editing.converting.is_some() {
+            return;
+        }
+        let progress = export::Progress::default();
+        let shared = progress.clone();
+        let file = file_name(&path);
+        let job = std::thread::spawn(move || crate::template::dwg::to_dxf(&path, &shared));
+        editing.converting = Some(ConvertJob {
+            job: Some(job),
+            progress,
+            purpose,
+            file,
+            started: Instant::now(),
+        });
+        ctx.request_repaint();
+    }
+
+    /// Once a DWG is converted (see [Self::convert_dwg]): its DXF read as the reference or
+    /// by Import shapes, or a message saying why it couldn't be converted. Nothing when
+    /// it was canceled.
+    pub(super) fn poll_dwg_conversion(&mut self, ctx: &egui::Context) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let Some(running) = &mut editing.converting else {
+            return;
+        };
+        if running.job.as_ref().is_some_and(|j| !j.is_finished()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        let canceled = running.progress.is_canceled();
+        let (purpose, file) = (running.purpose, running.file.clone());
+        let result = running.job.take().map(std::thread::JoinHandle::join);
+        // Over before the DXF is read: Import shapes doesn't start while it runs.
+        editing.converting = None;
+        if canceled {
+            return;
+        }
+        match result {
+            Some(Ok(Ok(dxf))) if purpose == Purpose::TemplateReference => {
+                self.set_template_reference(ctx, &dxf);
+            }
+            Some(Ok(Ok(dxf))) => self.import_template_shapes(ctx, &dxf),
+            Some(Ok(Err(e))) => self.messages.push(e),
+            Some(Err(_)) | None => {
+                let e = tr!("DWG_CONVERSION_FAILED_UNEXPECTEDLY");
+                self.messages
+                    .push(tr!("DWG_NOT_CONVERTED", file = file, e = e));
+            }
+        }
+    }
+
+    /// The window shown while a DWG is converted, as while exporting: what it is doing,
+    /// a progress bar, the time taken and Cancel. Modal: nothing else is chosen meanwhile.
+    pub(super) fn dwg_progress_window(&self, ctx: &egui::Context) {
+        let Some(running) = self.editing.as_ref().and_then(|e| e.converting.as_ref()) else {
+            return;
+        };
+        let (fraction, stage) = running.progress.get();
+        let canceling = running.progress.is_canceled();
+        let seconds = running.started.elapsed().as_secs_f32();
+        let title = tr!("DWG_CONVERTING_TITLE", file = running.file);
+        let mut cancel = false;
+        crate::app::dialog(ctx, "dwg-progress").show(ctx, |ui| {
+            let progress = (stage.as_str(), fraction);
+            cancel = crate::ui::progress::window(ui, &title, progress, seconds, canceling);
+        });
+        if cancel {
+            running.progress.cancel();
+        }
     }
 
     /// Opens the dialog to choose the drawing (SVG, PDF or DXF) **Import shapes** reads.
@@ -2841,6 +2923,24 @@ pub(super) struct DetectJob {
 }
 
 type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
+
+/// A DWG chosen as the reference or for Import shapes, converted to a DXF on a thread of
+/// its own (see [ArtworkApp::poll_dwg_conversion]): canceled when dropped (editing ended).
+pub(super) struct ConvertJob {
+    job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
+    progress: export::Progress,
+    /// What the DXF is for: the reference, or Import shapes.
+    purpose: Purpose,
+    /// The DWG's name.
+    file: String,
+    started: Instant,
+}
+
+impl Drop for ConvertJob {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
 
 /// A template opened for editing, read on a thread of its own (see
 /// [ArtworkApp::poll_template_load]): canceled when dropped (editing ended).
