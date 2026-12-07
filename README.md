@@ -132,7 +132,10 @@ Shape detection is measured on test sheets: panel images whose outline and holes
 in [`tests/fixtures/detect`](tests/fixtures/detect), each with a JSON file of what is on
 it. `make evaluate-detection` prints, for each sheet, how every shape expected was found
 (its kind, the fit picked to start with, and its errors of size and place in mm), then
-compares the results with those recorded in `baseline.json`. The check fails when a
+compares the results with those recorded in `baseline.json`. It prints a summary: a row
+per sheet (how many shapes were found right, offered but not picked first, of the wrong
+kind or missing, and the largest errors), then the shapes to look at; `DETAILS=1` lists
+every shape of every sheet instead. The check fails when a
 result is worse than recorded (by more than 0.05 mm, a worse status, more shapes found
 that nothing expected matches), and also when one is better, so that each improvement
 shows in a change to the baseline. It is one of the tests, so `make test` and the

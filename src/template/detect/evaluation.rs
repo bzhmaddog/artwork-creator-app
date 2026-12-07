@@ -640,9 +640,176 @@ fn reports() -> Vec<(String, Report)> {
 #[test]
 #[ignore]
 fn detection_report() {
-    for (name, report) in reports() {
-        println!("{}", report.text(&name));
+    let reports = reports();
+    if std::env::var("DETECT_REPORT").is_ok_and(|v| v == "full") {
+        for (name, report) in &reports {
+            println!("{}", report.text(name));
+        }
+        return;
     }
+    println!("{}", summary(&reports));
+}
+
+#[test]
+fn the_summary_counts_each_sheet_and_lists_what_to_look_at() {
+    let line = |name: &str, found: bool, size_err: f32| Line {
+        name: name.into(),
+        found,
+        offered: found,
+        picked: found,
+        size_err,
+        off: 0.0,
+        got: "x".repeat(80),
+    };
+    let report = Report {
+        lines: vec![
+            line("outline", true, 0.1),
+            line("circle Ø3", false, f32::INFINITY),
+        ],
+        extra: vec!["circle Ø1".into()],
+        unrecognized: 0,
+        problem: None,
+    };
+    let s = summary(&[("detect_sheet_300dpi.png".into(), report)]);
+    let row = s.lines().find(|l| l.starts_with("sheet ")).map(|_| ());
+    assert!(row.is_some(), "{s}");
+    assert!(
+        s.lines().any(|l| l.split_whitespace().collect::<Vec<_>>()
+            == ["sheet", "2", "1", "0", "0", "1", "1", "0.10", "0.00"]),
+        "{s}"
+    );
+    assert!(s.contains("  circle Ø3") && s.contains("missing"), "{s}");
+    assert!(s.contains("  extra: circle Ø1"), "{s}");
+    // The outline, within the errors allowed, isn't listed; a long text is cut.
+    assert!(!s.contains("  outline"), "{s}");
+    assert!(!s.contains(&"x".repeat(60)), "{s}");
+}
+
+/// Errors larger than this, in mm, are listed in the summary.
+const NOTABLE: f32 = 0.5;
+
+/// A sheet's file name, short: without its detect_ prefix, its resolution (_300dpi) and
+/// its .png.
+fn short(name: &str) -> &str {
+    let name = name.strip_prefix("detect_").unwrap_or(name);
+    let name = name.strip_suffix(".png").unwrap_or(name);
+    match name.rsplit_once('_') {
+        Some((head, dpi))
+            if dpi.ends_with("dpi") && dpi[..dpi.len() - 3].parse::<u32>().is_ok() =>
+        {
+            head
+        }
+        _ => name,
+    }
+}
+
+/// `text` cut to `n` characters, an ellipsis ending it when cut.
+fn cut(text: &str, n: usize) -> String {
+    if text.chars().count() <= n {
+        return text.to_owned();
+    }
+    text.chars().take(n - 1).chain(['…']).collect()
+}
+
+/// The reports in short: a row per sheet (how many shapes of each status, extra shapes
+/// found, the largest errors), then the shapes to look at: of the wrong kind, missing,
+/// or off by more than [NOTABLE].
+fn summary(reports: &[(String, Report)]) -> String {
+    let width = (reports.iter().map(|(n, _)| short(n).len()).max()).unwrap_or(5);
+    let row = |cells: [String; 9]| {
+        let [a, b, c, d, e, f, g, h, i] = cells;
+        format!("{a:<width$}  {b:>6} {c:>4} {d:>10} {e:>5} {f:>7} {g:>5} {h:>9} {i:>9}\n")
+    };
+    let mut s = row([
+        "sheet",
+        "shapes",
+        "ok",
+        "not picked",
+        "wrong",
+        "missing",
+        "extra",
+        "max size",
+        "max place",
+    ]
+    .map(String::from));
+    let mut notable = String::new();
+    let mut totals = [0usize; 6];
+    for (name, r) in reports {
+        let count = |st: &str| r.lines.iter().filter(|l| l.status() == st).count();
+        let worst = |f: fn(&Line) -> f32| {
+            (r.lines.iter().map(f).filter(|v| v.is_finite()))
+                .fold(None, |m: Option<f32>, v| Some(m.map_or(v, |m| m.max(v))))
+                .map_or("-".to_owned(), |v| format!("{v:.2}"))
+        };
+        let counts = [
+            r.lines.len(),
+            count("ok"),
+            count("not picked"),
+            count("WRONG KIND"),
+            count("MISSING"),
+            r.extra.len() + r.unrecognized,
+        ];
+        for (t, v) in totals.iter_mut().zip(counts) {
+            *t += v;
+        }
+        let [n, ok, np, wrong, missing, extra] = counts.map(|v| v.to_string());
+        let (size, place) = (worst(|l| l.size_err), worst(|l| l.off));
+        s += &row([
+            short(name).into(),
+            n,
+            ok,
+            np,
+            wrong,
+            missing,
+            extra,
+            size,
+            place,
+        ]);
+        let mut lines = Vec::new();
+        if let Some(p) = &r.problem {
+            lines.push(format!("  refused: {p}"));
+        }
+        for l in &r.lines {
+            let why = match l.status() {
+                "MISSING" => "missing".to_owned(),
+                "WRONG KIND" => "wrong kind".to_owned(),
+                _ if !l.size_err.is_finite() => "corners differ".to_owned(),
+                _ if l.size_err > NOTABLE => format!("size off {:.2}", l.size_err),
+                _ if l.off > NOTABLE => format!("place off {:.2}", l.off),
+                _ => continue,
+            };
+            lines.push(format!(
+                "  {:<34} {:<15} found {}",
+                l.name,
+                why,
+                cut(&l.got, 60)
+            ));
+        }
+        for e in &r.extra {
+            lines.push(format!("  extra: {e}"));
+        }
+        if !lines.is_empty() {
+            notable += &format!("{}\n{}\n", short(name), lines.join("\n"));
+        }
+    }
+    let [n, ok, np, wrong, missing, extra] = totals.map(|v| v.to_string());
+    s += &row([
+        "total".into(),
+        n,
+        ok,
+        np,
+        wrong,
+        missing,
+        extra,
+        String::new(),
+        String::new(),
+    ]);
+    if !notable.is_empty() {
+        s += &format!(
+            "\nTo look at (wrong kind, missing, corners or sizes off by more than {NOTABLE} mm):\n{notable}"
+        );
+    }
+    s
 }
 
 /// Where the results recorded to compare with are.
@@ -768,6 +935,7 @@ fn detection_is_no_worse_than_recorded() {
     if std::env::var("DETECT_BASELINE").as_deref() == Ok("update") {
         let text = serde_json::to_string_pretty(&now).unwrap() + "\n";
         std::fs::write(&path, text).unwrap();
+        println!("Results recorded in {}.", path.display());
         return;
     }
     let before: Value = std::fs::read_to_string(&path)
@@ -798,7 +966,11 @@ fn detection_is_no_worse_than_recorded() {
     );
     assert!(
         better.is_empty(),
-        "detection got better: record it with DETECT_BASELINE=update\n{}",
+        "detection got better: record it with make evaluate-detection BASELINE=update\n{}",
         better.join("\n")
+    );
+    println!(
+        "No change from the results recorded ({} sheets).",
+        reports.len()
     );
 }

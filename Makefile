@@ -28,9 +28,10 @@
 #                     covered below MIN percent (80, the Sonar gate)
 #   make evaluate-detection
 #                     measure shape detection on the test sheets (tests/fixtures/detect):
-#                     print each sheet's report, and fail when a result is worse than
-#                     recorded in baseline.json (make test and the hook check that too);
-#                     BASELINE=update records the results after a change that improves them
+#                     print a summary (DETAILS=1: every shape found), and fail when a
+#                     result is worse than recorded in baseline.json (make test and the
+#                     hook check that too); BASELINE=update records the results after a
+#                     change that improves them
 #   make hooks        run fmt, clippy, tests and coverage before each git commit
 #   make pre-commit   run those checks now: clippy for Linux and Windows, tests and
 #                     coverage on Linux;
@@ -135,12 +136,19 @@ test:
 	python3 -m unittest discover -s scripts
 	python3 -m unittest discover -s plugin-sdk/python
 
-# Shape detection on the test sheets: the report of each (an ignored test), then the check
-# against the results recorded, one after the other so their output doesn't mix.
+# Shape detection on the test sheets: a summary (DETAILS=1: every shape of every sheet),
+# then the check against the results recorded.
 BASELINE ?=
+DETAILS ?=
+# cargo test's own lines, left out of what it prints.
+TEST_NOISE := -e '^running ' -e '^\.*$$' -e '^test result'
 evaluate-detection:
-	DETECT_BASELINE=$(BASELINE) $(CARGO) test --bin $(APP) template::detect::evaluation -- \
-		--include-ignored --nocapture --test-threads=1
+	@out=$$(DETECT_REPORT=$(if $(DETAILS),full) $(CARGO) test -q --bin $(APP) \
+		template::detect::evaluation::detection_report -- --ignored --nocapture); \
+		status=$$?; printf '%s\n' "$$out" | grep -v $(TEST_NOISE); exit $$status
+	@out=$$(DETECT_BASELINE=$(BASELINE) $(CARGO) test -q --bin $(APP) \
+		template::detect::evaluation::detection_is_no_worse -- --nocapture 2>&1); \
+		status=$$?; printf '%s\n' "$$out" | grep -v $(TEST_NOISE); exit $$status
 
 # Coverage of new code, as the Sonar quality gate measures it (see scripts/coverage.sh).
 MIN ?= 80
