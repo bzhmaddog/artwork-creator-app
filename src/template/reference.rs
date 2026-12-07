@@ -53,10 +53,12 @@ pub fn load(id: u64, path: &Path) -> Result<Loaded, String> {
 /// guess), else as its header says. `units` is ignored for other files.
 pub fn load_with_units(id: u64, path: &Path, units: Option<f64>) -> Result<Loaded, String> {
     let r = render(path, units)?;
-    let file = path
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // A DXF converted from a DWG is named after the DWG: the file the user chose.
+    let file = crate::template::dwg::converted_from(path).unwrap_or_else(|| {
+        path.file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     let mut l = Layer::new(
         id,
         tr!("REFERENCE_LAYER_NAME", file = file),

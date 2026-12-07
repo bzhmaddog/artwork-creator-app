@@ -21,7 +21,7 @@ const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const ODA_VERSION: &str = "ACAD2018";
 /// How the DXF is made from the DWG: part of its name in the cache, raised when that
 /// changes so that the DWGs converted before are converted again.
-const CONVERSION: &str = "2";
+const CONVERSION: &str = "3";
 /// The sections of the converted DXF left out. Nothing in them is read (the shapes are
 /// in ENTITIES and BLOCKS), and the `dxf` crate fails on what LibreDWG writes there: the
 /// visual styles' fields in OBJECTS, the preview bitmap in THUMBNAILIMAGE.
@@ -57,7 +57,8 @@ pub fn to_dxf(path: &Path) -> Result<PathBuf, String> {
         .join("dwg")
         .join(hash(&[bytes.as_slice(), CONVERSION.as_bytes()].concat()));
     let stem = path.file_stem().unwrap_or_else(|| "drawing".as_ref());
-    let dxf = dir.join(stem).with_extension("dxf");
+    // Its name and `.dxf`: `with_extension` would cut a name holding a dot.
+    let dxf = dir.join(format!("{}.dxf", stem.to_string_lossy()));
     if dxf.is_file() {
         return Ok(dxf);
     }
@@ -90,11 +91,16 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 /// The converter installed on this computer: `dwg2dxf` on the `PATH` first, then the
-/// ODA File Converter (on the `PATH`, or where its installer puts it). The file dialogs
-/// offer DWG files only when there is one.
+/// ODA File Converter (on the `PATH`, or where its installer puts it). On macOS,
+/// Homebrew's folders are looked in after the `PATH`: an app started from the Finder or
+/// the Dock doesn't have them on its `PATH`. The file dialogs offer DWG files only when
+/// there is one.
 pub fn find() -> Option<Converter> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if cfg!(target_os = "macos") {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
     find_in(&dirs, &oda_install_dirs())
 }
 
@@ -129,8 +135,8 @@ fn oda_install_dirs() -> Vec<PathBuf> {
                     .is_some_and(|n| n.to_string_lossy().starts_with("ODAFileConverter"))
             })
             .collect();
-        dirs.sort();
-        dirs.reverse();
+        // By version, the numbers in the name: as text, 25.9 would come before 25.12.
+        dirs.sort_by_key(|p| std::cmp::Reverse(version(&p.to_string_lossy())));
         dirs
     } else if cfg!(target_os = "macos") {
         vec![PathBuf::from(
@@ -139,6 +145,13 @@ fn oda_install_dirs() -> Vec<PathBuf> {
     } else {
         vec![PathBuf::from("/usr/bin")]
     }
+}
+
+/// The numbers in `name`, in order: `[25, 12, 0]` for "ODAFileConverter 25.12.0".
+fn version(name: &str) -> Vec<u64> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect()
 }
 
 /// Converts the DWG at `dwg` to the DXF `dxf` with `converter`: written to a folder of
@@ -245,12 +258,25 @@ fn without_sections(text: &[u8], names: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-/// `path` when the converter wrote a file there.
+/// `path` when the converter wrote a whole DXF there (see [complete]).
 fn written(path: PathBuf) -> Result<PathBuf, String> {
-    match std::fs::metadata(&path) {
-        Ok(m) if m.len() > 0 => Ok(path),
+    match std::fs::read(&path) {
+        Ok(text) if complete(&text) => Ok(path),
         _ => Err(tr!("DWG_NO_DXF_WRITTEN").into()),
     }
+}
+
+/// Whether the DXF `text` was written to its end, the `0`/`EOF` pair: a converter that
+/// crashed or was stopped halfway leaves the start of one, which isn't kept in the cache.
+fn complete(text: &[u8]) -> bool {
+    if text.starts_with(b"AutoCAD Binary DXF") {
+        return text.ends_with(b"EOF\0");
+    }
+    let mut lines = (text.split(|&b| b == b'\n'))
+        .map(<[u8]>::trim_ascii)
+        .filter(|l| !l.is_empty())
+        .rev();
+    lines.next() == Some(b"EOF") && lines.next() == Some(b"0")
 }
 
 #[cfg(test)]
@@ -304,6 +330,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_dxf_written_to_its_end_is_kept() {
+        assert!(complete(b"  0\r\nSECTION\r\n  0\r\nEOF\r\n"));
+        assert!(complete(b"0\nEOF\n\n"));
+        assert!(!complete(
+            b"  0\r\nSECTION\r\n  2\r\nENTITIES\r\n  0\r\nLINE\r\n"
+        ));
+        assert!(!complete(b""));
+        assert!(!complete(b"EOF\n"));
+        assert!(complete(b"AutoCAD Binary DXF\r\n\x1a\0\0\0EOF\0"));
+        assert!(!complete(b"AutoCAD Binary DXF\r\n\x1a\0\0\0"));
+    }
+
+    #[test]
+    fn the_newest_oda_converter_comes_first() {
+        let mut names = [
+            "ODAFileConverter 25.9.0",
+            "ODAFileConverter 25.12.0",
+            "ODAFileConverter 24.12.0",
+        ];
+        names.sort_by_key(|n| std::cmp::Reverse(version(n)));
+        assert_eq!(names[0], "ODAFileConverter 25.12.0");
+        assert_eq!(names[2], "ODAFileConverter 24.12.0");
+    }
+
+    #[test]
     fn a_dwg_is_known_by_its_extension() {
         assert!(is_dwg(Path::new("a/R16.DWG")));
         assert!(is_dwg(Path::new("panel.dwg")));
@@ -353,6 +404,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_dxf_cut_short_by_a_crash_is_not_kept() {
+        let dir = temp("crash");
+        let program = script(
+            &dir,
+            "dwg2dxf",
+            "printf '  0\\nSECTION\\n  2\\nENTITIES\\n' > \"$3\"; echo 'Segmentation fault' >&2; exit 139",
+        );
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "x").unwrap();
+        let dxf = dir.join("cache/abc/panel.dxf");
+        let err = convert(&Converter::LibreDwg(program), &dwg, &dxf).unwrap_err();
+        assert!(err.contains("Segmentation fault"), "{err}");
+        assert!(!dxf.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_failed_conversion_says_why_and_leaves_no_dxf() {
         let dir = temp("fail");
         let program = script(&dir, "dwg2dxf", "echo 'ERROR 0x800' >&2; exit 2");
@@ -374,9 +442,9 @@ mod tests {
 cp "$1/$7" "$2/in.dxf""#;
         let program = script(&dir, "ODAFileConverter", body);
         let dwg = dir.join("R16 face.dwg");
-        std::fs::write(&dwg, "drawing").unwrap();
+        std::fs::write(&dwg, "drawing\n0\nEOF\n").unwrap();
         let dxf = dir.join("cache/abc/R16 face.dxf");
         convert(&Converter::Oda(program), &dwg, &dxf).unwrap();
-        assert_eq!(std::fs::read_to_string(&dxf).unwrap(), "drawing");
+        assert_eq!(std::fs::read_to_string(&dxf).unwrap(), "drawing\n0\nEOF\n");
     }
 }
