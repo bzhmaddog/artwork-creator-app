@@ -4,6 +4,7 @@ mod dialogs;
 mod file;
 mod output;
 mod panels;
+mod preferences;
 mod project_template;
 mod template_edit;
 mod template_import;
@@ -245,8 +246,10 @@ pub struct ArtworkApp {
     /// The plugins' generation (see `Registry::generation`) the project's plugin
     /// versions were last brought up to.
     plugin_generation: usize,
-    /// Which new versions of the app to tell about (Help > Update channel).
+    /// Which new versions of the app to tell about (Edit > Preferences).
     update_channel: version_check::Channel,
+    /// Edit > Preferences, while open.
+    preferences: Option<preferences::Preferences>,
     /// Looking for a newer version of the app, from the start (or a change of channel)
     /// until it's done.
     version_check: Option<JoinHandle<Option<String>>>,
@@ -372,6 +375,8 @@ struct TemplateEditing {
     ask_keep_reference: bool,
     /// Import shapes asks the units of a DXF that doesn't say them before reading it.
     ask_units: Option<template_edit::UnitsAsk>,
+    /// A DWG chosen, waiting for the converter to use, several being installed.
+    ask_converter: Option<template_edit::ConverterAsk>,
     /// Center the panel asks which path of the drawing reference is the panel.
     center_pick: Option<template_edit::OutlinePick>,
     /// An outline group of several shapes (an older template's, or an SVG file's): which
@@ -437,6 +442,16 @@ impl ArtworkApp {
         let language = i18n::Preference::load(cc.storage);
         let update_channel = version_check::Channel::load(cc.storage);
         i18n::set(language.language());
+        crate::template::dwg::set_chosen(
+            cc.storage
+                .and_then(|s| eframe::get_value(s, preferences::DWG_CONVERTER_KEY))
+                .flatten(),
+        );
+        crate::template::dwg::set_preferred(
+            cc.storage
+                .and_then(|s| eframe::get_value(s, preferences::DWG_PREFERRED_KEY))
+                .flatten(),
+        );
         let templates_dir = template::templates_dir();
         let user_templates_dir = template::user_templates_dir();
         let installed_templates_dir = template::installed_templates_dir();
@@ -525,6 +540,7 @@ impl ArtworkApp {
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
+            preferences: None,
             version_check: version_check::start(update_channel),
             plugin_check: crate::ui::plugins::check_updates(),
             plugin_updates: None,
@@ -775,6 +791,16 @@ impl eframe::App for ArtworkApp {
         self.recent.save(storage);
         self.language.save(storage);
         self.update_channel.save(storage);
+        eframe::set_value(
+            storage,
+            preferences::DWG_CONVERTER_KEY,
+            &crate::template::dwg::chosen(),
+        );
+        eframe::set_value(
+            storage,
+            preferences::DWG_PREFERRED_KEY,
+            &crate::template::dwg::preferred(),
+        );
         self.panels.save(storage);
         self.shortcuts.save(storage);
         self.save_settings(storage);
@@ -977,6 +1003,8 @@ impl eframe::App for ArtworkApp {
         self.detect_progress_window(&ctx);
         self.dwg_progress_window(&ctx);
         self.template_load_window(&ctx);
+        // Under the file dialog it opens to choose the DWG converter.
+        self.preferences_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);
         }
@@ -1006,6 +1034,7 @@ impl eframe::App for ArtworkApp {
         self.template_reference_size_modal(&ctx);
         self.template_keep_reference_modal(&ctx);
         self.template_units_modal(&ctx);
+        self.dwg_converter_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
         self.template_center_pick_bar(&ctx, typing);

@@ -17,7 +17,8 @@ const URL_WIDTH: f32 = 420.0;
 /// Width of the drop-down of repositories.
 const SOURCE_WIDTH: f32 = 260.0;
 
-/// A manager's title, with the cross closing it at the right; whether it was clicked.
+/// A manager's (or Preferences') title, with the cross closing it at the right; whether it
+/// was clicked.
 pub fn title_bar(ui: &mut Ui, title: &str) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {

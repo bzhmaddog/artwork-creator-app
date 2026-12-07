@@ -1,10 +1,12 @@
 //! DWG drawings (AutoCAD's own format), read through a converter installed apart from
 //! the app: LibreDWG's `dwg2dxf` or the ODA File Converter. The app doesn't ship one: the
-//! file dialogs offer DWG files only when one is found (see [find]). The app doesn't read
-//! DWG itself: the converter turns the file into a DXF, which is then read as any DXF.
+//! file dialogs offer DWG files only when one is found (see [find]), or was chosen in
+//! Preferences. The app doesn't read DWG itself: the converter turns the file into a DXF,
+//! which is then read as any DXF.
 //!
-//! The DXF is written to the `dwg` folder of the cache, named by the SHA-256 of the DWG
-//! and [CONVERSION] (so a file converted once isn't converted again) and by the DWG's own
+//! The DXF is written to the `dwg` folder of the cache, named by the SHA-256 of the DWG,
+//! [CONVERSION] and the converter (so a file converted once by a converter isn't converted
+//! again by it, while the other converter makes a DXF of its own) and by the DWG's own
 //! name (the dialogs show the DWG's: see [converted_from]). Its OBJECTS and
 //! THUMBNAILIMAGE sections are left out (see [DROPPED_SECTIONS]).
 //!
@@ -45,27 +47,111 @@ pub enum Converter {
     Oda(PathBuf),
 }
 
+impl Converter {
+    /// Where the program is.
+    pub fn path(&self) -> &Path {
+        match self {
+            Converter::LibreDwg(p) | Converter::Oda(p) => p,
+        }
+    }
+
+    /// What it is, in the name of the DXFs it makes in the cache and in the preferences
+    /// (see [set_preferred]); stays the same across versions.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Converter::LibreDwg(_) => "libredwg",
+            Converter::Oda(_) => "oda",
+        }
+    }
+
+    /// Its name, as Preferences shows it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Converter::LibreDwg(_) => "LibreDWG dwg2dxf",
+            Converter::Oda(_) => "ODA File Converter",
+        }
+    }
+}
+
+/// The converter the user chose in Preferences, if any: used before the ones [find]
+/// looks for. Set at startup from the saved preferences, and when it is changed.
+static CHOSEN: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// The kind of converter preferred in Preferences (a [Converter::id]), if any: first of
+/// those found (see [all_installed]).
+static PREFERRED: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Sets the kind of converter preferred, by its [Converter::id] (`None`: dwg2dxf first).
+pub fn set_preferred(id: Option<String>) {
+    *PREFERRED.write().unwrap_or_else(|e| e.into_inner()) = id;
+}
+
+/// The kind of converter preferred in Preferences, if any.
+pub fn preferred() -> Option<String> {
+    PREFERRED.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// `all` with the converter of kind `preferred` first, the others in their order.
+fn preferred_first(mut all: Vec<Converter>, preferred: Option<&str>) -> Vec<Converter> {
+    all.sort_by_key(|c| Some(c.id()) != preferred);
+    all
+}
+
+/// Sets the converter chosen in Preferences (`None`: find one, see [find]).
+pub fn set_chosen(path: Option<PathBuf>) {
+    *CHOSEN.write().unwrap_or_else(|e| e.into_inner()) = path;
+}
+
+/// The converter chosen in Preferences, if any, whether or not it is still there.
+pub fn chosen() -> Option<PathBuf> {
+    CHOSEN.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The converter the program at `path` is, told by its name (`dwg2dxf` or
+/// `ODAFileConverter`, any case, with any suffix such as `.exe`); `None` for any other
+/// program, or when there is no file there. On macOS, the ODA File Converter's app bundle
+/// stands for the program inside it.
+pub fn converter_at(path: &Path) -> Option<Converter> {
+    let name = path.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let program = if path.is_dir() {
+        // An app bundle: `ODAFileConverter.app/Contents/MacOS/ODAFileConverter`.
+        path.join("Contents").join("MacOS").join(path.file_stem()?)
+    } else {
+        path.to_path_buf()
+    };
+    if !program.is_file() {
+        return None;
+    }
+    if name.starts_with("dwg2dxf") {
+        Some(Converter::LibreDwg(program))
+    } else if name.starts_with("odafileconverter") {
+        Some(Converter::Oda(program))
+    } else {
+        None
+    }
+}
+
 /// Whether `path` is a DWG file, by its extension.
 pub fn is_dwg(path: &Path) -> bool {
     path.extension()
         .is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))
 }
 
-/// The DXF the DWG at `path` converts to (see the module's doc), converted now unless
-/// it was before, saying so in `progress` and stopped when it is canceled (the result is
-/// then of no use). Fails when no converter is installed, or it can't convert the file.
-pub fn to_dxf(path: &Path, progress: &Progress) -> Result<PathBuf, String> {
-    to_dxf_with(path, progress, find)
-}
-
-/// As [to_dxf], converted with the converter `find` returns (looked for only when the
-/// DWG wasn't converted before).
-fn to_dxf_with(
+/// The DXF the DWG at `path` converts to with `converter` (else the one [find] finds),
+/// see the module's doc: converted now unless it was before by that converter, saying so
+/// in `progress` and stopped when it is canceled (the result is then of no use). Fails
+/// when no converter is installed, or it can't convert the file.
+pub fn to_dxf(
     path: &Path,
     progress: &Progress,
-    find: impl FnOnce() -> Option<Converter>,
+    converter: Option<Converter>,
 ) -> Result<PathBuf, String> {
-    progress.set(tr!("DWG_CONVERTING"), 0.0);
+    to_dxf_with(path, progress, || converter.or_else(find))
+}
+
+/// Where the DXF `converter` makes of the DWG at `path` is kept in the cache (see the
+/// module's doc), whether or not it is there yet.
+fn dxf_path(path: &Path, converter: &Converter) -> Result<PathBuf, String> {
     let cannot_open =
         |e: &dyn std::fmt::Display| tr!("CANNOT_OPEN_FILE", path = path.display(), e = e);
     let size = std::fs::metadata(path).map_err(|e| cannot_open(&e))?.len();
@@ -76,14 +162,29 @@ fn to_dxf_with(
     let dir = crate::cache_dir()
         .ok_or_else(|| cannot_open(&"no cache folder"))?
         .join("dwg")
-        .join(hash(&[bytes.as_slice(), CONVERSION.as_bytes()].concat()));
+        .join(hash(&cache_key(&bytes, converter)));
     let stem = path.file_stem().unwrap_or_else(|| "drawing".as_ref());
     // Its name and `.dxf`: `with_extension` would cut a name holding a dot.
-    let dxf = dir.join(format!("{}.dxf", stem.to_string_lossy()));
+    Ok(dir.join(format!("{}.dxf", stem.to_string_lossy())))
+}
+
+/// What the name of the DXF `converter` makes of the DWG `bytes` is the hash of.
+fn cache_key(bytes: &[u8], converter: &Converter) -> Vec<u8> {
+    [bytes, CONVERSION.as_bytes(), converter.id().as_bytes()].concat()
+}
+
+/// As [to_dxf], converted with the converter `find` returns.
+fn to_dxf_with(
+    path: &Path,
+    progress: &Progress,
+    find: impl FnOnce() -> Option<Converter>,
+) -> Result<PathBuf, String> {
+    progress.set(tr!("DWG_CONVERTING"), 0.0);
+    let converter = find().ok_or_else(|| tr!("DWG_CONVERTER_MISSING"))?;
+    let dxf = dxf_path(path, &converter)?;
     if dxf.is_file() {
         return Ok(dxf);
     }
-    let converter = find().ok_or_else(|| tr!("DWG_CONVERTER_MISSING"))?;
     convert(&converter, path, &dxf, progress, TIME_LIMIT).map_err(|e| {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         tr!("DWG_NOT_CONVERTED", file = file, e = e)
@@ -111,12 +212,31 @@ fn hash(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The converter installed on this computer: `dwg2dxf` on the `PATH` first, then the
-/// ODA File Converter (on the `PATH`, or where its installer puts it). On macOS,
-/// Homebrew's folders are looked in after the `PATH`: an app started from the Finder or
-/// the Dock doesn't have them on its `PATH`. The file dialogs offer DWG files only when
+/// The converter to use: the one chosen in Preferences (see [set_chosen]) while it is
+/// there, else the one [find_installed] finds. The file dialogs offer DWG files only when
 /// there is one.
 pub fn find() -> Option<Converter> {
+    find_with(chosen().as_deref(), find_installed)
+}
+
+/// As [find], with `chosen` as the converter chosen and `installed` looking for one.
+fn find_with(
+    chosen: Option<&Path>,
+    installed: impl FnOnce() -> Option<Converter>,
+) -> Option<Converter> {
+    chosen.and_then(converter_at).or_else(installed)
+}
+
+/// The converter installed on this computer: the first of [all_installed].
+pub fn find_installed() -> Option<Converter> {
+    all_installed().into_iter().next()
+}
+
+/// The converters installed on this computer, one of each kind at most, the one preferred
+/// in Preferences first (see [set_preferred]), else `dwg2dxf` on the `PATH` first, then
+/// the ODA File Converter (on the `PATH`, or where its installer puts it). On macOS, Homebrew's folders are looked in after the `PATH`: an app started
+/// from the Finder or the Dock doesn't have them on its `PATH`.
+pub fn all_installed() -> Vec<Converter> {
     #[cfg(target_os = "macos")]
     const HOMEBREW: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
     #[cfg(not(target_os = "macos"))]
@@ -125,19 +245,19 @@ pub fn find() -> Option<Converter> {
     let dirs: Vec<PathBuf> = (std::env::split_paths(&path))
         .chain(HOMEBREW.iter().map(PathBuf::from))
         .collect();
-    find_in(&dirs, &oda_install_dirs())
+    preferred_first(all_in(&dirs, &oda_install_dirs()), preferred().as_deref())
 }
 
-/// As [find], looking for the programs in `dirs`, then for the ODA File Converter in
-/// `oda_dirs` too.
-fn find_in(dirs: &[PathBuf], oda_dirs: &[PathBuf]) -> Option<Converter> {
+/// As [all_installed], looking for the programs in `dirs`, then for the ODA File
+/// Converter in `oda_dirs` too.
+fn all_in(dirs: &[PathBuf], oda_dirs: &[PathBuf]) -> Vec<Converter> {
     let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let on =
         |dirs: &[PathBuf], name: &str| dirs.iter().map(|d| d.join(exe(name))).find(|p| p.is_file());
-    if let Some(p) = on(dirs, "dwg2dxf") {
-        return Some(Converter::LibreDwg(p));
-    }
-    (on(dirs, "ODAFileConverter").or_else(|| on(oda_dirs, "ODAFileConverter"))).map(Converter::Oda)
+    let libre = on(dirs, "dwg2dxf").map(Converter::LibreDwg);
+    let oda = (on(dirs, "ODAFileConverter").or_else(|| on(oda_dirs, "ODAFileConverter")))
+        .map(Converter::Oda);
+    libre.into_iter().chain(oda).collect()
 }
 
 /// Where the ODA File Converter's installer puts it: on Windows a folder per version in
@@ -397,6 +517,95 @@ mod tests {
     }
 
     #[test]
+    fn a_converter_is_told_by_its_name() {
+        let dir = temp("chosen");
+        let file = |name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, "").unwrap();
+            p
+        };
+        let libre = file("dwg2dxf");
+        let libre_exe = file("DWG2DXF.exe");
+        let oda = file("ODAFileConverter");
+        let other = file("inkscape");
+        assert_eq!(
+            converter_at(&libre),
+            Some(Converter::LibreDwg(libre.clone()))
+        );
+        assert_eq!(
+            converter_at(&libre_exe),
+            Some(Converter::LibreDwg(libre_exe))
+        );
+        assert_eq!(converter_at(&oda), Some(Converter::Oda(oda.clone())));
+        assert_eq!(converter_at(&other), None);
+        // Not there (any longer).
+        assert_eq!(converter_at(&dir.join("dwg2dxf-gone")), None);
+        // An app bundle stands for the program inside it.
+        let bundle = dir.join("ODAFileConverter.app");
+        let inside = bundle.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&inside).unwrap();
+        let program = inside.join("ODAFileConverter");
+        std::fs::write(&program, "").unwrap();
+        assert_eq!(converter_at(&bundle), Some(Converter::Oda(program)));
+        assert_eq!(Converter::Oda(oda.clone()).path(), oda.as_path());
+        assert_eq!(
+            Converter::LibreDwg(libre.clone()).name(),
+            "LibreDWG dwg2dxf"
+        );
+        assert_eq!(Converter::Oda(oda.clone()).name(), "ODA File Converter");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_converter_chosen_comes_before_the_one_installed() {
+        let dir = temp("find_with");
+        let chosen = dir.join("ODAFileConverter");
+        std::fs::write(&chosen, "").unwrap();
+        let installed = || Some(Converter::LibreDwg(PathBuf::from("/usr/bin/dwg2dxf")));
+        assert_eq!(
+            find_with(Some(&chosen), installed),
+            Some(Converter::Oda(chosen.clone()))
+        );
+        // Not chosen, or no longer there: the one installed.
+        assert_eq!(find_with(None, installed), installed());
+        let gone = dir.join("dwg2dxf");
+        assert_eq!(find_with(Some(&gone), installed), installed());
+        assert_eq!(find_with(Some(&gone), || None), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_converter_preferred_comes_first() {
+        let libre = Converter::LibreDwg(PathBuf::from("/usr/bin/dwg2dxf"));
+        let oda = Converter::Oda(PathBuf::from("/usr/bin/ODAFileConverter"));
+        let both = || vec![libre.clone(), oda.clone()];
+        assert_eq!(preferred_first(both(), None), both());
+        assert_eq!(preferred_first(both(), Some("libredwg")), both());
+        assert_eq!(
+            preferred_first(both(), Some("oda")),
+            vec![oda.clone(), libre.clone()]
+        );
+        // Preferred but not installed: the others in their order.
+        assert_eq!(
+            preferred_first(vec![libre.clone()], Some("oda")),
+            vec![libre]
+        );
+        assert_eq!(oda.id(), "oda");
+        let before = preferred();
+        set_preferred(Some("oda".to_owned()));
+        assert_eq!(preferred().as_deref(), Some("oda"));
+        set_preferred(before);
+    }
+
+    #[test]
+    fn the_converter_chosen_is_kept() {
+        let before = chosen();
+        set_chosen(Some(PathBuf::from("/opt/dwg2dxf")));
+        assert_eq!(chosen(), Some(PathBuf::from("/opt/dwg2dxf")));
+        set_chosen(before);
+    }
+
+    #[test]
     fn the_sections_dropped_are_left_out_whole() {
         let dxf = b"  0\r\nSECTION\r\n  2\r\nENTITIES\r\n  0\r\nLINE\r\n  1\r\nOBJECTS\r\n  0\r\nENDSEC\r\n\
   0\r\nSECTION\r\n  2\r\nOBJECTS\r\n  0\r\nVISUALSTYLE\r\n 74\r\n     0\r\n  0\r\nENDSEC\r\n\
@@ -457,6 +666,11 @@ mod tests {
         assert!(!is_dwg(Path::new("dwg")));
     }
 
+    /// The first of [all_in], as [find_installed] takes it.
+    fn find_in(dirs: &[PathBuf], oda_dirs: &[PathBuf]) -> Option<Converter> {
+        all_in(dirs, oda_dirs).into_iter().next()
+    }
+
     #[test]
     fn dwg2dxf_is_preferred_to_the_oda_converter() {
         let dir = temp("find");
@@ -472,11 +686,14 @@ mod tests {
         let oda = Converter::Oda(b.join(exe("ODAFileConverter")));
         assert_eq!(
             find_in(std::slice::from_ref(&a), std::slice::from_ref(&b)),
-            Some(oda)
+            Some(oda.clone())
         );
         std::fs::write(a.join(exe("dwg2dxf")), "").unwrap();
         let libre = Converter::LibreDwg(a.join(exe("dwg2dxf")));
-        assert_eq!(find_in(&[a], &[b]), Some(libre));
+        let (a, b) = (std::slice::from_ref(&a), std::slice::from_ref(&b));
+        assert_eq!(find_in(a, b), Some(libre.clone()));
+        // Both listed, dwg2dxf first.
+        assert_eq!(all_in(a, b), vec![libre, oda]);
     }
 
     #[cfg(unix)]
@@ -613,9 +830,10 @@ cp "$1/$7" "$2/in.dxf""#;
     #[test]
     fn a_dwg_that_cannot_be_read_says_so() {
         let dir = temp("unreadable");
-        let none = || None;
+        // A converter that would fail if it ran: the file is read first.
+        let none = || Some(Converter::LibreDwg(dir.join("not-run")));
         let missing = to_dxf_with(&dir.join("missing.dwg"), &Progress::default(), none);
-        assert!(missing.is_err());
+        assert!(missing.unwrap_err().contains("missing.dwg"));
         // Too large: its size is read, not its content (a sparse file).
         let big = dir.join("big.dwg");
         let f = std::fs::File::create(&big).unwrap();
@@ -642,12 +860,20 @@ cp "$1/$7" "$2/in.dxf""#;
         let content = "converted before";
         std::fs::write(&dwg, content).unwrap();
         let folder = crate::cache_dir().unwrap().join("dwg");
-        let dxf = (folder.join(hash(&[content.as_bytes(), CONVERSION.as_bytes()].concat())))
-            .join("R16 face.dxf");
+        // Converted before by dwg2dxf: a program that would fail if it ran.
+        let libre = Converter::LibreDwg(dir.join("not-run"));
+        let key = cache_key(content.as_bytes(), &libre);
+        let dxf = folder.join(hash(&key)).join("R16 face.dxf");
         std::fs::create_dir_all(dxf.parent().unwrap()).unwrap();
         std::fs::write(&dxf, "0\nEOF\n").unwrap();
-        let found = to_dxf_with(&dwg, &Progress::default(), || panic!("looked for"));
+        let found = to_dxf_with(&dwg, &Progress::default(), || Some(libre.clone()));
         assert_eq!(found.unwrap(), dxf);
+        // The ODA File Converter makes a DXF of its own, not the one dwg2dxf made.
+        let oda = Converter::Oda(dir.join("not-run"));
+        let theirs = dxf_path(&dwg, &oda).unwrap();
+        assert_ne!(theirs, dxf);
+        assert_eq!(theirs.file_name(), dxf.file_name());
+        assert!(to_dxf_with(&dwg, &Progress::default(), || Some(oda)).is_err());
     }
 
     #[test]

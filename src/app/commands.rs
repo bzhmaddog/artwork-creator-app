@@ -44,9 +44,6 @@ impl ArtworkApp {
                 if item(ui, tr!("SAVE_PROJECT_AS"), Command::SaveAs) {
                     self.save_project(&ctx, true);
                 }
-                ui.menu_button(tr!("MENU_AUTOSAVE"), |ui| self.autosave_menu(ui))
-                    .response
-                    .on_hover_text(tr!("AUTOSAVE_HINT"));
                 ui.separator();
                 // While a template is edited, Export... exports it as a zip.
                 let export = if editing {
@@ -121,21 +118,14 @@ impl ArtworkApp {
                 {
                     self.dirty |= layers::delete(&mut self.doc, &mut self.selected);
                 }
+                ui.separator();
+                let c = Command::Preferences;
+                if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
+                    self.open_preferences();
+                }
             });
             ui.menu_button(tr!("MENU_VIEW"), |ui| {
-                let keys = self.shortcuts.texts(ui.ctx());
                 ui.menu_button(tr!("MENU_PANELS"), |ui| self.panels_menu(ui));
-                ui.menu_button(tr!("MENU_THEME"), crate::ui::theme::menu);
-                ui.menu_button(tr!("MENU_LANGUAGE"), |ui| {
-                    i18n::menu(ui, &mut self.language)
-                });
-                let entry = menu_entry(
-                    tr!("MENU_KEYBOARD_SHORTCUTS"),
-                    keys.get(&Command::KeyboardShortcuts),
-                );
-                if ui.add(entry).clicked() {
-                    self.open_shortcuts();
-                }
             });
             ui.menu_button(tr!("MENU_TOOLS"), |ui| {
                 let keys = self.shortcuts.texts(ui.ctx());
@@ -197,10 +187,6 @@ impl ArtworkApp {
                 let entry = menu_entry(tr!("MENU_ABOUT"), keys.get(&Command::About));
                 if ui.add(entry).clicked() {
                     self.about = true;
-                }
-                // A change of channel looks again right away.
-                if version_check::help_menu(ui, &mut self.update_channel) {
-                    self.version_check = version_check::start(self.update_channel);
                 }
             });
         });
@@ -450,6 +436,7 @@ impl ArtworkApp {
             Command::LockGuides => self.canvas.lock_guides ^= true,
             Command::ClearGuides => self.dirty |= canvas::clear_guides(&mut self.doc),
             Command::KeyboardShortcuts => self.open_shortcuts(),
+            Command::Preferences => self.open_preferences(),
             Command::NewTemplate => self.new_template(),
             Command::ImportTemplate => self.pick_template_archive(ctx),
             Command::EditTemplate => self.edit_template(None),

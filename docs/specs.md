@@ -9,6 +9,7 @@ When a feature is added or changed, describe it here, in the section it belongs 
 
 - [Overview](#overview)
 - [Window and workspace](#window-and-workspace)
+- [Preferences](#preferences)
 - [Projects](#projects)
 - [Page](#page)
 - [Templates](#templates)
@@ -48,21 +49,19 @@ artwork is clipped to the panel's trim line and left blank in the holes.
 
 ### Menus
 
-- **File**: New, Open…, Open Recent (with **Clear list**), Save, Save As…, Autosave,
+- **File**: New, Open…, Open Recent (with **Clear list**), Save, Save As…,
   Export…, Print…, Quit. While a template is edited, only Save (the template), Export
   template… (it, as a zip: see [Importing and exporting
   templates](#importing-and-exporting-templates)) and Quit work.
-- **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete.
-- **View**: Panels (show or hide each panel, reset the layout), Theme (System, Light,
-  Dark), Language, Keyboard shortcuts….
+- **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete; Preferences… (see
+  [Preferences](#preferences)).
+- **View**: Panels (show or hide each panel, reset the layout).
 - **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
   [Template repositories](#template-repositories)), New template, Edit
   template…, Delete template…, Compare with source, and
   **Rescan templates** (looks again for templates added, changed or removed on disk);
   **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
-- **Help**: About Artwork Creator (version and build date); Update channel, which new
-  versions of the app to tell about (Stable or Development, see "At startup" below; not in
-  the Microsoft Store package).
+- **Help**: About Artwork Creator (version and build date).
 
 Menu entries show their current keyboard shortcut.
 
@@ -98,8 +97,8 @@ panel (the template editor adds Template properties and Checklist).
 
 ### Theme
 
-**View > Theme**: System (follows the operating system's light or dark setting), Light or
-Dark. On Linux under X11 or WSLg, the system setting is read from the XDG desktop portal,
+**Theme** in [Preferences](#preferences): System (follows the operating system's light or
+dark setting), Light or Dark. On Linux under X11 or WSLg, the system setting is read from the XDG desktop portal,
 then GNOME's settings.
 
 ### Status bar
@@ -133,6 +132,33 @@ filter, Ctrl+click to select several files. Saving over an existing file asks fi
 A dialog's buttons sit at the right of its bottom row, the main one rightmost and Cancel on
 its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warning).
 
+## Preferences
+
+**Edit > Preferences…** (Ctrl+,) holds the app's own settings, the same for every project
+and kept between sessions. A change takes effect at once; the cross at the right of the
+title closes the window.
+
+- **Theme**: System, Light or Dark (see [Theme](#theme)).
+- **Language**: System, or a language (see [Languages](#languages)).
+- **Autosave**: how often a copy of unsaved changes is kept, or Off (see [Autosave and
+  crash recovery](#autosave-and-crash-recovery)).
+- **Update channel**: which new versions of the app to tell about at startup, Stable or
+  Development (pre-releases too); see "At startup" in [Plugins](#plugins). Not in the
+  Microsoft Store package, which the Store updates.
+- **Keyboard shortcuts**: **Change...** opens the Keyboard shortcuts window (see
+  [Keyboard shortcuts](#keyboard-shortcuts)), closing Preferences.
+- **DWG converter**: the converter DWG files are opened with (see [DWG files](#dwg-files)),
+  its label's tooltip saying why one is needed: its name, "(chosen)" or "(found automatically)", and where it is. **Choose...** picks its
+  program (on Windows an `.exe`; on macOS the ODA File Converter's app will do), told by
+  its name: `dwg2dxf` or `ODAFileConverter`; any other program is refused with a
+  message. **Find automatically** (when one was chosen) forgets it and looks for one
+  installed. A converter chosen that is no longer there is said in a warning, and the one
+  found, if any, is used meanwhile. When none is found, a callout says what to install.
+- **Preferred converter** (shown when both converters are installed): the one picked first
+  when a DWG asks which converter to use, and the one used when it doesn't ask (a
+  converter is chosen above). dwg2dxf until another is preferred. Unlike **Choose...**,
+  it doesn't stop the question.
+
 ## Projects
 
 - A project is saved as a single `.artwork` file (a zip archive) holding the project, all
@@ -153,8 +179,8 @@ its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warn
 
 ### Autosave and crash recovery
 
-- While a project has unsaved changes, a copy of it is kept every 2 minutes (**File >
-  Autosave**: off, or every 1 to 30 minutes) in the app's data folder, never in the
+- While a project has unsaved changes, a copy of it is kept every 2 minutes (**Autosave**
+  in [Preferences](#preferences): off, or every 1 to 30 minutes) in the app's data folder, never in the
   project file.
 - If the app closes unexpectedly (a crash, a plugin failing), the next start offers the
   copy back: **Recover** opens it as the project it came from, with its changes unsaved;
@@ -732,13 +758,17 @@ stays).
   or a DWG when a converter is installed (converted to a DXF first, see
   [DWG files](#dwg-files)).
   A DXF that doesn't say its units (as AutoCAD R14 and older files don't) is asked about
-  first, in a dialog: "{file} doesn't say its units", **Millimeters** or **Inches** as
-  radio buttons, the guess from its size selected and said under it (millimeters when it
+  first, in a dialog: "{file} doesn't say its units", "Which units give the panel its real
+  size?", **Millimeters** or **Inches** as radio buttons, each with the size the drawing
+  has in them under it ("Size: 297 × 197 mm"; in meters from 1 m), the guess from its
+  size selected and its size said to be "the likelier for a panel" (millimeters when it
   would be over 1 m wide or tall in inches, else inches), then **Import**, or **Cancel**
   (Esc too), which imports nothing. So is one whose header says inches but that would be
   over 1 m wide or tall in them (drawn in millimeters in a drawing set to inches, as a
-  DWG made from an imperial template often is): "{file} says it is drawn in inches, which
-  would make it {w} × {h} m", **Millimeters** guessed. It needs no
+  DWG made from an imperial template often is): "{file} says it is drawn in inches", then
+  why that is doubted ("In inches, though, it would be far too large for a panel: drawings
+  made from an imperial template often say inches while being drawn in millimeters."),
+  **Millimeters** guessed. It needs no
   reference. Its closed paths are read, filled or stroked; lines that don't close, text
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
@@ -799,18 +829,28 @@ stays).
 ### DWG files
 
 A DWG (AutoCAD's own format) is taken wherever a DXF is: as the reference, and by
-**Import shapes**, when a converter is installed on the computer. The app doesn't read
-DWG itself, nor ship a converter: the converter turns the file into a DXF, which is then
-read as any DXF (its units asked about as a DXF's are). The converter is LibreDWG's
-`dwg2dxf` on the `PATH` (on macOS, in Homebrew's folders too), else the ODA File
-Converter (on the `PATH`, or where its installer puts it, the newest version first). The
+**Import shapes**, when a converter is installed on the computer. DWG is closed (no
+published specification) and changes with AutoCAD's versions, while DXF is the open format
+CAD programs exchange drawings in: so the app doesn't read DWG itself, nor ship a converter: the converter turns the file into a DXF, which is then
+read as any DXF (its units asked about as a DXF's are). The converter is the one chosen in
+[Preferences](#preferences) while it is there, else LibreDWG's `dwg2dxf` on the `PATH`
+(on macOS, in Homebrew's folders too), else the ODA File Converter (on the `PATH`, or
+where its installer puts it, the newest version first). When none was chosen and both are
+installed, a DWG that needs converting asks first which converter to use ("Which converter
+should convert R16.dwg?", under it why a DWG is converted, each converter by its name with its path under it, the preferred converter picked (see
+[Preferences](#preferences); dwg2dxf when none is preferred), then
+**Convert** and Cancel); **Remember my choice** keeps the one picked as the converter
+chosen in Preferences, so the question isn't asked again. It is asked for a DWG converted
+before too, so that it can be imported again with the other converter (the one used
+before gives its DXF back at once). The
 file dialogs of **Choose...** (Reference) and **Import shapes...** offer DWG files ("DXF,
 DWG, SVG, PNG, JPEG, PDF") only when one is found, looked for each time a dialog opens,
 so one installed while the app runs is found. The conversion runs in the background, with
 a progress window as an export has ("Converting R16.dwg", the time taken and Cancel); a
 converter still running after 2 minutes has hung, and is stopped. The DXF is kept in the
-cache's `dwg` folder, named by the DWG's SHA-256 and its own name (`R16.dxf` for
-`R16.dwg`), and a DWG converted once isn't converted again; a DXF the converter didn't
+cache's `dwg` folder, named by the SHA-256 of the DWG and the converter, and by the DWG's
+own name (`R16.dxf` for `R16.dwg`): a DWG converted once by a converter isn't converted
+again by it, and each converter's DXF is kept apart; a DXF the converter didn't
 write to its end (it crashed or was stopped) isn't kept. The reference's copy in the
 template folder is that DXF. The dialogs asked about it as it is chosen (its units,
 keeping it as the reference after Import shapes) name the DWG, the file the user chose.
@@ -1527,8 +1567,8 @@ look there, so `make run` finds the `plugins` folder of the repository.
   folder that other users can write to), as the system would give the one already loaded
   from that path.
 - **At startup**, the app also looks for a newer version of itself: the latest release's version,
-  which the project's web page publishes with the download page. **Help > Update channel**
-  chooses which: **Stable** (the default), the latest release that isn't a pre-release, in
+  which the project's web page publishes with the download page. **Update channel** in
+  [Preferences](#preferences) chooses which: **Stable** (the default), the latest release that isn't a pre-release, in
   https://bzhmaddog.github.io/artwork-creator-app/version.json; or **Development
   (pre-releases too)**, the latest release, in
   https://bzhmaddog.github.io/artwork-creator-app/version-dev.json. The channel is kept
@@ -1812,7 +1852,9 @@ panel's settings.
 
 ## Keyboard shortcuts
 
-The keys of the commands can be changed in **View > Keyboard shortcuts**:
+The keys of the commands can be changed in **Edit > Preferences**, **Keyboard shortcuts**
+(**Change...**), or with the Keyboard shortcuts command's key, which it has none of by
+default:
 
 - Click a command's key and press the new one (Esc to keep it), **+** to give it another
   one, and right-click a key to remove it; the trash at the end of the row removes them
@@ -1837,6 +1879,7 @@ The default keys:
 | New / Open / Save project | Ctrl+N / Ctrl+O / Ctrl+S |
 | Export | Ctrl+E |
 | Print | Ctrl+P |
+| Preferences | Ctrl+, |
 | Undo / Redo | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
 | Add an image layer | Ctrl+I, or drop image files on the window |
 | Add a text layer | Ctrl+T |
@@ -1896,4 +1939,4 @@ Modifier keys while dragging on the canvas: **Shift** (free scaling, 15° steps)
 ## Languages
 
 English (US and UK) and French (France) interface. It follows the system language by
-default; choose another in **View > Language**.
+default; choose another in **Language** in [Preferences](#preferences).
