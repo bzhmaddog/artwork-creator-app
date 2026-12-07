@@ -648,4 +648,98 @@ mod tests {
         assert_eq!(autosave_label(1), "Every minute");
         assert_eq!(autosave_label(30), "Every 30 minutes");
     }
+
+    /// The window as the app shows it, while the converter chosen is the program's.
+    mod in_the_app {
+        use super::super::*;
+        use crate::app::testing::{click, escape, settle};
+        use crate::ui::shortcuts::Command;
+
+        fn lock() -> std::sync::MutexGuard<'static, ()> {
+            (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner())
+        }
+
+        #[test]
+        fn its_command_opens_it_and_escape_closes_it() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            app.run_command(&ctx, Command::Preferences);
+            let texts = settle(&ctx, |ctx| app.preferences_window(ctx));
+            assert!(texts.iter().any(|(t, _)| t == tr!("PREFERENCES_TITLE")));
+            escape(&ctx, |ctx| app.preferences_window(ctx));
+            assert!(app.preferences.is_none());
+        }
+
+        #[test]
+        fn change_opens_the_keyboard_shortcuts_in_its_place() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            app.open_preferences();
+            click(&ctx, tr!("CHANGE_KEYBOARD_SHORTCUTS"), |ctx| {
+                app.preferences_window(ctx)
+            });
+            assert!(app.preferences.is_none());
+            assert!(app.shortcuts_editor.is_some());
+        }
+
+        #[test]
+        fn choose_opens_a_file_dialog_and_hides_the_window_meanwhile() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            app.open_preferences();
+            click(&ctx, tr!("CHOOSE_DWG_CONVERTER"), |ctx| {
+                app.preferences_window(ctx)
+            });
+            assert!(app.browser.is_open());
+            let texts = settle(&ctx, |ctx| app.preferences_window(ctx));
+            assert!(!texts.iter().any(|(t, _)| t == tr!("PREFERENCES_TITLE")));
+            assert!(app.preferences.is_some(), "still open, under the dialog");
+        }
+
+        #[test]
+        fn a_program_chosen_is_used_when_it_is_a_converter_until_found_again() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let before = dwg::chosen();
+            let dir = std::env::temp_dir()
+                .join(format!("artwork-prefs-converter-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (other, converter) = (dir.join("notes"), dir.join("dwg2dxf"));
+            std::fs::write(&other, "").unwrap();
+            std::fs::write(&converter, "").unwrap();
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            app.open_preferences();
+            // Not a converter: refused, said so.
+            app.on_files(&ctx, Purpose::DwgConverter, vec![other], true);
+            let refused = tr!("DWG_CONVERTER_NOT_RECOGNIZED", file = "notes");
+            assert_eq!(app.messages.last(), Some(&refused));
+            assert_eq!(dwg::chosen(), before);
+            // A converter: used, and the window says so.
+            app.on_files(&ctx, Purpose::DwgConverter, vec![converter.clone()], true);
+            let chosen = dwg::chosen();
+            let shown = app.preferences.as_ref().map(|p| p.dwg.clone());
+            let texts = settle(&ctx, |ctx| app.preferences_window(ctx));
+            // Find automatically: forgotten.
+            click(&ctx, tr!("FIND_DWG_CONVERTER"), |ctx| {
+                app.preferences_window(ctx)
+            });
+            let after = dwg::chosen();
+            dwg::set_chosen(before);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(chosen.as_ref(), Some(&converter));
+            let shown = shown.unwrap();
+            assert!(shown.chosen_works);
+            assert_eq!(shown.using, Some(dwg::Converter::LibreDwg(converter)));
+            assert!(texts.iter().any(|(t, _)| t == "LibreDWG dwg2dxf (chosen)"));
+            assert_eq!(after, None);
+            assert_eq!(app.preferences.map(|p| p.dwg.chosen), Some(None));
+        }
+    }
 }

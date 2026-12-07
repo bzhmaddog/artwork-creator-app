@@ -5115,4 +5115,141 @@ mod tests {
         assert_eq!(t.intent, Intent::Warning);
         assert_eq!(t.text, tr!("IMPORT_SHAPES_NO_CLOSED_PATH"));
     }
+
+    /// The DWG and units questions as the app asks them, with converters that fail: the
+    /// converter chosen is the program's, so these hold its lock.
+    mod in_the_app {
+        use super::super::*;
+        use super::C16;
+        use crate::app::testing::{click, settle};
+        use crate::template::{dwg, edit};
+
+        /// An app editing a new template, and a folder holding a DWG and a "converter"
+        /// that can't run, named as dwg2dxf is.
+        fn editing(name: &str) -> (ArtworkApp, PathBuf, PathBuf) {
+            i18n::set(i18n::Language::English);
+            let dir = std::env::temp_dir().join(format!("artwork-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let dwg = dir.join("R16.dwg");
+            std::fs::write(&dwg, format!("not a DWG {name} {}", std::process::id())).unwrap();
+            let converter = dir.join("dwg2dxf");
+            std::fs::write(&converter, "").unwrap();
+            let mut app = ArtworkApp::for_tests();
+            app.begin_template_editing(None, None, None, Document::default(), (None, None));
+            (app, dwg, converter)
+        }
+
+        /// Waits for the conversion running to end, its result acted on.
+        fn finish(app: &mut ArtworkApp, ctx: &egui::Context) {
+            let start = Instant::now();
+            while app.editing.as_ref().is_some_and(|e| e.converting.is_some()) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(20),
+                    "still converting"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                app.poll_dwg_conversion(ctx);
+            }
+        }
+
+        fn not_converted(app: &ArtworkApp) -> bool {
+            let said = tr!("DWG_NOT_CONVERTED", file = "R16.dwg", e = "");
+            (app.messages.last()).is_some_and(|m| m.starts_with(said.trim_end()))
+        }
+
+        #[test]
+        fn the_converter_picked_converts_and_is_kept_when_asked() {
+            let _settings = (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
+            let before = dwg::chosen();
+            let (mut app, path, converter) = editing("dwg-ask");
+            let oda = dwg::Converter::Oda(PathBuf::from("/opt/ODAFileConverter"));
+            let choices = vec![dwg::Converter::LibreDwg(converter.clone()), oda];
+            let ask = ConverterAsk::new(Purpose::TemplateShapes, path.clone(), choices);
+            app.editing.as_mut().unwrap().ask_converter = Some(ask);
+            let ctx = egui::Context::default();
+            let texts = settle(&ctx, |ctx| app.dwg_converter_modal(ctx));
+            let has = |text: &str| texts.iter().any(|(t, _)| t == text);
+            assert!(has(&tr!("DWG_CONVERTER_QUESTION", file = "R16.dwg")));
+            assert!(has(tr!("DWG_CONVERSION_WHY")));
+            click(&ctx, tr!("DWG_CONVERTER_REMEMBER"), |ctx| {
+                app.dwg_converter_modal(ctx)
+            });
+            click(&ctx, tr!("DWG_CONVERT"), |ctx| app.dwg_converter_modal(ctx));
+            let kept = dwg::chosen();
+            dwg::set_chosen(before);
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_converter.is_none());
+            assert!(editing.converting.is_some());
+            assert_eq!(kept.as_ref(), Some(&converter));
+            // Its progress shown meanwhile, then the converter's failure said.
+            let texts = settle(&ctx, |ctx| app.dwg_progress_window(ctx));
+            let title = tr!("DWG_CONVERTING_TITLE", file = "R16.dwg");
+            assert!(texts.iter().any(|(t, _)| *t == title), "{texts:?}");
+            finish(&mut app, &ctx);
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            assert!(not_converted(&app), "{:?}", app.messages);
+        }
+
+        #[test]
+        fn cancel_converts_nothing() {
+            let (mut app, path, converter) = editing("dwg-cancel");
+            let choices = vec![dwg::Converter::LibreDwg(converter)];
+            let ask = ConverterAsk::new(Purpose::TemplateReference, path.clone(), choices);
+            app.editing.as_mut().unwrap().ask_converter = Some(ask);
+            let ctx = egui::Context::default();
+            click(&ctx, tr!("CANCEL"), |ctx| app.dwg_converter_modal(ctx));
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_converter.is_none() && editing.converting.is_none());
+            assert!(app.messages.is_empty());
+        }
+
+        #[test]
+        fn a_dwg_chosen_is_converted_with_the_converter_chosen_without_asking() {
+            let _settings = (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
+            let before = dwg::chosen();
+            let (mut app, path, converter) = editing("dwg-chosen");
+            dwg::set_chosen(Some(converter));
+            let ctx = egui::Context::default();
+            app.on_files(&ctx, Purpose::TemplateReference, vec![path.clone()], true);
+            let asked = app.editing.as_ref().unwrap().ask_converter.is_some();
+            // Chosen again while it converts: nothing more.
+            app.on_files(&ctx, Purpose::TemplateShapes, vec![path.clone()], true);
+            finish(&mut app, &ctx);
+            dwg::set_chosen(before);
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            assert!(!asked);
+            assert!(not_converted(&app), "{:?}", app.messages);
+            assert_eq!(app.messages.len(), 1, "{:?}", app.messages);
+        }
+
+        #[test]
+        fn a_dxf_without_units_asks_them_before_it_is_read() {
+            i18n::set(i18n::Language::English);
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            let doc = edit::new_document(Default::default());
+            app.begin_template_editing(None, None, None, doc, (None, None));
+            // By Import shapes: canceled, nothing read.
+            app.import_template_shapes(&ctx, Path::new(C16));
+            let ask = app.editing.as_ref().and_then(|e| e.ask_units.as_ref());
+            assert!(ask.is_some_and(|a| !a.says_inches && a.size[0] > 1000.0));
+            let texts = settle(&ctx, |ctx| app.template_units_modal(ctx));
+            let question = tr!("DXF_UNITS_QUESTION", file = "C16.dxf");
+            assert!(texts.iter().any(|(t, _)| *t == question), "{texts:?}");
+            click(&ctx, tr!("CANCEL"), |ctx| app.template_units_modal(ctx));
+            assert!(app.editing.as_ref().unwrap().ask_units.is_none());
+            assert!(!edit::has_shapes(&app.doc));
+            // As the reference: read in the units picked.
+            app.set_template_reference(&ctx, Path::new(C16));
+            assert!(app.editing.as_ref().unwrap().ask_units.is_some());
+            click(&ctx, tr!("DXF_UNITS_IMPORT"), |ctx| {
+                app.template_units_modal(ctx)
+            });
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_units.is_none());
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
+            assert!(edit::reference(&app.doc).is_some() || editing.reference_to_import.is_some());
+        }
+    }
 }

@@ -494,6 +494,11 @@ fn complete(text: &[u8]) -> bool {
     lines.next() == Some(b"EOF") && lines.next() == Some(b"0")
 }
 
+/// Held by the tests that set the converter chosen or preferred, or depend on them:
+/// those settings are the whole program's.
+#[cfg(test)]
+pub static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,6 +596,7 @@ mod tests {
             vec![libre]
         );
         assert_eq!(oda.id(), "oda");
+        let _settings = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = preferred();
         set_preferred(Some("oda".to_owned()));
         assert_eq!(preferred().as_deref(), Some("oda"));
