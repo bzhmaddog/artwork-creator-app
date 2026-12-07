@@ -35,6 +35,29 @@ const MIN_SIDE: usize = 200;
 const MIN_PX_PER_MM: f32 = 2.0;
 /// How well the threshold must split the image's tones (Otsu's separability, 0 to 1).
 const MIN_SEPARABILITY: f32 = 0.85;
+/// When no threshold splits the tones well (artwork on the panel, with every tone from
+/// dark to near white), the background may still be plain paper: the edges' tone, flat.
+/// Then a pixel is of the panel when it differs from that tone by more than this many
+/// levels (or four times the edges' own spread, when more), so that only paper is
+/// background, not the panel's light tones, nor a highlight whose grain sets it apart.
+const PAPER_TOLERANCE: u8 = 2;
+/// The most the edges' tones may spread (their median deviation from their middle) for
+/// them to be plain paper; a dim or unevenly lit photo spreads more.
+const MAX_PAPER_SPREAD: u8 = 6;
+/// Specks of paper tone narrower than about twice this, in pixels, are taken as of the
+/// panel (white specks in its artwork), so that one touching a hole isn't joined to it.
+const SPECK_RADIUS: usize = 2;
+/// On plain paper (see [PAPER_TOLERANCE]), how much darker than the paper the panel must
+/// be just around a hole (its pixels within [EDGE_BAND] of it, on average): a hole is cut,
+/// its edge a sharp step to the plate, where a white area of the artwork fades into light
+/// gray.
+const EDGE_CONTRAST: f32 = 35.0;
+/// Width of the band around a hole whose tone [EDGE_CONTRAST] measures, in pixels.
+const EDGE_BAND: usize = 3;
+/// On plain paper, a hole joined to a white area of the artwork beside it is the circle
+/// inside it whose edge the region's follows along at least this part of its way round
+/// (a circle cut, the rest the artwork's): that circle is the hole.
+const CIRCLE_SUPPORT: f32 = 0.6;
 /// Part of the pixels along the image's edges that must be background.
 const MIN_BORDER_AGREEMENT: f32 = 0.9;
 /// Smallest part of the image the panel must cover.
@@ -150,6 +173,9 @@ pub struct Detection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Traced {
     pub points: Vec<P2>,
+    /// Each corner's Bezier handles, in and out, from the corner: a rounded corner is
+    /// two corners joined by a curve. Empty when every corner is sharp.
+    pub handles: Vec<[P2; 2]>,
     pub center: P2,
     pub rect: Fit,
 }
@@ -617,12 +643,18 @@ pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, P
             .iter()
             .map(|p| m.apply([(p[0] - pad) * k[0], (p[1] - pad) * k[1]]))
             .collect();
+        // Handles are lengths: turned and scaled, not moved.
+        let handles = (t.handles.iter())
+            .map(|h| {
+                h.map(|v| {
+                    let v = [v[0] * k[0], v[1] * k[1]];
+                    [m.a * v[0] + m.c * v[1], m.b * v[0] + m.d * v[1]]
+                })
+            })
+            .collect();
         let mut rect = place(t.center, t.rect);
         round_sizes(&mut rect);
-        let polygon = Placed::Polygon {
-            points,
-            handles: Vec::new(),
-        };
+        let polygon = Placed::Polygon { points, handles };
         vec![polygon, rect]
     };
     // The fits of a shape, the closer first, and a circle after a near-round ellipse.
@@ -1518,6 +1550,218 @@ fn simplify(pts: &[P2], eps: f32) -> Vec<P2> {
     out
 }
 
+/// The corners `kept` of outline `ring` (some of its points, in its order), each moved to
+/// where the lines that its two sides follow meet. The corners kept are points of the
+/// outline within `eps` of the polygon, often partway round a rounded corner, which tilts
+/// the sides between them; a side's line is fitted to its middle, away from its corners.
+/// A corner stays where it is when a side is too short to fit, or its sides are nearly
+/// in line.
+fn straightened(ring: &[P2], kept: &[P2], eps: f32) -> Vec<P2> {
+    // Where each corner kept is in the ring, in order.
+    let mut at = Vec::with_capacity(kept.len());
+    let mut from = 0;
+    for p in kept {
+        let Some(i) = (from..ring.len()).find(|&i| ring[i] == *p) else {
+            return kept.to_vec();
+        };
+        at.push(i);
+        from = i + 1;
+    }
+    let n = at.len();
+    let lines: Vec<Option<(P2, P2)>> = (0..n)
+        .map(|j| side_line(&along(ring, at[j], at[(j + 1) % n])))
+        .collect();
+    (0..n)
+        .map(|j| {
+            let before = lines[(j + n - 1) % n];
+            let after = lines[j];
+            before
+                .zip(after)
+                .and_then(|(a, b)| meet(a, b))
+                .filter(|p| (p[0] - kept[j][0]).hypot(p[1] - kept[j][1]) <= 3.0 * eps)
+                .unwrap_or(kept[j])
+        })
+        .collect()
+}
+
+/// Closed polygon `points` without the corners that lie within `eps` of the line
+/// through their neighbors, the closest first: the start and the split of a trace are
+/// kept by [simplify] wherever they fall, a pixel beside a corner as well.
+fn pruned(mut points: Vec<P2>, eps: f32) -> Vec<P2> {
+    while points.len() > 3 {
+        let n = points.len();
+        let closest = (0..n)
+            .map(|j| {
+                let (a, b) = (points[(j + n - 1) % n], points[(j + 1) % n]);
+                (j, off_line(points[j], a, b))
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1));
+        match closest {
+            Some((j, d)) if d <= eps => {
+                points.remove(j);
+            }
+            _ => break,
+        }
+    }
+    points
+}
+
+/// Corners rounded by less than this, in pixels, are sharp: a pixel's steps, or a slight
+/// blur.
+const MIN_CORNER_RADIUS: f32 = 2.5;
+/// Corners whose outline lies closer than this to the sharp point, in pixels, are sharp:
+/// the steps of a blunt corner's sides leave such a gap.
+const MIN_CORNER_GAP: f32 = 1.5;
+
+/// Polygon `points` (sharp corners, clockwise on the image with the inside on the right)
+/// with the corners that the region for which `inside` holds (at a point, in pixels)
+/// rounds made round again: each one two corners, where its curve meets its sides, joined
+/// by a Bezier curve close to a circle's arc. Its radius is told by how far the outline
+/// lies from the sharp corner, along the line halving the corner. The handles of each
+/// corner (see [Traced::handles]); none when no corner is rounded.
+fn rounded(points: &[P2], inside: impl Fn(f32, f32) -> bool) -> (Vec<P2>, Vec<[P2; 2]>) {
+    let n = points.len();
+    let unit = |v: P2| {
+        let l = v[0].hypot(v[1]);
+        (l > 1e-6).then(|| [v[0] / l, v[1] / l])
+    };
+    let mut out = Vec::with_capacity(2 * n);
+    let mut handles = Vec::with_capacity(2 * n);
+    for j in 0..n {
+        let (a, p, b) = (points[(j + n - 1) % n], points[j], points[(j + 1) % n]);
+        let (la, lb) = (
+            (a[0] - p[0]).hypot(a[1] - p[1]),
+            (b[0] - p[0]).hypot(b[1] - p[1]),
+        );
+        let arc = unit([a[0] - p[0], a[1] - p[1]])
+            .zip(unit([b[0] - p[0], b[1] - p[1]]))
+            .and_then(|(u, v)| {
+                let half = 0.5 * (u[0] * v[0] + u[1] * v[1]).clamp(-1.0, 1.0).acos();
+                let bisector = unit([u[0] + v[0], u[1] + v[1]])?;
+                // Convex (a right turn, the inside on the right): the outline is met
+                // going in; a notch's corner: going out.
+                let convex = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]) > 0.0;
+                let reach = 0.5 * la.min(lb);
+                let gap = (1..)
+                    .map(|i| i as f32 * 0.25)
+                    .take_while(|&t| t <= reach)
+                    .find(|&t| inside(p[0] + bisector[0] * t, p[1] + bisector[1] * t) == convex)?
+                    - 0.125;
+                // A circle of radius r touching both sides lies r (1 / sin(half) - 1) from
+                // the corner.
+                let r = gap / (1.0 / half.sin() - 1.0);
+                // A blunt corner's steps leave a gap of a pixel or so, which would be a
+                // large radius: a gap that small is no rounding.
+                if r < MIN_CORNER_RADIUS || gap < MIN_CORNER_GAP {
+                    return None;
+                }
+                // Where the curve meets the sides; no further than half of either.
+                let along = (r / half.tan()).min(reach);
+                let r = along * half.tan();
+                // Handles for a circle's arc turning by π - 2 half.
+                let h = 4.0 / 3.0 * ((PI - 2.0 * half) / 4.0).tan() * r;
+                Some((u, v, along, h))
+            });
+        match arc {
+            Some((u, v, along, h)) => {
+                out.push([p[0] + u[0] * along, p[1] + u[1] * along]);
+                handles.push([[0.0; 2], [-u[0] * h, -u[1] * h]]);
+                out.push([p[0] + v[0] * along, p[1] + v[1] * along]);
+                handles.push([[-v[0] * h, -v[1] * h], [0.0; 2]]);
+            }
+            None => {
+                out.push(p);
+                handles.push([[0.0; 2]; 2]);
+            }
+        }
+    }
+    if handles.iter().flatten().all(|h| *h == [0.0; 2]) {
+        handles.clear();
+    }
+    (out, handles)
+}
+
+/// The points of closed outline `ring` from its point `i` to its point `j` (going on
+/// past its end), a pixel apart: its points are the corners of a line along the pixels'
+/// edges, joined by horizontal and vertical runs.
+fn along(ring: &[P2], i: usize, j: usize) -> Vec<P2> {
+    let n = ring.len();
+    let steps = (j + n - i) % n;
+    let mut out = vec![ring[i]];
+    for s in 0..steps {
+        let (a, b) = (ring[(i + s) % n], ring[(i + s + 1) % n]);
+        let len = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+        let k = len.round().max(1.0) as usize;
+        out.extend((1..=k).map(|t| {
+            let t = t as f32 / k as f32;
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        }));
+    }
+    out
+}
+
+/// The line (a point and its direction) that side `pts` follows: fitted to its middle
+/// half, then again to all its points close to that line, so that the curves of rounded
+/// corners at its ends are left out. `None` for a side too short to tell.
+fn side_line(pts: &[P2]) -> Option<(P2, P2)> {
+    if pts.len() < 8 {
+        return None;
+    }
+    let quarter = pts.len() / 4;
+    let first = fit_line(&pts[quarter..pts.len() - quarter])?;
+    let close: Vec<P2> = pts
+        .iter()
+        .copied()
+        .filter(|&p| {
+            off_line(
+                p,
+                first.0,
+                [first.0[0] + first.1[0], first.0[1] + first.1[1]],
+            ) <= 1.5
+        })
+        .collect();
+    fit_line(&close).or(Some(first))
+}
+
+/// The line closest to `pts` (least squares across it): its point at their mean and its
+/// direction, a unit vector.
+fn fit_line(pts: &[P2]) -> Option<(P2, P2)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let (mx, my) = pts.iter().fold((0.0, 0.0), |(x, y), p| {
+        (x + p[0] as f64 / n, y + p[1] as f64 / n)
+    });
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for p in pts {
+        let (dx, dy) = (p[0] as f64 - mx, p[1] as f64 - my);
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    if sxx + syy < 1e-9 {
+        return None;
+    }
+    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    Some((
+        [mx as f32, my as f32],
+        [angle.cos() as f32, angle.sin() as f32],
+    ))
+}
+
+/// Where lines `a` and `b` (a point and a unit direction each) meet; `None` when they
+/// are within 10° of parallel.
+fn meet(a: (P2, P2), b: (P2, P2)) -> Option<P2> {
+    let ((p, d), (q, e)) = (a, b);
+    let cross = d[0] * e[1] - d[1] * e[0];
+    if cross.abs() < 10f32.to_radians().sin() {
+        return None;
+    }
+    let t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / cross;
+    Some([p[0] + d[0] * t, p[1] + d[1] * t])
+}
+
 /// The polygon traced around the pixels of box `b` for which `inside` holds, with few
 /// corners (a pixel's steps along a slant, and slight curves, are made straight), and the
 /// rounded rectangle of its box; `None` when it has fewer than three corners.
@@ -1531,6 +1775,15 @@ fn trace(b: [usize; 4], inside: impl Fn(usize, usize) -> bool) -> Option<Traced>
     }
     let (w, h) = ((b[2] - b[0] + 1) as f32, (b[3] - b[1] + 1) as f32);
     let eps = (TRACE_TOLERANCE * w.max(h)).max(1.0);
+    // Start at the point farthest from the box's center: on a corner (partway round it
+    // when it is rounded), as the start is kept.
+    let mid = [b[0] as f32 + w / 2.0, b[1] as f32 + h / 2.0];
+    let from_mid = |p: &P2| (p[0] - mid[0]).hypot(p[1] - mid[1]);
+    let start = (0..ring.len())
+        .max_by(|&i, &j| from_mid(&ring[i]).total_cmp(&from_mid(&ring[j])))
+        .unwrap_or(0);
+    let mut ring = ring;
+    ring.rotate_left(start);
     // Split at the corner farthest from the first, so both halves are open lines.
     let far = (0..ring.len())
         .max_by(|&i, &j| {
@@ -1547,10 +1800,23 @@ fn trace(b: [usize; 4], inside: impl Fn(usize, usize) -> bool) -> Option<Traced>
     if points.len() < 3 {
         return None;
     }
+    let points = pruned(points, eps);
+    if points.len() < 3 {
+        return None;
+    }
+    let points = straightened(&ring, &points, eps);
+    let (points, handles) = rounded(&points, |x, y| {
+        x >= b[0] as f32
+            && y >= b[1] as f32
+            && x < (b[2] + 1) as f32
+            && y < (b[3] + 1) as f32
+            && inside(x as usize, y as usize)
+    });
     let center = [b[0] as f32 + w / 2.0, b[1] as f32 + h / 2.0];
     let radius = corner_radius(b, &inside);
     Some(Traced {
         points,
+        handles,
         center,
         rect: Fit::Rect {
             size: [w, h],
@@ -1575,6 +1841,9 @@ fn grow_traced(mut t: Traced, d: f32) -> Traced {
             t.center[1] + (p[1] - t.center[1]) * k[1],
         ];
     }
+    for h in t.handles.iter_mut().flatten() {
+        *h = [h[0] * k[0], h[1] * k[1]];
+    }
     let mut f = Found {
         center: t.center,
         fit: t.rect,
@@ -1586,20 +1855,22 @@ fn grow_traced(mut t: Traced, d: f32) -> Traced {
 }
 
 /// Which pixels of `img` are of the panel's tone: the image split in two tones, the
-/// background the tone of most of its edges. Fails when it has no two clear tones, or
-/// its edges aren't plain background.
-fn foreground(img: &GrayImage) -> Result<Vec<bool>, Problem> {
+/// background the tone of most of its edges; or, when no threshold splits it well, the
+/// background the plain paper along its edges (see [on_paper]), whose tone then comes
+/// with it. Fails when it has no two clear tones nor plain paper, or its edges aren't
+/// plain background.
+fn foreground(img: &GrayImage) -> Result<(Vec<bool>, Option<u8>), Problem> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let px = img.as_raw();
-    let (t, separability) = otsu(px);
-    if separability < MIN_SEPARABILITY {
-        return Err(Problem::LowContrast);
-    }
-    // The background is the tone of most of the edges.
     let edge: Vec<usize> = (0..w)
         .flat_map(|x| [x, (h - 1) * w + x])
         .chain((1..h - 1).flat_map(|y| [y * w, y * w + w - 1]))
         .collect();
+    let (t, separability) = otsu(px);
+    if separability < MIN_SEPARABILITY {
+        return on_paper(img, &edge);
+    }
+    // The background is the tone of most of the edges.
     let dark_edge = edge.iter().filter(|&&i| px[i] <= t).count();
     let bg_dark = dark_edge * 2 > edge.len();
     let agree = if bg_dark {
@@ -1610,7 +1881,225 @@ fn foreground(img: &GrayImage) -> Result<Vec<bool>, Problem> {
     if (agree as f32) < MIN_BORDER_AGREEMENT * edge.len() as f32 {
         return Err(Problem::Cropped);
     }
-    Ok(px.iter().map(|&v| (v <= t) != bg_dark).collect())
+    Ok((px.iter().map(|&v| (v <= t) != bg_dark).collect(), None))
+}
+
+/// [foreground] for an image whose tones no threshold splits well, such as a panel printed
+/// with artwork whose light tones run up to the paper's: the background is the tone of
+/// its edges, when they are plain paper, and only what is of that tone (within
+/// [PAPER_TOLERANCE]); then specks of it within the panel (see [SPECK_RADIUS]) are of the
+/// panel. The mask, with the paper's tone. Fails when the edges aren't one flat tone.
+fn on_paper(img: &GrayImage, edge: &[usize]) -> Result<(Vec<bool>, Option<u8>), Problem> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let px = img.as_raw();
+    let median = |mut v: Vec<u8>| {
+        let mid = v.len() / 2;
+        *v.select_nth_unstable(mid).1
+    };
+    let paper = median(edge.iter().map(|&i| px[i]).collect());
+    let spread = median(edge.iter().map(|&i| px[i].abs_diff(paper)).collect());
+    if spread > MAX_PAPER_SPREAD {
+        return Err(Problem::LowContrast);
+    }
+    let tolerance = PAPER_TOLERANCE.max(spread.saturating_mul(4));
+    let background: Vec<bool> = px.iter().map(|&v| v.abs_diff(paper) <= tolerance).collect();
+    // One flat tone: nothing on the paper.
+    if background.iter().all(|&b| b) {
+        return Err(Problem::LowContrast);
+    }
+    let agree = edge.iter().filter(|&&i| background[i]).count();
+    if (agree as f32) < MIN_BORDER_AGREEMENT * edge.len() as f32 {
+        return Err(Problem::Cropped);
+    }
+    let background = opened(&background, w, h, SPECK_RADIUS);
+    Ok((background.iter().map(|&b| !b).collect(), Some(paper)))
+}
+
+/// The average tone of the panel's pixels (`fg`) within [EDGE_BAND] of region `id`
+/// (`label`, of a `w` × `h` image `px`, its box `b`); the paper's tone `paper` when
+/// there are none.
+fn edge_tone(
+    px: &[u8],
+    fg: &[bool],
+    label: &[u32],
+    w: usize,
+    b: [usize; 4],
+    id: u32,
+    paper: u8,
+) -> f32 {
+    let h = label.len() / w;
+    let d = EDGE_BAND;
+    let (x0, y0) = (b[0].saturating_sub(d), b[1].saturating_sub(d));
+    let (x1, y1) = ((b[2] + d).min(w - 1), (b[3] + d).min(h - 1));
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let i = y * w + x;
+            if !fg[i] {
+                continue;
+            }
+            let near = (y.saturating_sub(d)..=(y + d).min(h - 1)).any(|yy| {
+                (x.saturating_sub(d)..=(x + d).min(w - 1)).any(|xx| label[yy * w + xx] == id)
+            });
+            if near {
+                sum += px[i] as u64;
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        paper as f32
+    } else {
+        sum as f32 / n as f32
+    }
+}
+
+/// The largest circle inside the pixels of box `b` for which `inside` holds, as a fit,
+/// when the region's edge follows it along at least [CIRCLE_SUPPORT] of its way round and
+/// the region is larger than it (a cut circle with a white area of the artwork beside it,
+/// see [CIRCLE_SUPPORT]); `None` otherwise.
+fn inscribed_circle(b: [usize; 4], inside: impl Fn(usize, usize) -> bool) -> Option<Found> {
+    let (bw, bh) = (b[2] - b[0] + 1, b[3] - b[1] + 1);
+    let at = |x: usize, y: usize| inside(b[0] + x, b[1] + y);
+    // Distance to the nearest pixel outside, in chamfer steps (3 along, 4 across).
+    let mut dist = vec![0u32; bw * bh];
+    let mut n = 0usize;
+    for y in 0..bh {
+        for x in 0..bw {
+            if !at(x, y) {
+                continue;
+            }
+            n += 1;
+            let get = |dx: i64, dy: i64, dist: &[u32]| {
+                let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+                if xx < 0 || yy < 0 || xx >= bw as i64 || yy >= bh as i64 {
+                    0
+                } else {
+                    dist[yy as usize * bw + xx as usize]
+                }
+            };
+            let v = [(-1, 0, 3), (0, -1, 3), (-1, -1, 4), (1, -1, 4)]
+                .iter()
+                .map(|&(dx, dy, c)| get(dx, dy, &dist) + c)
+                .min()
+                .unwrap();
+            dist[y * bw + x] = v;
+        }
+    }
+    for y in (0..bh).rev() {
+        for x in (0..bw).rev() {
+            let i = y * bw + x;
+            if dist[i] == 0 {
+                continue;
+            }
+            let get = |dx: i64, dy: i64| {
+                let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+                if xx < 0 || yy < 0 || xx >= bw as i64 || yy >= bh as i64 {
+                    0
+                } else {
+                    dist[yy as usize * bw + xx as usize]
+                }
+            };
+            let v = [(1, 0, 3), (0, 1, 3), (1, 1, 4), (-1, 1, 4)]
+                .iter()
+                .map(|&(dx, dy, c)| get(dx, dy) + c)
+                .min()
+                .unwrap();
+            dist[i] = dist[i].min(v);
+        }
+    }
+    let (best, &d) = dist.iter().enumerate().max_by_key(|(_, d)| **d)?;
+    // The chamfer distance is rough: the radius is the nearest pixel outside's, from a
+    // center moved, step by step, to where that is farthest.
+    let reach = (d / 3 + 4) as i64;
+    let nearest_out = |c: [i64; 2]| {
+        let mut r2 = i64::MAX;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (x, y) = (c[0] + dx, c[1] + dy);
+                let out = x < 0 || y < 0 || x >= bw as i64 || y >= bh as i64;
+                if out || !at(x as usize, y as usize) {
+                    r2 = r2.min(dx * dx + dy * dy);
+                }
+            }
+        }
+        r2
+    };
+    let mut c = [(best % bw) as i64, (best / bw) as i64];
+    let mut r2 = nearest_out(c);
+    for step in [4, 2, 1] {
+        loop {
+            let around = [
+                [-1, 0],
+                [1, 0],
+                [0, -1],
+                [0, 1],
+                [-1, -1],
+                [1, -1],
+                [-1, 1],
+                [1, 1],
+            ];
+            let next = (around.iter())
+                .map(|d| [c[0] + d[0] * step, c[1] + d[1] * step])
+                .map(|p| (nearest_out(p), p))
+                .max_by_key(|(r2, _)| *r2)
+                .filter(|(n, _)| *n > r2);
+            let Some((n, p)) = next else { break };
+            (r2, c) = (n, p);
+        }
+    }
+    let c = [c[0] as f32 + 0.5, c[1] as f32 + 0.5];
+    let r = (r2 as f32).sqrt() - 0.5;
+    if r < 2.0 || (n as f32) < 1.05 * PI * r * r {
+        return None;
+    }
+    // How much of the way round, just outside it, is outside the region.
+    let steps = 360;
+    let support = (0..steps)
+        .filter(|k| {
+            let a = *k as f32 / steps as f32 * 2.0 * PI;
+            let (x, y) = (c[0] + (r + 3.0) * a.cos(), c[1] + (r + 3.0) * a.sin());
+            x < 0.0 || y < 0.0 || x >= bw as f32 || y >= bh as f32 || !at(x as usize, y as usize)
+        })
+        .count();
+    if (support as f32) < CIRCLE_SUPPORT * steps as f32 {
+        return None;
+    }
+    Some(Found {
+        center: [b[0] as f32 + c[0], b[1] as f32 + c[1]],
+        fit: Fit::Ellipse {
+            size: [2.0 * r + 1.0; 2],
+        },
+        alt: None,
+    })
+}
+
+/// `mask`, `w` × `h`, opened: shrunk by `r` pixels, then grown back by as much (each
+/// time over a square of side 2r + 1), so that what is narrower than that square goes
+/// and the rest keeps its shape but for corners rounded by about `r`.
+fn opened(mask: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
+    // One pass along rows or columns: each pixel set when all (`all`) or any of the
+    // pixels within `r` of it along that line are.
+    let pass = |m: &[bool], rows: bool, all: bool| -> Vec<bool> {
+        let (n, len) = if rows { (h, w) } else { (w, h) };
+        let at = |line: usize, i: usize| if rows { line * w + i } else { i * w + line };
+        let mut out = vec![false; w * h];
+        for line in 0..n {
+            // How many pixels set from the line's start to each point (prefix sums).
+            let mut sum = vec![0usize; len + 1];
+            for i in 0..len {
+                sum[i + 1] = sum[i] + m[at(line, i)] as usize;
+            }
+            for i in 0..len {
+                let (a, b) = (i.saturating_sub(r), (i + r + 1).min(len));
+                let set = sum[b] - sum[a];
+                out[at(line, i)] = if all { set == b - a } else { set > 0 };
+            }
+        }
+        out
+    };
+    let shrunk = pass(&pass(mask, true, true), false, true);
+    pass(&pass(&shrunk, true, false), false, false)
 }
 
 /// The panel among the `regions` of a `w` × `h` image: the largest of its tone, its box
@@ -1645,7 +2134,7 @@ pub fn panel_center(layer: &Layer) -> Result<P2, Problem> {
     if w.min(h) < MIN_SIDE {
         return Err(Problem::TooSmall);
     }
-    let fg = foreground(&img)?;
+    let (fg, _) = foreground(&img)?;
     let (_, regions) = regions(&fg, w, h, |_| Ok(()))?;
     let b = panel_of(&regions, w, h)?.bbox;
     // The layer's pixels may be the image's at another size.
@@ -1672,7 +2161,7 @@ fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<D
     if px_per_mm < MIN_PX_PER_MM {
         return Err(Problem::LowResolution { px_per_mm });
     }
-    let fg = foreground(img)?;
+    let (fg, paper) = foreground(img)?;
     progress.set(tr!("DETECT_STEP_REGIONS"), READ_SHARE);
     let (label, regions) = regions(&fg, w, h, |done| {
         check(progress, READ_SHARE + REGIONS_SHARE * done)
@@ -1736,6 +2225,24 @@ fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<D
             continue;
         }
         let in_hole = |x: usize, y: usize| label[y * w + x] == i as u32;
+        // On plain paper: a white area of the artwork, fading into light gray, is no hole;
+        // a hole joined to one is the circle cut.
+        if let Some(paper) = paper {
+            let tone = edge_tone(img.as_raw(), &fg, &label, w, b, i as u32, paper);
+            if tone > paper as f32 - EDGE_CONTRAST {
+                continue;
+            }
+            // Specks of the panel's tone within it (dust) are of it, as for a fit.
+            let speck = min_hole * min_hole / 4;
+            let filled = |x: usize, y: usize| {
+                let l = label[y * w + x] as usize;
+                l == i || (regions[l].fg && regions[l].n < speck && regions[l].within(b))
+            };
+            if let Some(c) = inscribed_circle(b, filled) {
+                out.holes.push(c);
+                continue;
+            }
+        }
         match fit(b, in_hole) {
             Some(f) => out.holes.push(grow(f, line_width(r))),
             None => match trace(b, in_hole) {
@@ -1771,6 +2278,9 @@ pub(crate) fn sample_plate_png() -> Vec<u8> {
         .unwrap();
     png
 }
+
+#[cfg(test)]
+mod evaluation;
 
 #[cfg(test)]
 mod tests {
@@ -2269,6 +2779,61 @@ mod tests {
     }
 
     #[test]
+    fn a_traced_outline_keeps_its_sides_straight_and_its_corners_round() {
+        // A panel with a notch on top, its corners rounded: no rectangle fits it.
+        let rounded = |x: f32, y: f32, b: [f32; 4], r: f32| {
+            let cx = x.clamp(b[0] + r, b[2] - r);
+            let cy = y.clamp(b[1] + r, b[3] - r);
+            in_rect(x, y, b) && (x - cx).hypot(y - cy) <= r
+        };
+        let img = image(800, 600, |x, y| {
+            rounded(x, y, [40.0, 40.0, 760.0, 560.0], 12.0)
+                && !rounded(x, y, [200.0, 0.0, 600.0, 200.0], 6.0)
+        });
+        let found = detect(&img, 4.0).unwrap();
+        let t = found.outline_traced.expect("a traced outline");
+        // Its rounded corners, each two points joined by a curve, and the notch's two
+        // sharp ones at the top.
+        assert_eq!(t.points.len(), 14, "{t:?}");
+        assert_eq!(t.handles.len(), 14, "{t:?}");
+        let n = t.points.len();
+        for (i, a) in t.points.iter().enumerate() {
+            let b = t.points[(i + 1) % n];
+            let curved = t.handles[i][1] != [0.0; 2];
+            assert_eq!(curved, t.handles[(i + 1) % n][0] != [0.0; 2], "{t:?}");
+            if !curved {
+                let (dx, dy) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+                assert!(dx.min(dy) <= 0.5, "side {i} not straight: {t:?}");
+            }
+        }
+        // Where each curve meets the sides: as far from the corner as it is rounded.
+        let points = [
+            [52.0, 40.0],
+            [200.0, 40.0],
+            [200.0, 194.0],
+            [206.0, 200.0],
+            [594.0, 200.0],
+            [600.0, 194.0],
+            [600.0, 40.0],
+            [748.0, 40.0],
+            [760.0, 52.0],
+            [760.0, 548.0],
+            [748.0, 560.0],
+            [52.0, 560.0],
+            [40.0, 548.0],
+            [40.0, 52.0],
+        ];
+        for c in points {
+            assert!(
+                t.points
+                    .iter()
+                    .any(|p| close(p[0], c[0], 2.0) && close(p[1], c[1], 2.0)),
+                "no point at {c:?}: {t:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_polygon_close_to_a_rounded_rectangle_is_one() {
         let rect = Placed::Rect {
             center: [40.0, 30.0],
@@ -2442,6 +3007,79 @@ mod tests {
         // Only a speck.
         let speck = image(600, 400, |x, y| in_circle(x, y, [300.0, 200.0], 10.0));
         assert_eq!(detect(&speck, 4.0), Err(Problem::NoPanel));
+    }
+
+    /// A panel printed with artwork: tones from dark to near white across it, on white
+    /// paper, with two round holes, a white speck against one of them and white specks
+    /// elsewhere, a highlight white in its middle and fading into the artwork, and a white
+    /// spot fused to the second hole along a wide stretch. No threshold splits it, but the
+    /// paper is flat: it is read, the highlight no hole and the second hole a circle.
+    #[test]
+    fn a_panel_with_artwork_on_plain_paper_is_read() {
+        let holes = [(150.0, 150.0, 40.0), (330.0, 150.0, 30.0)];
+        let img = GrayImage::from_fn(500, 300, |x, y| {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let on_panel = (50.0..450.0).contains(&x) && (50.0..250.0).contains(&y);
+            let in_hole = holes.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) < r);
+            // A speck 3 px across against the first hole's right edge, one apart.
+            let speck = (x - 191.5).abs() < 1.5 && (y - 150.0).abs() < 1.5;
+            let apart = (x - 400.0).abs() < 1.5 && (y - 100.0).abs() < 1.5;
+            let fused = (x - 330.0).hypot(y - 186.0) < 10.0;
+            if !on_panel || in_hole || speck || apart || fused {
+                return image::Luma([255]);
+            }
+            // Dark at the left, near white (but not the paper's white) at the right.
+            let art = 20.0 + 220.0 * (x - 50.0) / 400.0;
+            // The highlight: white within 12 px of its middle, then fading over 15.
+            let d = (x - 250.0).hypot(y - 90.0);
+            let light = 255.0 - ((d - 12.0) / 15.0).clamp(0.0, 1.0) * (255.0 - art);
+            image::Luma([art.max(light) as u8])
+        });
+        assert!(otsu(img.as_raw()).1 < MIN_SEPARABILITY);
+        let found = detect(&img, 4.0).unwrap();
+        let o = found.outline.expect("the panel's outline");
+        assert!(close(o.center[0], 250.0, 1.0) && close(o.center[1], 150.0, 1.0));
+        assert_eq!(found.holes.len(), 2, "{:?}", found.holes);
+        assert!(found.traced.is_empty());
+        for (h, &(cx, cy, r)) in found.holes.iter().zip(&holes) {
+            assert!(close(h.center[0], cx, 1.0) && close(h.center[1], cy, 1.0));
+            match h.fit {
+                Fit::Ellipse { size } => assert!(close(size[0], 2.0 * r, 2.0)),
+                other => panic!("a circle, not {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_image_of_one_flat_tone_or_unevenly_lit_paper_has_no_clear_tones() {
+        let flat = GrayImage::from_pixel(300, 300, image::Luma([255]));
+        assert_eq!(foreground(&flat), Err(Problem::LowContrast));
+        // The paper darker at the left than at the right: not one flat tone.
+        let uneven = GrayImage::from_fn(300, 300, |x, y| {
+            let on = (100..200).contains(&x) && (100..200).contains(&y);
+            image::Luma([if on { 40 } else { 120 + (x / 3) as u8 }])
+        });
+        assert!(otsu(uneven.as_raw()).1 < MIN_SEPARABILITY);
+        assert_eq!(foreground(&uneven), Err(Problem::LowContrast));
+    }
+
+    #[test]
+    fn opening_a_mask_drops_what_is_narrower_than_its_square() {
+        let (w, h) = (20, 10);
+        // A 3 px wide bar, and a 7 × 7 square.
+        let mask: Vec<bool> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                (2..5).contains(&x) || ((10..17).contains(&x) && (1..8).contains(&y))
+            })
+            .collect();
+        let open = opened(&mask, w, h, 2);
+        assert!((0..h).all(|y| !open[y * w + 3]), "the bar goes");
+        assert_eq!(
+            open.iter().filter(|&&b| b).count(),
+            49,
+            "the square stays whole"
+        );
     }
 
     /// Prints what is found on the image at `DETECT_IMAGE`, at `DETECT_PX_PER_MM` (8 by

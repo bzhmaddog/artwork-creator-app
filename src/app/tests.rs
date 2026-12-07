@@ -38,6 +38,48 @@ fn an_image_layer_is_decoded_into_its_pixmaps_and_texture() {
     assert!(!layer.broken);
 }
 
+#[test]
+fn a_reference_is_shown_with_all_its_pixels_and_sharp_zoomed_in() {
+    let dir = std::env::temp_dir().join(format!("artwork-load-reference-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("reference.png");
+    // Larger than other images' texture.
+    image::RgbaImage::from_pixel(5000, 10, image::Rgba([0, 0, 0, 255]))
+        .save(&file)
+        .unwrap();
+    let mut layer = Layer::new(1, "Reference".to_owned(), file);
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        max_texture_side: Some(8192),
+        ..Default::default()
+    };
+    ctx.run_ui(input, |_| {}).textures_delta.clear();
+    let loaded = ArtworkApp::load_reference(&ctx, &mut layer);
+    let _ = std::fs::remove_dir_all(&dir);
+    loaded.unwrap();
+    let texture = layer.texture.as_ref().unwrap();
+    assert_eq!(texture.size(), [5000, 10]);
+    let options = ctx.tex_manager().read().meta(texture.id()).unwrap().options;
+    assert_eq!(options, add::REFERENCE_TEXTURE);
+}
+
+#[test]
+fn a_reference_larger_than_the_gpu_takes_is_shown_smaller_and_smoothed() {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        max_texture_side: Some(2048),
+        ..Default::default()
+    };
+    ctx.run_ui(input, |_| {}).textures_delta.clear();
+    let mut layer = Layer::new(1, "Reference".to_owned(), "reference.png".into());
+    layer.size_px = [4096, 20];
+    let color = ColorImage::new([4096, 20], vec![Color32::BLACK; 4096 * 20]);
+    let texture = add::reference_texture(&ctx, &layer, color);
+    assert_eq!(texture.size(), [2048, 10]);
+    let options = ctx.tex_manager().read().meta(texture.id()).unwrap().options;
+    assert_eq!(options, add::IMAGE_TEXTURE);
+}
+
 /// Draws the template selector with its list open, to look at it:
 /// `TEMPLATE_SELECTOR_PREVIEW=out.png cargo test template_selector_preview -- --ignored`.
 #[test]
@@ -431,7 +473,7 @@ fn detect_choice_preview() {
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
             .show(ui.ctx(), |ui| {
-                super::template_edit::choice_bar(ui, &choice, 0, n, &mut Some(0), false)
+                super::template_edit::choice_bar(ui, &choice, 0, n, &mut Some(0), false, None)
             });
     });
 }

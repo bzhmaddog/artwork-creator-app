@@ -9,6 +9,48 @@ pub(super) const IMAGE_TEXTURE: TextureOptions = TextureOptions {
     ..TextureOptions::LINEAR
 };
 
+/// Longest side of a template reference's texture: larger than other images' (see
+/// [MAX_TEXTURE_SIDE]), so that its edges, which outlines are traced along, stay sharp
+/// zoomed in. Only one reference is open at a time.
+const REFERENCE_TEXTURE_SIDE: u32 = 8192;
+
+/// How a template reference's texture is drawn when it holds all the image's pixels:
+/// zoomed in, each pixel a sharp square, as an image editor shows it, rather than its
+/// edges blurred over the pixels around; zoomed out, smoothly.
+pub(super) const REFERENCE_TEXTURE: TextureOptions = TextureOptions {
+    magnification: TextureFilter::Nearest,
+    ..IMAGE_TEXTURE
+};
+
+/// The texture of a template's reference `layer` from `color`, its image decoded by
+/// [ArtworkApp::decode_reference]: made smaller when the GPU can't hold it, and drawn
+/// with [REFERENCE_TEXTURE] when it holds all the image's pixels, smoothly otherwise (its
+/// pixels squares larger than the image's would show a false outline).
+pub(super) fn reference_texture(
+    ctx: &egui::Context,
+    layer: &Layer,
+    color: ColorImage,
+) -> egui::TextureHandle {
+    let side = ctx.input(|i| i.max_texture_side);
+    let color = if color.size[0].max(color.size[1]) > side {
+        let [w, h] = color.size.map(|n| n as u32);
+        let img = image::RgbaImage::from_raw(w, h, color.as_raw().to_vec())
+            .expect("a texture's pixels fill its size");
+        let small = render::downscale(&img, side as u32);
+        let size = [small.width() as usize, small.height() as usize];
+        ColorImage::from_rgba_premultiplied(size, small.as_raw())
+    } else {
+        color
+    };
+    let full = color.size.map(|n| n as u32) == layer.size_px;
+    let options = if full {
+        REFERENCE_TEXTURE
+    } else {
+        IMAGE_TEXTURE
+    };
+    ctx.load_texture(format!("layer-{}", layer.id), color, options)
+}
+
 impl ArtworkApp {
     /// Decodes a layer's image file into its full-size pixmap, preview pixmap and screen
     /// texture.
@@ -21,6 +63,25 @@ impl ArtworkApp {
     /// What [Self::load_image] does but make the texture, which only the UI thread can: the
     /// layer's pixmaps, and the image its texture is to be made of (see [IMAGE_TEXTURE]).
     pub(super) fn decode_image(layer: &mut Layer) -> Result<ColorImage, String> {
+        Self::decode_image_at(layer, MAX_TEXTURE_SIDE)
+    }
+
+    /// [Self::load_image] for a template's reference: its texture larger, and sharp zoomed
+    /// in (see [REFERENCE_TEXTURE]).
+    pub(super) fn load_reference(ctx: &egui::Context, layer: &mut Layer) -> Result<(), String> {
+        let color = Self::decode_reference(layer)?;
+        layer.texture = Some(reference_texture(ctx, layer, color));
+        Ok(())
+    }
+
+    /// [Self::decode_image] for a template's reference (see [Self::load_reference]); its
+    /// texture is made with [reference_texture].
+    pub(super) fn decode_reference(layer: &mut Layer) -> Result<ColorImage, String> {
+        Self::decode_image_at(layer, REFERENCE_TEXTURE_SIDE)
+    }
+
+    /// [Self::decode_image], the texture's image at most `side` pixels on its longer side.
+    fn decode_image_at(layer: &mut Layer, side: u32) -> Result<ColorImage, String> {
         // The original bytes are kept, to be saved into project archives as they are.
         let data = match &layer.data {
             Some(data) => data.clone(),
@@ -38,7 +99,7 @@ impl ArtworkApp {
         let invalid = || tr!("IMAGE_HAS_NO_PIXELS", path = layer.source.display());
         let (w, h) = img.dimensions();
         layer.size_px = [w, h];
-        let display = render::downscale(&img, MAX_TEXTURE_SIDE);
+        let display = render::downscale(&img, side);
         let color = ColorImage::from_rgba_unmultiplied(
             [display.width() as usize, display.height() as usize],
             display.as_raw(),

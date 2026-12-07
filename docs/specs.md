@@ -602,6 +602,12 @@ saying inches that would be over 1 m in them, is asked about instead, as Import 
 **Inches**, the guess from its size selected, then **Import**, or **Cancel** (the reference it had
 stays).
 
+On the canvas it is shown with all its pixels up to 8192 on a side (other images up to
+4096), smaller only when the graphics card can't hold that, and zoomed in each pixel is
+a sharp square, as an image editor shows it, so that the edges to draw along don't blur;
+a larger image is shown smoothed instead, its pixels being fewer on screen than in the
+file. Zoomed out it is smoothed.
+
 - Everything about it is in the **Reference** section, at the bottom of the Template
   properties panel: its file (an eye that hides it, the file's name, its
   path in the tooltip), opacity, position (a circular arrow after it puts it back where it
@@ -668,7 +674,15 @@ stays).
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
   on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit
   photo), edges that aren't plain background (the panel running off the image), or no
-  region large enough to be the panel. It reads a solid panel (a scan of the plate, dark
+  region large enough to be the panel. A panel printed with artwork, whose tones run from
+  dark to near white so that no gray level splits them from the paper, is still read when
+  the paper along the image's edges is one flat tone: then only that tone is background,
+  and white specks narrower than about half a millimeter in the artwork stay with the
+  panel, so that one touching a hole doesn't change its shape. A white area of the
+  artwork is told from a hole by its edge: a hole is cut, the panel right around it
+  clearly darker than the paper, where a highlight fades into light gray; such an area is
+  left out. A hole joined to a white area beside it is the circle inside them whose edge
+  theirs follows most of the way round. It reads a solid panel (a scan of the plate, dark
   on light or light on dark) and a line drawing (shapes then along the lines' middle).
   Transparent parts are background, whatever color is under them: laid over white when
   what is opaque is mostly dark, over black otherwise. An image larger than 4096 pixels
@@ -681,10 +695,13 @@ stays).
   Each hole is fitted with a circle, an ellipse or a rectangle (corners rounded or not);
   regions under 2.5 mm across (text, dust) are left out. A region no shape fits closely
   (an L, a triangle, a cross), the trim line included, is traced along its edge as a
-  polygon with few corners (within 1 % of its larger side, a pixel at least) and asked
-  about like the others, between "Polygon, 6 corners, 30.0 × 35.0 mm" and the rounded
-  rectangle of its box, the rectangle picked to start with (easier to change); a polygon
-  kept goes in a holes element of its own ("Hole 30.0 × 35.0 mm"), without size
+  polygon with few corners (within 1 % of its larger side, a pixel at least), each corner
+  where the straight lines its two sides follow meet, so that rounded corners don't tilt
+  its sides; a corner rounded by more than a few pixels is then rounded again, by the
+  radius told by how far its outline lies from that point, as a curve joining its two
+  sides. It is asked about like the others, between "Polygon, 6 corners, 30.0 × 35.0 mm"
+  and the rounded rectangle of its box, the rectangle picked to start with (easier to
+  change); a polygon kept goes in a holes element of its own ("Hole 30.0 × 35.0 mm"), without size
   variables. Those that can't be traced either are skipped and counted. A rectangle's corner radius is measured at its corners,
   less how far its straight edges lie inside its box (blur, a slight tilt). When two of
   them fit a shape about as well (a hole between an ellipse and a rectangle with fully
@@ -712,11 +729,14 @@ stays).
   round the shape's fields. An ellipse typed round keeps its w and h fields until the
   field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
   circle with its Ø field.
-  Under the fits, **Don't add it** dismisses the shape (a speck, a mark that is no
-  hole): nothing is drawn for it and it isn't added, nor counted in its group's sizes; a
-  fit picked again brings it back. When the trim line is dismissed, no trim line is added.
   **Next** (Enter) goes to the next
-  choice, **Back** to the one before, and on the last **Add the shapes** adds them all;
+  choice, **Back** to the one before, and on the last **Add the shapes** adds them all.
+  **Skip** (Delete) leaves the shape out (a speck, a mark that is no hole) and goes on
+  to the next in one step, or on the last adds the others: nothing is drawn for it and
+  it isn't added, nor counted in its group's sizes. Coming back to it, the bar says it
+  was skipped, and a fit picked brings it back. When the trim line is skipped, no trim
+  line is added. Skip isn't there when the polygons of a template being opened are asked
+  about.
   **Cancel** (Esc) adds nothing. Detect shapes can't start again meanwhile. Once it is
   over (the shapes added, or the choices canceled), the view fits the page again, as
   after the close-ups on the shapes asked about. A round hole
@@ -1893,6 +1913,7 @@ The default keys:
 | Stop setting the reference's scale | Esc, or Select |
 | Scale the reference by the length typed in the scale label | Enter |
 | Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
+| Detect shapes: skip the shape asked about | Delete, or Skip |
 | Detect shapes: add nothing | Esc, or Cancel |
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
 | Import shapes: go on with the trim line picked | Enter, or Next |

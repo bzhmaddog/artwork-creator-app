@@ -26,6 +26,11 @@
 #   make test         run the test suite
 #   make coverage     run the tests with coverage; fails when new code (since main) is
 #                     covered below MIN percent (80, the Sonar gate)
+#   make evaluate-detection
+#                     measure shape detection on the test sheets (tests/fixtures/detect):
+#                     print each sheet's report, and fail when a result is worse than
+#                     recorded in baseline.json (make test and the hook check that too);
+#                     BASELINE=update records the results after a change that improves them
 #   make hooks        run fmt, clippy, tests and coverage before each git commit
 #   make pre-commit   run those checks now: clippy for Linux and Windows, tests and
 #                     coverage on Linux;
@@ -91,7 +96,7 @@ TRIVY_CACHE   ?= $(HOME)/.cache/trivy
 VERSION_STEPS := $(foreach p,patch minor major,version-bump-$(p))
 
 .PHONY: all linux linux-portable windows run-debug debug-linux debug-windows run run-windows \
-        test coverage dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
+        test coverage evaluate-detection dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
 
 all: linux windows
 
@@ -129,6 +134,13 @@ test:
 	$(CARGO) test --workspace
 	python3 -m unittest discover -s scripts
 	python3 -m unittest discover -s plugin-sdk/python
+
+# Shape detection on the test sheets: the report of each (an ignored test), then the check
+# against the results recorded, one after the other so their output doesn't mix.
+BASELINE ?=
+evaluate-detection:
+	DETECT_BASELINE=$(BASELINE) $(CARGO) test --bin $(APP) template::detect::evaluation -- \
+		--include-ignored --nocapture --test-threads=1
 
 # Coverage of new code, as the Sonar quality gate measures it (see scripts/coverage.sh).
 MIN ?= 80

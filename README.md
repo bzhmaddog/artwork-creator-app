@@ -54,6 +54,7 @@ make            # release builds for Linux and Windows
 make linux      # Linux only
 make windows    # Windows .exe only
 make test       # run the tests
+make evaluate-detection  # measure shape detection on its test sheets (see below)
 make linux-portable  # Linux build that also runs on older distributions (see below)
 make dist       # package each build with the templates folder into dist/
 make deb        # Linux .deb package into dist/ (needs cargo-deb)
@@ -126,6 +127,17 @@ check alone (`MIN=...` sets another threshold). The Windows check
 is skipped if the `x86_64-pc-windows-gnu` target is not installed. Run them by hand with
 `make pre-commit`, or for one target with `make pre-commit ARGS=--linux` or
 `ARGS=--windows`.
+
+Shape detection is measured on test sheets: panel images whose outline and holes are known,
+in [`tests/fixtures/detect`](tests/fixtures/detect), each with a JSON file of what is on
+it. `make evaluate-detection` prints, for each sheet, how every shape expected was found
+(its kind, the fit picked to start with, and its errors of size and place in mm), then
+compares the results with those recorded in `baseline.json`. The check fails when a
+result is worse than recorded (by more than 0.05 mm, a worse status, more shapes found
+that nothing expected matches), and also when one is better, so that each improvement
+shows in a change to the baseline. It is one of the tests, so `make test` and the
+pre-commit hook run it too. After a change that improves detection, record the results
+with `make evaluate-detection BASELINE=update` and commit `baseline.json` with it.
 
 `make check-dependencies` scans `Cargo.lock` for crates with a known vulnerability or a
 malicious version, using [Trivy](https://trivy.dev) in a container. It uses Docker if
