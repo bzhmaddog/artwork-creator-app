@@ -7,6 +7,17 @@ use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
 
 #[test]
+fn dwg_files_are_offered_only_when_a_converter_is_installed() {
+    let filters = with_dwg_if_readable(SHAPES_FILTERS, SHAPES_FILTERS_WITH_DWG);
+    let expected = if crate::template::dwg::find().is_some() {
+        SHAPES_FILTERS_WITH_DWG
+    } else {
+        SHAPES_FILTERS
+    };
+    assert!(std::ptr::eq(filters, expected));
+}
+
+#[test]
 fn an_image_layer_is_decoded_into_its_pixmaps_and_texture() {
     let dir = std::env::temp_dir().join(format!("artwork-load-image-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

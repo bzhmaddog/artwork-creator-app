@@ -1777,6 +1777,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_polygons_with_as_many_corners_are_the_same_shape() {
+        let square = |o: f32| Placed::Polygon {
+            points: vec![[o, 0.0], [o + 10.0, 0.0], [o + 10.0, 10.0], [o, 10.0]],
+            handles: vec![],
+        };
+        let triangle = Placed::Polygon {
+            points: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            handles: vec![],
+        };
+        let rect = Placed::Rect {
+            center: [5.0, 5.0],
+            size: [10.0, 10.0],
+            rotation: 0.0,
+            radius: 0.0,
+        };
+        assert!(same_polygon(&square(0.0), &square(30.0)));
+        assert!(!same_polygon(&square(0.0), &triangle));
+        assert!(!same_polygon(&square(0.0), &rect));
+    }
+
+    #[test]
     fn a_curved_polygon_is_drawn_along_its_curves_and_measured_from_its_edge() {
         // A square whose right side bulges out: a curve from (10, 0) to (10, 10).
         let flat = [0.0, 0.0];

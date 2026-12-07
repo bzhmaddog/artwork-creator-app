@@ -3370,6 +3370,21 @@ fn detect_toast(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_dwg_conversion_is_canceled_once_editing_ends() {
+        let progress = export::Progress::default();
+        let job = super::ConvertJob {
+            job: None,
+            progress: progress.clone(),
+            purpose: super::Purpose::TemplateShapes,
+            file: "panel.dwg".to_owned(),
+            started: std::time::Instant::now(),
+        };
+        assert!(!progress.is_canceled());
+        drop(job);
+        assert!(progress.is_canceled());
+    }
+
+    #[test]
     fn a_template_is_read_for_the_editor_with_its_reference_decoded_or_not_once_canceled() {
         let source = crate::template::tests::fixture();
         let mut doc = crate::template::edit::open(&source, source.config.clone()).unwrap();

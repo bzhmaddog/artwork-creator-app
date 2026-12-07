@@ -55,6 +55,16 @@ pub fn is_dwg(path: &Path) -> bool {
 /// it was before, saying so in `progress` and stopped when it is canceled (the result is
 /// then of no use). Fails when no converter is installed, or it can't convert the file.
 pub fn to_dxf(path: &Path, progress: &Progress) -> Result<PathBuf, String> {
+    to_dxf_with(path, progress, find)
+}
+
+/// As [to_dxf], converted with the converter `find` returns (looked for only when the
+/// DWG wasn't converted before).
+fn to_dxf_with(
+    path: &Path,
+    progress: &Progress,
+    find: impl FnOnce() -> Option<Converter>,
+) -> Result<PathBuf, String> {
     progress.set(tr!("DWG_CONVERTING"), 0.0);
     let cannot_open =
         |e: &dyn std::fmt::Display| tr!("CANNOT_OPEN_FILE", path = path.display(), e = e);
@@ -107,11 +117,14 @@ fn hash(bytes: &[u8]) -> String {
 /// the Dock doesn't have them on its `PATH`. The file dialogs offer DWG files only when
 /// there is one.
 pub fn find() -> Option<Converter> {
+    #[cfg(target_os = "macos")]
+    const HOMEBREW: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+    #[cfg(not(target_os = "macos"))]
+    const HOMEBREW: &[&str] = &[];
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    if cfg!(target_os = "macos") {
-        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    }
+    let dirs: Vec<PathBuf> = (std::env::split_paths(&path))
+        .chain(HOMEBREW.iter().map(PathBuf::from))
+        .collect();
     find_in(&dirs, &oda_install_dirs())
 }
 
@@ -130,35 +143,43 @@ fn find_in(dirs: &[PathBuf], oda_dirs: &[PathBuf]) -> Option<Converter> {
 /// Where the ODA File Converter's installer puts it: on Windows a folder per version in
 /// `Program Files\ODA` (the newest first), on Linux `/usr/bin` (its package's) and on
 /// macOS the app bundle.
+#[cfg(windows)]
 fn oda_install_dirs() -> Vec<PathBuf> {
-    if cfg!(target_os = "windows") {
-        let roots = ["ProgramFiles", "ProgramFiles(x86)"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .map(|p| PathBuf::from(p).join("ODA"));
-        let mut dirs: Vec<PathBuf> = roots
-            .filter_map(|root| std::fs::read_dir(root).ok())
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("ODAFileConverter"))
-            })
-            .collect();
-        // By version, the numbers in the name: as text, 25.9 would come before 25.12.
-        dirs.sort_by_key(|p| std::cmp::Reverse(version(&p.to_string_lossy())));
-        dirs
-    } else if cfg!(target_os = "macos") {
-        vec![PathBuf::from(
-            "/Applications/ODAFileConverter.app/Contents/MacOS",
-        )]
-    } else {
-        vec![PathBuf::from("/usr/bin")]
-    }
+    let roots = ["ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|p| PathBuf::from(p).join("ODA"));
+    let mut dirs: Vec<PathBuf> = roots
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("ODAFileConverter"))
+        })
+        .collect();
+    // By version, the numbers in the name: as text, 25.9 would come before 25.12.
+    dirs.sort_by_key(|p| std::cmp::Reverse(version(&p.to_string_lossy())));
+    dirs
+}
+
+/// See the Windows version.
+#[cfg(target_os = "macos")]
+fn oda_install_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from(
+        "/Applications/ODAFileConverter.app/Contents/MacOS",
+    )]
+}
+
+/// See the Windows version.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn oda_install_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from("/usr/bin")]
 }
 
 /// The numbers in `name`, in order: `[25, 12, 0]` for "ODAFileConverter 25.12.0".
+#[cfg(any(windows, test))]
 fn version(name: &str) -> Vec<u64> {
     name.split(|c: char| !c.is_ascii_digit())
         .filter_map(|n| n.parse().ok())
@@ -588,5 +609,119 @@ cp "$1/$7" "$2/in.dxf""#;
         )
         .unwrap();
         assert_eq!(std::fs::read_to_string(&dxf).unwrap(), "drawing\n0\nEOF\n");
+    }
+    #[test]
+    fn a_dwg_that_cannot_be_read_says_so() {
+        let dir = temp("unreadable");
+        let none = || None;
+        let missing = to_dxf_with(&dir.join("missing.dwg"), &Progress::default(), none);
+        assert!(missing.is_err());
+        // Too large: its size is read, not its content (a sparse file).
+        let big = dir.join("big.dwg");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(MAX_FILE_BYTES + 1).unwrap();
+        let err = to_dxf_with(&big, &Progress::default(), none).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn a_dwg_without_a_converter_is_not_converted() {
+        let dir = temp("no-converter");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "no converter").unwrap();
+        let progress = Progress::default();
+        let err = to_dxf_with(&dwg, &progress, || None).unwrap_err();
+        assert_eq!(err, tr!("DWG_CONVERTER_MISSING"));
+        assert_eq!(progress.get().1, tr!("DWG_CONVERTING"));
+    }
+
+    #[test]
+    fn a_dwg_converted_before_is_not_converted_again() {
+        let dir = temp("cached");
+        let dwg = dir.join("R16 face.dwg");
+        let content = "converted before";
+        std::fs::write(&dwg, content).unwrap();
+        let folder = crate::cache_dir().unwrap().join("dwg");
+        let dxf = (folder.join(hash(&[content.as_bytes(), CONVERSION.as_bytes()].concat())))
+            .join("R16 face.dxf");
+        std::fs::create_dir_all(dxf.parent().unwrap()).unwrap();
+        std::fs::write(&dxf, "0\nEOF\n").unwrap();
+        let found = to_dxf_with(&dwg, &Progress::default(), || panic!("looked for"));
+        assert_eq!(found.unwrap(), dxf);
+    }
+
+    #[test]
+    fn the_converter_found_is_one_on_this_computer() {
+        if let Some(Converter::LibreDwg(p) | Converter::Oda(p)) = find() {
+            assert!(p.is_file());
+        }
+    }
+
+    #[test]
+    fn a_converter_that_cannot_be_started_says_why() {
+        let dir = temp("no-program");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "cannot start").unwrap();
+        let program = dir.join("missing-dwg2dxf");
+        let err = to_dxf_with(&dwg, &Progress::default(), || {
+            Some(Converter::LibreDwg(program))
+        })
+        .unwrap_err();
+        assert!(err.contains("panel.dwg"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dwg_is_converted_once_into_the_cache() {
+        let dir = temp("to-dxf");
+        let program = script(&dir, "dwg2dxf", "cp \"$4\" \"$3\"");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "to the cache\n0\nEOF\n").unwrap();
+        let converter = Some(Converter::LibreDwg(program));
+        let dxf = to_dxf_with(&dwg, &Progress::default(), || converter).unwrap();
+        assert_eq!(converted_from(&dxf).as_deref(), Some("panel.dwg"));
+        assert_eq!(
+            std::fs::read_to_string(&dxf).unwrap(),
+            "to the cache\n0\nEOF\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_converter_that_writes_nothing_says_so() {
+        let dir = temp("nothing");
+        let program = script(&dir, "dwg2dxf", "exit 0");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "x").unwrap();
+        let dxf = dir.join("cache/abc/panel.dxf");
+        let err = convert(
+            &Converter::LibreDwg(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap_err();
+        assert_eq!(err, tr!("DWG_NO_DXF_WRITTEN"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_oda_conversion_says_why() {
+        let dir = temp("oda-fail");
+        let program = script(&dir, "ODAFileConverter", "echo 'bad file' >&2; exit 1");
+        let dwg = dir.join("panel.dwg");
+        std::fs::write(&dwg, "x").unwrap();
+        let dxf = dir.join("cache/abc/panel.dxf");
+        let err = convert(
+            &Converter::Oda(program),
+            &dwg,
+            &dxf,
+            &Progress::default(),
+            TIME_LIMIT,
+        )
+        .unwrap_err();
+        assert!(err.contains("bad file"), "{err}");
+        assert!(!dxf.exists());
     }
 }
