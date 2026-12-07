@@ -28,7 +28,7 @@ const LOCK: &str = "lock";
 /// app that made it may not have locked it yet.
 const STALE: Duration = Duration::from_secs(60);
 
-/// Minutes between autosaves offered in File > Autosave; 0 is off.
+/// Minutes between autosaves offered in Edit > Preferences; 0 is off.
 pub const INTERVALS: [u32; 7] = [0, 1, 2, 5, 10, 15, 30];
 /// The default interval, in minutes.
 pub const DEFAULT_INTERVAL: u32 = 2;

@@ -14,6 +14,7 @@ pub mod plugins;
 pub mod preview;
 pub mod progress;
 mod repositories;
+pub(crate) use repositories::title_bar;
 pub mod shortcuts;
 pub mod suggest;
 pub mod template;

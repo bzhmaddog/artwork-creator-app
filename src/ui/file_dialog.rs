@@ -29,6 +29,8 @@ pub enum Purpose {
     ImportTemplate,
     /// Where to write the project's template as an archive.
     ExportTemplate,
+    /// The DWG converter, chosen in Preferences.
+    DwgConverter,
 }
 
 /// A file type offered by a dialog.

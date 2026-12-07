@@ -720,8 +720,10 @@ fn frame_with(items: &[Item], k: f64) -> Option<(V, V)> {
 pub struct UnitsDoubt {
     /// The mm per unit guessed: inches (25.4), or millimeters (1).
     pub guess: f64,
-    /// Its size in mm read in inches, when its header says inches (else it says none).
-    pub says_inches: Option<V>,
+    /// Whether its header says inches (else it says no units).
+    pub says_inches: bool,
+    /// Its size in mm read in inches.
+    pub size: V,
 }
 
 /// For a DXF whose units are in doubt, the guessed mm per unit (see [units_doubt]).
@@ -751,11 +753,13 @@ pub fn units_doubt(path: &Path) -> Option<UnitsDoubt> {
     match (says_inches, large) {
         (false, _) => Some(UnitsDoubt {
             guess: if large { 1.0 } else { 25.4 },
-            says_inches: None,
+            says_inches: false,
+            size,
         }),
         (true, true) => Some(UnitsDoubt {
             guess: 1.0,
-            says_inches: Some(size),
+            says_inches: true,
+            size,
         }),
         (true, false) => None,
     }
@@ -1822,7 +1826,8 @@ mod tests {
         // 300 x 150 "in" (7.6 m): a 300 x 150 mm panel in a drawing set to inches.
         let doubt = units_doubt(&in_inches("inches-huge.dxf", 300.0)).unwrap();
         assert_eq!(doubt.guess, 1.0);
-        let [w, h] = doubt.says_inches.unwrap();
+        assert!(doubt.says_inches);
+        let [w, h] = doubt.size;
         assert!(
             (w - 7620.0).abs() < 20.0 && (h - 3810.0).abs() < 20.0,
             "{w} {h}"
@@ -1833,7 +1838,7 @@ mod tests {
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
         let doubt = units_doubt(&small).unwrap();
-        assert_eq!((doubt.guess, doubt.says_inches), (25.4, None));
+        assert_eq!((doubt.guess, doubt.says_inches), (25.4, false));
     }
 
     /// A unitless drawing: a closed 100 x 60 rectangle at x 200, and a line `stray` units

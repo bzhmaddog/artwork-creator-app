@@ -136,6 +136,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   buttons under its title, a separator below; the dialog keeps one width for all tabs.
   It closes with a cross at the right end of its title's row (`panels::cross_button`),
   not a Close button.
+- A window whose changes take effect at once (Preferences) has no OK or Cancel: it closes
+  with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
+  tabs does. Its settings sit in a two-column grid of labels and controls, its drop-downs
+  260 pt wide.
 - A popup with text fields has a fixed width: a field with `desired_width(f32::INFINITY)`
   would stretch it across the screen.
 - A button or menu entry that runs a command (`ui::shortcuts::Command`) shows its

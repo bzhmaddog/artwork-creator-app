@@ -21,7 +21,7 @@ const MAX_ANSWER: u64 = 4096;
 /// Where the update channel is kept with the app's preferences.
 const STORAGE_KEY: &str = "update_channel";
 
-/// Which new versions the app tells about (Help > Update channel).
+/// Which new versions the app tells about (Edit > Preferences, Update channel).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Channel {
     /// Stable releases only.
@@ -32,7 +32,7 @@ pub(super) enum Channel {
 }
 
 impl Channel {
-    const ALL: [Channel; 2] = [Channel::Stable, Channel::Dev];
+    pub(super) const ALL: [Channel; 2] = [Channel::Stable, Channel::Dev];
 
     /// The version file it reads.
     fn url(self) -> &'static str {
@@ -42,8 +42,8 @@ impl Channel {
         }
     }
 
-    /// Its name in the menu.
-    fn label(self) -> &'static str {
+    /// Its name in Preferences.
+    pub(super) fn label(self) -> &'static str {
         match self {
             Channel::Stable => tr!("UPDATE_CHANNEL_STABLE"),
             Channel::Dev => tr!("UPDATE_CHANNEL_DEV"),
@@ -73,28 +73,10 @@ fn start_from(store: bool, url: &'static str) -> Option<JoinHandle<Option<String
     (!store).then(|| check(url))
 }
 
-/// Help > Update channel, when the app looks for new versions (not in the Microsoft Store
-/// package, which the Store updates): which ones to tell about. Whether it was changed.
-pub(super) fn help_menu(ui: &mut egui::Ui, channel: &mut Channel) -> bool {
-    if from_store() {
-        return false;
-    }
-    let mut changed = false;
-    ui.menu_button(tr!("MENU_UPDATE_CHANNEL"), |ui| {
-        changed = channel_menu(ui, channel)
-    })
-    .response
-    .on_hover_text(tr!("UPDATE_CHANNEL_HINT"));
-    changed
-}
-
-/// The channels, the one in use checked; whether another one was chosen.
-fn channel_menu(ui: &mut egui::Ui, channel: &mut Channel) -> bool {
-    let mut changed = false;
-    for c in Channel::ALL {
-        changed |= ui.radio_value(channel, c, c.label()).changed();
-    }
-    changed
+/// Whether the app looks for new versions: not in the Microsoft Store package, which the
+/// Store updates. Preferences offers the update channel only then.
+pub(super) fn looks_for_updates() -> bool {
+    !from_store()
 }
 
 /// Reads the version file at `url` in the background: its version, when it is newer than
@@ -226,67 +208,14 @@ mod tests {
         assert_eq!(check.join().unwrap().as_deref(), Some("999.0.0"));
     }
 
-    /// Runs `ui` for a frame with `events`; the texts drawn and where.
-    fn frame(
-        ctx: &egui::Context,
-        events: Vec<egui::Event>,
-        mut ui: impl FnMut(&mut egui::Ui),
-    ) -> Vec<(String, egui::Rect)> {
-        let input = egui::RawInput {
-            events,
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |root| {
-            egui::CentralPanel::default().show(root, |panel| ui(panel));
-        });
-        out.textures_delta.clear();
-        let mut texts = Vec::new();
-        for clipped in &out.shapes {
-            if let egui::Shape::Text(t) = &clipped.shape {
-                let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
-                texts.push((t.galley.text().to_owned(), rect));
-            }
-        }
-        texts
-    }
-
     #[test]
-    fn choosing_a_channel_in_the_menu_changes_it() {
-        let ctx = egui::Context::default();
-        let mut channel = Channel::Stable;
-        let mut changed = false;
-        let texts = frame(&ctx, vec![], |ui| changed |= channel_menu(ui, &mut channel));
-        let labels: Vec<_> = texts.iter().map(|(t, _)| t.as_str()).collect();
-        assert_eq!(labels, Channel::ALL.map(Channel::label));
-        assert!(!changed);
-        let at = texts[1].1.center();
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::default(),
-        };
-        for events in [
-            vec![egui::Event::PointerMoved(at), button(true)],
-            vec![button(false)],
-        ] {
-            frame(&ctx, events, |ui| changed |= channel_menu(ui, &mut channel));
-        }
-        assert!(changed);
-        assert_eq!(channel, Channel::Dev);
-    }
-
-    #[test]
-    fn the_help_menu_offers_the_channels() {
-        let ctx = egui::Context::default();
-        let mut channel = Channel::Dev;
-        let mut changed = false;
-        let texts = frame(&ctx, vec![], |ui| changed |= help_menu(ui, &mut channel));
-        assert!(!changed);
-        assert_eq!(channel, Channel::Dev);
-        // Shown unless run from the Store package.
-        let shown = texts.iter().any(|(t, _)| t == tr!("MENU_UPDATE_CHANNEL"));
-        assert_eq!(shown, !from_store());
+    fn each_channel_has_a_name_and_the_store_package_has_none() {
+        let labels = Channel::ALL.map(Channel::label);
+        assert_eq!(
+            labels,
+            [tr!("UPDATE_CHANNEL_STABLE"), tr!("UPDATE_CHANNEL_DEV")]
+        );
+        assert_eq!(looks_for_updates(), !from_store());
     }
 
     #[test]

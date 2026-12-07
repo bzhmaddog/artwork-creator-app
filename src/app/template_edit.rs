@@ -97,38 +97,82 @@ pub(super) fn keep_reference_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
 }
 
 /// The question asked before a DXF whose units are in doubt is read (by **Import
-/// shapes**, or as the reference): that it doesn't say them, or that it says inches,
-/// giving its size in meters then (`says_inches`, in mm), then millimeters or inches as
-/// radio buttons, `pick` (mm per unit, the guess `guess` to start with, said under
-/// it), then Cancel and Import at the right. Returns (import, cancel).
+/// shapes**, or as the reference): that it doesn't say them, or that it says inches
+/// (`says_inches`) and why that is doubted, then millimeters or inches as radio buttons,
+/// `pick` (mm per unit, the guess `guess` to start with), each with the size the
+/// drawing has in them under it (`size`: in mm, read in inches), the guess's said to be
+/// the likelier, then Cancel and Import at the right. Returns (import, cancel).
 pub(super) fn units_body(
     ui: &mut egui::Ui,
     file: &str,
-    says_inches: Option<[f64; 2]>,
+    says_inches: bool,
+    size: [f64; 2],
     guess: f64,
     pick: &mut f64,
 ) -> (bool, bool) {
     ui.set_max_width(420.0);
-    let question = match says_inches {
-        None => tr!("DXF_UNITS_QUESTION", file = file),
-        Some([w, h]) => {
-            let m = |mm: f64| format!("{:.1}", mm / 1000.0);
-            tr!("DXF_UNITS_SAY_INCHES", file = file, w = m(w), h = m(h))
-        }
-    };
-    ui.strong(question);
+    if says_inches {
+        ui.strong(tr!("DXF_UNITS_SAY_INCHES", file = file));
+        ui.add_space(4.0);
+        ui.label(tr!("DXF_UNITS_SAY_INCHES_WHY"));
+    } else {
+        ui.strong(tr!("DXF_UNITS_QUESTION", file = file));
+    }
     ui.add_space(4.0);
     ui.label(tr!("DXF_UNITS_TEXT"));
     ui.add_space(6.0);
     for (k, label) in [(1.0, tr!("DXF_UNITS_MM")), (25.4, tr!("DXF_UNITS_INCHES"))] {
         ui.radio_value(pick, k, label);
-        if k == guess {
-            ui.indent(label, |ui| ui.weak(tr!("DXF_UNITS_GUESSED")));
-        }
+        let size = size_text(size.map(|mm| mm * k / 25.4));
+        ui.indent(label, |ui| {
+            ui.weak(if k == guess {
+                tr!("DXF_UNITS_SIZE_GUESSED", size = size)
+            } else {
+                tr!("DXF_UNITS_SIZE", size = size)
+            })
+        });
         ui.add_space(4.0);
     }
     ui.add_space(4.0);
     crate::app::dialog_buttons(ui, tr!("DXF_UNITS_IMPORT"), true)
+}
+
+/// The question which converter converts the DWG `file`: each of `choices` by its name,
+/// its path under it, the one picked in `pick`; "Remember my choice" in `remember`.
+/// Returns which button was clicked: (Convert, Cancel).
+pub(super) fn converter_body(
+    ui: &mut egui::Ui,
+    file: &str,
+    choices: &[crate::template::dwg::Converter],
+    pick: &mut usize,
+    remember: &mut bool,
+) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.strong(tr!("DWG_CONVERTER_QUESTION", file = file));
+    ui.add_space(4.0);
+    ui.label(tr!("DWG_CONVERSION_WHY"));
+    ui.add_space(6.0);
+    for (i, c) in choices.iter().enumerate() {
+        ui.radio_value(pick, i, c.name());
+        ui.indent(("dwg_converter_path", i), |ui| {
+            ui.weak(c.path().display().to_string())
+        });
+        ui.add_space(4.0);
+    }
+    ui.checkbox(remember, tr!("DWG_CONVERTER_REMEMBER"))
+        .on_hover_text(tr!("DWG_CONVERTER_REMEMBER_HINT"));
+    ui.add_space(8.0);
+    crate::app::dialog_buttons(ui, tr!("DWG_CONVERT"), true)
+}
+
+/// A drawing's size `[w, h]` (mm) as the units question shows it: in millimeters under
+/// 1 m, else in meters.
+fn size_text([w, h]: [f64; 2]) -> String {
+    if w.max(h) < 1000.0 {
+        format!("{w:.0} × {h:.0} mm")
+    } else {
+        format!("{:.1} × {:.1} m", w / 1000.0, h / 1000.0)
+    }
 }
 
 /// For a DXF whose units are in doubt (it doesn't say them, or says inches but would be
@@ -154,8 +198,10 @@ pub(super) enum UnitsFor {
 pub(super) struct UnitsAsk {
     pub path: PathBuf,
     pub then: UnitsFor,
-    /// Its size in mm read in inches, when its header says inches.
-    pub says_inches: Option<[f64; 2]>,
+    /// Whether its header says inches (else it says no units).
+    pub says_inches: bool,
+    /// Its size in mm read in inches.
+    pub size: [f64; 2],
     /// mm per unit guessed: selected to start with.
     pub guess: f64,
     /// mm per unit selected.
@@ -798,6 +844,7 @@ impl ArtworkApp {
             import_reference: None,
             ask_keep_reference: false,
             ask_units: None,
+            ask_converter: None,
             center_pick: None,
             outline_pick: None,
             name_first: false,
@@ -1720,23 +1767,82 @@ impl ArtworkApp {
                 || e.ask_units.is_some()
                 || e.center_pick.is_some()
                 || e.converting.is_some()
+                || e.ask_converter.is_some()
         })
     }
 
     /// Converts the DWG at `path` to a DXF on a thread of its own (the converter can take
     /// a while, or hang: see `template::dwg`), the DXF then read as `purpose` says, as
     /// the reference or by Import shapes (see [Self::poll_dwg_conversion]).
+    ///
+    /// When it wasn't converted before, no converter was chosen in Preferences and several
+    /// are installed, asks first which to use (see [Self::dwg_converter_modal]).
     pub(super) fn convert_dwg(&mut self, ctx: &egui::Context, purpose: Purpose, path: PathBuf) {
+        use crate::template::dwg;
         let Some(editing) = &mut self.editing else {
             return;
         };
-        if editing.converting.is_some() {
+        if editing.converting.is_some() || editing.ask_converter.is_some() {
             return;
         }
+        let chosen = || {
+            dwg::chosen()
+                .as_deref()
+                .and_then(dwg::converter_at)
+                .is_some()
+        };
+        if let Some(choices) = converter_question(chosen, dwg::all_installed) {
+            editing.ask_converter = Some(ConverterAsk::new(purpose, path, choices));
+            return;
+        }
+        self.start_dwg_conversion(ctx, purpose, path, None);
+    }
+
+    /// Asks which of the converters installed converts the DWG (see [Self::convert_dwg]),
+    /// then converts it with the one picked, kept as the Preferences' choice when
+    /// "Remember my choice" is checked. Cancel converts nothing.
+    pub(super) fn dwg_converter_modal(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.editing.as_mut().and_then(|e| e.ask_converter.as_mut()) else {
+            return;
+        };
+        let file = file_name(&ask.path);
+        let mut answer = (false, false);
+        let response = dialog(ctx, "dwg_converter").show(ctx, |ui| {
+            answer = converter_body(ui, &file, &ask.choices, &mut ask.pick, &mut ask.remember);
+        });
+        let (convert, cancel) = answer;
+        if !(convert || cancel || response.should_close()) {
+            return;
+        }
+        let Some(ask) = self.editing.as_mut().and_then(|e| e.ask_converter.take()) else {
+            return;
+        };
+        let Some(answer) = ask.answered(convert) else {
+            return;
+        };
+        if answer.remember {
+            crate::template::dwg::set_chosen(Some(answer.converter.path().to_path_buf()));
+        }
+        self.start_dwg_conversion(ctx, answer.purpose, answer.path, Some(answer.converter));
+    }
+
+    /// Converts the DWG at `path` on a thread of its own, with `converter` (else the
+    /// one found): see [Self::convert_dwg].
+    fn start_dwg_conversion(
+        &mut self,
+        ctx: &egui::Context,
+        purpose: Purpose,
+        path: PathBuf,
+        converter: Option<crate::template::dwg::Converter>,
+    ) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
         let progress = export::Progress::default();
         let shared = progress.clone();
         let file = file_name(&path);
-        let job = std::thread::spawn(move || crate::template::dwg::to_dxf(&path, &shared));
+        let job =
+            std::thread::spawn(move || crate::template::dwg::to_dxf(&path, &shared, converter));
         editing.converting = Some(ConvertJob {
             job: Some(job),
             progress,
@@ -1857,6 +1963,7 @@ impl ArtworkApp {
             editing.ask_units = Some(UnitsAsk {
                 path: path.to_owned(),
                 says_inches: doubt.says_inches,
+                size: doubt.size,
                 then: UnitsFor::Import(mode),
                 guess,
                 pick: guess,
@@ -1894,7 +2001,14 @@ impl ArtworkApp {
         let file = file_name(&ask.path);
         let mut answer = (false, false);
         let response = dialog(ctx, "import_units").show(ctx, |ui| {
-            answer = units_body(ui, &file, ask.says_inches, ask.guess, &mut ask.pick);
+            answer = units_body(
+                ui,
+                &file,
+                ask.says_inches,
+                ask.size,
+                ask.guess,
+                &mut ask.pick,
+            );
         });
         let (import, cancel) = answer;
         if !(import || cancel || response.should_close()) {
@@ -2167,6 +2281,7 @@ impl ArtworkApp {
             editing.ask_units = Some(UnitsAsk {
                 path: path.to_owned(),
                 says_inches: doubt.says_inches,
+                size: doubt.size,
                 then: UnitsFor::Reference,
                 guess,
                 pick: guess,
@@ -2923,6 +3038,73 @@ pub(super) struct DetectJob {
 }
 
 type DetectResult = Result<crate::template::detect::Shapes, crate::template::detect::Problem>;
+
+/// A DWG to convert, waiting for the converter to use (see `dwg_converter_modal`).
+pub(super) struct ConverterAsk {
+    /// What the DXF is for: the reference, or Import shapes.
+    purpose: Purpose,
+    /// The DWG.
+    path: PathBuf,
+    /// The converters installed, in the order they are found.
+    choices: Vec<crate::template::dwg::Converter>,
+    /// The one picked, an index in `choices`.
+    pick: usize,
+    /// Keep it as the converter chosen in Preferences.
+    remember: bool,
+}
+
+impl ConverterAsk {
+    /// Asks about `choices` for the DWG at `path`, the first one picked.
+    fn new(purpose: Purpose, path: PathBuf, choices: Vec<crate::template::dwg::Converter>) -> Self {
+        Self {
+            purpose,
+            path,
+            choices,
+            pick: 0,
+            remember: false,
+        }
+    }
+
+    /// What to convert with once answered: nothing when canceled (`convert` false).
+    fn answered(self, convert: bool) -> Option<ConverterAnswer> {
+        let converter = self
+            .choices
+            .into_iter()
+            .nth(self.pick)
+            .filter(|_| convert)?;
+        Some(ConverterAnswer {
+            purpose: self.purpose,
+            path: self.path,
+            converter,
+            remember: self.remember,
+        })
+    }
+}
+
+/// The converter picked to convert a DWG with (see [ConverterAsk::answered]).
+#[derive(Debug, PartialEq)]
+struct ConverterAnswer {
+    purpose: Purpose,
+    path: PathBuf,
+    converter: crate::template::dwg::Converter,
+    /// Kept as the converter chosen in Preferences.
+    remember: bool,
+}
+
+/// The converters to ask about before converting a DWG: those `installed` when there
+/// are several, unless one was `chosen` in Preferences. Asked each time, a DWG
+/// converted before too: the user may want the other converter's result (each converter's
+/// is kept apart, see `template::dwg`). The folders are looked in only when none was
+/// chosen.
+fn converter_question(
+    chosen: impl FnOnce() -> bool,
+    installed: impl FnOnce() -> Vec<crate::template::dwg::Converter>,
+) -> Option<Vec<crate::template::dwg::Converter>> {
+    if chosen() {
+        return None;
+    }
+    Some(installed()).filter(|all| all.len() > 1)
+}
 
 /// A DWG chosen as the reference or for Import shapes, converted to a DXF on a thread of
 /// its own (see [ArtworkApp::poll_dwg_conversion]): canceled when dropped (editing ended).
@@ -4637,7 +4819,7 @@ mod tests {
     #[test]
     fn a_unitless_dxf_is_asked_its_units_with_a_guess() {
         let doubt = units_question(Path::new(C16)).map(|d| (d.guess, d.says_inches));
-        assert_eq!(doubt, Some((1.0, None)));
+        assert_eq!(doubt, Some((1.0, false)));
         let svg = format!(r#"{SVG_HEAD}<rect x="10" y="10" width="100" height="60"/></svg>"#);
         assert_eq!(units_question(&drawing("units.svg", &svg)), None);
         // A DXF that says its units: read as it says.
@@ -4677,6 +4859,137 @@ mod tests {
     }
 
     #[test]
+    fn the_converter_is_asked_only_when_several_could_convert_the_dwg() {
+        use crate::template::dwg::Converter;
+        let libre = Converter::LibreDwg(PathBuf::from("/usr/bin/dwg2dxf"));
+        let oda = Converter::Oda(PathBuf::from("/usr/bin/ODAFileConverter"));
+        let both = || vec![libre.clone(), oda.clone()];
+        let (yes, no) = (|| true, || false);
+        assert_eq!(converter_question(no, both), Some(both()));
+        // One chosen in Preferences: nothing looked for.
+        let never = || -> Vec<Converter> { panic!("looked for") };
+        assert_eq!(converter_question(yes, never), None);
+        // One installed, or none: nothing to ask.
+        assert_eq!(converter_question(no, || vec![oda.clone()]), None);
+        assert_eq!(converter_question(no, Vec::new), None);
+    }
+
+    #[test]
+    fn the_converter_picked_is_used_and_remembered_when_asked() {
+        use crate::template::dwg::Converter;
+        let libre = Converter::LibreDwg(PathBuf::from("/usr/bin/dwg2dxf"));
+        let oda = Converter::Oda(PathBuf::from("/usr/bin/ODAFileConverter"));
+        let dwg = PathBuf::from("/drawings/R16.dwg");
+        let ask = || {
+            ConverterAsk::new(
+                Purpose::TemplateReference,
+                dwg.clone(),
+                vec![libre.clone(), oda.clone()],
+            )
+        };
+        assert_eq!(ask().pick, 0, "the first one picked to start with");
+        assert_eq!(ask().answered(false), None, "canceled");
+        let mut picked = ask();
+        picked.pick = 1;
+        picked.remember = true;
+        assert_eq!(
+            picked.answered(true),
+            Some(ConverterAnswer {
+                purpose: Purpose::TemplateReference,
+                path: dwg.clone(),
+                converter: oda.clone(),
+                remember: true,
+            })
+        );
+        let first = ask().answered(true).unwrap();
+        assert_eq!((first.converter, first.remember), (libre.clone(), false));
+    }
+
+    #[test]
+    fn the_converter_question_names_the_file_and_each_converter() {
+        use crate::template::dwg::Converter;
+        crate::i18n::set(crate::i18n::Language::English);
+        let ctx = egui::Context::default();
+        let choices = [
+            Converter::LibreDwg(PathBuf::from("/usr/bin/dwg2dxf")),
+            Converter::Oda(PathBuf::from("/usr/bin/ODAFileConverter")),
+        ];
+        let (mut pick, mut remember) = (0, false);
+        let mut texts: Vec<(String, egui::Rect)> = Vec::new();
+        let mut answer = (true, true);
+        let mut run = |events: Vec<egui::Event>, answer: &mut (bool, bool)| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                dialog(ui.ctx(), "c").show(ui.ctx(), |ui| {
+                    *answer = converter_body(ui, "R16.dwg", &choices, &mut pick, &mut remember);
+                });
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        egui::Rect::from_min_size(t.pos, t.galley.size()),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The first frame sizes the dialog; the second draws it.
+        for _ in 0..2 {
+            texts = run(vec![], &mut answer);
+        }
+        assert_eq!(answer, (false, false), "nothing clicked");
+        let has = |text: &str| texts.iter().any(|(t, _)| t.contains(text));
+        let question = tr!("DWG_CONVERTER_QUESTION", file = "R16.dwg");
+        for text in [
+            question.as_str(),
+            "LibreDWG dwg2dxf",
+            "/usr/bin/dwg2dxf",
+            "ODA File Converter",
+            "/usr/bin/ODAFileConverter",
+            tr!("DWG_CONVERTER_REMEMBER"),
+            tr!("DWG_CONVERT"),
+        ] {
+            assert!(has(text), "{text:?} not in {texts:?}");
+        }
+        // Picking the ODA File Converter, remembering it, then Convert.
+        let at = |name: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == name)
+                .map(|(_, r)| r.center())
+                .unwrap()
+        };
+        for name in [
+            "ODA File Converter",
+            tr!("DWG_CONVERTER_REMEMBER"),
+            tr!("DWG_CONVERT"),
+        ] {
+            let pos = at(name);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            let mut clicked = (false, false);
+            run(
+                vec![egui::Event::PointerMoved(pos), button(true)],
+                &mut clicked,
+            );
+            run(vec![button(false)], &mut clicked);
+            answer.0 |= clicked.0;
+        }
+        assert_eq!(pick, 1);
+        assert!(remember);
+        assert!(answer.0, "Convert clicked");
+    }
+
+    #[test]
     fn the_dialogs_name_a_converted_dwg_after_itself() {
         let cache = crate::cache_dir().unwrap().join("dwg");
         assert_eq!(file_name(&cache.join("ab12").join("R16.dxf")), "R16.dwg");
@@ -4692,7 +5005,7 @@ mod tests {
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 dialog(ui.ctx(), "u").show(ui.ctx(), |ui| {
-                    units_body(ui, "R16.dxf", Some([7533.4, 4993.4]), 1.0, &mut pick);
+                    units_body(ui, "R16.dxf", true, [7533.4, 4993.4], 1.0, &mut pick);
                 });
             });
             out.textures_delta.clear();
@@ -4703,14 +5016,17 @@ mod tests {
                 })
                 .collect::<Vec<String>>();
         }
-        let question = tr!(
-            "DXF_UNITS_SAY_INCHES",
-            file = "R16.dxf",
-            w = "7.5",
-            h = "5.0"
-        );
+        let has = |text: &str| texts.iter().any(|t| t.contains(text));
         assert!(
-            texts.iter().any(|t| t.contains(question.as_str())),
+            has(&tr!("DXF_UNITS_SAY_INCHES", file = "R16.dxf")),
+            "{texts:?}"
+        );
+        assert!(has(tr!("DXF_UNITS_SAY_INCHES_WHY")), "{texts:?}");
+        // Each choice with the size it gives, millimeters guessed.
+        let mm = tr!("DXF_UNITS_SIZE_GUESSED", size = "297 × 197 mm");
+        assert!(has(&mm), "{texts:?}");
+        assert!(
+            has(&tr!("DXF_UNITS_SIZE", size = "7.5 × 5.0 m")),
             "{texts:?}"
         );
     }
@@ -4724,7 +5040,7 @@ mod tests {
             let mut answer = (true, true);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 dialog(ui.ctx(), "u").show(ui.ctx(), |ui| {
-                    answer = units_body(ui, "C16.dxf", None, 1.0, &mut pick);
+                    answer = units_body(ui, "C16.dxf", false, [7533.4, 4993.4], 1.0, &mut pick);
                 });
             });
             out.textures_delta.clear();
@@ -4741,7 +5057,8 @@ mod tests {
         assert!(has("C16.dxf"), "{texts:?}");
         assert!(has(tr!("DXF_UNITS_MM")), "{texts:?}");
         assert!(has(tr!("DXF_UNITS_INCHES")), "{texts:?}");
-        assert!(has(tr!("DXF_UNITS_GUESSED")), "{texts:?}");
+        let guessed = tr!("DXF_UNITS_SIZE_GUESSED", size = "297 × 197 mm");
+        assert!(has(&guessed), "{texts:?}");
         assert!(has(tr!("DXF_UNITS_IMPORT")), "{texts:?}");
         assert!(has(tr!("CANCEL")), "{texts:?}");
     }
@@ -4797,5 +5114,142 @@ mod tests {
         let t = read_drawing(&path, None).unwrap_err();
         assert_eq!(t.intent, Intent::Warning);
         assert_eq!(t.text, tr!("IMPORT_SHAPES_NO_CLOSED_PATH"));
+    }
+
+    /// The DWG and units questions as the app asks them, with converters that fail: the
+    /// converter chosen is the program's, so these hold its lock.
+    mod in_the_app {
+        use super::super::*;
+        use super::C16;
+        use crate::app::testing::{click, settle};
+        use crate::template::{dwg, edit};
+
+        /// An app editing a new template, and a folder holding a DWG and a "converter"
+        /// that can't run, named as dwg2dxf is.
+        fn editing(name: &str) -> (ArtworkApp, PathBuf, PathBuf) {
+            i18n::set(i18n::Language::English);
+            let dir = std::env::temp_dir().join(format!("artwork-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let dwg = dir.join("R16.dwg");
+            std::fs::write(&dwg, format!("not a DWG {name} {}", std::process::id())).unwrap();
+            let converter = dir.join("dwg2dxf");
+            std::fs::write(&converter, "").unwrap();
+            let mut app = ArtworkApp::for_tests();
+            app.begin_template_editing(None, None, None, Document::default(), (None, None));
+            (app, dwg, converter)
+        }
+
+        /// Waits for the conversion running to end, its result acted on.
+        fn finish(app: &mut ArtworkApp, ctx: &egui::Context) {
+            let start = Instant::now();
+            while app.editing.as_ref().is_some_and(|e| e.converting.is_some()) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(20),
+                    "still converting"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                app.poll_dwg_conversion(ctx);
+            }
+        }
+
+        fn not_converted(app: &ArtworkApp) -> bool {
+            let said = tr!("DWG_NOT_CONVERTED", file = "R16.dwg", e = "");
+            (app.messages.last()).is_some_and(|m| m.starts_with(said.trim_end()))
+        }
+
+        #[test]
+        fn the_converter_picked_converts_and_is_kept_when_asked() {
+            let _settings = (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
+            let before = dwg::chosen();
+            let (mut app, path, converter) = editing("dwg-ask");
+            let oda = dwg::Converter::Oda(PathBuf::from("/opt/ODAFileConverter"));
+            let choices = vec![dwg::Converter::LibreDwg(converter.clone()), oda];
+            let ask = ConverterAsk::new(Purpose::TemplateShapes, path.clone(), choices);
+            app.editing.as_mut().unwrap().ask_converter = Some(ask);
+            let ctx = egui::Context::default();
+            let texts = settle(&ctx, |ctx| app.dwg_converter_modal(ctx));
+            let has = |text: &str| texts.iter().any(|(t, _)| t == text);
+            assert!(has(&tr!("DWG_CONVERTER_QUESTION", file = "R16.dwg")));
+            assert!(has(tr!("DWG_CONVERSION_WHY")));
+            click(&ctx, tr!("DWG_CONVERTER_REMEMBER"), |ctx| {
+                app.dwg_converter_modal(ctx)
+            });
+            click(&ctx, tr!("DWG_CONVERT"), |ctx| app.dwg_converter_modal(ctx));
+            let kept = dwg::chosen();
+            dwg::set_chosen(before);
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_converter.is_none());
+            assert!(editing.converting.is_some());
+            assert_eq!(kept.as_ref(), Some(&converter));
+            // Its progress shown meanwhile, then the converter's failure said.
+            let texts = settle(&ctx, |ctx| app.dwg_progress_window(ctx));
+            let title = tr!("DWG_CONVERTING_TITLE", file = "R16.dwg");
+            assert!(texts.iter().any(|(t, _)| *t == title), "{texts:?}");
+            finish(&mut app, &ctx);
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            assert!(not_converted(&app), "{:?}", app.messages);
+        }
+
+        #[test]
+        fn cancel_converts_nothing() {
+            let (mut app, path, converter) = editing("dwg-cancel");
+            let choices = vec![dwg::Converter::LibreDwg(converter)];
+            let ask = ConverterAsk::new(Purpose::TemplateReference, path.clone(), choices);
+            app.editing.as_mut().unwrap().ask_converter = Some(ask);
+            let ctx = egui::Context::default();
+            click(&ctx, tr!("CANCEL"), |ctx| app.dwg_converter_modal(ctx));
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_converter.is_none() && editing.converting.is_none());
+            assert!(app.messages.is_empty());
+        }
+
+        #[test]
+        fn a_dwg_chosen_is_converted_with_the_converter_chosen_without_asking() {
+            let _settings = (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
+            let before = dwg::chosen();
+            let (mut app, path, converter) = editing("dwg-chosen");
+            dwg::set_chosen(Some(converter));
+            let ctx = egui::Context::default();
+            app.on_files(&ctx, Purpose::TemplateReference, vec![path.clone()], true);
+            let asked = app.editing.as_ref().unwrap().ask_converter.is_some();
+            // Chosen again while it converts: nothing more.
+            app.on_files(&ctx, Purpose::TemplateShapes, vec![path.clone()], true);
+            finish(&mut app, &ctx);
+            dwg::set_chosen(before);
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            assert!(!asked);
+            assert!(not_converted(&app), "{:?}", app.messages);
+            assert_eq!(app.messages.len(), 1, "{:?}", app.messages);
+        }
+
+        #[test]
+        fn a_dxf_without_units_asks_them_before_it_is_read() {
+            i18n::set(i18n::Language::English);
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            let doc = edit::new_document(Default::default());
+            app.begin_template_editing(None, None, None, doc, (None, None));
+            // By Import shapes: canceled, nothing read.
+            app.import_template_shapes(&ctx, Path::new(C16));
+            let ask = app.editing.as_ref().and_then(|e| e.ask_units.as_ref());
+            assert!(ask.is_some_and(|a| !a.says_inches && a.size[0] > 1000.0));
+            let texts = settle(&ctx, |ctx| app.template_units_modal(ctx));
+            let question = tr!("DXF_UNITS_QUESTION", file = "C16.dxf");
+            assert!(texts.iter().any(|(t, _)| *t == question), "{texts:?}");
+            click(&ctx, tr!("CANCEL"), |ctx| app.template_units_modal(ctx));
+            assert!(app.editing.as_ref().unwrap().ask_units.is_none());
+            assert!(!edit::has_shapes(&app.doc));
+            // As the reference: read in the units picked.
+            app.set_template_reference(&ctx, Path::new(C16));
+            assert!(app.editing.as_ref().unwrap().ask_units.is_some());
+            click(&ctx, tr!("DXF_UNITS_IMPORT"), |ctx| {
+                app.template_units_modal(ctx)
+            });
+            let editing = app.editing.as_ref().unwrap();
+            assert!(editing.ask_units.is_none());
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
+            assert!(edit::reference(&app.doc).is_some() || editing.reference_to_import.is_some());
+        }
     }
 }

@@ -86,16 +86,19 @@ fn parse_gsettings_scheme(out: &str) -> Option<Theme> {
     }
 }
 
-/// View menu entries to choose System, Light or Dark.
-pub fn menu(ui: &mut egui::Ui) {
-    let mut pref = ui.ctx().options(|o| o.theme_preference);
-    let before = pref;
-    ui.radio_value(&mut pref, ThemePreference::System, tr!("FOLLOW_SYSTEM"))
-        .on_hover_text(tr!("FOLLOW_SYSTEM_THEME_HINT"));
-    ui.radio_value(&mut pref, ThemePreference::Light, tr!("THEME_LIGHT"));
-    ui.radio_value(&mut pref, ThemePreference::Dark, tr!("THEME_DARK"));
-    if pref != before {
-        ui.ctx().set_theme(pref);
+/// The themes Preferences offers, in its order.
+pub const CHOICES: [ThemePreference; 3] = [
+    ThemePreference::System,
+    ThemePreference::Light,
+    ThemePreference::Dark,
+];
+
+/// A theme's name in Preferences.
+pub fn label(pref: ThemePreference) -> &'static str {
+    match pref {
+        ThemePreference::System => tr!("FOLLOW_SYSTEM"),
+        ThemePreference::Light => tr!("THEME_LIGHT"),
+        ThemePreference::Dark => tr!("THEME_DARK"),
     }
 }
 

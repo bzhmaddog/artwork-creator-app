@@ -259,17 +259,18 @@ macro_rules! tr_noop {
 
 pub(crate) use {tr, tr_n, tr_noop};
 
-/// View > Language entries: System, then each language in its own name.
-pub fn menu(ui: &mut egui::Ui, pref: &mut Preference) {
-    let before = *pref;
-    ui.radio_value(pref, Preference::System, tr!("FOLLOW_SYSTEM"))
-        .on_hover_text(tr!("FOLLOW_SYSTEM_LANGUAGE_HINT"));
-    for lang in Language::ALL {
-        ui.radio_value(pref, lang.into(), lang.native_name());
-    }
-    if *pref != before {
-        set(pref.language());
-        ui.ctx().request_repaint();
+/// The language settings Preferences offers: System, then each language.
+pub fn choices() -> Vec<Preference> {
+    std::iter::once(Preference::System)
+        .chain(Language::ALL.map(Preference::from))
+        .collect()
+}
+
+/// A language setting's name in Preferences: System, or the language in its own name.
+pub fn label(pref: Preference) -> &'static str {
+    match pref {
+        Preference::System => tr!("FOLLOW_SYSTEM"),
+        other => other.language().native_name(),
     }
 }
 

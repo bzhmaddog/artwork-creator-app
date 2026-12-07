@@ -4,6 +4,7 @@ mod dialogs;
 mod file;
 mod output;
 mod panels;
+mod preferences;
 mod project_template;
 mod template_edit;
 mod template_import;
@@ -245,8 +246,10 @@ pub struct ArtworkApp {
     /// The plugins' generation (see `Registry::generation`) the project's plugin
     /// versions were last brought up to.
     plugin_generation: usize,
-    /// Which new versions of the app to tell about (Help > Update channel).
+    /// Which new versions of the app to tell about (Edit > Preferences).
     update_channel: version_check::Channel,
+    /// Edit > Preferences, while open.
+    preferences: Option<preferences::Preferences>,
     /// Looking for a newer version of the app, from the start (or a change of channel)
     /// until it's done.
     version_check: Option<JoinHandle<Option<String>>>,
@@ -372,6 +375,8 @@ struct TemplateEditing {
     ask_keep_reference: bool,
     /// Import shapes asks the units of a DXF that doesn't say them before reading it.
     ask_units: Option<template_edit::UnitsAsk>,
+    /// A DWG chosen, waiting for the converter to use, several being installed.
+    ask_converter: Option<template_edit::ConverterAsk>,
     /// Center the panel asks which path of the drawing reference is the panel.
     center_pick: Option<template_edit::OutlinePick>,
     /// An outline group of several shapes (an older template's, or an SVG file's): which
@@ -426,6 +431,24 @@ struct Overwrite {
     existing: Vec<PathBuf>,
 }
 
+/// What [ArtworkApp::new] finds on the computer and starts before making the app (see
+/// [ArtworkApp::with]); the tests' (its default) has nothing and starts nothing.
+#[derive(Default)]
+struct Startup {
+    templates_dir: Option<PathBuf>,
+    user_templates_dir: Option<PathBuf>,
+    installed_templates_dir: Option<PathBuf>,
+    templates: Vec<TemplateEntry>,
+    version_check: Option<JoinHandle<Option<String>>>,
+    plugin_check:
+        Option<std::thread::JoinHandle<(crate::render::effects::repository::Catalog, usize)>>,
+    /// The recovery copies' folder (see `files::recovery`).
+    recovery: Option<PathBuf>,
+    /// The recovery copies left by a session that didn't end.
+    orphans: Vec<crate::files::recovery::Orphan>,
+    native_dialogs: bool,
+}
+
 /// A new canvas' width and height, as a fraction of the page's.
 const CANVAS_PAGE_FRACTION: f32 = 0.5;
 
@@ -434,9 +457,17 @@ impl ArtworkApp {
     pub fn new(cc: &eframe::CreationContext<'_>, project: Option<PathBuf>) -> Self {
         set_interaction(&cc.egui_ctx);
         crate::ui::theme::detect_in_background(&cc.egui_ctx);
-        let language = i18n::Preference::load(cc.storage);
-        let update_channel = version_check::Channel::load(cc.storage);
-        i18n::set(language.language());
+        i18n::set(i18n::Preference::load(cc.storage).language());
+        crate::template::dwg::set_chosen(
+            cc.storage
+                .and_then(|s| eframe::get_value(s, preferences::DWG_CONVERTER_KEY))
+                .flatten(),
+        );
+        crate::template::dwg::set_preferred(
+            cc.storage
+                .and_then(|s| eframe::get_value(s, preferences::DWG_PREFERRED_KEY))
+                .flatten(),
+        );
         let templates_dir = template::templates_dir();
         let user_templates_dir = template::user_templates_dir();
         let installed_templates_dir = template::installed_templates_dir();
@@ -445,6 +476,45 @@ impl ArtworkApp {
             installed_templates_dir.as_deref(),
             user_templates_dir.as_deref(),
         );
+        let recovery = crate::files::recovery::root();
+        let startup = Startup {
+            templates_dir,
+            user_templates_dir,
+            installed_templates_dir,
+            templates,
+            version_check: version_check::start(version_check::Channel::load(cc.storage)),
+            plugin_check: crate::ui::plugins::check_updates(),
+            orphans: (recovery.as_deref())
+                .map(crate::files::recovery::orphans)
+                .unwrap_or_default(),
+            recovery,
+            native_dialogs: file_dialog::native_available(),
+        };
+        let mut app = Self::with(cc.storage, startup);
+        log::info!("native file dialogs: {}", app.native_dialogs);
+        if let Some(path) = project {
+            app.open_project_path(&cc.egui_ctx, path);
+        }
+        app
+    }
+
+    /// The app as [Self::new] makes it, from the settings in `storage` and what
+    /// `startup` found, but for what `new` does to the whole program (the language, the
+    /// DWG converter, the interaction and theme) and the project it opens.
+    fn with(storage: Option<&dyn eframe::Storage>, startup: Startup) -> Self {
+        let Startup {
+            templates_dir,
+            user_templates_dir,
+            installed_templates_dir,
+            templates,
+            version_check,
+            plugin_check,
+            recovery,
+            orphans,
+            native_dialogs,
+        } = startup;
+        let language = i18n::Preference::load(storage);
+        let update_channel = version_check::Channel::load(storage);
         let mut toasts = crate::ui::toast::Toasts::default();
         if templates.is_empty() {
             toasts.push(Toast::new(
@@ -476,7 +546,7 @@ impl ArtworkApp {
             pending_import: None,
             import_mode: None,
             import_queue: Vec::new(),
-            canvas: CanvasState::load(cc.storage),
+            canvas: CanvasState::load(storage),
             layers_panel: LayersPanel::default(),
             selected: None,
             project_path: None,
@@ -484,9 +554,8 @@ impl ArtworkApp {
             history: History::new(&Document::default()),
             clipboard: Clipboard::default(),
             applied: variables::Applied::new(),
-            recent: RecentFiles::load(cc.storage),
-            export_settings: cc
-                .storage
+            recent: RecentFiles::load(storage),
+            export_settings: storage
                 .and_then(|s| eframe::get_value::<ExportSettings>(s, PRINT_SETTINGS_KEY))
                 .unwrap_or_default()
                 .with_choices_of(&ExportSettings::default()),
@@ -509,14 +578,14 @@ impl ArtworkApp {
             background_rings: (0, None),
             messages: Vec::new(),
             title: String::new(),
-            native_dialogs: file_dialog::native_available(),
+            native_dialogs,
             browser: FileBrowser::default(),
             overwrite: None,
             template_stamp: Vec::new(),
             last_template_check: Instant::now(),
             language,
-            panels: crate::ui::panels::Layout::load(cc.storage),
-            shortcuts: Shortcuts::load(cc.storage),
+            panels: crate::ui::panels::Layout::load(storage),
+            shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
             plugin_manager: None,
             template_manager: None,
@@ -525,8 +594,9 @@ impl ArtworkApp {
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
-            version_check: version_check::start(update_channel),
-            plugin_check: crate::ui::plugins::check_updates(),
+            preferences: None,
+            version_check,
+            plugin_check,
             plugin_updates: None,
             toasts,
             restarting: false,
@@ -535,22 +605,15 @@ impl ArtworkApp {
             leave_after_save: None,
             closing: false,
             autosave: crate::files::recovery::Autosave::new(
-                crate::files::recovery::root(),
-                cc.storage
+                recovery,
+                storage
                     .and_then(|s| eframe::get_value(s, crate::files::recovery::STORAGE_KEY))
                     .unwrap_or(crate::files::recovery::DEFAULT_INTERVAL),
             ),
-            orphans: crate::files::recovery::root()
-                .as_deref()
-                .map(crate::files::recovery::orphans)
-                .unwrap_or_default(),
+            orphans,
             last_saved: None,
         };
-        log::info!("native file dialogs: {}", app.native_dialogs);
         app.history.reset(&app.doc);
-        if let Some(path) = project {
-            app.open_project_path(&cc.egui_ctx, path);
-        }
         app
     }
 
@@ -775,6 +838,16 @@ impl eframe::App for ArtworkApp {
         self.recent.save(storage);
         self.language.save(storage);
         self.update_channel.save(storage);
+        eframe::set_value(
+            storage,
+            preferences::DWG_CONVERTER_KEY,
+            &crate::template::dwg::chosen(),
+        );
+        eframe::set_value(
+            storage,
+            preferences::DWG_PREFERRED_KEY,
+            &crate::template::dwg::preferred(),
+        );
         self.panels.save(storage);
         self.shortcuts.save(storage);
         self.save_settings(storage);
@@ -977,6 +1050,8 @@ impl eframe::App for ArtworkApp {
         self.detect_progress_window(&ctx);
         self.dwg_progress_window(&ctx);
         self.template_load_window(&ctx);
+        // Under the file dialog it opens to choose the DWG converter.
+        self.preferences_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
             self.on_files(&ctx, purpose, paths, false);
         }
@@ -1006,6 +1081,7 @@ impl eframe::App for ArtworkApp {
         self.template_reference_size_modal(&ctx);
         self.template_keep_reference_modal(&ctx);
         self.template_units_modal(&ctx);
+        self.dwg_converter_modal(&ctx);
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
         self.template_center_pick_bar(&ctx, typing);
@@ -1078,3 +1154,93 @@ impl eframe::App for ArtworkApp {
 
 #[cfg(test)]
 mod tests;
+
+/// The whole app in the tests: made with nothing found or started, and driven frame by
+/// frame.
+#[cfg(test)]
+pub(super) mod testing {
+    use super::{ArtworkApp, Startup};
+
+    impl ArtworkApp {
+        /// An app with no settings, no templates, no checks started and the built-in file
+        /// dialogs (see [Startup]).
+        pub(in crate::app) fn for_tests() -> Self {
+            Self::with(None, Startup::default())
+        }
+    }
+
+    /// Runs `show` for a frame with `events`; the texts drawn and where.
+    pub(in crate::app) fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut show: impl FnMut(&egui::Context),
+    ) -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 900.0),
+            )),
+            // As a GPU's: a reference's texture can be larger than egui's default.
+            max_texture_side: Some(8192),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(ui.ctx()));
+        out.textures_delta.clear();
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Two frames of `show` (the first sizes the windows); the texts the second drew.
+    pub(in crate::app) fn settle(
+        ctx: &egui::Context,
+        mut show: impl FnMut(&egui::Context),
+    ) -> Vec<(String, egui::Rect)> {
+        frame(ctx, vec![], &mut show);
+        frame(ctx, vec![], show)
+    }
+
+    /// Clicks `text` as `show` draws it, over two frames.
+    pub(in crate::app) fn click(
+        ctx: &egui::Context,
+        text: &str,
+        mut show: impl FnMut(&egui::Context),
+    ) {
+        let texts = settle(ctx, &mut show);
+        let at = (texts.iter().find(|(t, _)| t == text))
+            .unwrap_or_else(|| panic!("{text:?} not drawn in {texts:?}"))
+            .1
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(
+            ctx,
+            vec![egui::Event::PointerMoved(at), button(true)],
+            &mut show,
+        );
+        frame(ctx, vec![button(false)], show);
+    }
+
+    /// A frame of `show` with Esc pressed.
+    pub(in crate::app) fn escape(ctx: &egui::Context, show: impl FnMut(&egui::Context)) {
+        let key = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(ctx, vec![key], show);
+    }
+}

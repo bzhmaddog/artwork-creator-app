@@ -8,6 +8,7 @@ use super::*;
 
 #[test]
 fn dwg_files_are_offered_only_when_a_converter_is_installed() {
+    let _settings = (crate::template::dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
     let filters = with_dwg_if_readable(SHAPES_FILTERS, SHAPES_FILTERS_WITH_DWG);
     let expected = if crate::template::dwg::find().is_some() {
         SHAPES_FILTERS_WITH_DWG

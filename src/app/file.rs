@@ -81,7 +81,8 @@ impl ArtworkApp {
             Purpose::TemplateReference | Purpose::TemplateShapes => {
                 // Nothing while a DWG converts, nor Import shapes while shapes are being
                 // read (see `import_template_shapes`): checked before a DWG is converted.
-                let converting = (self.editing.as_ref()).is_some_and(|e| e.converting.is_some());
+                let converting = (self.editing.as_ref())
+                    .is_some_and(|e| e.converting.is_some() || e.ask_converter.is_some());
                 if converting || (purpose == Purpose::TemplateShapes && self.shapes_busy()) {
                     return;
                 }
@@ -101,6 +102,7 @@ impl ArtworkApp {
             Purpose::SaveProject => project_save_path(chosen.clone()),
             Purpose::Export => chosen.clone(),
             Purpose::ImportTemplate => return self.import_templates(vec![chosen]),
+            Purpose::DwgConverter => return self.choose_dwg_converter(chosen),
             Purpose::ExportTemplate => template_archive_path(chosen.clone()),
         };
         let existing: Vec<PathBuf> = self
@@ -140,7 +142,8 @@ impl ArtworkApp {
             | Purpose::TemplateShapes
             | Purpose::Pattern(_)
             | Purpose::OpenProject
-            | Purpose::ImportTemplate => {}
+            | Purpose::ImportTemplate
+            | Purpose::DwgConverter => {}
         }
     }
 
@@ -302,18 +305,6 @@ impl ArtworkApp {
         } else if later {
             // Let go: offered again at the next start.
             self.orphans.remove(0);
-        }
-    }
-
-    /// File > Autosave: how often a copy of unsaved changes is kept, or off.
-    pub(super) fn autosave_menu(&mut self, ui: &mut egui::Ui) {
-        for minutes in crate::files::recovery::INTERVALS {
-            let label = if minutes == 0 {
-                tr!("AUTOSAVE_OFF").to_owned()
-            } else {
-                tr_n!("AUTOSAVE_EVERY", minutes)
-            };
-            ui.radio_value(&mut self.autosave.minutes, minutes, label);
         }
     }
 

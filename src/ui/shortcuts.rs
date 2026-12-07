@@ -45,6 +45,7 @@ pub enum Command {
     Rename,
     Delete,
     Nudge,
+    Preferences,
     AddImages,
     AddText,
     AddShape,
@@ -96,10 +97,10 @@ pub enum Command {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     File,
+    /// The Edit menu, Preferences and its Keyboard shortcuts.
     Edit,
     Layers,
-    /// The View panel, the zoom buttons in the status bar and the View menu's Keyboard
-    /// shortcuts.
+    /// The View panel and the zoom buttons in the status bar.
     View,
     /// Tools > Templates and the Template panel.
     Templates,
@@ -146,7 +147,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 61] = [
+    pub const ALL: [Command; 62] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -163,6 +164,8 @@ impl Command {
         Command::Rename,
         Command::Delete,
         Command::Nudge,
+        Command::Preferences,
+        Command::KeyboardShortcuts,
         Command::AddImages,
         Command::AddText,
         Command::AddShape,
@@ -186,7 +189,6 @@ impl Command {
         Command::ShowGuides,
         Command::LockGuides,
         Command::ClearGuides,
-        Command::KeyboardShortcuts,
         Command::NewTemplate,
         Command::ImportTemplate,
         Command::EditTemplate,
@@ -229,6 +231,7 @@ impl Command {
             Command::Rename => tr_noop!("RENAME_LAYER"),
             Command::Delete => tr_noop!("DELETE_LAYER"),
             Command::Nudge => tr_noop!("COMMAND_NUDGE"),
+            Command::Preferences => tr_noop!("MENU_PREFERENCES"),
             Command::AddImages => tr_noop!("COMMAND_ADD_IMAGES"),
             Command::AddText => tr_noop!("ADD_TEXT_LAYER"),
             Command::AddShape => tr_noop!("COMMAND_ADD_SHAPE"),
@@ -294,7 +297,9 @@ impl Command {
             | Command::Duplicate
             | Command::Rename
             | Command::Delete
-            | Command::Nudge => Group::Edit,
+            | Command::Nudge
+            | Command::Preferences
+            | Command::KeyboardShortcuts => Group::Edit,
             Command::AddImages
             | Command::AddText
             | Command::AddShape
@@ -317,8 +322,7 @@ impl Command {
             | Command::ShowRulers
             | Command::ShowGuides
             | Command::LockGuides
-            | Command::ClearGuides
-            | Command::KeyboardShortcuts => Group::View,
+            | Command::ClearGuides => Group::View,
             Command::NewTemplate
             | Command::ImportTemplate
             | Command::EditTemplate
@@ -355,6 +359,7 @@ impl Command {
             Command::Redo => vec![sc(CMD_SHIFT, Key::Z), sc(CMD, Key::Y)],
             Command::Duplicate => vec![sc(CMD, Key::D)],
             Command::Rename => vec![sc(NONE, Key::F2)],
+            Command::Preferences => vec![sc(CMD, Key::Comma)],
             Command::Delete => vec![sc(NONE, Key::Delete), sc(NONE, Key::Backspace)],
             Command::AddImages => vec![sc(CMD, Key::I)],
             Command::AddText => vec![sc(CMD, Key::T)],
@@ -385,9 +390,12 @@ impl Command {
         )
     }
 
-    /// Works while a text field has the focus (with Ctrl or Alt): the File commands.
+    /// Works while a text field has the focus (with Ctrl or Alt): the File commands,
+    /// Preferences and its Keyboard shortcuts.
     fn works_while_typing(self) -> bool {
-        self.group() == Group::File || self == Command::KeyboardShortcuts
+        self.group() == Group::File
+            || self == Command::Preferences
+            || self == Command::KeyboardShortcuts
     }
 
     /// Its name in the saved settings; stays the same across versions.
@@ -409,6 +417,7 @@ impl Command {
             Command::Rename => "rename",
             Command::Delete => "delete",
             Command::Nudge => "nudge",
+            Command::Preferences => "preferences",
             Command::AddImages => "add_images",
             Command::AddText => "add_text",
             Command::AddShape => "add_shape",
