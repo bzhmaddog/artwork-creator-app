@@ -399,6 +399,7 @@ impl ArtworkApp {
                 self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
             }
             Command::Rename => self.layers_panel.rename(self.selected),
+            Command::Delete if self.skip_detect_choice() => ctx.request_repaint(),
             Command::Delete => {
                 self.dirty |= if self.point_picked() {
                     points::delete_selected(&mut self.canvas.points, &mut self.doc)

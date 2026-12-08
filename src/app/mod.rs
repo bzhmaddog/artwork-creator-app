@@ -1123,7 +1123,7 @@ impl eframe::App for ArtworkApp {
             let reference = crate::template::edit::reference_mut(&mut self.doc)
                 .filter(|l| l.texture.is_none() && !l.broken && l.data.is_some());
             if let Some(l) = reference {
-                if let Err(e) = Self::load_image(&ctx, l) {
+                if let Err(e) = Self::load_reference(&ctx, l) {
                     l.broken = true;
                     self.messages.push(e);
                 }

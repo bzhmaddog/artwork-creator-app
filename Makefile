@@ -26,6 +26,12 @@
 #   make test         run the test suite
 #   make coverage     run the tests with coverage; fails when new code (since main) is
 #                     covered below MIN percent (80, the Sonar gate)
+#   make evaluate-detection
+#                     measure shape detection on the test sheets (tests/fixtures/detect):
+#                     print a summary (DETAILS=1: every shape found), and fail when a
+#                     result is worse than recorded in baseline.json (make test and the
+#                     hook check that too); BASELINE=update records the results after a
+#                     change that improves them
 #   make hooks        run fmt, clippy, tests and coverage before each git commit
 #   make pre-commit   run those checks now: clippy for Linux and Windows, tests and
 #                     coverage on Linux;
@@ -91,7 +97,7 @@ TRIVY_CACHE   ?= $(HOME)/.cache/trivy
 VERSION_STEPS := $(foreach p,patch minor major,version-bump-$(p))
 
 .PHONY: all linux linux-portable windows run-debug debug-linux debug-windows run run-windows \
-        test coverage dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
+        test coverage evaluate-detection dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
 
 all: linux windows
 
@@ -129,6 +135,20 @@ test:
 	$(CARGO) test --workspace
 	python3 -m unittest discover -s scripts
 	python3 -m unittest discover -s plugin-sdk/python
+
+# Shape detection on the test sheets: a summary (DETAILS=1: every shape of every sheet),
+# then the check against the results recorded.
+BASELINE ?=
+DETAILS ?=
+# cargo test's own lines, left out of what it prints.
+TEST_NOISE := -e '^running ' -e '^\.*$$' -e '^test result'
+evaluate-detection:
+	@out=$$(DETECT_REPORT=$(if $(DETAILS),full) $(CARGO) test -q --bin $(APP) \
+		template::detect::evaluation::detection_report -- --ignored --nocapture); \
+		status=$$?; printf '%s\n' "$$out" | grep -v $(TEST_NOISE); exit $$status
+	@out=$$(DETECT_BASELINE=$(BASELINE) $(CARGO) test -q --bin $(APP) \
+		template::detect::evaluation::detection_is_no_worse -- --nocapture 2>&1); \
+		status=$$?; printf '%s\n' "$$out" | grep -v $(TEST_NOISE); exit $$status
 
 # Coverage of new code, as the Sonar quality gate measures it (see scripts/coverage.sh).
 MIN ?= 80
@@ -207,7 +227,7 @@ dist-linux: linux-portable python-linux
 	cp -r templates $(DIST)/$(APP)-linux/
 	cp -r target/python-linux $(DIST)/$(APP)-linux/python
 	rm $(DIST)/$(APP)-linux/python/.version
-	# For desktop menus: see "Building" in README.md.
+	# For desktop menus: see docs/building.md.
 	cp assets/icon/png/$(APP)-256.png $(DIST)/$(APP)-linux/$(APP).png
 	cp assets/$(APP).desktop $(DIST)/$(APP)-linux/
 	rm -f $(DIST)/$(APP)-linux.tar.gz $(DIST)/$(APP)-*-linux.tar.gz

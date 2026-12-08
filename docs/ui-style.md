@@ -2,7 +2,7 @@
 
 The rules the interface follows, taken from the code as it is. Follow them for any new
 widget, panel or dialog. When a change brings a new rule, or changes one of these, update
-this file in the same change. See also "Consistency" in [README.md](../README.md).
+this file in the same change. See also "Consistency" in [conventions.md](conventions.md).
 
 The app is built with [egui](https://github.com/emilk/egui) and follows its look, in both
 light and dark themes: every color comes from `ui.visuals()` (or is picked per theme), never
@@ -20,7 +20,7 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 
 ## Texts
 
-- Every text has a translation key (see CLAUDE.md and README.md). Plain ASCII punctuation:
+- Every text has a translation key (see CLAUDE.md and [conventions.md](conventions.md)). Plain ASCII punctuation:
   `'` and `"..."`, not `’` or `« »`, also in French.
 - A helper text (an explanation, an empty state, a tip, a warning, an error) is a callout:
   `callout::callout`, or `callout_small` in tight places (a menu, a table cell, a bar),

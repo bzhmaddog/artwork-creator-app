@@ -757,6 +757,7 @@ impl ArtworkApp {
             typed: Vec::new(),
             reshaping: ids,
             moved: Vec::new(),
+            skip: false,
         });
     }
 
@@ -1579,6 +1580,7 @@ impl ArtworkApp {
                 typed: Vec::new(),
                 reshaping: Vec::new(),
                 moved: Vec::new(),
+                skip: false,
             });
         }
     }
@@ -1620,6 +1622,7 @@ impl ArtworkApp {
     /// `typing`: a text field had the keyboard as the frame began, so Enter and Esc were
     /// its.
     pub(super) fn template_detect_choice_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        let skip_key = self.shortcuts.texts(ctx).get(&Command::Delete).cloned();
         let Some(p) = self
             .editing
             .as_mut()
@@ -1651,8 +1654,15 @@ impl ArtworkApp {
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 let reshaping = !p.reshaping.is_empty();
-                (act, hovered) = choice_bar(ui, choice, step, n, &mut p.picks[step], reshaping);
+                let pick = &mut p.picks[step];
+                let key = skip_key.as_ref();
+                (act, hovered) = choice_bar(ui, choice, step, n, pick, reshaping, key);
             });
+        // Skipped with the Delete command: as with Skip.
+        if std::mem::take(&mut p.skip) && act.is_none() && p.reshaping.is_empty() {
+            p.picks[step] = None;
+            act = Some(ChoiceAct::Next);
+        }
         // Not while typing in a field, which Esc and Enter leave.
         if act.is_none() && !typing && !ctx.egui_wants_keyboard_input() {
             ctx.input(|i| {
@@ -1750,6 +1760,16 @@ impl ArtworkApp {
         };
         p.nudge(d);
         true
+    }
+
+    /// While **Detect shapes** asks which fit to use (not reshaping polygons), the Delete
+    /// command skips the shape asked about, as the bar's Skip does, rather than delete a
+    /// layer. Whether it did.
+    pub(super) fn skip_detect_choice(&mut self) -> bool {
+        let p = (self.editing.as_mut())
+            .and_then(|e| e.detect_choices.as_mut())
+            .filter(|p| p.reshaping.is_empty());
+        p.map(|p| p.skip = true).is_some()
     }
 
     /// Whether **Detect shapes** or **Import shapes** is under way: running, asking a
@@ -2303,7 +2323,7 @@ impl ArtworkApp {
             Ok(l) => (l.layer, l.size_guessed),
             Err(e) => return self.messages.push(e),
         };
-        if let Err(e) = Self::load_image(ctx, &mut layer) {
+        if let Err(e) = Self::load_reference(ctx, &mut layer) {
             return self.messages.push(e);
         }
         // A file that doesn't say its real size (an image's resolution, a drawing's units)
@@ -2424,8 +2444,9 @@ pub(super) enum ChoiceAct {
 }
 
 /// The bar of **Detect shapes**' choices: choice `step` of `n` (one shape), its fits
-/// (`pick` the one picked), Don't add it (`pick` then `None`; not while `reshaping`
-/// the template's polygons), Back, Next (Add the shapes for the last) and Cancel. Returns
+/// (`pick` the one picked), Next (Add the shapes for the last), Skip (`pick` then
+/// `None`, and on to the next, in one click; its shortcut `skip_key`, the Delete
+/// command's; not while `reshaping` the template's polygons), Back and Cancel. Returns
 /// what was clicked and the fit under the pointer.
 pub(super) fn choice_bar(
     ui: &mut egui::Ui,
@@ -2434,6 +2455,7 @@ pub(super) fn choice_bar(
     n: usize,
     pick: &mut Option<usize>,
     reshaping: bool,
+    skip_key: Option<&String>,
 ) -> (Option<ChoiceAct>, Option<usize>) {
     let (mut act, mut hovered) = (None, None);
     let accent = ui.visuals().selection.bg_fill;
@@ -2463,10 +2485,9 @@ pub(super) fn choice_bar(
                     hovered = Some(i);
                 }
             }
-            // Left out: a speck, a mark that is no hole.
-            if !reshaping {
-                ui.radio_value(pick, None, tr!("DETECT_SHAPES_DISMISS"))
-                    .on_hover_text(tr!("DETECT_SHAPES_DISMISS_HINT"));
+            // Skipped, come back to: a fit picked brings it back.
+            if !reshaping && pick.is_none() {
+                ui.weak(tr!("DETECT_SHAPES_DISMISSED"));
             }
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
@@ -2479,6 +2500,19 @@ pub(super) fn choice_bar(
                 };
                 if ui.button(main).clicked() {
                     act = Some(ChoiceAct::Next);
+                }
+                // Left out (a speck, a mark that is no hole), and on to the next.
+                if !reshaping {
+                    let hint =
+                        crate::ui::shortcuts::with_key(tr!("DETECT_SHAPES_DISMISS_HINT"), skip_key);
+                    if ui
+                        .button(tr!("DETECT_SHAPES_DISMISS"))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        *pick = None;
+                        act = Some(ChoiceAct::Next);
+                    }
                 }
                 let back = egui::Button::new(tr!("DETECT_SHAPES_BACK"));
                 if ui.add_enabled(step > 0, back).clicked() {
@@ -2522,7 +2556,7 @@ pub(super) fn show_drawing_as_reference(
         return None;
     }
     let mut layer = loaded.layer;
-    ArtworkApp::load_image(ctx, &mut layer).ok()?;
+    ArtworkApp::load_reference(ctx, &mut layer).ok()?;
     let id = edit::set_reference(doc, layer);
     let read = edit::reference(doc)
         .and_then(|l| import::on_reference(l).ok())
@@ -3026,6 +3060,9 @@ pub(super) struct DetectChoices {
     /// How far each choice was moved with the arrow keys, in mm (none for those missing):
     /// a polygon kept while reshaping is moved by it.
     pub(super) moved: Vec<crate::document::P2>,
+    /// The Delete command asked to skip the choice shown: left out at the next frame, as
+    /// with the bar's Skip.
+    pub(super) skip: bool,
 }
 
 /// **Detect shapes** running on a thread of its own: canceled when dropped (editing
@@ -3234,8 +3271,7 @@ impl ReadTemplate {
         let mut toast = None;
         if let Some(l) = crate::template::edit::reference_mut(&mut doc) {
             if let Some(color) = reference {
-                let name = format!("layer-{}", l.id);
-                l.texture = Some(ctx.load_texture(name, color, add::IMAGE_TEXTURE));
+                l.texture = Some(add::reference_texture(ctx, l, color));
             }
             if l.broken {
                 let text = tr!("TEMPLATE_REFERENCE_NOT_LOADED", path = l.source.display());
@@ -3296,7 +3332,7 @@ pub(super) fn read_for_editing(
         crate::template::edit::reference_mut(&mut doc).filter(|l| !l.broken && l.data.is_some())
     {
         progress.set(tr!("OPEN_TEMPLATE_STEP_REFERENCE"), READ_DRAWING_SHARE);
-        match ArtworkApp::decode_image(l) {
+        match ArtworkApp::decode_reference(l) {
             Ok(color) => reference = Some(color),
             Err(e) => undecoded = Some(e),
         }
@@ -4120,6 +4156,7 @@ mod tests {
             typed: Vec::new(),
             reshaping: ids.clone(),
             moved: Vec::new(),
+            skip: false,
         };
         (doc, p, ids[0])
     }
@@ -4170,7 +4207,7 @@ mod tests {
         };
         let mut got = (None, None);
         let mut out = ctx.run_ui(input, |ui| {
-            got = choice_bar(ui, &choice, step, 4, pick, false)
+            got = choice_bar(ui, &choice, step, 4, pick, false, None)
         });
         out.textures_delta.clear();
         let texts = out
@@ -4183,6 +4220,9 @@ mod tests {
             .collect();
         (got.0, got.1, texts)
     }
+
+    /// What the bar says of a shape skipped.
+    const DISMISSED: &str = "Skipped: it won't be added. Pick a fit to add it.";
 
     #[test]
     fn the_choice_bar_says_which_shapes_and_steps_through_them() {
@@ -4216,10 +4256,15 @@ mod tests {
         // Pointing at the circle previews it; clicking picks it.
         let (act, hovered) = click(&ctx, at("Circle Ø3.7 mm"), &mut pick);
         assert_eq!((act, hovered, pick), (None, Some(1), Some(1)));
-        // Don't add it: dismissed.
-        assert!(has("Don't add it"));
-        click(&ctx, at("Don't add it"), &mut pick);
+        // Skip: dismissed, and on to the next, in one click; said when come back to.
+        assert!(has("Skip") && !has(DISMISSED));
+        assert_eq!(click(&ctx, at("Skip"), &mut pick).0, Some(ChoiceAct::Next));
         assert_eq!(pick, None);
+        let (_, _, texts) = run_bar(&ctx, 1, &mut pick, vec![]);
+        assert!(texts.iter().any(|(s, _)| s == DISMISSED));
+        // A fit picked brings it back: the bar as before.
+        click(&ctx, at("Circle Ø3.7 mm"), &mut pick);
+        assert_eq!(pick, Some(1));
         assert_eq!(click(&ctx, at("Back"), &mut pick).0, Some(ChoiceAct::Back));
         assert_eq!(click(&ctx, at("Next"), &mut pick).0, Some(ChoiceAct::Next));
         assert_eq!(

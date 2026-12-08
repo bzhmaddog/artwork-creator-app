@@ -53,7 +53,8 @@ fi
 
 if [ $linux = 1 ]; then
     # The tests, run under coverage: fails if new code is covered below the
-    # SonarQube Cloud gate (80%).
+    # SonarQube Cloud gate (80%), or if a test fails; among them, shape detection
+    # doing worse on its test sheets than recorded (see make evaluate-detection).
     echo "pre-commit: cargo test with coverage"
     sh scripts/coverage.sh
 fi
