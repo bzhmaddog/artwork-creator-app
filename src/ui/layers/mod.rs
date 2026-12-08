@@ -983,7 +983,7 @@ pub fn shape_entries(
 // For the widget gallery; here, after the code, as the translation keys' scan stops at the
 // first test item.
 #[cfg(test)]
-pub use shape_properties::corner_icon;
+pub use shape_properties::{corner_icon, diameter_icon};
 
 #[cfg(test)]
 /// The layer panel's own small widgets, one of each kind, for the widget gallery

@@ -1992,6 +1992,20 @@ fn only_a_round_ellipse_shows_a_diameter() {
 }
 
 #[test]
+fn a_circle_whose_sides_are_linked_apart_keeps_w_and_h() {
+    use crate::document::variables::Field;
+    let mut node = shape_node(1, ShapeKind::Ellipse, [30.0; 2]);
+    if let Node::Layer(l) = &mut node {
+        l.bindings.insert(Field::Width, "10 + 20".into());
+        l.bindings.insert(Field::Height, "15 * 2".into());
+    }
+    let mut h = Harness::new(doc_with(vec![node]));
+    h.selected = Some(1);
+    let labels = h.frame(vec![]);
+    assert!(labels.iter().any(|(t, _)| t == "w") && labels.iter().any(|(t, _)| t == "h"));
+}
+
+#[test]
 fn a_circles_diameter_is_linked_as_its_width_the_height_following() {
     use crate::document::variables::Field;
     let mut node = shape_node(1, ShapeKind::Ellipse, [30.0; 2]);

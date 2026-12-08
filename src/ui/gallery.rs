@@ -625,6 +625,7 @@ fn icon_gallery() {
                 let _ = layers::icons::aspect_lock(ui, &mut true);
             });
             icon_cell(ui, "corner", layers::corner_icon);
+            icon_cell(ui, "diameter field", layers::diameter_icon);
             icon_cell(ui, "link", |ui| {
                 let side = ui.spacing().interact_size.y;
                 painted(ui, side, |p, r, c| variables::paint_link(p, r, c, false));

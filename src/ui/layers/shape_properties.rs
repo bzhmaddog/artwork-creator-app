@@ -7,21 +7,29 @@ use super::*;
 const ROUND_MM: f32 = 1e-3;
 
 /// Whether the Size row shows a shape's size as one diameter (Ø) rather than w and h:
-/// an ellipse as wide as tall, its aspect locked.
-pub(super) fn shows_diameter(shape: &shape::Shape, free_aspect: bool) -> bool {
+/// an ellipse as wide as tall, its aspect locked, its sides linked alike (or not at all),
+/// so that the one field hides no other link.
+pub(super) fn shows_diameter(
+    shape: &shape::Shape,
+    bindings: &variables::Bindings,
+    free_aspect: bool,
+) -> bool {
     let [w, h] = shape.geometry_size();
-    !free_aspect && shape.kind == ShapeKind::Ellipse && (w - h).abs() <= ROUND_MM
+    !free_aspect
+        && shape.kind == ShapeKind::Ellipse
+        && (w - h).abs() <= ROUND_MM
+        && bindings.get(&Field::Width) == bindings.get(&Field::Height)
 }
 
 /// The Size row of a shape layer: the size of its geometry, stroke left out; a circle's
-/// as one diameter while its aspect is locked ([shows_diameter]), set on both sides and
+/// as one diameter ([shows_diameter]), set on both sides and
 /// linked as the width, the height following. Returns true if it changed.
 pub(super) fn shape_size(ui: &mut Ui, layer: &mut Layer, state: &mut LayersPanel) -> bool {
     let Some(s) = layer.shape.as_deref() else {
         return false;
     };
     let old = s.geometry_size();
-    let diameter = shows_diameter(s, state.free_aspect);
+    let diameter = shows_diameter(s, &layer.bindings, state.free_aspect);
     let [mut w, mut h] = old;
     let b = &mut layer.bindings;
     let links = [Field::Width, Field::Height].map(|f| b.get(&f).cloned());
@@ -33,7 +41,11 @@ pub(super) fn shape_size(ui: &mut Ui, layer: &mut Layer, state: &mut LayersPanel
         });
         unit(ui, "mm");
         aspect_lock(ui, &mut state.free_aspect);
-        variables::link_aspect(b, links, old, &variables_ui::published(ui.ctx()));
+        if !state.free_aspect {
+            // As round: a formula typed for it passes to the height unscaled.
+            let round = [old[0]; 2];
+            variables::link_aspect(b, links, round, &variables_ui::published(ui.ctx()));
+        }
         if !r.changed() {
             return false;
         }
