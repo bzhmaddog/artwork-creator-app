@@ -1940,3 +1940,67 @@ fn add_shape_holes_group_then_detect_and_import_shapes_are_in_the_toolbar() {
         assert!(h.added_holes_group, "{source}");
     }
 }
+
+/// A shape layer of `kind` resized to `size` mm.
+fn shape_node(id: u64, kind: ShapeKind, size: [f32; 2]) -> Node {
+    let mut l = shape::new_layer(id, kind, [10.0, 20.0]);
+    shape::set_geometry_size(&mut l, size);
+    Node::Layer(Box::new(l))
+}
+
+fn geometry_size(h: &Harness) -> [f32; 2] {
+    let l = h.doc.layer(1).unwrap();
+    l.shape.as_ref().unwrap().geometry_size()
+}
+
+#[test]
+fn a_circle_shows_its_size_as_one_diameter_while_its_aspect_is_locked() {
+    let mut h = Harness::new(doc_with(vec![shape_node(1, ShapeKind::Ellipse, [30.0; 2])]));
+    h.selected = Some(1);
+    let has = |h: &mut Harness, text: &str| h.frame(vec![]).iter().any(|(t, _)| t == text);
+    assert!(has(&mut h, "30.0"), "its diameter");
+    assert!(!has(&mut h, "w") && !has(&mut h, "h"), "no w and h fields");
+
+    // Typed in, it sets both sides, about the center.
+    let at = h.label("30.0");
+    h.click(at);
+    h.frame(vec![egui::Event::Text("12".into())]);
+    h.frame(vec![key_event(egui::Key::Enter)]);
+    h.frame(vec![]);
+    assert_eq!(geometry_size(&h), [12.0, 12.0]);
+
+    // Unlocking the aspect shows w and h again.
+    h.state.free_aspect = true;
+    assert!(has(&mut h, "w") && has(&mut h, "h"), "unlocked");
+}
+
+#[test]
+fn only_a_round_ellipse_shows_a_diameter() {
+    for (kind, size) in [
+        (ShapeKind::Ellipse, [30.0, 20.0]),
+        (ShapeKind::Rectangle, [30.0, 30.0]),
+        (ShapeKind::RegularPolygon, [30.0, 30.0]),
+    ] {
+        let mut h = Harness::new(doc_with(vec![shape_node(1, kind, size)]));
+        h.selected = Some(1);
+        let labels = h.frame(vec![]);
+        assert!(
+            labels.iter().any(|(t, _)| t == "w") && labels.iter().any(|(t, _)| t == "h"),
+            "{kind:?} {size:?}"
+        );
+    }
+}
+
+#[test]
+fn a_circles_diameter_is_linked_as_its_width_the_height_following() {
+    use crate::document::variables::Field;
+    let mut node = shape_node(1, ShapeKind::Ellipse, [30.0; 2]);
+    if let Node::Layer(l) = &mut node {
+        l.bindings.insert(Field::Width, "5 + 5".into());
+    }
+    let mut h = Harness::new(doc_with(vec![node]));
+    h.selected = Some(1);
+    h.frame(vec![]);
+    let b = &h.doc.layer(1).unwrap().bindings;
+    assert_eq!(b.get(&Field::Height).map(String::as_str), Some("5 + 5"));
+}

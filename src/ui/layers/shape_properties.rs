@@ -2,15 +2,44 @@
 
 use super::*;
 
-/// The Size row of a shape layer: the size of its geometry, stroke left out. Returns
-/// true if it changed.
+/// Two sides closer than this, in mm, are taken as equal: an ellipse that round shows
+/// its size as one diameter.
+const ROUND_MM: f32 = 1e-3;
+
+/// Whether the Size row shows a shape's size as one diameter (Ø) rather than w and h:
+/// an ellipse as wide as tall, its aspect locked.
+pub(super) fn shows_diameter(shape: &shape::Shape, free_aspect: bool) -> bool {
+    let [w, h] = shape.geometry_size();
+    !free_aspect && shape.kind == ShapeKind::Ellipse && (w - h).abs() <= ROUND_MM
+}
+
+/// The Size row of a shape layer: the size of its geometry, stroke left out; a circle's
+/// as one diameter while its aspect is locked ([shows_diameter]), set on both sides and
+/// linked as the width, the height following. Returns true if it changed.
 pub(super) fn shape_size(ui: &mut Ui, layer: &mut Layer, state: &mut LayersPanel) -> bool {
-    let Some(old) = layer.shape.as_ref().map(|s| s.geometry_size()) else {
+    let Some(s) = layer.shape.as_deref() else {
         return false;
     };
+    let old = s.geometry_size();
+    let diameter = shows_diameter(s, state.free_aspect);
     let [mut w, mut h] = old;
     let b = &mut layer.bindings;
     let links = [Field::Width, Field::Height].map(|f| b.get(&f).cloned());
+    if diameter {
+        let r = super::prefixed_icon(ui, diameter_icon, |ui| {
+            mm_field(ui, |ui, fine| {
+                variables_ui::field(ui, b, Field::Width, &mut w, |d| mm_value(d, 0.0, fine))
+            })
+        });
+        unit(ui, "mm");
+        aspect_lock(ui, &mut state.free_aspect);
+        variables::link_aspect(b, links, old, &variables_ui::published(ui.ctx()));
+        if !r.changed() {
+            return false;
+        }
+        shape::set_geometry_size(layer, [w, w]);
+        return true;
+    }
     let rw = prefixed(ui, tr!("LAYER_WIDTH_PREFIX"), |ui| {
         mm_field(ui, |ui, fine| {
             variables_ui::field(ui, b, Field::Width, &mut w, |d| mm_value(d, 0.0, fine))
@@ -283,6 +312,18 @@ pub(super) fn shape_section(
         },
     );
     changed
+}
+
+/// The diameter's mark (Ø), a field's icon for a circle's size: as the canvas' diameter
+/// fields show it, in the weak text color, as [variables_ui::kind_icon]'s.
+pub fn diameter_icon(ui: &mut egui::Ui) {
+    let side = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let color = ui.visuals().weak_text_color();
+        crate::ui::canvas::diameter_mark(ui.painter(), rect.shrink(side * 0.15), color);
+    }
+    response.on_hover_text(tr!("SHAPE_DIAMETER"));
 }
 
 /// A rounded corner, a field's icon for a corner radius: an edge up, the curve, an edge

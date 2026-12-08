@@ -858,6 +858,7 @@
   "SHAPE_CORNER_RADIUS": "Corner radius",
   "SHAPE_COUNT_ONE": "{n} shape",
   "SHAPE_COUNT_OTHER": "{n} shapes",
+  "SHAPE_DIAMETER": "Diameter",
   "SHAPE_EFFECT_SIZE_HINT": "On the page; resizing the shape keeps it",
   "SHAPE_ELLIPSE": "Ellipse",
   "SHAPE_FILL": "Fill",

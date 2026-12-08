@@ -7,7 +7,6 @@ mod drag;
 mod draw;
 mod handles;
 mod measure;
-#[cfg(test)]
 pub(crate) use measure::diameter_mark;
 mod navigate;
 mod reference_tiles;
