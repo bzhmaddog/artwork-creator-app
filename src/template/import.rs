@@ -6,7 +6,10 @@
 //! 72 points to the inch, a DXF at its header's units or those the user gave, see
 //! `geom::read`); lines that don't close, text and images are left out, and a
 //! path drawn twice (filled, then stroked) counts once. The largest paths are offered as
-//! the outline, the one enclosing the most others first: the user confirms it. The paths inside it
+//! the outline (those no other path encloses, and those inside one that have holes of their
+//! own or cover half of it, as a panel drawn in a frame or a bleed line does: never a
+//! button's hole), the one
+//! enclosing the most others first: the user confirms it. The paths inside it
 //! are the holes; one inside a hole (a button's cap) and one smaller than 2.5 mm across
 //! (text drawn as paths) are left out, as Detect shapes leaves them out. Each
 //! is made what it draws exactly when it can be (a circle, a rectangle, rounded or not);
@@ -31,6 +34,13 @@ pub const EXTENSIONS_WITH_DWG: &[&str] = &["svg", "svgz", "pdf", "dxf", "dwg"];
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Most paths offered as the outline.
 const MAX_CANDIDATES: usize = 5;
+/// Holes a path inside another needs to be offered as the outline: a panel drawn in a
+/// frame or a bleed line has them, a button's hole (at most a cap inside it) doesn't.
+const MIN_NESTED_OUTLINE_HOLES: usize = 2;
+/// Share of the area of the path around it that a path inside another covers to be
+/// offered as the outline without holes: a panel in its bleed line covers most of it, a
+/// button's hole a sliver of its panel.
+const MIN_NESTED_OUTLINE_AREA: f64 = 0.5;
 /// Paths whose bounds are this close (mm), and areas within [SAME_AREA], are one path
 /// drawn twice.
 const SAME_PATH_MM: f64 = 0.01;
@@ -51,7 +61,9 @@ pub struct Imported {
     pub items: Vec<Item>,
     /// Each one's outline in short lines, closed (in mm, y up).
     rings: Vec<Vec<V>>,
-    /// The paths offered as the outline, as indexes in `items`: the one enclosing the
+    /// The paths offered as the outline, as indexes in `items`: those no other path
+    /// encloses, and those inside one that have [MIN_NESTED_OUTLINE_HOLES] holes of their
+    /// own or cover [MIN_NESTED_OUTLINE_AREA] of it (see [offered]); the one enclosing the
     /// most others first, then by size.
     pub candidates: Vec<usize>,
     /// Paths left out: lines that don't close, specks.
@@ -419,6 +431,61 @@ fn holes_of(rings: &[Vec<V>], outline: usize) -> (Vec<usize>, usize) {
     (holes, left_out)
 }
 
+/// The paths among `rings` (the largest first) that can be the outline, with how many
+/// paths each encloses: those no other path encloses, and those inside one that have at
+/// least [MIN_NESTED_OUTLINE_HOLES] holes of their own (see [holes_of]) or cover
+/// [MIN_NESTED_OUTLINE_AREA] of the path right around them when that one can be the
+/// outline, as a panel drawn in a frame or a bleed line does. A button's hole (at most a
+/// cap inside it) can't be, nor its cap.
+fn offered(rings: &[Vec<V>]) -> Vec<(usize, usize)> {
+    let boxes: Vec<(V, V)> = rings.iter().map(|r| bounds(r)).collect();
+    let small = |i: usize| {
+        let (lo, hi) = boxes[i];
+        (hi[0] - lo[0]).max(hi[1] - lo[1]) < f64::from(detect::MIN_HOLE_MM)
+    };
+    // Bounds first: most paths are far from each other.
+    let inside = |outer: usize, inner: usize| {
+        let ((olo, ohi), (ilo, ihi)) = (boxes[outer], boxes[inner]);
+        outer != inner
+            && ilo[0] >= olo[0]
+            && ilo[1] >= olo[1]
+            && ihi[0] <= ohi[0]
+            && ihi[1] <= ohi[1]
+            && encloses(&rings[outer], &rings[inner])
+    };
+    // Whether each path can be the outline: the larger first, the one around a path
+    // known before it.
+    let mut can_be = vec![false; rings.len()];
+    let mut found = Vec::new();
+    for i in 0..rings.len() {
+        let within: Vec<usize> = (0..rings.len()).filter(|&j| inside(i, j)).collect();
+        // The path right around it: the smallest of the larger ones enclosing it (only a
+        // larger path, earlier, encloses it: two paths drawn almost alike aren't each
+        // inside the other).
+        if let Some(j) = (0..i).rev().find(|&j| inside(j, i)) {
+            // Most of a path that can be the outline (a panel in its bleed line), not of
+            // a hole (a button's cap).
+            let covers = can_be[j] && area(&rings[i]) >= MIN_NESTED_OUTLINE_AREA * area(&rings[j]);
+            // Its holes as [holes_of] finds them, the larger first.
+            let mut holes: Vec<usize> = Vec::new();
+            for &k in &within {
+                if holes.len() >= MIN_NESTED_OUTLINE_HOLES {
+                    break;
+                }
+                if !small(k) && !holes.iter().any(|&h| inside(h, k)) {
+                    holes.push(k);
+                }
+            }
+            if !covers && holes.len() < MIN_NESTED_OUTLINE_HOLES {
+                continue;
+            }
+        }
+        can_be[i] = true;
+        found.push((i, within.len()));
+    }
+    found
+}
+
 /// The closed paths of `items` (see [read]), the largest first, with those offered as the
 /// outline. Lines that don't close and specks are counted as left out; a path drawn twice
 /// is kept once.
@@ -469,16 +536,10 @@ pub fn prepare(items: Vec<Item>) -> Imported {
     }
     kept.sort_by(|a, b| b.area.total_cmp(&a.area));
     let rings: Vec<Vec<V>> = kept.iter().map(|k| k.ring.clone()).collect();
-    let mut candidates: Vec<(usize, usize)> = (0..kept.len().min(MAX_CANDIDATES))
-        .map(|i| {
-            let inside = (0..rings.len())
-                .filter(|&j| j != i && encloses(&rings[i], &rings[j]))
-                .count();
-            (i, inside)
-        })
-        .collect();
+    let mut candidates = offered(&rings);
     // The most enclosed first; the larger among those enclosing as many.
     candidates.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    candidates.truncate(MAX_CANDIDATES);
     Imported {
         items: kept.into_iter().map(|k| k.item).collect(),
         rings,
@@ -858,9 +919,8 @@ mod tests {
     fn another_outline_takes_only_the_paths_inside_it() {
         let path = written("panel2.svg", PANEL.as_bytes());
         let imported = prepare(read(&path, None).unwrap());
-        assert!(imported.candidates.len() > 1);
-        // A Ø30 hole as the outline: only its cap is inside it.
-        let hole = (imported.candidates.iter().copied())
+        // A Ø30 hole as the outline (never offered: a hole): only its cap is inside it.
+        let hole = (0..imported.items.len())
             .find(|&i| {
                 imported
                     .shapes(i, [0.0; 2])
@@ -1001,6 +1061,33 @@ mod tests {
     }
 
     #[test]
+    fn only_paths_that_can_be_the_panel_are_offered() {
+        // A panel with eight holes of one size: none of them offered, nothing to ask.
+        let holes: String = (0..8)
+            .map(|i| format!(r#"<circle cx="{}" cy="50" r="14"/>"#, 20 + i * 30))
+            .collect();
+        let panel = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="260mm" height="100mm" viewBox="0 0 260 100">
+  <rect x="0" y="0" width="260" height="100" fill="none" stroke="black"/>{holes}
+</svg>"#
+        );
+        let imported = prepare(read(&written("many.svg", panel.as_bytes()), None).unwrap());
+        assert_eq!(imported.items.len(), 9);
+        assert_eq!(imported.candidates, vec![0]);
+        // The same panel in a frame, and a button with its cap beside it: the frame and
+        // the panel offered (its holes its own), not the button.
+        let framed = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="200mm" viewBox="-20 -20 400 200">
+  <rect x="-20" y="-20" width="400" height="200" fill="none" stroke="black"/>
+  <rect x="0" y="0" width="260" height="100" fill="none" stroke="black"/>{holes}
+  <circle cx="320" cy="50" r="15"/><circle cx="320" cy="50" r="12" fill="none" stroke="gray"/>
+</svg>"#
+        );
+        let imported = prepare(read(&written("framed.svg", framed.as_bytes()), None).unwrap());
+        assert_eq!(imported.candidates, vec![0, 1]);
+    }
+
+    #[test]
     fn shapes_detected_on_a_drawing_lie_where_the_reference_shows_them() {
         // The panel 100 × 60 mm, a bleed line around it, a hole Ø26 30 mm from the left
         // of the 110 × 70 mm canvas, in the middle of its height.
@@ -1014,7 +1101,7 @@ mod tests {
         assert!(is_drawing(&layer));
         let hole_at = |layer: &crate::document::Layer| {
             let imported = on_reference(layer).unwrap();
-            let panel = (imported.candidates.iter().copied())
+            let panel = (0..imported.items.len())
                 .find(|&i| {
                     let s = imported.shapes(i, [0.0; 2]);
                     s.groups.iter().flatten().any(Placed::is_circle)
@@ -1050,8 +1137,10 @@ mod tests {
         let layer = crate::template::reference::layer(1, &path).unwrap();
         assert!(is_drawing(&layer));
         let imported = on_reference(&layer).unwrap();
-        // The outer frame first; its hole, the inner frame: its own shapes are inside it.
-        let inner = imported.candidates[1];
+        // The outer frame offered; the inner frame, the second largest, isn't (its square
+        // is too small to be a hole), but its shapes are inside it.
+        assert_eq!(imported.candidates, vec![0]);
+        let inner = 1;
         let o = imported.shapes(inner, [0.0; 2]).outline.unwrap();
         // The inner frame: 56 × 20 points, centered on the page, on (0, 0).
         let (c, s) = (o.center(), o.dimensions_box());
@@ -1080,10 +1169,11 @@ mod tests {
         let imported = prepare(items);
         // The open line left out; the point isn't a path.
         assert_eq!(imported.ignored, 1);
-        assert_eq!(imported.candidates.len(), 2);
+        // The small circle is inside the large one, without holes of its own: a hole.
+        assert_eq!(imported.candidates, vec![0]);
         let options = imported.candidate_shapes([100.0, 100.0]);
-        assert_eq!(options.len(), 2);
-        // The larger first; each with its middle where asked, where it goes once chosen.
+        assert_eq!(options.len(), 1);
+        // With its middle where asked, where it goes once chosen.
         assert!(options[0].1.is_circle());
         for (i, option) in &options {
             let c = option.center();
@@ -1141,6 +1231,44 @@ mod tests {
             segs: (0..4).map(|i| Seg::Line(c[i], c[(i + 1) % 4])).collect(),
             closed: true,
         }
+    }
+
+    #[test]
+    fn a_panel_in_its_bleed_line_is_offered_whatever_its_holes() {
+        // A 100 × 60 mm panel in a bleed line 5 mm around it, with one hole, then none.
+        let bleed = rect_item([-5.0, -5.0], [105.0, 65.0]);
+        let panel = rect_item([0.0, 0.0], [100.0, 60.0]);
+        let hole = Item::Circle {
+            c: [50.0, 30.0],
+            r: 10.0,
+        };
+        let one = prepare(vec![bleed.clone(), panel.clone(), hole]);
+        assert_eq!(one.candidates, vec![0, 1]);
+        let none = prepare(vec![bleed, panel]);
+        assert_eq!(none.candidates, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_panel_drawn_twice_a_little_apart_is_still_offered() {
+        // The same 100 × 60 mm panel twice, the second with a corner cut a little: not
+        // one path drawn twice, and each lies inside the other's bounds.
+        let cut = Item::Outline {
+            segs: vec![
+                Seg::Line([0.0, 0.0], [100.0, 0.0]),
+                Seg::Line([100.0, 0.0], [100.0, 50.0]),
+                Seg::Line([100.0, 50.0], [90.0, 60.0]),
+                Seg::Line([90.0, 60.0], [0.0, 60.0]),
+                Seg::Line([0.0, 60.0], [0.0, 0.0]),
+            ],
+            closed: true,
+        };
+        let imported = prepare(vec![rect_item([0.0, 0.0], [100.0, 60.0]), cut]);
+        assert_eq!(imported.items.len(), 2);
+        assert!(
+            imported.candidates.contains(&0),
+            "{:?}",
+            imported.candidates
+        );
     }
 
     fn near_p(a: P2, b: P2) -> bool {

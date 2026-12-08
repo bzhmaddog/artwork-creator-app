@@ -64,6 +64,27 @@ fn a_reference_is_shown_with_all_its_pixels_and_sharp_zoomed_in() {
 }
 
 #[test]
+fn a_drawing_reference_is_shown_smoothed() {
+    // Its pixels are drawn from the file, not the file's: the canvas draws it again sharp.
+    let dir = std::env::temp_dir().join(format!("artwork-load-drawing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("reference.svg");
+    std::fs::write(
+        &file,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm"><rect x="5" y="5" width="20" height="10"/></svg>"#,
+    )
+    .unwrap();
+    let mut layer = crate::template::reference::layer(1, &file).unwrap();
+    let ctx = egui::Context::default();
+    let loaded = ArtworkApp::load_reference(&ctx, &mut layer);
+    let _ = std::fs::remove_dir_all(&dir);
+    loaded.unwrap();
+    let texture = layer.texture.as_ref().unwrap();
+    let options = ctx.tex_manager().read().meta(texture.id()).unwrap().options;
+    assert_eq!(options, add::IMAGE_TEXTURE);
+}
+
+#[test]
 fn a_reference_larger_than_the_gpu_takes_is_shown_smaller_and_smoothed() {
     let ctx = egui::Context::default();
     let input = egui::RawInput {

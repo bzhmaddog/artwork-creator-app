@@ -276,6 +276,9 @@ pub(super) struct Painting<'a> {
     /// The template editor: its shapes, lines of one color, are drawn as lines at the
     /// zoom rather than as their images, which blur when zoomed in.
     shapes_as_lines: bool,
+    /// The template's reference, when one is edited: a drawing is drawn at the zoom.
+    reference: Option<u64>,
+    reference_tiles: &'a mut super::reference_tiles::ReferenceTiles,
 }
 
 /// Cache key of the offscreen render of the layers up to the last one in a blend mode.
@@ -340,6 +343,17 @@ impl Painting<'_> {
                 paint_shape_lines(&self.painter, self.cam, self.rect, l, l.opacity * opacity);
             }
             Node::Layer(l) if l.visible => match l.shown_texture() {
+                Some(tex)
+                    if self.reference == Some(l.id)
+                        && self.reference_tiles.paint(
+                            &self.painter,
+                            &self.ctx,
+                            self.cam,
+                            self.rect,
+                            l,
+                            tex.id(),
+                            l.opacity * opacity,
+                        ) => {}
                 Some(tex) => paint_layer(
                     &self.painter,
                     self.cam,
@@ -777,6 +791,8 @@ pub(super) fn paint(
         ),
         cache: &mut state.group_previews,
         used: HashMap::new(),
+        reference: crate::template::edit::reference(doc).map(|l| l.id),
+        reference_tiles: &mut state.reference_tiles,
     };
     painting.top(&doc.layers);
     // In the template editor, the centers of the elements' closed shapes, crossed as a
@@ -802,6 +818,12 @@ pub(super) fn paint(
     }
     // Previews not drawn this frame are dropped with their textures.
     state.group_previews = painting.used;
+    // No drawing reference shown: its tiles and their thread go.
+    if !crate::template::edit::reference(doc)
+        .is_some_and(|l| l.visible && crate::template::import::is_drawing(l))
+    {
+        state.reference_tiles.clear();
+    }
 
     let painter_own = painter.with_clip_rect(own);
     let compare = state.compare.take();

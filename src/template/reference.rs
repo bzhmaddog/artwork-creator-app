@@ -388,7 +388,232 @@ fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     };
     // Items are y up.
     let at = |[x, y]: [f64; 2]| (((x - lo[0]) * k) as f32, ((hi[1] - y) * k) as f32);
-    for (points, closed) in crate::template::item_paths(&items) {
+    stroke_paths(
+        &mut pixmap,
+        &crate::template::item_paths(&items),
+        at,
+        &paint,
+        &stroke,
+    );
+    encode(pixmap, mm, guessed)
+}
+
+/// A drawing reference (an SVG, a PDF of paths, a DXF) read again from its file, to be
+/// drawn at any scale: the canvas draws the part in view at its zoom, sharp however far
+/// in, over the image the reference was loaded as (see `ui::canvas::reference_tiles`).
+pub struct Drawing {
+    kind: DrawingKind,
+    /// The size of the reference's image, in pixels: the drawing's box maps onto it.
+    size_px: [u32; 2],
+    /// How far its lines reach past the image, in its pixels: half the widest (a line
+    /// along the drawing's edge, which viewers cut in half, is drawn whole).
+    margin: f64,
+}
+
+enum DrawingKind {
+    Svg(Box<usvg::Tree>),
+    Pdf(hayro::hayro_syntax::Pdf),
+    Dxf {
+        /// Its lines, y up, in the drawing's units.
+        paths: Vec<(Vec<[f64; 2]>, bool)>,
+        /// Its frame (see `template::geom::dxf_frame`): what the image shows.
+        lo: [f64; 2],
+        hi: [f64; 2],
+        /// Width of its lines, in the image's pixels.
+        line_px: f32,
+    },
+}
+
+impl Drawing {
+    /// The drawing reference `layer` shows (see `template::import::is_drawing`), read again
+    /// from its file; `None` for an image, or a file that can't be read.
+    pub fn open(layer: &Layer) -> Option<Self> {
+        if !crate::template::import::is_drawing(layer) {
+            return None;
+        }
+        let path = &layer.source;
+        let ext = path.extension()?.to_string_lossy().to_lowercase();
+        let kind = match ext.as_str() {
+            "svg" | "svgz" => {
+                let data = std::fs::read(path).ok()?;
+                DrawingKind::Svg(Box::new(
+                    usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?,
+                ))
+            }
+            "pdf" => {
+                DrawingKind::Pdf(hayro::hayro_syntax::Pdf::new(std::fs::read(path).ok()?).ok()?)
+            }
+            "dxf" => {
+                // Read in any units: its frame lies the same in all of them, mapped onto
+                // the image as it was when loaded.
+                let items = crate::template::geom::read(path, None).ok()?;
+                let (lo, hi) = crate::template::geom::dxf_frame(path, &items, None)?;
+                // As loaded, `DXF_LINE_MM` wide, at least a pixel.
+                let mm_per_px = layer.transform.scale[0].abs().max(1e-6);
+                DrawingKind::Dxf {
+                    paths: crate::template::item_paths(&items),
+                    lo,
+                    hi,
+                    line_px: (DXF_LINE_MM as f32 / mm_per_px).max(1.0),
+                }
+            }
+            _ => return None,
+        };
+        let margin = match &kind {
+            DrawingKind::Svg(tree) => {
+                let w = f64::from(tree.size().width()).max(1e-9);
+                widest_stroke(tree.root()) / 2.0 * f64::from(layer.size_px[0]) / w
+            }
+            DrawingKind::Pdf(_) => 0.0,
+            DrawingKind::Dxf { line_px, .. } => f64::from(*line_px) / 2.0,
+        };
+        Some(Self {
+            kind,
+            size_px: layer.size_px,
+            margin,
+        })
+    }
+
+    /// How far, in the image's pixels, its lines reach past the image on each side: drawn
+    /// there too. A PDF's page is paper: nothing past it.
+    pub fn margin(&self) -> f64 {
+        self.margin
+    }
+
+    /// The part of the drawing from `origin` (in the image's pixels) on, drawn at `scale`
+    /// pixels per image pixel into `size` pixels: premultiplied RGBA, on white paper but
+    /// for an SVG, as the image shows it. `None` when it can't be drawn.
+    pub fn render(&self, origin: [f64; 2], scale: f64, size: [u32; 2]) -> Option<Vec<u8>> {
+        let [w, h] = size;
+        if w == 0 || h == 0 || w > u32::from(u16::MAX) || h > u32::from(u16::MAX) {
+            return None;
+        }
+        // From the drawing's own box, `box_size` across, to the region's pixels.
+        let map = |box_size: [f64; 2], box_lo: [f64; 2]| {
+            let k = [
+                f64::from(self.size_px[0]) / box_size[0].max(1e-9) * scale,
+                f64::from(self.size_px[1]) / box_size[1].max(1e-9) * scale,
+            ];
+            let t = [
+                -box_lo[0] * k[0] - origin[0] * scale,
+                -box_lo[1] * k[1] - origin[1] * scale,
+            ];
+            (k, t)
+        };
+        match &self.kind {
+            DrawingKind::Svg(tree) => {
+                let s = tree.size();
+                let (k, t) = map([f64::from(s.width()), f64::from(s.height())], [0.0; 2]);
+                let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+                let transform = tiny_skia::Transform::from_row(
+                    k[0] as f32,
+                    0.0,
+                    0.0,
+                    k[1] as f32,
+                    t[0] as f32,
+                    t[1] as f32,
+                );
+                resvg::render(tree, transform, &mut pixmap.as_mut());
+                Some(pixmap.take())
+            }
+            DrawingKind::Pdf(pdf) => {
+                use hayro::hayro_interpret::util::TransformExt;
+                let page = pdf.pages().first()?;
+                let (pw, ph) = page.render_dimensions();
+                let (k, t) = map([f64::from(pw), f64::from(ph)], [0.0; 2]);
+                let transform = hayro::kurbo::Affine::new([k[0], 0.0, 0.0, k[1], t[0], t[1]])
+                    * page.initial_transform(true).to_kurbo();
+                let mut ctx = hayro::vello_cpu::RenderContext::new(w as u16, h as u16);
+                hayro::render_into(
+                    page,
+                    &hayro::RenderCache::new(),
+                    &hayro::hayro_interpret::InterpreterSettings::default(),
+                    &hayro::RenderSettings::default(),
+                    &mut ctx,
+                    transform,
+                );
+                ctx.flush();
+                let mut pixmap = hayro::vello_cpu::Pixmap::new(w as u16, h as u16);
+                ctx.render_with(
+                    &mut pixmap,
+                    &mut hayro::vello_cpu::Resources::default(),
+                    hayro::vello_cpu::RasterizerSettings {
+                        target_init: hayro::vello_cpu::TargetInit::Clear(
+                            hayro::vello_cpu::color::palette::css::WHITE,
+                        ),
+                        ..Default::default()
+                    },
+                );
+                Some(
+                    pixmap.take_rgba8(hayro::vello_cpu::peniko::ImageAlphaType::AlphaPremultiplied),
+                )
+            }
+            DrawingKind::Dxf {
+                paths,
+                lo,
+                hi,
+                line_px,
+            } => {
+                // Items are y up: the frame's top is the image's.
+                let (k, t) = map([hi[0] - lo[0], hi[1] - lo[1]], [lo[0], -hi[1]]);
+                let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+                // White paper, as the image: not past it, where only lines are drawn.
+                let paper = tiny_skia::Rect::from_xywh(
+                    (-origin[0] * scale) as f32,
+                    (-origin[1] * scale) as f32,
+                    (f64::from(self.size_px[0]) * scale) as f32,
+                    (f64::from(self.size_px[1]) * scale) as f32,
+                );
+                if let Some(paper) = paper {
+                    let white = tiny_skia::Paint {
+                        shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::WHITE),
+                        ..Default::default()
+                    };
+                    pixmap.fill_rect(paper, &white, tiny_skia::Transform::identity(), None);
+                }
+                let paint = tiny_skia::Paint {
+                    anti_alias: true,
+                    ..Default::default()
+                };
+                let stroke = tiny_skia::Stroke {
+                    width: (f64::from(*line_px) * scale) as f32,
+                    ..Default::default()
+                };
+                let at = |[x, y]: [f64; 2]| ((x * k[0] + t[0]) as f32, (-y * k[1] + t[1]) as f32);
+                stroke_paths(&mut pixmap, paths, at, &paint, &stroke);
+                Some(pixmap.take())
+            }
+        }
+    }
+}
+
+/// The widest stroke in `group` and its children, in the SVG's own pixels (as drawn,
+/// transforms applied).
+fn widest_stroke(group: &usvg::Group) -> f64 {
+    group
+        .children()
+        .iter()
+        .map(|node| match node {
+            usvg::Node::Group(g) => widest_stroke(g),
+            usvg::Node::Path(p) => p.stroke().map_or(0.0, |s| {
+                let t = p.abs_transform();
+                let det = f64::from(t.sx * t.sy - t.kx * t.ky).abs();
+                f64::from(s.width().get()) * det.sqrt()
+            }),
+            _ => 0.0,
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Strokes `paths` (each closed or not) on `pixmap`, their points placed by `at`.
+fn stroke_paths(
+    pixmap: &mut tiny_skia::Pixmap,
+    paths: &[(Vec<[f64; 2]>, bool)],
+    at: impl Fn([f64; 2]) -> (f32, f32),
+    paint: &tiny_skia::Paint,
+    stroke: &tiny_skia::Stroke,
+) {
+    for (points, closed) in paths {
         let mut pb = tiny_skia::PathBuilder::new();
         for (i, p) in points.iter().enumerate() {
             let (x, y) = at(*p);
@@ -398,20 +623,13 @@ fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
                 pb.line_to(x, y);
             }
         }
-        if closed {
+        if *closed {
             pb.close();
         }
         if let Some(path) = pb.finish() {
-            pixmap.stroke_path(
-                &path,
-                &paint,
-                &stroke,
-                tiny_skia::Transform::identity(),
-                None,
-            );
+            pixmap.stroke_path(&path, paint, stroke, tiny_skia::Transform::identity(), None);
         }
     }
-    encode(pixmap, mm, guessed)
 }
 
 /// Pixels for `mm` at `k` pixels per mm, at least one.
@@ -473,6 +691,97 @@ fn svg_has_real_size(data: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How many pixels of row `y` of `rgba` (`w` wide) are neither paper nor ink: the
+    /// width of a line's edges, one or two pixels when drawn sharp.
+    fn blurred(rgba: &[u8], w: usize, y: usize) -> usize {
+        rgba[y * w * 4..(y + 1) * w * 4]
+            .chunks(4)
+            .filter(|p| (40..215).contains(&p[1]))
+            .count()
+    }
+
+    #[test]
+    fn a_drawing_is_drawn_again_sharp_at_any_scale() {
+        let dir = std::env::temp_dir().join(format!("artwork-drawing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A 1 mm wide vertical bar at 10 mm, on a 40 × 20 mm drawing, in each format.
+        let svg = dir.join("bar.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect width="40" height="20" fill="white"/><rect x="10" y="0" width="1" height="20"/></svg>"#,
+        )
+        .unwrap();
+        let pt = 72.0 / 25.4;
+        let content = format!("0 g {} 0 {} {} re f", 10.0 * pt, pt, 20.0 * pt);
+        let pdf = dir.join("bar.pdf");
+        std::fs::write(
+            &pdf,
+            small_pdf((40.0 * pt) as u32, (20.0 * pt) as u32, &content),
+        )
+        .unwrap();
+        for path in [svg, pdf] {
+            let layer = layer(1, &path).unwrap();
+            let drawing = Drawing::open(&layer).unwrap_or_else(|| panic!("{path:?}"));
+            // 10 px per mm loaded; 64 times that: the bar 640 px wide, 6400 px in.
+            let scale = 64.0;
+            let (w, h) = (1000, 4);
+            let rgba = drawing.render([95.0, 0.0], scale, [w, h]).unwrap();
+            let at = |x: usize| rgba[(2 * w as usize + x) * 4 + 1];
+            // The bar from 6400 - 95 * 64 = 320 px to 960 px; paper around it.
+            assert!(at(300) > 240 && at(980) > 240, "{path:?}");
+            assert!(at(340) < 15 && at(940) < 15, "{path:?}");
+            assert!(blurred(&rgba, w as usize, 2) <= 4, "{path:?}");
+        }
+        // An image isn't a drawing.
+        assert!(Drawing::open(&Layer::new(1, "x".into(), "x.png".into())).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_along_a_drawings_edge_is_drawn_whole() {
+        let dir = std::env::temp_dir().join(format!("artwork-edge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A 1 mm wide line along the left edge: half of it past the SVG's box.
+        let svg = dir.join("edge.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><path d="M 0 0 L 0 20" stroke="black" stroke-width="1"/></svg>"#,
+        )
+        .unwrap();
+        let l = layer(1, &svg).unwrap();
+        let drawing = Drawing::open(&l).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Half the line, 10 pixels per mm.
+        assert!(
+            (drawing.margin() - 5.0).abs() < 0.01,
+            "{}",
+            drawing.margin()
+        );
+        // Drawn from 10 pixels left of the image: ink from 5 pixels left of it to 5 in.
+        let rgba = drawing.render([-10.0, 0.0], 1.0, [20, 4]).unwrap();
+        let alpha = |x: usize| rgba[(2 * 20 + x) * 4 + 3];
+        assert!(alpha(2) == 0 && alpha(6) == 255 && alpha(13) == 255 && alpha(17) == 0);
+    }
+
+    #[test]
+    fn a_dxf_is_drawn_again_where_its_image_shows_it() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/drawings/C16.dxf"
+        ));
+        let l = load_with_units(1, path, Some(1.0)).unwrap().layer;
+        let drawing = Drawing::open(&l).unwrap();
+        // Drawn again at the image's own scale, it is the image.
+        let [w, h] = l.size_px;
+        let again = drawing.render([0.0, 0.0], 1.0, [w, h]).unwrap();
+        let image = image::load_from_memory(l.data.as_ref().unwrap())
+            .unwrap()
+            .to_rgba8();
+        let ink = |rgba: &[u8]| rgba.chunks(4).filter(|p| p[1] < 128).count();
+        let (a, b) = (ink(&again), ink(image.as_raw()));
+        assert!(a > 0 && a.abs_diff(b) * 100 <= b, "{a} {b}");
+    }
 
     #[test]
     fn drawings_come_at_their_true_size() {

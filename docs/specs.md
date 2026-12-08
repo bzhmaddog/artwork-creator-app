@@ -621,7 +621,13 @@ On the canvas it is shown with all its pixels up to 8192 on a side (other images
 4096), smaller only when the graphics card can't hold that, and zoomed in each pixel is
 a sharp square, as an image editor shows it, so that the edges to draw along don't blur;
 a larger image is shown smoothed instead, its pixels being fewer on screen than in the
-file. Zoomed out it is smoothed.
+file. Zoomed out it is smoothed. A drawing (an SVG, a DXF or DWG, a PDF that draws no
+image) is vector: it is never shown pixelated. The part in view is drawn from its file at
+the zoom (in tiles, in the background, again at each doubling of the zoom), sharp however
+far in; the image it was loaded as (10 pixels per mm, smoothed) shows until the tiles
+come. A line along the drawing's edge is drawn whole, its stroke reaching past the
+drawing's box where viewers cut it in half (an SVG's lines past its viewBox by half the
+widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
 
 - Everything about it is in the **Reference** section, at the bottom of the Template
   properties panel: its file (an eye that hides it, the file's name, its
@@ -808,9 +814,12 @@ file. Zoomed out it is smoothed.
   reference. Its closed paths are read, filled or stroked; lines that don't close, text
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
-  asks "Which shape is the panel's trim line?" among the five largest, the one enclosing
-  the most others picked to start with; the one picked, or the one under the pointer,
-  is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
+  asks "Which shape is the panel's trim line?" among the paths no other encloses and those
+  inside one that have at least two holes of their own, or that cover at least half of the
+  one right around them when that one can be the trim line (a panel drawn in a frame or a
+  bleed line; never a button's hole, nor its cap), at most five, the one enclosing the most others picked to
+  start with (nothing is asked when only one path can be the trim line); the one picked,
+  or the one under the pointer, is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
   (Esc) adds nothing. When the trim line then runs the other way from the template's
   page (portrait on a landscape page, or landscape on a portrait one; a square one, or
   a square page, never), or from the template's own trim line when the holes are added
