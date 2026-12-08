@@ -560,9 +560,43 @@ impl<'a> DxfReader<'a> {
 /// mm (`units` is mm per drawing unit when `template.json` sets it), its open pieces
 /// joined into outlines where their ends meet.
 pub fn read(path: &Path, units: Option<f64>) -> Result<Vec<Item>, String> {
-    let drawing = dxf::Drawing::load_file(path)
-        .map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
+    let drawing = load(path)?;
     let k = units.unwrap_or_else(|| crate::template::mm_per_unit(&drawing));
+    Ok(items_of(&drawing, k))
+}
+
+/// As [read], with what [dxf_frame] needs to know of the file's units, the file loaded
+/// once.
+pub fn read_units(path: &Path, units: Option<f64>) -> Result<(Vec<Item>, DxfUnits), String> {
+    let drawing = load(path)?;
+    let header = crate::template::mm_per_unit(&drawing);
+    let k = units.unwrap_or(header);
+    let items = items_of(&drawing, k);
+    let doubt = says_inches(&drawing).and_then(|says| {
+        let inches;
+        let at = if k == 25.4 {
+            &items
+        } else {
+            inches = items_of(&drawing, 25.4);
+            &inches
+        };
+        doubt_of(says, at)
+    });
+    let file = DxfUnits {
+        header,
+        unitless: drawing.header.default_drawing_units == dxf::enums::Units::Unitless,
+        read_at: k,
+        doubt,
+    };
+    Ok((items, file))
+}
+
+fn load(path: &Path) -> Result<dxf::Drawing, String> {
+    dxf::Drawing::load_file(path).map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))
+}
+
+/// What `drawing` draws (see [read]), at `k` mm per drawing unit.
+fn items_of(drawing: &dxf::Drawing, k: f64) -> Vec<Item> {
     let mut reader = DxfReader {
         // Block names are read in any case, as CAD programs do.
         blocks: drawing
@@ -611,7 +645,7 @@ pub fn read(path: &Path, units: Option<f64>) -> Result<Vec<Item>, String> {
             }
         }
     }
-    Ok(items)
+    items
 }
 
 /// Joins pieces whose ends meet into outlines, closed when they come back to their
@@ -672,19 +706,17 @@ const FRAME_MARGIN: f64 = 0.001;
 /// A unitless DXF wider or taller than this in inches (mm) is guessed to be in mm.
 const LARGEST_IN_INCHES_MM: f64 = 1000.0;
 
-/// The frame of the DXF at `path`, its `items` read at `units` mm per drawing unit (as
-/// its header says when None): their bounds, leaving out stray marks (open pieces and
-/// points touching no other item), grown on each side by [FRAME_MARGIN] of its larger
-/// side. None when nothing is left. Stray marks are those under
-/// [STRAY_MM] at the file's own units (its header's, or for a file whose units are in
-/// doubt the guess of [units_guess]), whatever units it is read at: the frame then lies the same in any
-/// units, so a reference shown at the units answered and the import reading it agree.
-pub fn dxf_frame(path: &Path, items: &[Item], units: Option<f64>) -> Option<(V, V)> {
-    let header = dxf::Drawing::load_file(path)
-        .map(|d| crate::template::mm_per_unit(&d))
-        .unwrap_or(25.4);
-    let own = units_guess(path).unwrap_or(header);
-    frame_with(items, units.unwrap_or(header) / own)
+/// The frame of a DXF, its `items` and `file` its units (both from [read_units]): their
+/// bounds, leaving out
+/// stray marks (open pieces and points touching no other item), grown on each side by
+/// [FRAME_MARGIN] of its larger side. None when nothing is left. Stray marks are those
+/// under [STRAY_MM] at the file's own units (its header's, or for a file whose units are
+/// in doubt the guess of [units_doubt]), whatever units it is read at: the frame then
+/// lies the same in any units, so a reference shown at the units answered and the import
+/// reading it agree.
+pub fn dxf_frame(items: &[Item], file: &DxfUnits) -> Option<(V, V)> {
+    let own = file.doubt.map_or(file.header, |d| d.guess);
+    frame_with(items, file.read_at / own)
 }
 
 /// [dxf_frame], its items `k` times as large as at the units stray marks are
@@ -726,9 +758,17 @@ pub struct UnitsDoubt {
     pub size: V,
 }
 
-/// For a DXF whose units are in doubt, the guessed mm per unit (see [units_doubt]).
-pub fn units_guess(path: &Path) -> Option<f64> {
-    units_doubt(path).map(|d| d.guess)
+/// What a DXF says of its units, and whether they are in doubt: see [read_units].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DxfUnits {
+    /// The mm per drawing unit its header says (inches when it says none).
+    pub header: f64,
+    /// Whether its header says no units.
+    pub unitless: bool,
+    /// The mm per drawing unit its items were read at.
+    pub read_at: f64,
+    /// Its units' doubt, when they are in doubt (see [units_doubt]).
+    pub doubt: Option<UnitsDoubt>,
 }
 
 /// Whether the units of the DXF at `path` are in doubt, and the guess. One that doesn't
@@ -738,16 +778,28 @@ pub fn units_guess(path: &Path) -> Option<f64> {
 /// an imperial template often is): millimeters guessed. None when its units aren't in
 /// doubt, or it can't be read.
 pub fn units_doubt(path: &Path) -> Option<UnitsDoubt> {
-    let drawing = dxf::Drawing::load_file(path).ok()?;
-    let says_inches = match drawing.header.default_drawing_units {
-        dxf::enums::Units::Unitless => false,
-        dxf::enums::Units::Inches => true,
-        _ => return None,
-    };
+    let drawing = load(path).ok()?;
+    let says = says_inches(&drawing)?;
+    doubt_of(says, &items_of(&drawing, 25.4))
+}
+
+/// Whether `drawing`'s header says inches (true) or no units (false); None for any other
+/// units, never in doubt.
+fn says_inches(drawing: &dxf::Drawing) -> Option<bool> {
+    match drawing.header.default_drawing_units {
+        dxf::enums::Units::Unitless => Some(false),
+        dxf::enums::Units::Inches => Some(true),
+        _ => None,
+    }
+}
+
+/// [units_doubt] for a DXF whose header says inches or not (`says_inches`), its items
+/// `inches` read in inches.
+fn doubt_of(says_inches: bool, inches: &[Item]) -> Option<UnitsDoubt> {
     // Inches only when the frame shown in inches (its stray marks under 2.5 mm, as
     // `dxf_frame` finds them then) is no larger: in millimeters, fewer marks are stray
     // and the frame is smaller still.
-    let (lo, hi) = frame_with(&read(path, Some(25.4)).ok()?, 1.0).unwrap_or_default();
+    let (lo, hi) = frame_with(inches, 1.0).unwrap_or_default();
     let size = [hi[0] - lo[0], hi[1] - lo[1]];
     let large = size[0].max(size[1]) > LARGEST_IN_INCHES_MM;
     match (says_inches, large) {
@@ -1758,6 +1810,17 @@ mod tests {
         assert!(near_v(circles[0].0, [0.0, 0.0]));
     }
 
+    /// The frame of the DXF at `path` read at `units` (see [dxf_frame]).
+    fn frame_of(path: &Path, units: Option<f64>) -> Option<(V, V)> {
+        let (items, file) = read_units(path, units).unwrap();
+        dxf_frame(&items, &file)
+    }
+
+    /// The units guessed for the DXF at `path`, when in doubt (see [units_doubt]).
+    fn guess(path: &Path) -> Option<f64> {
+        units_doubt(path).map(|d| d.guess)
+    }
+
     const C16: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/drawings/C16.dxf"
@@ -1765,8 +1828,7 @@ mod tests {
 
     #[test]
     fn stray_marks_are_left_out_of_a_drawings_frame() {
-        let items = read(Path::new(C16), Some(1.0)).unwrap();
-        let (lo, hi) = dxf_frame(Path::new(C16), &items, Some(1.0)).unwrap();
+        let (lo, hi) = frame_of(Path::new(C16), Some(1.0)).unwrap();
         // 634 x 460, grown by 0.634 on each side.
         assert!((hi[0] - lo[0] - 635.268).abs() < 0.01, "{lo:?} {hi:?}");
         assert!((hi[1] - lo[1] - 461.268).abs() < 0.01, "{lo:?} {hi:?}");
@@ -1782,7 +1844,7 @@ mod tests {
             );
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        let (lo, hi) = dxf_frame(&path, &read(&path, None).unwrap(), None).unwrap();
+        let (lo, hi) = frame_of(&path, None).unwrap();
         let pad = 0.012;
         assert!(
             near_v(lo, [-pad, -pad]) && near_v(hi, [12.0 + pad, 10.0 + pad]),
@@ -1796,21 +1858,31 @@ mod tests {
             let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(2.0, 0.0, 0.0));
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        assert_eq!(dxf_frame(&path, &read(&path, None).unwrap(), None), None);
+        assert_eq!(frame_of(&path, None), None);
     }
 
     #[test]
     fn a_unitless_drawing_is_guessed_from_its_size() {
-        assert_eq!(units_guess(Path::new(C16)), Some(1.0));
+        assert_eq!(guess(Path::new(C16)), Some(1.0));
         let small = dxf_file("small-unitless.dxf", |d| {
             d.header.default_drawing_units = dxf::enums::Units::Unitless;
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(units_guess(&small), Some(25.4));
+        assert_eq!(guess(&small), Some(25.4));
         let in_mm = dxf_file("in-mm.dxf", |d| {
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(units_guess(&in_mm), None);
+        assert_eq!(guess(&in_mm), None);
+        // Read at any units, the doubt found is the same.
+        for units in [None, Some(1.0), Some(25.4)] {
+            let (_, file) = read_units(Path::new(C16), units).unwrap();
+            assert_eq!(file.doubt, units_doubt(Path::new(C16)), "{units:?}");
+            assert!(file.unitless);
+        }
+        let (_, file) = read_units(&in_mm, None).unwrap();
+        assert_eq!((file.header, file.unitless, file.doubt), (1.0, false, None));
+        assert_eq!(file.read_at, 1.0);
+        assert_eq!(read_units(&in_mm, Some(25.4)).unwrap().1.read_at, 25.4);
     }
 
     #[test]
@@ -1933,7 +2005,7 @@ mod tests {
             let p = dxf::entities::ModelPoint::new(DxfPoint::origin());
             d.add_entity(Entity::new(EntityType::ModelPoint(p)));
         });
-        let (lo, _) = dxf_frame(&path, &read(&path, None).unwrap(), None).unwrap();
+        let (lo, _) = frame_of(&path, None).unwrap();
         assert!(lo[0] > 199.0, "{lo:?}");
     }
 
@@ -1950,7 +2022,7 @@ mod tests {
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
         for u in [1.0, 25.4] {
-            let (lo, _) = dxf_frame(&path, &read(&path, Some(u)).unwrap(), Some(u)).unwrap();
+            let (lo, _) = frame_of(&path, Some(u)).unwrap();
             assert!(lo[0] < 199.0 * u, "{u}: {lo:?}");
         }
     }
@@ -1966,16 +2038,16 @@ mod tests {
             let line = DxfLine::new(DxfPoint::origin(), DxfPoint::new(1.0, 0.0, 0.0));
             d.add_entity(Entity::new(EntityType::Line(line)));
         });
-        assert_eq!(units_guess(&path), Some(1.0));
-        let (lo, hi) = dxf_frame(&path, &read(&path, Some(1.0)).unwrap(), Some(1.0)).unwrap();
+        assert_eq!(guess(&path), Some(1.0));
+        let (lo, hi) = frame_of(&path, Some(1.0)).unwrap();
         assert!(hi[0] - lo[0] < 31.0, "{lo:?} {hi:?}");
         // Small and alone: inches, and the frame shown in inches under a meter.
         let small = dxf_file("guess-small.dxf", |d| {
             d.header.default_drawing_units = dxf::enums::Units::Unitless;
             d.add_entity(rect_entity([0.0, 0.0], 10.0, 5.0));
         });
-        assert_eq!(units_guess(&small), Some(25.4));
-        let (lo, hi) = dxf_frame(&small, &read(&small, Some(25.4)).unwrap(), Some(25.4)).unwrap();
+        assert_eq!(guess(&small), Some(25.4));
+        let (lo, hi) = frame_of(&small, Some(25.4)).unwrap();
         assert!(hi[0] - lo[0] < 1000.0, "{lo:?} {hi:?}");
     }
 
@@ -1983,7 +2055,7 @@ mod tests {
     fn a_drawings_frame_is_the_same_in_any_units() {
         for stray in [0.5, 2.0, 50.0] {
             let path = unitless_with_stray(&format!("frame-{stray}.dxf"), stray);
-            let frame = |u| dxf_frame(&path, &read(&path, Some(u)).unwrap(), Some(u)).unwrap();
+            let frame = |u| frame_of(&path, Some(u)).unwrap();
             let ((lo, hi), (li, hi_in)) = (frame(1.0), frame(25.4));
             let scaled = |p: V| mul(p, 25.4);
             assert!(
