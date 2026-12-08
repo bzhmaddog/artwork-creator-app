@@ -227,7 +227,7 @@ dist-linux: linux-portable python-linux
 	cp -r templates $(DIST)/$(APP)-linux/
 	cp -r target/python-linux $(DIST)/$(APP)-linux/python
 	rm $(DIST)/$(APP)-linux/python/.version
-	# For desktop menus: see "Building" in README.md.
+	# For desktop menus: see docs/building.md.
 	cp assets/icon/png/$(APP)-256.png $(DIST)/$(APP)-linux/$(APP).png
 	cp assets/$(APP).desktop $(DIST)/$(APP)-linux/
 	rm -f $(DIST)/$(APP)-linux.tar.gz $(DIST)/$(APP)-*-linux.tar.gz

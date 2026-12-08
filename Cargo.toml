@@ -7,7 +7,7 @@ license-file = "LICENSE"
 homepage = "https://github.com/bzhmaddog/artwork-creator-app"
 publish = false
 
-# The plugin SDK lives in the same workspace; see "Plugins" in README.md.
+# The plugin SDK lives in the same workspace; see docs/plugins.md.
 [workspace]
 members = [".", "plugin-sdk"]
 

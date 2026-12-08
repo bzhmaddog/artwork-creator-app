@@ -113,6 +113,6 @@ needs a new `ABI_VERSION` or a new Python API reaches users only with an app tha
 Run the **Release** workflow by hand (Actions > Release > Run workflow): it only builds the
 packages and keeps them as the run's artifacts for 7 days. Locally, `make dist` builds the
 same packages into `dist/`, `make deb` and `make appimage` the Linux installers (all three
-need zig and cargo-zigbuild: see "Building" in README.md), and `make windows-setup` the
+need zig and cargo-zigbuild: see [building.md](building.md)), and `make windows-setup` the
 Windows one (Inno Setup with Wine in a Docker or Podman container). `make msix` builds the
 Store package from WSL2 with the Windows SDK's `makeappx` and `makepri`.

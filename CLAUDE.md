@@ -4,7 +4,8 @@
   (keyboard shortcut shown in its menu entry or tooltip and listed in docs/specs.md's Shortcuts
   table, a translation key with its text in `locales/en-US.json` and `locales/fr-FR.json`,
   its description in docs/specs.md, etc.). Before finishing, compare it with
-  the closest existing feature and fill in what it lacks. See "Consistency" in README.md.
+  the closest existing feature and fill in what it lacks. See "Consistency" in
+  docs/conventions.md.
 - **U.S. English** everywhere in code, comments, docs and UI texts (color, center, gray,
   canceled). British spellings go only in `locales/en-GB.json`, which holds just the
   texts spelled differently; add an entry there when a new text has one.
@@ -15,3 +16,4 @@
 - **Secrets**: never read `.env` or `.envrc` files, in any folder: not with a file read,
   `cat`, `grep`, `source` or any other command, not even in part. If a task needs a value
   from one, ask the user.
+  
