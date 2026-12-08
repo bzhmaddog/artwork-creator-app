@@ -2239,7 +2239,19 @@ fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<D
                 let l = label[y * w + x] as usize;
                 l == i || (regions[l].fg && regions[l].n < speck && regions[l].within(b))
             };
-            if let Some(c) = inscribed_circle(b, filled) {
+            if let Some(mut c) = inscribed_circle(b, filled) {
+                // A near-round ellipse, or a square with large rounded corners, fills its
+                // circle too: its own fit is offered beside it when centered on it, as a
+                // hole joined to a white area of the artwork is not.
+                let own = fit(b, in_hole).map(|f| grow(f, line_width(r)));
+                if let Some(f) = own {
+                    let off = (f.center[0] - c.center[0]).hypot(f.center[1] - c.center[1]);
+                    let round =
+                        matches!(f.fit, Fit::Ellipse { size } if (size[0] - size[1]).abs() < 1.0);
+                    if off <= 1.0 && !round {
+                        c.alt = Some(f.fit);
+                    }
+                }
                 out.holes.push(c);
                 continue;
             }
@@ -3057,6 +3069,29 @@ mod tests {
         for (h, &(cx, cy, _)) in found.holes.iter().zip(&holes) {
             assert!(close(h.center[0], cx, 1.0) && close(h.center[1], cy, 1.0));
         }
+    }
+
+    /// A near-round ellipse hole (106 × 100 px) in a panel printed with artwork, on plain
+    /// paper: whatever comes first, the ellipse is among its choices.
+    #[test]
+    fn a_near_round_hole_on_plain_paper_keeps_its_ellipse() {
+        let img = GrayImage::from_fn(500, 300, |x, y| {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let on_panel = (50.0..450.0).contains(&x) && (50.0..250.0).contains(&y);
+            let in_hole = ((x - 200.0) / 53.0).powi(2) + ((y - 150.0) / 50.0).powi(2) < 1.0;
+            if !on_panel || in_hole {
+                return image::Luma([255]);
+            }
+            image::Luma([(20.0 + 200.0 * (x - 50.0) / 400.0) as u8])
+        });
+        assert!(otsu(img.as_raw()).1 < MIN_SEPARABILITY);
+        let found = detect(&img, 4.0).unwrap();
+        assert_eq!(found.holes.len(), 1, "{:?}", found.holes);
+        let h = &found.holes[0];
+        let ellipse = [Some(h.fit), h.alt].into_iter().flatten().any(|f| {
+            matches!(f, Fit::Ellipse { size } if close(size[0], 106.0, 2.0) && close(size[1], 100.0, 2.0))
+        });
+        assert!(ellipse, "{h:?}");
     }
 
     #[test]

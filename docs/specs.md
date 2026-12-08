@@ -680,9 +680,11 @@ file. Zoomed out it is smoothed.
   and white specks narrower than about half a millimeter in the artwork stay with the
   panel, so that one touching a hole doesn't change its shape. A white area of the
   artwork is told from a hole by its edge: a hole is cut, the panel right around it
-  clearly darker than the paper, where a highlight fades into light gray; such an area is
+  clearly darker than the paper (lighter, on dark paper), where a highlight fades into light gray; such an area is
   left out. A hole joined to a white area beside it is the circle inside them whose edge
-  theirs follows most of the way round. It reads a solid panel (a scan of the plate, dark
+  theirs follows most of the way round; a hole that is itself nearly round (a near-round
+  ellipse, a square with large rounded corners) is found that way too, with its own shape
+  offered as the other choice. It reads a solid panel (a scan of the plate, dark
   on light or light on dark) and a line drawing (shapes then along the lines' middle).
   Transparent parts are background, whatever color is under them: laid over white when
   what is opaque is mostly dark, over black otherwise. An image larger than 4096 pixels
