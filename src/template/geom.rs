@@ -585,6 +585,7 @@ pub fn read_units(path: &Path, units: Option<f64>) -> Result<(Vec<Item>, DxfUnit
     let file = DxfUnits {
         header,
         unitless: drawing.header.default_drawing_units == dxf::enums::Units::Unitless,
+        read_at: k,
         doubt,
     };
     Ok((items, file))
@@ -705,17 +706,17 @@ const FRAME_MARGIN: f64 = 0.001;
 /// A unitless DXF wider or taller than this in inches (mm) is guessed to be in mm.
 const LARGEST_IN_INCHES_MM: f64 = 1000.0;
 
-/// The frame of a DXF, its `items` read at `units` mm per drawing unit (as its header
-/// says when None), `file` its units (both from [read_units]): their bounds, leaving out
+/// The frame of a DXF, its `items` and `file` its units (both from [read_units]): their
+/// bounds, leaving out
 /// stray marks (open pieces and points touching no other item), grown on each side by
 /// [FRAME_MARGIN] of its larger side. None when nothing is left. Stray marks are those
 /// under [STRAY_MM] at the file's own units (its header's, or for a file whose units are
 /// in doubt the guess of [units_doubt]), whatever units it is read at: the frame then
 /// lies the same in any units, so a reference shown at the units answered and the import
 /// reading it agree.
-pub fn dxf_frame(items: &[Item], units: Option<f64>, file: &DxfUnits) -> Option<(V, V)> {
+pub fn dxf_frame(items: &[Item], file: &DxfUnits) -> Option<(V, V)> {
     let own = file.doubt.map_or(file.header, |d| d.guess);
-    frame_with(items, units.unwrap_or(file.header) / own)
+    frame_with(items, file.read_at / own)
 }
 
 /// [dxf_frame], its items `k` times as large as at the units stray marks are
@@ -764,6 +765,8 @@ pub struct DxfUnits {
     pub header: f64,
     /// Whether its header says no units.
     pub unitless: bool,
+    /// The mm per drawing unit its items were read at.
+    pub read_at: f64,
     /// Its units' doubt, when they are in doubt (see [units_doubt]).
     pub doubt: Option<UnitsDoubt>,
 }
@@ -1810,7 +1813,7 @@ mod tests {
     /// The frame of the DXF at `path` read at `units` (see [dxf_frame]).
     fn frame_of(path: &Path, units: Option<f64>) -> Option<(V, V)> {
         let (items, file) = read_units(path, units).unwrap();
-        dxf_frame(&items, units, &file)
+        dxf_frame(&items, &file)
     }
 
     /// The units guessed for the DXF at `path`, when in doubt (see [units_doubt]).
@@ -1878,6 +1881,8 @@ mod tests {
         }
         let (_, file) = read_units(&in_mm, None).unwrap();
         assert_eq!((file.header, file.unitless, file.doubt), (1.0, false, None));
+        assert_eq!(file.read_at, 1.0);
+        assert_eq!(read_units(&in_mm, Some(25.4)).unwrap().1.read_at, 25.4);
     }
 
     #[test]

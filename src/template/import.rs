@@ -188,7 +188,7 @@ fn read_page(path: &Path, units: Option<f64>) -> Result<(Vec<Item>, V), String> 
             }
             let (items, file) = geom::read_units(path, units)?;
             // Nothing but stray marks: no closed path either (said by the caller).
-            let Some((lo, hi)) = geom::dxf_frame(&items, units, &file) else {
+            let Some((lo, hi)) = geom::dxf_frame(&items, &file) else {
                 return Ok((Vec::new(), [0.0; 2]));
             };
             // Moved only: arcs stay arcs.

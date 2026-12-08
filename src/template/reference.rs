@@ -373,7 +373,7 @@ fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     // A drawing without units is taken in inches (see `template::mm_per_unit`): a guess,
     // unless the units were given.
     let guessed = units.is_none() && file.unitless;
-    let (lo, hi) = crate::template::geom::dxf_frame(&items, units, &file).ok_or("empty")?;
+    let (lo, hi) = crate::template::geom::dxf_frame(&items, &file).ok_or("empty")?;
     let mm = [hi[0] - lo[0], hi[1] - lo[1]];
     let k = px_per_mm(mm);
     let px = size_px(mm, k);
@@ -451,7 +451,7 @@ impl Drawing {
                 // Read in any units: its frame lies the same in all of them, mapped onto
                 // the image as it was when loaded.
                 let (items, file) = crate::template::geom::read_units(path, None).ok()?;
-                let (lo, hi) = crate::template::geom::dxf_frame(&items, None, &file)?;
+                let (lo, hi) = crate::template::geom::dxf_frame(&items, &file)?;
                 // As loaded, `DXF_LINE_MM` wide, at least a pixel.
                 let mm_per_px = layer.transform.scale[0].abs().max(1e-6);
                 DrawingKind::Dxf {
