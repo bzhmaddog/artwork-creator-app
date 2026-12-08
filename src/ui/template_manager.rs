@@ -1191,12 +1191,13 @@ fn search_field(ui: &mut Ui, filter: &mut String) {
     );
 }
 
-/// The Vendor and Model fields of a tab, `PICK_WIDTH` wide each, completing what is typed
+/// The Vendor and Model fields of a tab (`tab` names it, to tell their widgets apart),
+/// `PICK_WIDTH` wide each, completing what is typed
 /// (see `suggest::suggest_field`): with the vendors of `templates` (their vendor and
 /// model), and with the models of the vendor typed, or of all when none is.
 fn vendor_model_fields(
     ui: &mut Ui,
-    salt: &str,
+    tab: &str,
     vendor: &mut String,
     model: &mut String,
     templates: &[(Option<String>, Option<String>)],
@@ -1211,7 +1212,7 @@ fn vendor_model_fields(
     let vendors = distinct(templates.iter().filter_map(|(v, _)| v.as_deref()));
     suggest_field(
         ui,
-        &format!("{salt}_vendor"),
+        &format!("{tab}_vendor"),
         vendor,
         tr!("TEMPLATE_VENDOR"),
         PICK_WIDTH,
@@ -1226,7 +1227,7 @@ fn vendor_model_fields(
     );
     suggest_field(
         ui,
-        &format!("{salt}_model"),
+        &format!("{tab}_model"),
         model,
         tr!("TEMPLATE_MODEL"),
         PICK_WIDTH,
