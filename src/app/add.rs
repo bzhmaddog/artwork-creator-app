@@ -25,7 +25,9 @@ pub(super) const REFERENCE_TEXTURE: TextureOptions = TextureOptions {
 /// The texture of a template's reference `layer` from `color`, its image decoded by
 /// [ArtworkApp::decode_reference]: made smaller when the GPU can't hold it, and drawn
 /// with [REFERENCE_TEXTURE] when it holds all the image's pixels, smoothly otherwise (its
-/// pixels squares larger than the image's would show a false outline).
+/// pixels squares larger than the image's would show a false outline). A drawing's image
+/// is smoothed too: its pixels aren't the file's, and the canvas draws it again sharp at
+/// the zoom (see `ui::canvas::reference_tiles`), this image showing until it comes.
 pub(super) fn reference_texture(
     ctx: &egui::Context,
     layer: &Layer,
@@ -43,7 +45,7 @@ pub(super) fn reference_texture(
         color
     };
     let full = color.size.map(|n| n as u32) == layer.size_px;
-    let options = if full {
+    let options = if full && !crate::template::import::is_drawing(layer) {
         REFERENCE_TEXTURE
     } else {
         IMAGE_TEXTURE

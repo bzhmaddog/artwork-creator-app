@@ -4691,7 +4691,9 @@ mod tests {
         use crate::ui::canvas::CanvasState;
         let svg = format!(
             r#"{SVG_HEAD}<rect x="0" y="0" width="100" height="60"/>
-              <rect x="10" y="10" width="30" height="20"/><circle cx="70" cy="30" r="8"/></svg>"#
+              <rect x="10" y="10" width="30" height="20"/>
+              <circle cx="18" cy="20" r="3"/><circle cx="32" cy="20" r="3"/>
+              <circle cx="110" cy="70" r="8"/></svg>"#
         );
         let doc = crate::template::edit::new_document(Default::default());
         let imported = read_drawing(&drawing("panel.svg", &svg), None).unwrap();
@@ -4900,7 +4902,9 @@ mod tests {
         let l = edit::reference(&doc).unwrap();
         let width = l.size_px[0] as f32 * l.transform.scale[0];
         assert!((width - 635.27).abs() < 0.05, "{width}");
-        assert_eq!(read.candidates.len(), 5);
+        // The case and the plate inside it: not the frame between them (a single hole,
+        // the plate), nor the plate's holes.
+        assert_eq!(read.candidates.len(), 2);
     }
 
     #[test]
@@ -5122,7 +5126,9 @@ mod tests {
             panic!("asked");
         };
         assert_eq!(pick.purpose, PickFor::Center);
-        assert_eq!(pick.options.len(), 5);
+        // The case and the plate: not the frame in the case (a single hole, the plate),
+        // nor the plate's holes.
+        assert_eq!(pick.options.len(), 2);
         assert_eq!(pick.pick, 0);
         // The top plate's size: it is the one picked.
         let plate = nearest_in_size(&pick.options, [293.2, 140.3]);

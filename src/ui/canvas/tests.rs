@@ -3008,6 +3008,45 @@ fn the_reference_is_not_picked_on_the_canvas() {
 }
 
 #[test]
+fn a_drawing_reference_is_drawn_again_sharp_zoomed_in() {
+    let dir = std::env::temp_dir().join(format!("artwork-tiles-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("panel.svg");
+    std::fs::write(
+        &file,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><circle cx="20" cy="10" r="5" fill="none" stroke="black" stroke-width="0.2"/></svg>"#,
+    )
+    .unwrap();
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut l = crate::template::reference::layer(doc.alloc_id(), &file).unwrap();
+    let mut c = Canvas::new(&mut doc);
+    let image = egui::ColorImage::filled([4, 2], egui::Color32::WHITE);
+    l.texture = Some(c.ctx.load_texture("reference", image, Default::default()));
+    let id = crate::template::edit::set_reference(&mut doc, l);
+    let center = doc.layer(id).unwrap().transform.center;
+    let wait_for = |c: &mut Canvas, doc: &mut Document, level: i32| {
+        for _ in 0..500 {
+            if c.state.reference_tiles.drawn().contains(&level) {
+                return true;
+            }
+            c.frame(doc, Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    };
+    // Zoomed out, at the zoom too: 4 points per mm, 0.4 per image pixel.
+    c.state.camera.zoom = 4.0;
+    assert!(wait_for(&mut c, &mut doc, -1));
+    // 100 points per mm, ten times the image's pixels: drawn again from the file.
+    c.state.camera.zoom = 100.0;
+    let middle = c.state.rect.center().to_vec2();
+    c.state.camera.pan = middle - c.state.rect.min.to_vec2() - vec2(center[0], center[1]) * 100.0;
+    let sharp = wait_for(&mut c, &mut doc, 4);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(sharp);
+}
+
+#[test]
 fn the_template_tools_are_in_the_canvas_tool_bar() {
     for source in ["plate.png", "plate.dxf"] {
         let mut doc = crate::template::edit::new_document(Default::default());

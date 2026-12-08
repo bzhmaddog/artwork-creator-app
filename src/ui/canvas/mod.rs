@@ -10,6 +10,7 @@ mod measure;
 #[cfg(test)]
 pub(crate) use measure::diameter_mark;
 mod navigate;
+mod reference_tiles;
 mod rulers;
 mod snap;
 mod tools;
@@ -421,6 +422,8 @@ pub struct CanvasState {
     /// The stroke being painted, drawn as it will be.
     paint_preview: Option<egui::TextureHandle>,
     group_previews: HashMap<u64, GroupPreview>,
+    /// The template's reference, a drawing, drawn sharp at the zoom.
+    reference_tiles: reference_tiles::ReferenceTiles,
     /// The page background's gradient drawn small, with what it was drawn from.
     background: Option<(u64, egui::TextureHandle)>,
 }
@@ -472,6 +475,7 @@ impl Default for CanvasState {
             measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
             group_previews: HashMap::new(),
+            reference_tiles: Default::default(),
             background: None,
             brushes: Default::default(),
             eyedropper: false,
