@@ -29,6 +29,8 @@ struct Rendered {
     guessed: bool,
     /// A PDF whose page draws an image (a scan): shapes can be detected on it.
     pdf_image: bool,
+    /// A DXF whose units are in doubt (see `template::geom::units_doubt`).
+    units_doubt: bool,
 }
 
 /// A reference loaded by [load]: its layer, and whether its size is a guess (an image
@@ -86,10 +88,8 @@ pub fn file_sizes_mm(path: &Path) -> Vec<P2> {
     let Ok(r) = render(path, None) else {
         return Vec::new();
     };
-    let doubt = (path.extension()).is_some_and(|x| x.eq_ignore_ascii_case("dxf"))
-        && crate::template::geom::units_guess(path).is_some();
     let mut sizes = vec![r.size_mm];
-    if doubt {
+    if r.units_doubt {
         sizes.push(r.size_mm.map(|v| v / 25.4));
     }
     sizes
@@ -140,6 +140,7 @@ fn png(data: Vec<u8>) -> Result<Rendered, String> {
         png: data,
         guessed,
         pdf_image: false,
+        units_doubt: false,
     })
 }
 
@@ -191,6 +192,7 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
         size_mm,
         guessed,
         pdf_image: false,
+        units_doubt: false,
     })
 }
 
@@ -324,6 +326,7 @@ fn pdf(data: Vec<u8>) -> Result<Rendered, String> {
         size_mm: [mm[0] as f32, mm[1] as f32],
         guessed: false,
         pdf_image,
+        units_doubt: false,
     })
 }
 
@@ -366,13 +369,11 @@ fn draws_image(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
 /// black on a dark canvas), in its frame (see `template::geom::dxf_frame`), at
 /// `units` mm per drawing unit when given, else as its header says.
 fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
-    let items = crate::template::geom::read(path, units)?;
+    let (items, file) = crate::template::geom::read_units(path, units)?;
     // A drawing without units is taken in inches (see `template::mm_per_unit`): a guess,
     // unless the units were given.
-    let guessed = units.is_none()
-        && dxf::Drawing::load_file(path)
-            .is_ok_and(|d| d.header.default_drawing_units == dxf::enums::Units::Unitless);
-    let (lo, hi) = crate::template::geom::dxf_frame(path, &items, units).ok_or("empty")?;
+    let guessed = units.is_none() && file.unitless;
+    let (lo, hi) = crate::template::geom::dxf_frame(&items, units, &file).ok_or("empty")?;
     let mm = [hi[0] - lo[0], hi[1] - lo[1]];
     let k = px_per_mm(mm);
     let px = size_px(mm, k);
@@ -395,7 +396,10 @@ fn dxf(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
         &paint,
         &stroke,
     );
-    encode(pixmap, mm, guessed)
+    Ok(Rendered {
+        units_doubt: file.doubt.is_some(),
+        ..encode(pixmap, mm, guessed)?
+    })
 }
 
 /// A drawing reference (an SVG, a PDF of paths, a DXF) read again from its file, to be
@@ -446,8 +450,8 @@ impl Drawing {
             "dxf" => {
                 // Read in any units: its frame lies the same in all of them, mapped onto
                 // the image as it was when loaded.
-                let items = crate::template::geom::read(path, None).ok()?;
-                let (lo, hi) = crate::template::geom::dxf_frame(path, &items, None)?;
+                let (items, file) = crate::template::geom::read_units(path, None).ok()?;
+                let (lo, hi) = crate::template::geom::dxf_frame(&items, None, &file)?;
                 // As loaded, `DXF_LINE_MM` wide, at least a pixel.
                 let mm_per_px = layer.transform.scale[0].abs().max(1e-6);
                 DrawingKind::Dxf {
@@ -646,6 +650,7 @@ fn encode(pixmap: tiny_skia::Pixmap, mm: [f64; 2], guessed: bool) -> Result<Rend
         size_mm: [mm[0] as f32, mm[1] as f32],
         guessed,
         pdf_image: false,
+        units_doubt: false,
     })
 }
 

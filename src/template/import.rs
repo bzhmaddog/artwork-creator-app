@@ -186,9 +186,9 @@ fn read_page(path: &Path, units: Option<f64>) -> Result<(Vec<Item>, V), String> 
             if size > MAX_FILE_BYTES {
                 return Err(cannot(&"too large"));
             }
-            let items = geom::read(path, units)?;
+            let (items, file) = geom::read_units(path, units)?;
             // Nothing but stray marks: no closed path either (said by the caller).
-            let Some((lo, hi)) = geom::dxf_frame(path, &items, units) else {
+            let Some((lo, hi)) = geom::dxf_frame(&items, units, &file) else {
                 return Ok((Vec::new(), [0.0; 2]));
             };
             // Moved only: arcs stay arcs.
