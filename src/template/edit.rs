@@ -1332,11 +1332,17 @@ pub fn describe_detected(p: &template::detect::Placed) -> String {
         Placed::Rect { size, .. } => {
             tr!("DETECTED_SHAPE_RECT", w = mm(size[0]), h = mm(size[1]))
         }
-        Placed::Polygon { ref points, .. } => {
+        Placed::Polygon {
+            ref points,
+            ref handles,
+        } => {
             let s = p.dimensions_box();
+            // A rounded corner is two points joined by a curve: the first one's out-handle
+            // is set.
+            let curves = handles.iter().filter(|h| h[1] != [0.0; 2]).count();
             tr!(
                 "DETECTED_SHAPE_POLYGON",
-                n = points.len(),
+                n = points.len() - curves,
                 w = mm(s[0]),
                 h = mm(s[1])
             )

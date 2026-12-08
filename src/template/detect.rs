@@ -47,8 +47,8 @@ const MAX_PAPER_SPREAD: u8 = 6;
 /// Specks of paper tone narrower than about twice this, in pixels, are taken as of the
 /// panel (white specks in its artwork), so that one touching a hole isn't joined to it.
 const SPECK_RADIUS: usize = 2;
-/// On plain paper (see [PAPER_TOLERANCE]), how much darker than the paper the panel must
-/// be just around a hole (its pixels within [EDGE_BAND] of it, on average): a hole is cut,
+/// On plain paper (see [PAPER_TOLERANCE]), how much the panel's tone must differ from the
+/// paper's (darker, or lighter on dark paper) just around a hole (its pixels within [EDGE_BAND] of it, on average): a hole is cut,
 /// its edge a sharp step to the plate, where a white area of the artwork fades into light
 /// gray.
 const EDGE_CONTRAST: f32 = 35.0;
@@ -1655,8 +1655,9 @@ fn rounded(points: &[P2], inside: impl Fn(f32, f32) -> bool) -> (Vec<P2>, Vec<[P
                 if r < MIN_CORNER_RADIUS || gap < MIN_CORNER_GAP {
                     return None;
                 }
-                // Where the curve meets the sides; no further than half of either.
-                let along = (r / half.tan()).min(reach);
+                // Where the curve meets the sides; short of half of either, so that two
+                // rounded corners on a short side don't meet in one point.
+                let along = (r / half.tan()).min(reach - 0.5);
                 let r = along * half.tan();
                 // Handles for a circle's arc turning by π - 2 half.
                 let h = 4.0 / 3.0 * ((PI - 2.0 * half) / 4.0).tan() * r;
@@ -2229,7 +2230,7 @@ fn detect_with(img: &GrayImage, px_per_mm: f32, progress: &Progress) -> Result<D
         // a hole joined to one is the circle cut.
         if let Some(paper) = paper {
             let tone = edge_tone(img.as_raw(), &fg, &label, w, b, i as u32, paper);
-            if tone > paper as f32 - EDGE_CONTRAST {
+            if (paper as f32 - tone).abs() < EDGE_CONTRAST {
                 continue;
             }
             // Specks of the panel's tone within it (dust) are of it, as for a fit.
@@ -3047,6 +3048,14 @@ mod tests {
                 Fit::Ellipse { size } => assert!(close(size[0], 2.0 * r, 2.0)),
                 other => panic!("a circle, not {other:?}"),
             }
+        }
+        // The same panel, light on black paper (its tones turned over): read the same.
+        let mut dark = img.clone();
+        image::imageops::invert(&mut dark);
+        let found = detect(&dark, 4.0).unwrap();
+        assert_eq!(found.holes.len(), 2, "{:?}", found.holes);
+        for (h, &(cx, cy, _)) in found.holes.iter().zip(&holes) {
+            assert!(close(h.center[0], cx, 1.0) && close(h.center[1], cy, 1.0));
         }
     }
 
