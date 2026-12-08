@@ -127,61 +127,41 @@ impl ArtworkApp {
             ui.menu_button(tr!("MENU_VIEW"), |ui| {
                 ui.menu_button(tr!("MENU_PANELS"), |ui| self.panels_menu(ui));
             });
-            ui.menu_button(tr!("MENU_TOOLS"), |ui| {
-                let keys = self.shortcuts.texts(ui.ctx());
-                let c = Command::EyedropperTool;
-                let entry = menu_entry(c.label(), keys.get(&c));
-                if ui.add_enabled(self.editing.is_none(), entry).clicked() {
-                    self.run_command(ui.ctx(), c);
-                    ui.close();
-                }
-                ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
-                    let keys = self.shortcuts.texts(ui.ctx());
-                    let idle = self.editing.is_none();
-                    // Not while an import waits for the user's choice, nor under the
-                    // template manager.
-                    let free = self.can_start_template_editing();
-                    // Properties and Delete are about the template being edited.
-                    for (command, can) in [
-                        (Command::ManageTemplates, idle),
-                        (Command::NewTemplate, free),
-                        (
-                            Command::EditTemplate,
-                            free && self.template_to_edit().is_some(),
-                        ),
-                        (Command::DeleteTemplate, self.template_to_delete().is_some()),
-                        // Open template folder, Check template and the reference's
-                        // commands are in the template editor's panels, not here.
-                        (
-                            Command::CompareTemplateSource,
-                            self.template_source_entry().is_some(),
-                        ),
-                    ] {
-                        let entry = menu_entry(command.label(), keys.get(&command));
-                        if ui.add_enabled(can, entry).clicked() {
-                            self.run_command(ui.ctx(), command);
+            // Not in the template editor: none of its entries works there (its own panels
+            // have Delete and Compare).
+            if self.editing.is_none() {
+                ui.menu_button(tr!("MENU_TOOLS"), |ui| {
+                    ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
+                        let keys = self.shortcuts.texts(ui.ctx());
+                        // Not while an import waits for the user's choice, nor under the
+                        // template manager.
+                        let free = self.can_start_template_editing();
+                        for (command, can) in [
+                            (Command::ManageTemplates, true),
+                            (Command::NewTemplate, free),
+                            (
+                                Command::EditTemplate,
+                                free && self.template_to_edit().is_some(),
+                            ),
+                            (Command::DeleteTemplate, self.template_to_delete().is_some()),
+                        ] {
+                            let entry = menu_entry(command.label(), keys.get(&command));
+                            if ui.add_enabled(can, entry).clicked() {
+                                self.run_command(ui.ctx(), command);
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
+                        let keys = self.shortcuts.texts(ui.ctx());
+                        let c = Command::ManagePlugins;
+                        if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
+                            self.run_command(ui.ctx(), c);
                             ui.close();
                         }
-                    }
-                    ui.separator();
-                    if ui
-                        .button(tr!("RESCAN_TEMPLATES"))
-                        .on_hover_text(tr!("RESCAN_TEMPLATES_HINT"))
-                        .clicked()
-                    {
-                        self.rescan_templates();
-                        ui.close();
-                    }
+                    });
                 });
-                ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
-                    let keys = self.shortcuts.texts(ui.ctx());
-                    let c = Command::ManagePlugins;
-                    if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
-                        self.run_command(ui.ctx(), c);
-                        ui.close();
-                    }
-                });
-            });
+            }
             ui.menu_button(tr!("MENU_HELP"), |ui| {
                 let keys = self.shortcuts.texts(ui.ctx());
                 let entry = menu_entry(tr!("MENU_ABOUT"), keys.get(&Command::About));
@@ -462,6 +442,8 @@ impl ArtworkApp {
             // Already open: it stays as it is, with its download going on.
             Command::ManageTemplates if self.template_manager.is_some() => {}
             Command::ManageTemplates => {
+                // Listed again: templates may have been added or removed outside the app.
+                self.rescan_templates();
                 let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
                 // A download started before it was closed is shown again.
                 if let Some(job) = self.template_download.take() {
@@ -634,12 +616,25 @@ impl ArtworkApp {
             return;
         };
         manager.import_key = keys.remove(&Command::ImportTemplate);
+        manager.new_key = keys.remove(&Command::NewTemplate);
+        manager.in_use = self.doc.template.clone();
         match manager.show(ctx) {
             crate::ui::template_manager::Outcome::Open => {}
-            crate::ui::template_manager::Outcome::Closed => {
-                // A download going on is finished by the app (`template_download_done`).
-                let manager = self.template_manager.take();
-                self.template_download = manager.and_then(|mut m| m.take_download());
+            crate::ui::template_manager::Outcome::Closed => self.close_template_manager(),
+            crate::ui::template_manager::Outcome::New => {
+                self.close_template_manager();
+                self.new_template();
+            }
+            crate::ui::template_manager::Outcome::Edit(id) => {
+                self.close_template_manager();
+                self.edit_installed(id);
+            }
+            crate::ui::template_manager::Outcome::OpenFolder(id) => {
+                if let Some(entry) = self.installed(&id)
+                    && let Err(e) = crate::ui::file_dialog::open_folder(&entry.folder)
+                {
+                    self.messages.push(e);
+                }
             }
             crate::ui::template_manager::Outcome::Install(imported) => {
                 self.import_downloaded(*imported);
@@ -648,6 +643,13 @@ impl ArtworkApp {
             crate::ui::template_manager::Outcome::Export(id) => self.ask_export_installed(ctx, id),
             crate::ui::template_manager::Outcome::Delete(id) => self.ask_delete_installed(id),
         }
+    }
+
+    /// Closes the template manager. A download going on is finished by the app
+    /// (`template_download_done`).
+    fn close_template_manager(&mut self) {
+        let manager = self.template_manager.take();
+        self.template_download = manager.and_then(|mut m| m.take_download());
     }
 
     /// The Keyboard shortcuts window, while open. OK uses the shortcuts it shows.

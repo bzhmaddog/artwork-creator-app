@@ -18,7 +18,9 @@ pub(crate) use dialogs::{
 use dialogs::{menu_entry, padded, panel_grid};
 use file::modified_time;
 use project_template::checklist;
-pub(crate) use project_template::{origin_mark, template_selector};
+pub(crate) use project_template::{
+    origin_mark, problem_color, problems_tooltip, template_selector,
+};
 use template_edit::edited_name;
 
 use std::hash::{Hash, Hasher};
@@ -133,6 +135,9 @@ pub struct ArtworkApp {
     /// The installed template being exported, picked in the template manager; `None` for
     /// the template being edited, or the project's.
     export_target: Option<String>,
+    /// The installed template to edit, picked in the template manager, while the dialog
+    /// asking to edit a copy of it is open; `None` for the project's.
+    edit_target: Option<String>,
     /// A template being edited instead of the project.
     editing: Option<TemplateEditing>,
     /// Template editing was ended to close the window: close it, asking about the
@@ -232,6 +237,9 @@ pub struct ArtworkApp {
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
     /// Tools > Plugins > Manage plugins, while open.
     plugin_manager: Option<crate::ui::plugins::Manager>,
+    /// The template picked (`None`: no template), waiting for the user to confirm, as
+    /// layers or variables follow the one in use (see `change_template`).
+    ask_template_change: Option<Option<String>>,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
     /// A template being downloaded to install, its manager closed: installed once
@@ -533,6 +541,7 @@ impl ArtworkApp {
             template_dialog: None,
             delete_target: None,
             export_target: None,
+            edit_target: None,
             editing: None,
             quit_after_editing: false,
             template: None,
@@ -588,6 +597,7 @@ impl ArtworkApp {
             shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
             plugin_manager: None,
+            ask_template_change: None,
             template_manager: None,
             template_download: None,
             controllers: Default::default(),
@@ -926,6 +936,7 @@ impl eframe::App for ArtworkApp {
         self.poll_dwg_conversion(&ctx);
         self.poll_template_load(&ctx);
         self.watch_template(&ctx);
+        self.rescan_on_focus(&ctx);
         // Undo, redo or a reload may have changed effects or images.
         self.sync_effects(&ctx);
 
@@ -1071,6 +1082,7 @@ impl eframe::App for ArtworkApp {
         self.template_install_offer();
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
+        self.template_change_modal(&ctx);
         self.compare_bar(&ctx);
         self.import_compare_bar(&ctx, typing);
         self.source_compare_bar(&ctx, typing);

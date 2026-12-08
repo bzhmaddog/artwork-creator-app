@@ -267,6 +267,10 @@ pub enum Tool {
     /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
     /// at a dot at its middle.
     CenterPanel,
+    /// Showing a folder in the file manager: a folder.
+    OpenFolder,
+    /// Exporting into a file: an arrow going up out of an open tray (Lucide's upload).
+    Export,
 }
 
 pub(super) const TOOL: f32 = crate::ui::tokens::ICON_TOOL;
@@ -717,6 +721,23 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             p.line_segment([at(-8.0, 8.0), at(8.0, -8.0)], s);
         }
         Tool::DetectShapes => crate::ui::effects::draw_wand(p, k, rect.height(), c),
+        Tool::OpenFolder => {
+            let body = Rect::from_center_size(at(0.0, 1.5), vec2(15.0, 11.0));
+            let tab = Rect::from_min_size(body.min - vec2(0.0, 2.5), vec2(6.0, 3.0));
+            p.rect_filled(tab, 1.0, c);
+            p.rect_stroke(body, 1.5, s, StrokeKind::Inside);
+        }
+        Tool::Export => {
+            p.add(Shape::line(
+                vec![at(-7.0, 1.5), at(-7.0, 7.0), at(7.0, 7.0), at(7.0, 1.5)],
+                s,
+            ));
+            p.line_segment([at(0.0, 3.5), at(0.0, -7.0)], s);
+            p.add(Shape::line(
+                vec![at(-3.75, -3.25), at(0.0, -7.0), at(3.75, -3.25)],
+                s,
+            ));
+        }
         Tool::ImportShapes => {
             // An arrow going into a sheet from the left, through the gap in its left
             // side; the sheet's top right corner folded (Lucide's file-input).

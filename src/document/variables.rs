@@ -899,6 +899,35 @@ pub fn shift_positions(doc: &mut Document, d: [f32; 2]) {
     });
 }
 
+/// What in `doc` follows its template: how many layers have a field, color or text linked
+/// to the template's variables or shape positions (a link that works with them and
+/// wouldn't without), and how many project variables are computed from the template's.
+/// Another template breaks the links to what it lacks.
+pub fn template_dependents(doc: &Document) -> (usize, usize) {
+    fn walk(nodes: &[Node], all: &[Variable], own: &[Variable]) -> usize {
+        nodes
+            .iter()
+            .map(|n| match n {
+                Node::Group(g) => walk(&g.children, all, own),
+                Node::Layer(l) => {
+                    let broken = broken_links(l, all);
+                    usize::from(
+                        broken_links(l, own)
+                            .iter()
+                            .any(|name| !broken.contains(name)),
+                    )
+                }
+            })
+            .sum()
+    }
+    let variables = (doc.variables.iter())
+        .filter(|v| v.formula.as_deref().is_some_and(uses_variables))
+        .filter(|v| matches!(inherited(v, &doc.template_variables), Some(Ok(_))))
+        .count();
+    let layers = walk(&doc.layers, &doc.all_variables(), &doc.variables);
+    (layers, variables)
+}
+
 /// How many fields and colors use the variable `name`.
 pub fn use_count(doc: &mut Document, name: &str) -> usize {
     fn walk(nodes: &[Node], name: &str) -> usize {
@@ -977,6 +1006,46 @@ mod tests {
             broken_links(doc.layer(1).unwrap(), &doc.all_variables()).len(),
             2
         );
+    }
+
+    #[test]
+    fn what_follows_the_template_is_counted() {
+        let mut linked = crate::document::shape::new_layer(
+            1,
+            crate::document::shape::ShapeKind::Ellipse,
+            [0.0, 0.0],
+        );
+        linked.bindings.insert(Field::X, "b_1_x + 5".into());
+        let mut own = linked.clone();
+        own.id = 2;
+        own.bindings.insert(Field::X, "gap * 2".into());
+        let mut doc = Document {
+            layers: vec![
+                crate::document::Node::Layer(Box::new(linked)),
+                crate::document::Node::Layer(Box::new(own)),
+            ],
+            variables: vec![
+                var("gap", Value::Length(3.0)),
+                Variable {
+                    formula: Some("button / 2".into()),
+                    ..var("half", Value::Length(0.0))
+                },
+                Variable {
+                    formula: Some("2 + 3".into()),
+                    ..var("five", Value::Length(5.0))
+                },
+            ],
+            template_variables: vec![var("button", Value::Length(30.0))],
+            template_points: vec![("b-1".into(), [40.0, 60.0])],
+            ..Default::default()
+        };
+        // The first layer follows a shape; the second only a project variable. "half"
+        // comes from the template's "button"; "five" from no variable.
+        assert_eq!(template_dependents(&doc), (1, 1));
+        // A link broken already isn't counted.
+        doc.template_points.clear();
+        doc.template_variables.clear();
+        assert_eq!(template_dependents(&doc), (0, 0));
     }
 
     #[test]

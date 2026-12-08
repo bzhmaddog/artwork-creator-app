@@ -71,11 +71,10 @@ In short:
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete; Preferences… (see
   [Preferences](#preferences)).
 - **View**: Panels (show or hide each panel, reset the layout).
-- **Tools**: Eyedropper; **Templates** submenu: Manage templates… (see
-  [Template repositories](#template-repositories)), New template, Edit
-  template…, Delete template…, Compare with source, and
-  **Rescan templates** (looks again for templates added, changed or removed on disk);
-  **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)).
+- **Tools** (not in the template editor, where none of it applies): **Templates**
+  submenu: Manage templates… (see [Template repositories](#template-repositories)), New
+  template, Edit template…, Delete template…; **Plugins** submenu: Manage plugins… (see
+  [Plugins](#plugins)).
 - **Help**: About Artwork Creator (version and build date).
 
 Menu entries show their current keyboard shortcut.
@@ -225,6 +224,11 @@ does not fit on the page is flagged.
   its name, those without one first; shown as "Cosmox - T16" once picked), shows or hides
   each element's lines and sets their color. A template with problems has a warning mark
   in the list (red for errors, amber for warnings), its tooltip listing them.
+- Changing the template (or picking None) when layers are linked to its variables or
+  shapes, or project variables are computed from its variables, asks first, saying how
+  many: **Change template** or **Cancel**. With the new template, the links to what it
+  lacks break (see [Renaming and removing](#renaming-and-removing)); Undo goes back. The
+  template manager doesn't change the project's template: the Template panel does.
 - The template is centered on the page, as it is drawn: never turned or mirrored.
 - The center of each closed shape of the template is a point layers snap to (see
   [Snapping](#snapping-rulers-and-guides)), drawn as a small cross in the element's color.
@@ -245,6 +249,11 @@ does not fit on the page is flagged.
   provided one.
 - Editing a provided or read-only template edits a copy, saved into your templates under a
   new name; the project uses the copy from then on.
+- The templates are listed at startup and again after the app changes them (an import, an
+  install, a save, a delete), when the template manager opens, and when the app's window
+  gets the focus back (not while a template is edited), so that templates added, changed
+  or removed in another program show up. The files of the project's template are watched
+  meanwhile (see [Template kept in the project](#template-kept-in-the-project)).
 
 ### Importing and exporting templates
 
@@ -253,7 +262,7 @@ does not fit on the page is flagged.
   editor, **File > Export template...** (the shortcut of Export…) exports the template being
   edited, as saved: with unsaved changes, or before its first save (a new template, or the
   copy of a provided or read-only one), a popup asks first: **Save and export** or
-  **Cancel**. Otherwise, **Export...** on a card of the template manager's Installed tab
+  **Cancel**. Otherwise, **Export** on a card of the template manager's Installed tab
   exports that template, whatever its folder (provided, read-only or yours), and the
   Export template shortcut exports the project's template.
 - **Import template...** in the template manager (see
@@ -285,8 +294,10 @@ does not fit on the page is flagged.
   one left of a divider, the imported one right of it, each labeled with its version, every
   element of both (whatever the View panel hides). A bar at the bottom of the canvas says
   which template is installed and how, and asks: **Replace** (only for one installed the
-  same way: a read-only one by a read-only import, one of yours by an editable copy; the
-  imported template overwrites it; projects that use it are told it changed), **Keep
+  same way: a read-only one by a read-only import, one of yours by an editable copy; and
+  one of yours by a template from a repository only when it is an earlier editable copy of
+  it left as installed, so that an update never loses your edits; the imported template
+  overwrites it; projects that use it are told it changed), **Keep
   both** (installed beside it, named as a copy: "Copy of T16", or "Copy (2) of T16" and so
   on), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
   choices, Cancel (Esc) there too, and **Compare** to go back to the canvas. The popup is
@@ -301,33 +312,61 @@ version; see [docs/template-repository.md](template-repository.md)).
 **Import template...**, at the top right of the window, imports a zip (see
 [Importing and exporting templates](#importing-and-exporting-templates)); the window stays
 open, hidden while the import asks about the template or compares it, and while the
-built-in file browser, a message or a dialog is shown.
+built-in file browser, a message or a dialog is shown. **New template**, beside it, closes
+the window and starts a new template in the template editor, as **Tools > Templates > New
+template** does.
 
 - **Installed** (the tab it opens on) shows every installed template (provided, read-only
-  and yours; not a project's own copy), as cards grouped by vendor (those without one
-  first), with a search box matching the folder name, name and vendor. A card shows a
+  and yours; not a project's own copy), as cards (see below), the latest installed, updated
+  or saved first. A card shows a
   preview drawn from the template itself (its page in white, its elements in their colors
   centered on it as a project places them, the trim line on top), its name after the mark of
   its origin as the template list shows it (the app's icon for a provided template, a
-  padlock for a read-only one, a person for yours; told in full on hover), its version
+  padlock for a read-only one, a person for yours; told in full on hover), and after the
+  name, as in the template list, a warning mark (red for an error, amber for warnings
+  only) when the template check finds problems, listed on hover. Under it, its vendor and
+  model ("Cosmox · T16") and its description, each on one line, cut short (in full on
+  hover). Then its version
   (followed by **Verified**, a check in the tip color, when it was printed and checked on
-  the controller: see `verified` in [Template file format](#template-file-format)), **Export...**
-  (writes it into a zip file, see [Importing and exporting
-  templates](#importing-and-exporting-templates)) and **Delete...** (not for a provided
-  template, which the app never changes: grayed out, its tooltip says why): it asks first, as **Delete template...** does, and when the open project uses the template,
-  which template it uses instead (projects keep their own copy). The previews are
-  read in the background, a spinner in their place meanwhile, and again when the templates
-  are listed again.
+  the controller: see `verified` in [Template file format](#template-file-format)), with
+  its icon buttons at its right, each told in its tooltip. The card of the template the
+  open project uses has a thicker border in the selection color, and its name's tooltip
+  says so (the Template panel changes the project's template). The buttons:
+  - **Edit** (a pencil) closes the window and opens the template in the template editor,
+    as **Edit template...** does for the project's: one of yours at once, a provided or
+    read-only one as a copy, asked first. Saved, the project takes it only if it is the
+    project's template.
+  - **Open folder** (a folder) shows the template's folder in the file manager.
+  - **Export** (an arrow going up out of a tray) writes it into a zip file (see
+    [Importing and exporting templates](#importing-and-exporting-templates)).
+  - **Delete** (a trash can; not for a provided template, which the app never changes:
+    grayed out, its tooltip says why) asks first, as **Delete template...** does, and when
+    the open project uses the template, which template it uses instead (projects keep
+    their own copy).
+
+  The previews are read in the background, a spinner in their place meanwhile, and again
+  when the templates are listed again.
 - **Available** shows the templates of one repository at a time, picked in its drop-down
-  (the official one by default), as cards grouped by vendor (those without one first):
-  thumbnail, name, description, latest version (with **Verified** when the index marks it
+  (the official one by default), as cards (see below), the latest released first:
+  thumbnail, name, vendor and model, description (cut short, as on an installed one),
+  latest version (with **Verified** when the index marks it
   so, `"verified": true`), and "Installed" when a template of the same
   vendor and name, or this one, is installed read-only or provided (not one of yours, such
-  as an editable copy). The search box matches the id, name, vendor
-  and description. A card opens the template's page: its thumbnail large, the version to
+  as an editable copy). A card opens the template's page: its thumbnail large, the version to
   install (the latest by default; a drop-down lists those that work in this version of the
   app; **Verified** beside it when the one picked is), the installed version, what changed
   in each version (each verified one marked so), and **Install**.
+- Both tabs show their cards as many to a row as fit (four in a window 860 points wide,
+  two at least), widened to fill it. The window is resized with the grip in its bottom right corner
+  (from two cards wide, never larger than the app's window) and moved by dragging its
+  title bar (never out of the app's window; a double click on it centers it again), and
+  opens again at that size and place;
+  until then it takes 70% of the app's window's width (from 640 to 1280 points). Above them, a search box matches the folder
+  name (or id), name, vendor, model and description, and the **Vendor** and **Model**
+  fields show only the templates of that vendor and model (in any case; each left empty
+  for all). They complete what is typed, as the template properties' do, the Vendor field
+  with the vendors of the tab's templates and the Model field with the models of the
+  vendor typed (of all when none is); their ▾ button lists them.
 - **Install** downloads the zip, checks its size and SHA-256 against the index, and imports
   it as **Import template...** does (see above), into a folder named by its id in the
   repository (`cosmox-t16`): checked first, read-only or as an editable copy as chosen in
@@ -337,7 +376,10 @@ built-in file browser, a message or a dialog is shown.
   **Compare** shows both on the canvas. The template's folder gets a `source.json`: the
   repository's address, its id and version, whether the index said that version was
   verified (`"verified": true`, written only then), and a fingerprint of its files as
-  installed (one kept beside another under a copy's name gets none).
+  installed (one kept beside another under a copy's name gets none). An editable copy gets
+  no `source.json` (it is yours) but an `imported.json` with the fingerprint of its files
+  as installed, which tells later whether you edited it (see Replace above); it is neither
+  exported nor kept in projects.
 - **Repositories** lists the repositories (name, address, number of templates); type a
   template list's address and **Add repository** (it must be readable), or **Remove** one,
   the official one too; its templates stay installed. The list is kept in
@@ -470,13 +512,11 @@ Shown only while a template is edited:
   window opens, and is saved: offline, the copy saved last is used; without one, the
   fields suggest nothing.
 - A copy shows its **Source**, the template it was copied from ("Cosmox - T16 - v1.1"), and
-  starts at its version. **Compare** (beside Source, or **Tools > Templates > Compare with
-  source**) shows that source on the canvas left of a divider, the template being edited
-  right of it; it only shows them (**End comparison**, at the bottom of the canvas, Esc, or
-  Compare again, ends it). It is available when the source is installed.
-- **Open folder**: the template's folder in the file manager (also in **Tools >
-  Templates**; a new template has one once saved, the copy of a provided one shows the
-  provided folder until then).
+  starts at its version. **Compare** (beside Source) shows that source on the canvas left
+  of a divider, the template being edited right of it; it only shows them (**End
+  comparison**, at the bottom of the canvas, Esc, or Compare again, ends it). It is available when the source is installed.
+- **Open folder**: the template's folder in the file manager (a new template has one once
+  saved, the copy of a provided one shows the provided folder until then).
 - **Delete...**, in red: once saved in your templates, after confirming; editing ends. When
   the open project uses it, the dialog asks which template it uses instead (None by
   default), and Undo goes back.
@@ -1253,8 +1293,8 @@ last.
 
 ## Eyedropper
 
-On the canvas' tool bar (always there, with Select, when no canvas is selected) and
-in **Tools > Eyedropper** (I).
+On the canvas' tool bar (always there, with Select, when no canvas is selected), or
+its shortcut (I).
 
 - With it in hand, a swatch next to the pointer shows the artwork's color under it and its
   code (the page and its layers, without the template's lines, guides or handles).

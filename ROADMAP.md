@@ -1,16 +1,6 @@
 # Roadmap
 
-Planned features, with the core features first. Items may still move or change as the
-work goes on.
-
-## Core features
-
-### Template creator
-
-- Publish template to a repository (see [design](docs/template-repository.md))
-- **Manage templates**, the rest of the Installed tab: each card's problems (what the
-  template check finds), and **Use in project**, **Edit...** and **Open folder** beside
-  Export... and Delete...; **New template...** beside Import template... at the top.
+Planned features. Items may still move or change as the work goes on.
 
 ## Further features
 
@@ -22,14 +12,9 @@ work goes on.
 
 - **Copy and paste effects** from one layer to others.
 
-### Files and safety
-
-- **Template library**: browse and download templates shared by others (see
-  [design](docs/template-repository.md)).
-
 ### Plugins
 
-- **Import / export plugins** for other file formats.
+- **Import / export plugins** for other file formats => requires SDK evolution.
 
 ### Interface
 

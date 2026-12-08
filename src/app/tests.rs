@@ -7,6 +7,85 @@ use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
 
 #[test]
+fn the_templates_are_listed_again_when_the_window_gets_the_focus_back() {
+    let mut app = ArtworkApp::for_tests();
+    app.user_templates_dir = Some(crate::template::tests::fixtures_dir());
+    let ctx = egui::Context::default();
+    let listed = |app: &ArtworkApp| app.installed("cosmox - T16").is_some();
+    // Nothing happens without the focus coming back.
+    testing::frame(&ctx, Vec::new(), |ctx| app.rescan_on_focus(ctx));
+    assert!(!listed(&app));
+    // Not while a template is edited.
+    app.start_template_editing(None, None, None, Document::default());
+    let focus = vec![egui::Event::WindowFocused(true)];
+    testing::frame(&ctx, focus.clone(), |ctx| app.rescan_on_focus(ctx));
+    assert!(!listed(&app));
+    app.editing = None;
+    testing::frame(&ctx, focus, |ctx| app.rescan_on_focus(ctx));
+    assert!(listed(&app));
+}
+
+#[test]
+fn changing_the_template_asks_first_when_layers_follow_it() {
+    let mut app = ArtworkApp::for_tests();
+    app.user_templates_dir = Some(crate::template::tests::fixtures_dir());
+    let ctx = egui::Context::default();
+    let focus = vec![egui::Event::WindowFocused(true)];
+    testing::frame(&ctx, focus, |ctx| app.rescan_on_focus(ctx));
+    // Nothing follows the template: changed at once.
+    app.change_template(Some("cosmox - T16".into()));
+    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
+    assert!(app.ask_template_change.is_none());
+    // A layer linked to one of its shapes: asked first, the template kept meanwhile.
+    let mut layer = crate::document::shape::new_layer(
+        1,
+        crate::document::shape::ShapeKind::Ellipse,
+        [0.0, 0.0],
+    );
+    (layer.bindings).insert(crate::document::variables::Field::X, "b_1_x".into());
+    app.doc
+        .layers
+        .push(crate::document::Node::Layer(Box::new(layer)));
+    app.doc.template_points = vec![("b-1".into(), [40.0, 60.0])];
+    app.change_template(None);
+    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
+    assert_eq!(app.ask_template_change, Some(None));
+    // The popup says how many follow it; Cancel keeps the template.
+    let texts = testing::settle(&ctx, |ctx| app.template_change_modal(ctx));
+    let layers = tr_n!("CHANGE_TEMPLATE_LAYERS", 1);
+    assert!(texts.iter().any(|(t, _)| *t == layers), "{texts:?}");
+    testing::click(&ctx, tr!("CANCEL"), |ctx| app.template_change_modal(ctx));
+    assert!(app.ask_template_change.is_none());
+    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
+    // Change template changes it.
+    app.change_template(None);
+    let button = tr!("CHANGE_TEMPLATE_BUTTON");
+    testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
+    assert!(app.ask_template_change.is_none());
+    assert_eq!(app.doc.template, None);
+    // Picking the template in use again asks nothing.
+    app.change_template(None);
+    assert!(app.ask_template_change.is_none());
+}
+
+#[test]
+fn the_template_manager_starts_a_new_template_and_closes() {
+    let mut app = ArtworkApp::for_tests();
+    app.user_templates_dir = Some(crate::template::tests::fixtures_dir());
+    let ctx = egui::Context::default();
+    let focus = vec![egui::Event::WindowFocused(true)];
+    testing::frame(&ctx, focus, |ctx| app.rescan_on_focus(ctx));
+    app.template_manager = Some(crate::ui::template_manager::Manager::for_tests(
+        &app.templates,
+    ));
+    app.doc.template = Some("cosmox - T16".into());
+    let new = tr!("NEW_TEMPLATE");
+    testing::click(&ctx, new, |ctx| app.templates_window(ctx));
+    assert!(app.template_manager.is_none());
+    assert!(app.editing.is_some());
+}
+
+#[test]
 fn dwg_files_are_offered_only_when_a_converter_is_installed() {
     let _settings = (crate::template::dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
     let filters = with_dwg_if_readable(SHAPES_FILTERS, SHAPES_FILTERS_WITH_DWG);

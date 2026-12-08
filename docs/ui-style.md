@@ -45,6 +45,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   then a `weak_bg_fill` rectangle with 3 pt corners; the icon drawn in the color it is
   given, strokes about 1.3 to 1.5 pt; faded when disabled. Examples: `layers::tool_icon`,
   `panels::icon_button`, `effects::regenerate_button`.
+- A card that is the one in use (the template manager's card of the project's template)
+  has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
+  thinner so it stays the size of the others, and says so on hover.
 - Sizes: 24 pt for the layer toolbar (`TOOL`), 20 pt in panel title bars, 18 pt in the
   layer list rows, `interact_size.y` (a field's height) next to fields and menus.
 - Every icon button has a tooltip (`on_hover_text`) saying what it does; a command with
@@ -126,6 +129,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 
 - A modal dialog is `app::dialog`: framed like a window with 14 pt of room
   (`DIALOG_MARGIN`); a window's contents get the same with `padded`.
+- egui's modals can't be resized. One whose contents gain from room (the template
+  manager's cards) gets a grip in its bottom right corner, in its margin, drawn as egui's
+  resizable windows' (`template_manager::resize_grip`); it stays centered, so it grows by
+  twice the drag. Its title bar moves it (`template_manager::move_by_title`), within the
+  app's window; a double click centers it again. Its size and place are kept in the app's
+  memory for the next time.
 - Its buttons sit at the right of the bottom row, the main one rightmost and Cancel on
   its left (`dialog_buttons` / `dialog_button_row`); a secondary one ("Close without
   saving", Unlink) goes apart at the left edge (`at_left_edge`).

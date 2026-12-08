@@ -72,6 +72,10 @@ pub struct Imported {
     /// Installed read-only, into the installed templates folder (editing it makes a
     /// copy), rather than as one of the user's.
     pub read_only: bool,
+    /// Downloaded from a repository. An editable copy loses its `source`, but keeps this:
+    /// installed, its folder gets `imported.json`, to tell later whether it was edited
+    /// (see [unchanged_since_import]).
+    pub downloaded: bool,
 }
 
 impl Imported {
@@ -215,6 +219,7 @@ pub fn import(path: &Path) -> Result<Imported, String> {
             files: self::files(&entry)?,
             source: None,
             read_only: false,
+            downloaded: false,
         })
     })()
     // Its errors name the archive, not the folder it was read from.
@@ -288,7 +293,35 @@ pub fn install(
             let _ = std::fs::remove_file(folder.join(template::repository::SOURCE_FILE));
         }
     }
+    // An editable copy from a repository: its files as installed, to know later whether
+    // they were edited. Not for one picked by hand, nor one installed with its source.
+    let marker = folder.join(IMPORTED_FILE);
+    if imported.downloaded && imported.source.is_none() {
+        let json = serde_json::json!({ "fingerprint": imported.files.fingerprint() });
+        std::fs::write(&marker, json.to_string())
+            .map_err(|e| tr!("CANNOT_WRITE_FILE", path = marker.display(), e = e))?;
+    } else {
+        let _ = std::fs::remove_file(&marker);
+    }
     Ok(folder)
+}
+
+/// The file in the folder of an editable copy downloaded from a repository that holds the
+/// fingerprint of its files as installed. Not one of the template's files: neither
+/// exported nor kept in projects.
+pub const IMPORTED_FILE: &str = "imported.json";
+
+/// Whether `entry` is an editable copy downloaded from a repository whose files are still
+/// those it was installed with (`imported.json`). False for one edited since, and for
+/// one without the file (the user's own, or installed before it was written).
+pub fn unchanged_since_import(entry: &TemplateEntry) -> bool {
+    let Ok(data) = std::fs::read(entry.folder.join(IMPORTED_FILE)) else {
+        return false;
+    };
+    let installed = serde_json::from_slice::<serde_json::Value>(&data)
+        .ok()
+        .and_then(|v| v.get("fingerprint")?.as_str().map(str::to_owned));
+    installed.is_some_and(|f| files(entry).is_ok_and(|now| now.fingerprint() == f))
 }
 
 #[cfg(test)]
