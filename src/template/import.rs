@@ -7,7 +7,8 @@
 //! `geom::read`); lines that don't close, text and images are left out, and a
 //! path drawn twice (filled, then stroked) counts once. The largest paths are offered as
 //! the outline (those no other path encloses, and those inside one that have holes of their
-//! own, as a panel drawn in a frame or a bleed line has: never a button's hole), the one
+//! own or cover half of it, as a panel drawn in a frame or a bleed line does: never a
+//! button's hole), the one
 //! enclosing the most others first: the user confirms it. The paths inside it
 //! are the holes; one inside a hole (a button's cap) and one smaller than 2.5 mm across
 //! (text drawn as paths) are left out, as Detect shapes leaves them out. Each
@@ -36,6 +37,10 @@ const MAX_CANDIDATES: usize = 5;
 /// Holes a path inside another needs to be offered as the outline: a panel drawn in a
 /// frame or a bleed line has them, a button's hole (at most a cap inside it) doesn't.
 const MIN_NESTED_OUTLINE_HOLES: usize = 2;
+/// Share of the area of the path around it that a path inside another covers to be
+/// offered as the outline without holes: a panel in its bleed line covers most of it, a
+/// button's hole a sliver of its panel.
+const MIN_NESTED_OUTLINE_AREA: f64 = 0.5;
 /// Paths whose bounds are this close (mm), and areas within [SAME_AREA], are one path
 /// drawn twice.
 const SAME_PATH_MM: f64 = 0.01;
@@ -58,7 +63,8 @@ pub struct Imported {
     rings: Vec<Vec<V>>,
     /// The paths offered as the outline, as indexes in `items`: those no other path
     /// encloses, and those inside one that have [MIN_NESTED_OUTLINE_HOLES] holes of their
-    /// own (see [offered]); the one enclosing the most others first, then by size.
+    /// own or cover [MIN_NESTED_OUTLINE_AREA] of it (see [offered]); the one enclosing the
+    /// most others first, then by size.
     pub candidates: Vec<usize>,
     /// Paths left out: lines that don't close, specks.
     pub ignored: usize,
@@ -427,8 +433,10 @@ fn holes_of(rings: &[Vec<V>], outline: usize) -> (Vec<usize>, usize) {
 
 /// The paths among `rings` (the largest first) that can be the outline, with how many
 /// paths each encloses: those no other path encloses, and those inside one that have at
-/// least [MIN_NESTED_OUTLINE_HOLES] holes of their own (see [holes_of]), as a panel drawn
-/// in a frame or a bleed line has. A button's hole, at most a cap inside it, can't be.
+/// least [MIN_NESTED_OUTLINE_HOLES] holes of their own (see [holes_of]) or cover
+/// [MIN_NESTED_OUTLINE_AREA] of the path right around them when that one can be the
+/// outline, as a panel drawn in a frame or a bleed line does. A button's hole (at most a
+/// cap inside it) can't be, nor its cap.
 fn offered(rings: &[Vec<V>]) -> Vec<(usize, usize)> {
     let boxes: Vec<(V, V)> = rings.iter().map(|r| bounds(r)).collect();
     let small = |i: usize| {
@@ -445,30 +453,37 @@ fn offered(rings: &[Vec<V>]) -> Vec<(usize, usize)> {
             && ihi[1] <= ohi[1]
             && encloses(&rings[outer], &rings[inner])
     };
-    (0..rings.len())
-        .filter_map(|i| {
-            let within: Vec<usize> = (0..rings.len()).filter(|&j| inside(i, j)).collect();
-            // Only a larger path, earlier, encloses it: two paths drawn almost alike
-            // aren't each inside the other.
-            let nested = (0..i).any(|j| inside(j, i));
-            if nested {
-                // Its holes as [holes_of] finds them, the larger first.
-                let mut holes: Vec<usize> = Vec::new();
-                for &j in &within {
-                    if holes.len() >= MIN_NESTED_OUTLINE_HOLES {
-                        break;
-                    }
-                    if !small(j) && !holes.iter().any(|&h| inside(h, j)) {
-                        holes.push(j);
-                    }
+    // Whether each path can be the outline: the larger first, the one around a path
+    // known before it.
+    let mut can_be = vec![false; rings.len()];
+    let mut found = Vec::new();
+    for i in 0..rings.len() {
+        let within: Vec<usize> = (0..rings.len()).filter(|&j| inside(i, j)).collect();
+        // The path right around it: the smallest of the larger ones enclosing it (only a
+        // larger path, earlier, encloses it: two paths drawn almost alike aren't each
+        // inside the other).
+        if let Some(j) = (0..i).rev().find(|&j| inside(j, i)) {
+            // Most of a path that can be the outline (a panel in its bleed line), not of
+            // a hole (a button's cap).
+            let covers = can_be[j] && area(&rings[i]) >= MIN_NESTED_OUTLINE_AREA * area(&rings[j]);
+            // Its holes as [holes_of] finds them, the larger first.
+            let mut holes: Vec<usize> = Vec::new();
+            for &k in &within {
+                if holes.len() >= MIN_NESTED_OUTLINE_HOLES {
+                    break;
                 }
-                if holes.len() < MIN_NESTED_OUTLINE_HOLES {
-                    return None;
+                if !small(k) && !holes.iter().any(|&h| inside(h, k)) {
+                    holes.push(k);
                 }
             }
-            Some((i, within.len()))
-        })
-        .collect()
+            if !covers && holes.len() < MIN_NESTED_OUTLINE_HOLES {
+                continue;
+            }
+        }
+        can_be[i] = true;
+        found.push((i, within.len()));
+    }
+    found
 }
 
 /// The closed paths of `items` (see [read]), the largest first, with those offered as the
@@ -1216,6 +1231,21 @@ mod tests {
             segs: (0..4).map(|i| Seg::Line(c[i], c[(i + 1) % 4])).collect(),
             closed: true,
         }
+    }
+
+    #[test]
+    fn a_panel_in_its_bleed_line_is_offered_whatever_its_holes() {
+        // A 100 × 60 mm panel in a bleed line 5 mm around it, with one hole, then none.
+        let bleed = rect_item([-5.0, -5.0], [105.0, 65.0]);
+        let panel = rect_item([0.0, 0.0], [100.0, 60.0]);
+        let hole = Item::Circle {
+            c: [50.0, 30.0],
+            r: 10.0,
+        };
+        let one = prepare(vec![bleed.clone(), panel.clone(), hole]);
+        assert_eq!(one.candidates, vec![0, 1]);
+        let none = prepare(vec![bleed, panel]);
+        assert_eq!(none.candidates, vec![0, 1]);
     }
 
     #[test]

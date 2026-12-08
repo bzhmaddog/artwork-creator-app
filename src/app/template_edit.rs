@@ -4902,9 +4902,8 @@ mod tests {
         let l = edit::reference(&doc).unwrap();
         let width = l.size_px[0] as f32 * l.transform.scale[0];
         assert!((width - 635.27).abs() < 0.05, "{width}");
-        // The case and the plate inside it: not the frame between them (a single hole,
-        // the plate), nor the plate's holes.
-        assert_eq!(read.candidates.len(), 2);
+        // The case, the frame in it (most of it) and the plate: not the plate's holes.
+        assert_eq!(read.candidates.len(), 3);
     }
 
     #[test]
@@ -5126,9 +5125,8 @@ mod tests {
             panic!("asked");
         };
         assert_eq!(pick.purpose, PickFor::Center);
-        // The case and the plate: not the frame in the case (a single hole, the plate),
-        // nor the plate's holes.
-        assert_eq!(pick.options.len(), 2);
+        // The case, the frame in it (most of it) and the plate: not the plate's holes.
+        assert_eq!(pick.options.len(), 3);
         assert_eq!(pick.pick, 0);
         // The top plate's size: it is the one picked.
         let plate = nearest_in_size(&pick.options, [293.2, 140.3]);

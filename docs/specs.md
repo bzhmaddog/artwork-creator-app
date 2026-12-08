@@ -815,8 +815,9 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   and images are left out, and a path drawn twice (filled, then stroked) counts once.
   When the drawing has several closed paths, a bar at the bottom of the canvas first
   asks "Which shape is the panel's trim line?" among the paths no other encloses and those
-  inside one that have at least two holes of their own (a panel drawn in a frame or a bleed
-  line; never a button's hole), at most five, the one enclosing the most others picked to
+  inside one that have at least two holes of their own, or that cover at least half of the
+  one right around them when that one can be the trim line (a panel drawn in a frame or a
+  bleed line; never a button's hole, nor its cap), at most five, the one enclosing the most others picked to
   start with (nothing is asked when only one path can be the trim line); the one picked,
   or the one under the pointer, is drawn dotted, and all are brought into view. **Next** (Enter) goes on, **Cancel**
   (Esc) adds nothing. When the trim line then runs the other way from the template's
