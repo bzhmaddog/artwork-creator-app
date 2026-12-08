@@ -818,6 +818,12 @@ pub(super) fn paint(
     }
     // Previews not drawn this frame are dropped with their textures.
     state.group_previews = painting.used;
+    // No drawing reference shown: its tiles and their thread go.
+    if !crate::template::edit::reference(doc)
+        .is_some_and(|l| l.visible && crate::template::import::is_drawing(l))
+    {
+        state.reference_tiles.clear();
+    }
 
     let painter_own = painter.with_clip_rect(own);
     let compare = state.compare.take();

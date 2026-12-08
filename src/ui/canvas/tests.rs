@@ -3009,7 +3009,7 @@ fn the_reference_is_not_picked_on_the_canvas() {
 
 #[test]
 fn a_drawing_reference_is_drawn_again_sharp_zoomed_in() {
-    let dir = std::env::temp_dir().join(format!("artwork-tiles-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("artwork-reference-tiles-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("panel.svg");
     std::fs::write(

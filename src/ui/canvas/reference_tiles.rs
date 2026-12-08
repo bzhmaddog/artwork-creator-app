@@ -110,8 +110,6 @@ struct Source {
     size_px: [u32; 2],
     /// Its image, loaded again when the file is (another `Arc`).
     image: usize,
-    /// mm per pixel: a DXF's lines are drawn as wide as when loaded.
-    scale_bits: u32,
 }
 
 impl Source {
@@ -121,7 +119,6 @@ impl Source {
             path: l.source.clone(),
             size_px: l.size_px,
             image: l.data.as_ref().map_or(0, |d| Arc::as_ptr(d) as usize),
-            scale_bits: l.transform.scale[0].abs().to_bits(),
         }
     }
 }
@@ -130,11 +127,12 @@ impl Source {
 enum Done {
     /// How far the drawing's lines go past its image (see `Drawing::margin`): first.
     Margin { generation: u64, margin: f64 },
-    /// A tile, or `None` when it couldn't be drawn (or was no longer wanted).
+    /// A tile, or `None` when it couldn't be drawn or, `skipped`, was no longer wanted.
     Tile {
         generation: u64,
         key: TileKey,
         rgba: Option<(Vec<u8>, [u32; 2])>,
+        skipped: bool,
     },
 }
 
@@ -184,7 +182,8 @@ impl ReferenceTiles {
                     return;
                 }
                 for key in rx {
-                    let rgba = match (&drawing, key.level == wanted.load(Ordering::Relaxed)) {
+                    let skipped = key.level != wanted.load(Ordering::Relaxed);
+                    let rgba = match (&drawing, !skipped) {
                         (Some(d), true) => {
                             key.region(layer.size_px, margin)
                                 .and_then(|(origin, size)| {
@@ -197,6 +196,7 @@ impl ReferenceTiles {
                         generation,
                         key,
                         rgba,
+                        skipped,
                     };
                     if tx.send(done).is_err() {
                         return;
@@ -215,7 +215,7 @@ impl ReferenceTiles {
             return;
         };
         for d in done.try_iter() {
-            let (key, rgba) = match d {
+            let (key, rgba, skipped) = match d {
                 Done::Margin { generation, margin } if generation == self.generation => {
                     self.margin = margin;
                     continue;
@@ -224,13 +224,14 @@ impl ReferenceTiles {
                     generation,
                     key,
                     rgba,
-                } if generation == self.generation => (key, rgba),
+                    skipped,
+                } if generation == self.generation => (key, rgba, skipped),
                 _ => continue,
             };
             self.pending.remove(&key);
             let Some((rgba, size)) = rgba else {
-                // Not wanted any more, or couldn't be drawn: only the latter for good.
-                if key.level == self.wanted.load(Ordering::Relaxed) {
+                // Not wanted any more (asked again when it is), or couldn't be drawn.
+                if !skipped {
                     self.failed.insert(key);
                 }
                 continue;
@@ -345,11 +346,21 @@ impl ReferenceTiles {
             ];
             paint_quad(painter, tile.id(), corners, opacity);
         }
-        // Tiles of other levels go once there are too many.
+        // Once there are too many, only those in view stay.
         if self.tiles.len() > MAX_TILES_KEPT {
-            self.tiles.retain(|k, _| k.level == level);
+            let wanted: HashSet<TileKey> = wanted.into_iter().collect();
+            self.tiles.retain(|k, _| wanted.contains(k));
         }
         true
+    }
+}
+
+impl ReferenceTiles {
+    /// Lets the tiles and their thread go: no drawing reference is shown.
+    pub(super) fn clear(&mut self) {
+        if self.source.is_some() {
+            *self = Self::default();
+        }
     }
 }
 

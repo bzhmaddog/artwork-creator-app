@@ -448,7 +448,9 @@ fn offered(rings: &[Vec<V>]) -> Vec<(usize, usize)> {
     (0..rings.len())
         .filter_map(|i| {
             let within: Vec<usize> = (0..rings.len()).filter(|&j| inside(i, j)).collect();
-            let nested = (0..rings.len()).any(|j| inside(j, i));
+            // Only a larger path, earlier, encloses it: two paths drawn almost alike
+            // aren't each inside the other.
+            let nested = (0..i).any(|j| inside(j, i));
             if nested {
                 // Its holes as [holes_of] finds them, the larger first.
                 let mut holes: Vec<usize> = Vec::new();
@@ -1214,6 +1216,29 @@ mod tests {
             segs: (0..4).map(|i| Seg::Line(c[i], c[(i + 1) % 4])).collect(),
             closed: true,
         }
+    }
+
+    #[test]
+    fn a_panel_drawn_twice_a_little_apart_is_still_offered() {
+        // The same 100 × 60 mm panel twice, the second with a corner cut a little: not
+        // one path drawn twice, and each lies inside the other's bounds.
+        let cut = Item::Outline {
+            segs: vec![
+                Seg::Line([0.0, 0.0], [100.0, 0.0]),
+                Seg::Line([100.0, 0.0], [100.0, 50.0]),
+                Seg::Line([100.0, 50.0], [90.0, 60.0]),
+                Seg::Line([90.0, 60.0], [0.0, 60.0]),
+                Seg::Line([0.0, 60.0], [0.0, 0.0]),
+            ],
+            closed: true,
+        };
+        let imported = prepare(vec![rect_item([0.0, 0.0], [100.0, 60.0]), cut]);
+        assert_eq!(imported.items.len(), 2);
+        assert!(
+            imported.candidates.contains(&0),
+            "{:?}",
+            imported.candidates
+        );
     }
 
     fn near_p(a: P2, b: P2) -> bool {
