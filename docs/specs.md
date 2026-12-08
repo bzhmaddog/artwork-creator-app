@@ -1134,7 +1134,11 @@ outline of a shape layer, curves included; a text following a shape moves with i
 ## Shape layers
 
 - Kinds: **rectangle** (with rounded corners: corner radius, its field marked by a
-  rounded corner icon), **ellipse**, **line**,
+  rounded corner icon), **ellipse** (a circle, as wide as tall, shows its size in
+  Properties as one diameter field marked Ø while its aspect is locked and its sides
+  aren't linked to different formulas: it sets both sides
+  about the center and is linked as the width, the height following; unlocking the
+  aspect shows w and h again), **line**,
   **polyline**, **polygon**, **regular polygon** (number of sides), **star** (number of
   points and inner radius, as a share of the points' distance) and **path** (from
   [SVG import](#svg-import)). A shape keeps the kind it was made as.

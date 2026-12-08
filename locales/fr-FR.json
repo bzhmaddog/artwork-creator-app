@@ -858,6 +858,7 @@
   "SHAPE_CORNER_RADIUS": "Rayon des coins",
   "SHAPE_COUNT_ONE": "{n} forme",
   "SHAPE_COUNT_OTHER": "{n} formes",
+  "SHAPE_DIAMETER": "Diamètre",
   "SHAPE_EFFECT_SIZE_HINT": "Sur la page ; redimensionner la forme la garde",
   "SHAPE_ELLIPSE": "Ellipse",
   "SHAPE_FILL": "Remplissage",
