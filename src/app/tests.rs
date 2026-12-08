@@ -66,6 +66,11 @@ fn changing_the_template_asks_first_when_layers_follow_it() {
     // Picking the template in use again asks nothing.
     app.change_template(None);
     assert!(app.ask_template_change.is_none());
+    // A change asked about is dropped when the project's template is replaced meanwhile
+    // (another project opened, an undo).
+    app.ask_template_change = Some(Some("cosmox - T16".into()));
+    app.load_template();
+    assert!(app.ask_template_change.is_none());
 }
 
 #[test]
@@ -81,6 +86,16 @@ fn the_template_manager_starts_a_new_template_and_closes() {
     app.doc.template = Some("cosmox - T16".into());
     let new = tr!("NEW_TEMPLATE");
     testing::click(&ctx, new, |ctx| app.templates_window(ctx));
+    assert!(app.template_manager.is_none());
+    assert!(app.editing.is_some());
+    // Its shortcut, shown in the button's tooltip, does the same.
+    app.editing = None;
+    app.template_manager = Some(crate::ui::template_manager::Manager::for_tests(
+        &app.templates,
+    ));
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewTemplate)
+    });
     assert!(app.template_manager.is_none());
     assert!(app.editing.is_some());
 }

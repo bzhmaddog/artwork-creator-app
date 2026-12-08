@@ -467,6 +467,8 @@ impl ArtworkApp {
     /// Loads the project's copy of its template. A project saved before projects kept
     /// their template gets a copy of the installed one, kept from then on.
     pub(super) fn load_template(&mut self) {
+        // A change of template asked about was for the template replaced here.
+        self.ask_template_change = None;
         self.template = None;
         self.template_entry = None;
         self.doc.template_variables.clear();
@@ -771,7 +773,6 @@ impl ArtworkApp {
         self.template_entry.as_ref()
     }
 
-    /// The dialog naming, changing or deleting a template, and what it decides.
     /// Makes `id` the project's template (`None`: none) and takes its page, unless it is
     /// already. When layers or variables follow the template in use (see
     /// `variables::template_dependents`), asks first: the links to what the new one lacks
@@ -862,6 +863,7 @@ impl ArtworkApp {
         }
     }
 
+    /// The dialog naming, changing or deleting a template, and what it decides.
     pub(super) fn template_dialog_modal(&mut self, ctx: &egui::Context) {
         use crate::ui::template::Outcome;
         let Some(dialog) = &mut self.template_dialog else {

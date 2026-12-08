@@ -355,6 +355,11 @@ impl ArtworkApp {
                 return;
             }
         }
+        // New template from the template manager's shortcut: as its button, it closes the
+        // window first.
+        if command == Command::NewTemplate && self.template_manager.is_some() {
+            self.close_template_manager();
+        }
         // While an import waits for the user's choice, or the template manager is open, no
         // template is made or edited.
         if !self.can_start_template_editing()
@@ -626,8 +631,14 @@ impl ArtworkApp {
                 self.new_template();
             }
             crate::ui::template_manager::Outcome::Edit(id) => {
-                self.close_template_manager();
-                self.edit_installed(id);
+                // Gone since it was listed (removed in another program): listed again,
+                // the window left open.
+                if self.installed(&id).is_some() {
+                    self.close_template_manager();
+                    self.edit_installed(id);
+                } else {
+                    self.rescan_templates();
+                }
             }
             crate::ui::template_manager::Outcome::OpenFolder(id) => {
                 if let Some(entry) = self.installed(&id)

@@ -63,8 +63,10 @@ const CARD_GAP: f32 = 10.0;
 const CARD_MARGIN: f32 = 8.0;
 /// The width of the border of the card of the template the project uses.
 const IN_USE_STROKE: f32 = 2.0;
-/// Width of the Vendor and Model fields above the cards.
+/// Width of the Vendor and Model fields above the cards, and the narrowest the search
+/// field beside them gets.
 const PICK_WIDTH: f32 = 140.0;
+const MIN_SEARCH_WIDTH: f32 = 120.0;
 const LARGE_WIDTH: f32 = 400.0;
 /// Height of a picture for its width: an A4 page in landscape, as most templates are.
 const PICTURE_RATIO: f32 = 210.0 / 297.0;
@@ -288,15 +290,22 @@ impl Manager {
 
     /// The templates installed, listed again.
     pub fn set_templates(&mut self, templates: &[TemplateEntry]) {
-        // Listed again: their previews are read again too, as they may have changed.
+        // Listed again: the previews of those whose files changed (or that are gone) are
+        // read again; the others are kept.
         self.templates = (templates.iter())
             .filter(|t| t.origin != Origin::Project)
             .cloned()
             .collect();
-        self.previews.clear();
-        self.changed = (self.templates.iter())
+        let changed: HashMap<PathBuf, SystemTime> = (self.templates.iter())
             .filter_map(|t| Some((t.folder.clone(), changed(&t.folder)?)))
             .collect();
+        let old = std::mem::take(&mut self.changed);
+        (self.previews).retain(|folder, _| {
+            changed
+                .get(folder)
+                .is_some_and(|now| old.get(folder) == Some(now))
+        });
+        self.changed = changed;
         self.verified = (self.templates.iter())
             .filter(|t| t.verified())
             .map(|t| t.folder.clone())
@@ -759,6 +768,9 @@ impl Manager {
             callout(ui, Tone::Info, tr!("NO_TEMPLATE_REPOSITORIES"));
             return;
         };
+        // The search and the Vendor and Model fields beside the drop-down, or under it when
+        // the window is too narrow for them.
+        let mut beside = false;
         ui.horizontal(|ui| {
             let repos = self.repos.iter().map(|r| (r.url.as_str(), &r.index));
             if let Some(url) = repositories::source_picker(ui, "template_source", repos, &current) {
@@ -766,22 +778,17 @@ impl Manager {
                 self.selected = None;
             }
             if self.selected.is_none() {
-                let pairs: Vec<_> = (self.source().and_then(|r| match &r.index {
-                    Fetch::Ready(index) => Some(index),
-                    _ => None,
-                }))
-                .map(|index| {
-                    (index.templates.iter())
-                        .map(|t| (t.vendor.clone(), t.model.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-                search_field(ui, &mut self.filter);
-                vendor_model_fields(ui, "available", &mut self.vendor, &mut self.model, &pairs);
+                beside = ui.available_width() >= filters_width(ui);
+                if beside {
+                    self.available_filters(ui);
+                }
             } else if ui.button(tr!("ALL_TEMPLATES")).clicked() {
                 self.selected = None;
             }
         });
+        if self.selected.is_none() && !beside {
+            ui.horizontal(|ui| self.available_filters(ui));
+        }
         ui.add_space(4.0);
         let Some(r) = self.source() else { return };
         let index = match &r.index {
@@ -806,6 +813,23 @@ impl Manager {
             Some(entry) => self.page(ui, &current, entry),
             None => self.cards(ui, &current, &index),
         }
+    }
+
+    /// The Available tab's search field and Vendor and Model fields, suggesting the vendors
+    /// and models of the repository shown.
+    fn available_filters(&mut self, ui: &mut Ui) {
+        let pairs: Vec<_> = (self.source().and_then(|r| match &r.index {
+            Fetch::Ready(index) => Some(index),
+            _ => None,
+        }))
+        .map(|index| {
+            (index.templates.iter())
+                .map(|t| (t.vendor.clone(), t.model.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+        search_field(ui, &mut self.filter);
+        vendor_model_fields(ui, "available", &mut self.vendor, &mut self.model, &pairs);
     }
 
     /// The templates of `index` (at `url`) that match the search and the Vendor and Model
@@ -1074,8 +1098,6 @@ impl Manager {
     }
 }
 
-/// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide, white once
-/// shown; the frame alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
 /// The width of the window's contents and the height of its tabs' contents: as resized
 /// last (see `resize_grip`), else a share of the app's window; within the bounds, and
 /// never more than the app's window holds.
@@ -1149,11 +1171,19 @@ fn resize_grip(ui: &mut Ui, size: [f32; 2]) -> egui::Rect {
     rect
 }
 
-/// The search field of a tab, as wide as the row leaves beside the Vendor and Model fields.
-fn search_field(ui: &mut Ui, filter: &mut String) {
+/// The width the search field (at its narrowest) and the Vendor and Model fields take in a
+/// row, with the search field's own margin (egui's 4 points each side, not in its desired
+/// width).
+fn filters_width(ui: &Ui) -> f32 {
     let gap = ui.spacing().item_spacing.x;
-    // The field's own margin (egui's 4 points each side) is not in its desired width.
-    let width = ui.available_width() - 2.0 * (PICK_WIDTH + gap) - 8.0;
+    MIN_SEARCH_WIDTH + 8.0 + 2.0 * (PICK_WIDTH + gap)
+}
+
+/// The search field of a tab, as wide as the row leaves beside the Vendor and Model fields,
+/// `MIN_SEARCH_WIDTH` at least.
+fn search_field(ui: &mut Ui, filter: &mut String) {
+    let width =
+        (ui.available_width() - (filters_width(ui) - MIN_SEARCH_WIDTH)).max(MIN_SEARCH_WIDTH);
     ui.add(
         egui::TextEdit::singleline(filter)
             .hint_text(tr!("FILTER_TEMPLATES_HINT"))
@@ -1234,17 +1264,23 @@ fn picked_by(
     same(vendor, want_vendor) && same(model, want_model)
 }
 
-/// When the template in `folder` was last installed, updated or saved: the later of its
-/// `template.json`'s and its `source.json`'s times.
+/// When the template in `folder` was last installed, updated or saved: the latest time
+/// a file in it (or in a folder in it) was written. Its preview is read again once it
+/// changes.
 fn changed(folder: &Path) -> Option<SystemTime> {
-    [crate::template::CONFIG_FILE, repository::SOURCE_FILE]
-        .iter()
-        .filter_map(|f| {
-            std::fs::metadata(folder.join(f))
-                .and_then(|m| m.modified())
-                .ok()
-        })
-        .max()
+    let mut latest = None;
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else if let Ok(t) = meta.modified() {
+                latest = latest.max(Some(t));
+            }
+        }
+    }
+    latest
 }
 
 /// Sets `ui` up for rows of cards across it, `CARD_GAP` apart: as many as fit at
@@ -1281,6 +1317,8 @@ fn about(ui: &mut Ui, vendor: Option<&str>, model: Option<&str>, description: &s
     }
 }
 
+/// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide, white once
+/// shown; the frame alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
 fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -1663,6 +1701,22 @@ mod tests {
         m.installed_vendor = "hit box".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Hitbox v2").is_some() && find(&texts, "Snack").is_none());
+    }
+
+    #[test]
+    fn previews_are_kept_while_their_files_are_unchanged() {
+        let t16 = crate::template::tests::t16();
+        let template = crate::template::load(&t16).unwrap();
+        let mut m = Manager::with(Repositories::read_from(None));
+        m.set_templates(std::slice::from_ref(&t16));
+        (m.previews).insert(t16.folder.clone(), Preview::Ready(template));
+        // Listed again (the app's window got the focus back): kept.
+        m.set_templates(std::slice::from_ref(&t16));
+        assert!(m.previews.contains_key(&t16.folder));
+        // Gone from the list: dropped.
+        m.set_templates(&[]);
+        assert!(m.previews.is_empty());
+        assert!(changed(&t16.folder).is_some());
     }
 
     #[test]

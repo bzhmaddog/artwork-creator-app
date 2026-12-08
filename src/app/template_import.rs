@@ -34,6 +34,8 @@ pub(super) struct PendingImport {
     copy_name: String,
     /// The installed template has the very same files: there is nothing to import.
     same_files: bool,
+    /// See `edited_since_import`: worked out once, as it reads the installed files.
+    edited: bool,
 }
 
 /// What the user chose about a pending import.
@@ -68,6 +70,7 @@ impl PendingImport {
         match same {
             Some(t) => Ok(Self {
                 same_files: files_match(t, &imported),
+                edited: edited_since_import(t, &imported),
                 installed: t.clone(),
                 copy_name: super::template_edit::copy_name(
                     templates,
@@ -87,23 +90,14 @@ impl PendingImport {
     /// repository unless it is an earlier copy of it left as installed: edits are never
     /// lost to an update (see `edited_since_import`).
     fn can_replace(&self) -> bool {
-        self.installed.origin == target_origin(&self.imported) && !self.edited_since_import()
-    }
-
-    /// The template to replace is one of the user's, and the import comes from a
-    /// repository, but it isn't an editable copy of it left as installed: edited since,
-    /// or never installed from one.
-    fn edited_since_import(&self) -> bool {
-        self.imported.downloaded
-            && self.installed.origin == template::Origin::User
-            && !template::archive::unchanged_since_import(&self.installed)
+        self.installed.origin == target_origin(&self.imported) && !self.edited
     }
 
     /// What the popup and the comparison bar say about the installed template.
     fn text(&self) -> String {
         let name = self.installed.full_name();
         let text = match self.installed.origin {
-            _ if self.edited_since_import() => {
+            _ if self.edited => {
                 tr!("TEMPLATE_EDITED_SINCE_IMPORT_TEXT", name = name)
             }
             _ if self.can_replace() => tr!("TEMPLATE_ALREADY_INSTALLED_TEXT", name = name),
@@ -244,6 +238,15 @@ fn make_editable_copy(imported: &mut Imported, templates: &[TemplateEntry]) -> R
         return Ok(());
     }
     imported.rename(&imported_name(&imported.name))
+}
+
+/// `installed`, which `imported` would replace, is one of the user's, and `imported`
+/// comes from a repository, but `installed` isn't an editable copy of it left as
+/// installed: edited since, or never installed from one.
+fn edited_since_import(installed: &TemplateEntry, imported: &Imported) -> bool {
+    imported.downloaded
+        && installed.origin == template::Origin::User
+        && !template::archive::unchanged_since_import(installed)
 }
 
 /// `installed` has the very same files as `imported`.
@@ -890,7 +893,7 @@ mod tests {
         };
         // As installed: an update may replace it.
         let p = pending(&installed(), imported);
-        assert!(!p.edited_since_import() && p.can_replace());
+        assert!(!p.edited && p.can_replace());
         // Edited since: kept, and told why.
         let config = folder.join(template::CONFIG_FILE);
         let mut json: serde_json::Value =
@@ -898,22 +901,25 @@ mod tests {
         json["description"] = "My own".into();
         std::fs::write(&config, json.to_string()).unwrap();
         let p = pending(&installed(), p.imported);
-        assert!(p.edited_since_import() && !p.can_replace());
+        assert!(p.edited && !p.can_replace());
         assert!(p.text().contains(&installed()[0].full_name()));
         let (step, _) = p.choose(ImportChoice {
             replace: true,
             ..Default::default()
         });
-        let Step::Ask(mut p) = step else {
+        let Step::Ask(p) = step else {
             panic!("replaced an edited template")
         };
         // A zip picked by hand may replace it: the user's own choice, as before.
-        p.imported.downloaded = false;
+        let mut imported = p.imported;
+        imported.downloaded = false;
+        let p = pending(&installed(), imported);
         assert!(p.can_replace());
         // Without the file saying how it was installed: one of the user's own.
         std::fs::remove_file(folder.join(template::archive::IMPORTED_FILE)).unwrap();
-        p.imported.downloaded = true;
-        assert!(!p.can_replace());
+        let mut imported = p.imported;
+        imported.downloaded = true;
+        assert!(!pending(&installed(), imported).can_replace());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
