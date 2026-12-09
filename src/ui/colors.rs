@@ -436,7 +436,7 @@ fn code_fields(ui: &mut Ui, popup_id: Id, color: &mut [u8; 4], alpha: bool) -> b
             let value = ui.spacing().interact_size.x + 2.0 * sp + 14.0;
             ui.spacing_mut().slider_width = (picker - label - value - sp).max(60.0);
             let mut pct = opacity_percent(color[3]);
-            if ui.add(egui::Slider::new(&mut pct, 0..=100)).changed() {
+            if crate::ui::slider::add(ui, &mut pct, 0..=100, None).changed() {
                 color[3] = (pct as f32 * 2.55).round() as u8;
                 changed = true;
             }

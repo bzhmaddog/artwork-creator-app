@@ -353,6 +353,39 @@ pub fn ease(c: [f32; 4], x: f32) -> f32 {
 /// projects survive effects gaining, losing or changing parameters.
 pub type ParamValues = BTreeMap<String, Value>;
 
+/// Multiplies the sizes of `inst` (its settings in layer pixels, see [`Role::Size`]) by
+/// `factor`, within their range: the same effect, as large on the page, on a layer whose
+/// pixels are another length. An effect that isn't available is left as it is.
+pub fn scale_sizes(inst: &mut EffectInstance, factor: f32) {
+    if factor == 1.0 || !factor.is_finite() || factor <= 0.0 {
+        return;
+    }
+    let Some(effect) = registry().get(&inst.effect) else {
+        return;
+    };
+    for spec in effect.params() {
+        let ParamKind::Float {
+            min,
+            max,
+            default,
+            decimals,
+            ..
+        } = &spec.kind
+        else {
+            continue;
+        };
+        if spec.role() != Some(Role::Size) {
+            continue;
+        }
+        let v = (inst.params.get(&spec.id).and_then(Value::as_f64)).map_or(*default, |v| v as f32);
+        // To the decimals the setting shows, in f64: no f32 noise in the project file.
+        let k = 10f64.powi(i32::try_from(*decimals).unwrap_or(6).min(6));
+        let scaled = f64::from((v * factor).clamp(*min, *max));
+        let scaled = ((scaled * k).round() / k).clamp(f64::from(*min), f64::from(*max));
+        inst.params.insert(spec.id.clone(), Value::from(scaled));
+    }
+}
+
 /// `#rrggbbaa`.
 pub fn color_to_hex(c: [u8; 4]) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])

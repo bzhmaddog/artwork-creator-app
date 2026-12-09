@@ -260,6 +260,17 @@ pub fn apply(doc: &mut Document) -> bool {
     changed
 }
 
+/// Gives the linked colors of the effect `inst` the values of the color variables of
+/// `vars` they name, where there is one: effects pasted in a project with their
+/// variables keep their links, and follow what those variables became since the copy.
+pub fn follow_links(vars: &[Variable], inst: &mut crate::render::effects::EffectInstance) {
+    for (param, name) in &inst.links {
+        if let Some(c) = find(vars, name) {
+            inst.params.insert(param.clone(), color_to_hex(c).into());
+        }
+    }
+}
+
 /// Fits the color links of `node`, pasted from the clipboard, to the variables `vars`,
 /// which may not be those of the project it was copied from. A link stays when there
 /// is a color variable of that name and value; it moves to the color variable of that

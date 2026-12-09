@@ -28,8 +28,8 @@ use text_properties::text_section;
 
 use egui::collapsing_header::CollapsingState;
 use egui::{
-    Button, Color32, DragAndDrop, DragValue, Pos2, Rect, Response, RichText, Sense, Shape, Slider,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Button, Color32, DragAndDrop, DragValue, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 
 use std::collections::HashMap;
@@ -79,6 +79,8 @@ pub struct LayersPanel {
     pub min_dpi: f32,
     /// Something was cut or copied, for the rows' Paste entry; set by the app.
     pub can_paste: bool,
+    /// Effects were copied, for Paste effects; set by the app.
+    pub can_paste_effects: bool,
     /// Each command's shortcut as text, for tooltips and menus; set by the app.
     pub keys: HashMap<Command, String>,
     /// A template is edited: only shapes are added, into its elements.
@@ -236,6 +238,9 @@ pub struct LayersOutput {
     pub add_background: bool,
     /// Cut, Copy or Paste was picked in a row's menu, that row now selected.
     pub edit: Option<Edit>,
+    /// Copy was picked in an effect's menu: the selected layer's effects, all of them
+    /// (`Some(None)`) or the one at that index in its stack.
+    pub copy_effects: Option<Option<usize>>,
     /// The Holes group button was clicked: add a holes group to the template.
     pub add_holes_group: bool,
     /// A shape kind was picked from the Outline button's menu: add the outline,
@@ -268,6 +273,10 @@ pub enum Edit {
     Cut,
     Copy,
     Paste,
+    /// The effects of the selected layer.
+    CopyEffects,
+    /// Adds the effects copied to the selected layer's.
+    PasteEffects,
 }
 
 /// Drag-and-drop payload in the layer list: the id of the dragged node.
@@ -626,6 +635,11 @@ pub fn show(
                 });
                 let can_clip_row = !state.template_mode && row.path.last().is_some_and(|&i| i > 0);
                 let clipped = doc.node_at(&row.path).is_some_and(Node::clip);
+                // Copy and paste effects: layers only, and not a template's.
+                let takes_effects =
+                    !state.template_mode && crate::document::clipboard::takes_effects(doc, row.id);
+                let has_effects =
+                    takes_effects && doc.layer(row.id).is_some_and(|l| !l.effects.is_empty());
                 let Some(node) = doc.node_at_mut(&row.path) else {
                     continue;
                 };
@@ -745,6 +759,28 @@ pub fn show(
                                 if ui.add_enabled(enabled, entry(key, c)).clicked() {
                                     pending_edit = Some((row.id, edit));
                                 }
+                            }
+                            if takes_effects {
+                                ui.separator();
+                                for (edit, key, c, enabled) in [
+                                    (
+                                        Edit::CopyEffects,
+                                        tr_noop!("COPY_EFFECTS"),
+                                        Command::CopyEffects,
+                                        has_effects,
+                                    ),
+                                    (
+                                        Edit::PasteEffects,
+                                        tr_noop!("PASTE_EFFECTS"),
+                                        Command::PasteEffects,
+                                        state.can_paste_effects,
+                                    ),
+                                ] {
+                                    if ui.add_enabled(enabled, entry(key, c)).clicked() {
+                                        pending_edit = Some((row.id, edit));
+                                    }
+                                }
+                                ui.separator();
                             }
                             if ui
                                 .add(entry(tr_noop!("DUPLICATE_LAYER"), Command::Duplicate))

@@ -1,4 +1,4 @@
-//! Cut, copy and paste of layers and groups.
+//! Cut, copy and paste of layers and groups, and of effects from one layer to others.
 //!
 //! The copied node is kept here, and also put on the system clipboard as JSON after a
 //! first line that says what it is. The system clipboard has to hold something: egui
@@ -6,7 +6,8 @@
 //! is empty. It also lets another window of the app paste the layers. Whatever is copied
 //! last, here or in another program, is what Ctrl+V pastes.
 
-use crate::document::{Document, Node};
+use crate::document::{Document, Layer, Node};
+use crate::render::effects::{EffectInstance, scale_sizes};
 use crate::ui::layers;
 
 /// First line of the clipboard text, before the node's JSON.
@@ -28,6 +29,17 @@ pub struct Clipboard {
     pastes: u32,
     /// The first paste goes where the node was: it was cut, or comes from elsewhere.
     in_place: bool,
+    /// The effects last copied, apart from the layers: copying a layer keeps them.
+    effects: Option<CopiedEffects>,
+}
+
+/// Effects copied from a layer, to paste on others.
+struct CopiedEffects {
+    /// As they were in the stack, the first applied first.
+    stack: Vec<EffectInstance>,
+    /// The length of a pixel of the layer they were copied from (see
+    /// `Layer::effect_px_mm`): their sizes are converted to the layer they are pasted on.
+    px_mm: f32,
 }
 
 /// What a paste added.
@@ -54,6 +66,7 @@ impl Clipboard {
             source: selected,
             pastes: 0,
             in_place: false,
+            effects: self.effects.take(),
         };
         Some(text)
     }
@@ -90,6 +103,7 @@ impl Clipboard {
                     source: None,
                     pastes: 0,
                     in_place: true,
+                    effects: self.effects.take(),
                 };
             }
             node
@@ -134,6 +148,72 @@ impl Clipboard {
         *selected = Some(id);
         Some(Pasted { id, foreign })
     }
+
+    /// Effects were copied, so Paste effects can be enabled.
+    pub fn has_effects(&self) -> bool {
+        self.effects.is_some()
+    }
+
+    /// Copies the effects of the layer `id`: all of them, or the one at `only` in its
+    /// stack. Returns false, keeping what was copied before, when there are none.
+    pub fn copy_effects(&mut self, doc: &Document, id: Option<u64>, only: Option<usize>) -> bool {
+        let Some(layer) = id.and_then(|id| doc.layer(id)) else {
+            return false;
+        };
+        let stack: Vec<_> = match only {
+            Some(i) => layer.effects.get(i).cloned().into_iter().collect(),
+            None => layer.effects.clone(),
+        };
+        if stack.is_empty() {
+            return false;
+        }
+        self.effects = Some(CopiedEffects {
+            stack,
+            px_mm: layer.effect_px_mm(),
+        });
+        true
+    }
+
+    /// Adds the effects copied on top of those of the layer `id`, as large on the page as
+    /// where they were copied. Returns true if it changed.
+    pub fn paste_effects(&self, doc: &mut Document, id: Option<u64>) -> bool {
+        let (Some(copied), Some(id)) = (&self.effects, id) else {
+            return false;
+        };
+        if !takes_effects(doc, id) {
+            return false;
+        }
+        // Their links keep to the color variables of their names, with the colors those
+        // have now. Copied from another project, they may name colors this one lacks.
+        let mut carrier = Layer::new(0, String::new(), Default::default());
+        carrier.effects = copied.stack.clone();
+        for inst in &mut carrier.effects {
+            crate::document::colors::follow_links(&doc.variables, inst);
+        }
+        let mut carrier = Node::Layer(Box::new(carrier));
+        crate::document::colors::adopt_links(&mut doc.variables, &mut carrier);
+        crate::document::text_links::adopt_links(&mut doc.variables, &mut carrier);
+        let Node::Layer(carrier) = carrier else {
+            return false;
+        };
+        let Some(layer) = doc.layer_mut(id) else {
+            return false;
+        };
+        let factor = copied.px_mm / layer.effect_px_mm();
+        for mut inst in carrier.effects {
+            scale_sizes(&mut inst, factor);
+            layer.effects.push(inst);
+        }
+        true
+    }
+}
+
+/// The node `id` has effects: a layer (image, text or shape), not a group, nor one of a
+/// template's elements or its reference, which have none.
+pub fn takes_effects(doc: &Document, id: u64) -> bool {
+    doc.layer(id).is_some()
+        && crate::template::edit::element_of(doc, id).is_none()
+        && !crate::template::edit::is_reference(doc, id)
 }
 
 #[cfg(test)]
@@ -188,6 +268,157 @@ mod tests {
         assert_eq!(d.layer(102).unwrap().name, "l2", "the original is gone");
         clip.paste(&mut d, &mut sel, &text).unwrap();
         assert_eq!(x(&d, 103), 25.0);
+    }
+
+    fn blur(radius: f32) -> EffectInstance {
+        let reg = crate::render::effects::registry();
+        let mut e = EffectInstance::new(reg.get("builtin.blur").unwrap());
+        e.params.insert("radius".into(), radius.into());
+        e
+    }
+
+    fn radius(doc: &Document, id: u64, i: usize) -> f64 {
+        doc.layer(id).unwrap().effects[i].params["radius"]
+            .as_f64()
+            .unwrap()
+    }
+
+    #[test]
+    fn effects_paste_on_top_as_large_on_the_page() {
+        let mut d = doc_with(vec![layer(1, 0.0), layer(2, 0.0), layer(3, 0.0)]);
+        // Layer 1: 0.1 mm a pixel; layer 2: 0.2 mm, so half as many pixels.
+        d.layer_mut(1).unwrap().transform.scale = [0.1, 0.1];
+        d.layer_mut(2).unwrap().transform.scale = [0.2, 0.2];
+        let invert = EffectInstance::new(
+            crate::render::effects::registry()
+                .get("builtin.invert")
+                .unwrap(),
+        );
+        d.layer_mut(1).unwrap().effects = vec![blur(10.0), invert.clone()];
+        d.layer_mut(2).unwrap().effects = vec![invert];
+        let mut clip = Clipboard::default();
+        assert!(!clip.has_effects());
+        assert!(!clip.copy_effects(&d, Some(3), None), "none to copy");
+        assert!(!clip.has_effects());
+
+        assert!(clip.copy_effects(&d, Some(1), None));
+        assert!(clip.paste_effects(&mut d, Some(2)));
+        let ids = |d: &Document, id| -> Vec<String> {
+            d.layer(id)
+                .unwrap()
+                .effects
+                .iter()
+                .map(|e| e.effect.clone())
+                .collect()
+        };
+        assert_eq!(
+            ids(&d, 2),
+            ["builtin.invert", "builtin.blur", "builtin.invert"],
+            "added on top, in their order"
+        );
+        assert!(
+            (radius(&d, 2, 1) - 5.0).abs() < 1e-4,
+            "{}",
+            radius(&d, 2, 1)
+        );
+        assert_eq!(radius(&d, 1, 0), 10.0, "the copy is left as it was");
+
+        // One effect alone; copying a layer keeps the effects copied.
+        assert!(clip.copy_effects(&d, Some(1), Some(1)));
+        clip.copy(&d, Some(1)).unwrap();
+        assert!(clip.paste_effects(&mut d, Some(3)));
+        assert_eq!(ids(&d, 3), ["builtin.invert"]);
+    }
+
+    #[test]
+    fn pasted_effects_keep_their_color_links() {
+        use crate::document::variables::{Value, Variable};
+        let color = |c: [u8; 4]| Variable {
+            formula: None,
+            name: "brand".into(),
+            value: Value::Color(c),
+        };
+        let (red, blue) = ([200, 0, 0, 255], [0, 0, 200, 255]);
+        let mut d = doc_with(vec![layer(1, 0.0), layer(2, 0.0)]);
+        d.variables = vec![color(red)];
+        let mut shadow = EffectInstance::new(
+            crate::render::effects::registry()
+                .get("builtin.drop_shadow")
+                .unwrap(),
+        );
+        shadow.params.insert(
+            "color".into(),
+            crate::render::effects::color_to_hex(red).into(),
+        );
+        shadow.links.insert("color".into(), "brand".into());
+        d.layer_mut(1).unwrap().effects = vec![shadow];
+        let mut clip = Clipboard::default();
+        assert!(clip.copy_effects(&d, Some(1), None));
+        // The variable changes between the copy and the paste.
+        d.variables = vec![color(blue)];
+        assert!(clip.paste_effects(&mut d, Some(2)));
+        let fx = &d.layer(2).unwrap().effects[0];
+        assert_eq!(fx.links["color"], "brand", "still linked");
+        assert_eq!(
+            fx.params["color"].as_str(),
+            Some(crate::render::effects::color_to_hex(blue).as_str())
+        );
+        assert_eq!(d.variables, [color(blue)], "no variable added");
+    }
+
+    #[test]
+    fn effects_paste_on_layers_only() {
+        let group = Node::Group(Group {
+            id: 5,
+            name: "g".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: vec![],
+            element: None,
+        });
+        let mut d = doc_with(vec![layer(1, 0.0), group]);
+        d.layer_mut(1).unwrap().effects = vec![blur(2.0)];
+        let mut clip = Clipboard::default();
+        assert!(!clip.paste_effects(&mut d, Some(1)), "nothing copied");
+        assert!(clip.copy_effects(&d, Some(1), None));
+        assert!(
+            !clip.paste_effects(&mut d, Some(5)),
+            "a group has no effects"
+        );
+        assert!(!clip.paste_effects(&mut d, None));
+        assert!(!clip.paste_effects(&mut d, Some(9)));
+    }
+
+    #[test]
+    fn effect_sizes_follow_the_text_and_shape_pixels() {
+        let mut text = Layer::new(1, "t".into(), "".into());
+        text.text = Some(Box::default());
+        text.transform.scale = [0.05, 0.05];
+        let mut shape = Layer::new(2, "s".into(), "".into());
+        shape.shape = Some(Box::default());
+        let mut d = doc_with(vec![
+            Node::Layer(Box::new(text)),
+            Node::Layer(Box::new(shape)),
+        ]);
+        d.layer_mut(1).unwrap().effects = vec![blur(20.0)];
+        let mut clip = Clipboard::default();
+        clip.copy_effects(&d, Some(1), None);
+        clip.paste_effects(&mut d, Some(2));
+        // 20 text pixels of 0.05 mm: 1 mm, 10 shape units of 0.1 mm.
+        assert!(
+            (radius(&d, 2, 0) - 10.0).abs() < 1e-4,
+            "{}",
+            radius(&d, 2, 0)
+        );
+        // Within the setting's range (at most 200).
+        d.layer_mut(1).unwrap().transform.scale = [1.0, 1.0];
+        clip.copy_effects(&d, Some(1), None);
+        clip.paste_effects(&mut d, Some(2));
+        assert_eq!(radius(&d, 2, 1), 200.0);
     }
 
     #[test]

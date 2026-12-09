@@ -70,9 +70,8 @@ pub fn reference_section(
                 ui.end_row();
 
                 ui.label(tr!("OPACITY"));
-                out.changed |= ui
-                    .add(Slider::new(&mut layer.opacity, 0.0..=1.0).fixed_decimals(2))
-                    .changed();
+                out.changed |=
+                    crate::ui::slider::add(ui, &mut layer.opacity, 0.0..=1.0, Some(2)).changed();
                 ui.end_row();
 
                 ui.label(tr!("LAYER_POSITION"));
@@ -190,7 +189,12 @@ pub fn reference_section(
                         |ui| {
                             variables_ui::kind_icon(ui, crate::document::variables::Kind::Angle);
                         },
-                        |ui| ui.add(DragValue::new(rot).fixed_decimals(1).speed(0.5)),
+                        |ui| {
+                            let mut r =
+                                ui.add(DragValue::new(&mut *rot).fixed_decimals(1).speed(0.5));
+                            crate::ui::slider::angle_wheel(&mut r, rot, variables::wrap_degrees);
+                            r
+                        },
                     )
                     .changed()
                     {

@@ -308,8 +308,7 @@ pub(super) fn text_path_rows(
         PathKind::Arc => {
             ui.label(tr!("TEXT_PATH_BEND"));
             ui.horizontal(|ui| {
-                changed |= ui
-                    .add(Slider::new(&mut p.bend, -100.0..=100.0).fixed_decimals(0))
+                changed |= crate::ui::slider::add(ui, &mut p.bend, -100.0..=100.0, Some(0))
                     .on_hover_text(tr!("TEXT_PATH_BEND_HINT"))
                     .changed();
                 unit(ui, "%");
@@ -354,8 +353,7 @@ pub(super) fn text_path_rows(
     if matches!(p.kind, PathKind::Circle | PathKind::Shape) {
         ui.label(tr!("TEXT_PATH_POSITION"));
         ui.horizontal(|ui| {
-            changed |= ui
-                .add(Slider::new(&mut p.position, 0.0..=100.0).fixed_decimals(1))
+            changed |= crate::ui::slider::add(ui, &mut p.position, 0.0..=100.0, Some(1))
                 .on_hover_text(tr!("TEXT_PATH_POSITION_HINT"))
                 .changed();
             unit(ui, "%");

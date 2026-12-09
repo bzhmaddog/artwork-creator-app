@@ -558,10 +558,37 @@ impl ArtworkApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 None
             }
+            Edit::CopyEffects => {
+                self.clipboard.copy_effects(&self.doc, self.selected, None);
+                None
+            }
+            Edit::PasteEffects => {
+                self.dirty |= self.editing.is_none()
+                    && self.clipboard.paste_effects(&mut self.doc, self.selected);
+                None
+            }
         };
         if let Some(text) = text {
             ctx.copy_text(text);
         }
+    }
+
+    /// The selected layer has effects to copy.
+    pub(super) fn has_effects(&self) -> bool {
+        self.editing.is_none()
+            && self.selected.is_some_and(|id| {
+                crate::document::clipboard::takes_effects(&self.doc, id)
+                    && self.doc.layer(id).is_some_and(|l| !l.effects.is_empty())
+            })
+    }
+
+    /// Effects were copied, and the selected layer takes them.
+    pub(super) fn can_paste_effects(&self) -> bool {
+        self.editing.is_none()
+            && self.clipboard.has_effects()
+            && self
+                .selected
+                .is_some_and(|id| crate::document::clipboard::takes_effects(&self.doc, id))
     }
 
     /// Pastes the layers the system clipboard's `text` holds, if it holds any. Layers

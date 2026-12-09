@@ -16,6 +16,7 @@ pub mod progress;
 mod repositories;
 pub(crate) use repositories::title_bar;
 pub mod shortcuts;
+pub mod slider;
 pub mod suggest;
 pub mod template;
 pub mod template_manager;

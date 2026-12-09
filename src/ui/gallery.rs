@@ -244,7 +244,7 @@ fn widget_gallery() {
                 let (mut mm, mut k) = (30.0f32, 0.4f32);
                 ui.add(egui::DragValue::new(&mut mm).fixed_decimals(1));
                 layers::unit(ui, "mm");
-                ui.add(egui::Slider::new(&mut k, 0.0..=1.0).fixed_decimals(2));
+                crate::ui::slider::add(ui, &mut k, 0.0..=1.0, Some(2));
             });
         });
         row(ui, "Combo box, text", |ui| {
@@ -577,6 +577,7 @@ fn icon_gallery() {
                 (CenterPanel, "CenterPanel"),
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
+                (Paste, "Paste"),
             ] {
                 tool(ui, t, name);
             }

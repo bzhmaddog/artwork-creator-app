@@ -117,12 +117,17 @@ impl ArtworkApp {
             // In percent, the value shown only in its tooltip.
             let mut percent = (self.canvas.cut_opacity * 100.0).round();
             let r = ui
-                .add_enabled(
-                    self.canvas.preview_cuts,
-                    egui::Slider::new(&mut percent, 0.0..=100.0)
-                        .step_by(1.0)
-                        .show_value(false),
-                )
+                .add_enabled_ui(self.canvas.preview_cuts, |ui| {
+                    crate::ui::slider::add_with(
+                        ui,
+                        &mut percent,
+                        0.0..=100.0,
+                        Some(0),
+                        false,
+                        |s| s.step_by(1.0).show_value(false),
+                    )
+                })
+                .inner
                 .on_hover_text(tr!(
                     "CUT_PREVIEW_OPACITY_HINT",
                     percent = format!("{percent:.0}")
@@ -232,6 +237,7 @@ impl ArtworkApp {
             }
             PanelId::Layers => {
                 self.layers_panel.can_paste = self.clipboard.has_content();
+                self.layers_panel.can_paste_effects = self.clipboard.has_effects();
                 let out = layers::show(
                     ui,
                     &mut self.doc,
@@ -243,6 +249,7 @@ impl ArtworkApp {
                 return Some(natural);
             }
             PanelId::Properties => {
+                self.layers_panel.can_paste_effects = self.clipboard.has_effects();
                 let bounds = Self::outline_bounds(&self.elements());
                 let out = layers::properties_panel(
                     ui,
@@ -264,6 +271,9 @@ impl ArtworkApp {
     /// Carries out what was asked in the Layers or Properties panel.
     pub(super) fn layers_output(&mut self, ctx: &egui::Context, out: layers::LayersOutput) {
         self.dirty |= out.changed;
+        if let Some(only) = out.copy_effects {
+            self.clipboard.copy_effects(&self.doc, self.selected, only);
+        }
         if let Some(id) = out.picked {
             self.reveal_element(id);
         }

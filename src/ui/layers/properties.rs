@@ -573,10 +573,10 @@ pub(super) fn properties(
                         }
 
                         ui.label(tr!("OPACITY"));
-                        out.changed |= ui
-                            .add(Slider::new(&mut g.opacity, 0.0..=1.0).fixed_decimals(2))
-                            .on_hover_text(tr!("GROUP_OPACITY_HINT"))
-                            .changed();
+                        out.changed |=
+                            crate::ui::slider::add(ui, &mut g.opacity, 0.0..=1.0, Some(2))
+                                .on_hover_text(tr!("GROUP_OPACITY_HINT"))
+                                .changed();
                         ui.end_row();
                         out.changed |= blend_row(ui, &mut g.blend);
                         out.changed |= clip_row(ui, &mut g.clip);
@@ -615,14 +615,20 @@ pub(super) fn properties(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             ui.label(tr!("ROTATE_GROUP_BY"));
-                            ui.add(
-                                DragValue::new(&mut state.group_turn_deg)
-                                    .range(-360.0..=360.0)
-                                    .speed(0.0)
-                                    .fixed_decimals(1),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::Text)
-                            .on_hover_text(tr!("ROTATE_GROUP_BY_HINT"));
+                            let mut r = ui
+                                .add(
+                                    DragValue::new(&mut state.group_turn_deg)
+                                        .range(-360.0..=360.0)
+                                        .speed(0.0)
+                                        .fixed_decimals(1),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::Text)
+                                .on_hover_text(tr!("ROTATE_GROUP_BY_HINT"));
+                            crate::ui::slider::angle_wheel(
+                                &mut r,
+                                &mut state.group_turn_deg,
+                                |d| d.clamp(-360.0, 360.0),
+                            );
                             unit(ui, "°");
                             crate::ui::dial::angle_dial(
                                 ui,
@@ -678,9 +684,9 @@ pub(super) fn properties(
                         }
                         if !plain || reference {
                             ui.label(tr!("OPACITY"));
-                            out.changed |= ui
-                                .add(Slider::new(&mut layer.opacity, 0.0..=1.0).fixed_decimals(2))
-                                .changed();
+                            out.changed |=
+                                crate::ui::slider::add(ui, &mut layer.opacity, 0.0..=1.0, Some(2))
+                                    .changed();
                             ui.end_row();
                         }
                         if !plain && !reference {
@@ -790,9 +796,22 @@ pub(super) fn properties(
                                         );
                                     },
                                     |ui| {
-                                        variables_ui::field(ui, b, Field::Rotation, rot, |d| {
-                                            d.fixed_decimals(1).speed(0.0)
-                                        })
+                                        let mut r = variables_ui::field(
+                                            ui,
+                                            b,
+                                            Field::Rotation,
+                                            &mut *rot,
+                                            |d| d.fixed_decimals(1).speed(0.0),
+                                        );
+                                        // Not when a formula sets it.
+                                        if !b.contains_key(&Field::Rotation) {
+                                            crate::ui::slider::angle_wheel(
+                                                &mut r,
+                                                rot,
+                                                variables::wrap_degrees,
+                                            );
+                                        }
+                                        r
                                     },
                                 )
                                 .on_hover_cursor(egui::CursorIcon::Text)
@@ -802,11 +821,14 @@ pub(super) fn properties(
                                     out.changed = true;
                                 }
                                 unit(ui, "°");
-                                out.changed |= crate::ui::dial::angle_dial(
+                                // Not the wheel when a formula sets it.
+                                let wheel = !b.contains_key(&Field::Rotation);
+                                out.changed |= crate::ui::dial::angle_dial_with(
                                     ui,
                                     rot,
                                     crate::ui::dial::Turn::FromTop,
                                     0.0,
+                                    wheel,
                                 )
                                 .changed();
                             });
@@ -826,9 +848,18 @@ pub(super) fn properties(
                                         (Field::TiltY, &mut t.tilt_y_deg, "y"),
                                     ] {
                                         if prefixed(ui, prefix, |ui| {
-                                            variables_ui::field(ui, b, field, v, |d| {
-                                                d.fixed_decimals(1).speed(0.5)
-                                            })
+                                            let mut r =
+                                                variables_ui::field(ui, b, field, &mut *v, |d| {
+                                                    d.fixed_decimals(1).speed(0.5)
+                                                });
+                                            if !b.contains_key(&field) {
+                                                crate::ui::slider::angle_wheel(
+                                                    &mut r,
+                                                    v,
+                                                    variables::clamp_tilt,
+                                                );
+                                            }
+                                            r
                                         })
                                         .changed()
                                         {
@@ -843,13 +874,14 @@ pub(super) fn properties(
                             ui.label(tr!("LAYER_PERSPECTIVE"))
                                 .on_hover_text(tr!("LAYER_PERSPECTIVE_HINT"));
                             ui.add_enabled_ui(!locked && layer.transform.is_tilted(), |ui| {
-                                out.changed |= ui
-                                    .add(
-                                        Slider::new(&mut layer.transform.perspective, 0.0..=1.0)
-                                            .fixed_decimals(2),
-                                    )
-                                    .on_hover_text(tr!("LAYER_PERSPECTIVE_HINT"))
-                                    .changed();
+                                out.changed |= crate::ui::slider::add(
+                                    ui,
+                                    &mut layer.transform.perspective,
+                                    0.0..=1.0,
+                                    Some(2),
+                                )
+                                .on_hover_text(tr!("LAYER_PERSPECTIVE_HINT"))
+                                .changed();
                             });
                             ui.end_row();
                         }
@@ -1008,14 +1040,26 @@ pub(super) fn properties(
             // Effect sizes of drawn layers are shown in mm: a text's follow its font
             // size, a shape's stay the same when it is resized.
             let px_mm = if layer.text.is_some() {
-                Some((layer.transform.scale[1].abs(), tr!("TEXT_EFFECT_SIZE_HINT")))
+                Some((layer.effect_px_mm(), tr!("TEXT_EFFECT_SIZE_HINT")))
             } else if layer.shape.is_some() {
-                Some((1.0 / shape::UNITS_PER_MM, tr!("SHAPE_EFFECT_SIZE_HINT")))
+                Some((layer.effect_px_mm(), tr!("SHAPE_EFFECT_SIZE_HINT")))
             } else {
                 None
             };
             if !plain {
-                out.changed |= effects_ui::show(ui, layer.id, &mut layer.effects, px_mm);
+                let menu = effects_ui::Menu {
+                    can_paste: state.can_paste_effects,
+                    copy_key: state.keys.get(&Command::CopyEffects).map(String::as_str),
+                    paste_key: state.keys.get(&Command::PasteEffects).map(String::as_str),
+                };
+                let e = effects_ui::show(ui, layer.id, &mut layer.effects, px_mm, &menu);
+                out.changed |= e.changed;
+                if e.copy.is_some() {
+                    out.copy_effects = e.copy;
+                }
+                if e.paste {
+                    out.edit = Some(Edit::PasteEffects);
+                }
             }
         }
         None => {}

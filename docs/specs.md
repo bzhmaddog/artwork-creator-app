@@ -68,7 +68,8 @@ In short:
   Export…, Print…, Quit. While a template is edited, only Save (the template), Export
   template… (it, as a zip: see [Importing and exporting
   templates](#importing-and-exporting-templates)) and Quit work.
-- **Edit**: Undo, Redo, Cut, Copy, Paste, Duplicate, Delete; Preferences… (see
+- **Edit**: Undo, Redo, Cut, Copy, Paste, Copy effects, Paste effects (not in the template
+  editor), Duplicate, Delete; Preferences… (see
   [Preferences](#preferences)).
 - **View**: Panels (show or hide each panel, reset the layout).
 - **Tools** (not in the template editor, where none of it applies): **Templates**
@@ -99,6 +100,13 @@ panel (the template editor adds Template properties and Checklist).
   (double-click the line to give it the height it needs again).
 - **View > Panels** shows hidden panels again and resets the layout. The layout is kept
   between sessions.
+- **Sliders**: the mouse wheel over one steps its value by 5% of its range a notch,
+  0.5% with Ctrl (never less than the last decimal shown, nor than 1 for a whole number;
+  a size on a logarithmic slider by 25% of its value, 2.5% with Ctrl). Over an angle's
+  field or dial (a rotation, a tilt, an effect's, gradient's or pattern's angle, the
+  calligraphy nib's) it turns it to the next multiple of 5°, of 1° with Ctrl; not a field
+  a formula sets. Up raises, down lowers, unless **Mouse wheel** in
+  [Preferences](#preferences) reverses it. The panel under it doesn't scroll meanwhile.
 
 ### Canvas navigation
 
@@ -157,6 +165,9 @@ title closes the window.
 - **Language**: System, or a language (see [Languages](#languages)).
 - **Autosave**: how often a copy of unsaved changes is kept, or Off (see [Autosave and
   crash recovery](#autosave-and-crash-recovery)).
+- **Mouse wheel**: **Reverse on sliders and angles** makes the wheel turned down raise
+  the value of a slider or an angle and up lower it (see **Sliders** in
+  [Panels](#panels)); off by default.
 - **Update channel**: which new versions of the app to tell about at startup, Stable or
   Development (pre-releases too); see "At startup" in [Plugins](#plugins). Not in the
   Microsoft Store package, which the Store updates.
@@ -1477,6 +1488,20 @@ up, a new one added at the top. They are applied to the export at full
 resolution and never change the image file. Sizes of a text's or shape's effects are on the
 page (a text's follow the font size).
 
+**Copy effects** and **Paste effects** (in the Edit menu, a layer's menu in the layer list,
+and the menu of the Effects section's empty area, right-click between the effects or
+under them, above the line that ends the section) take the selected layer's effects to other layers: copy them on one, then select
+another and paste, as many times as needed. An effect's menu (right-click on its name) has
+**Copy effect**, for that one alone, and Paste effects; Paste effects is also a clipboard
+button next to **Add effect**, grayed out until effects are copied. Pasted effects are added on top
+of the layer's own, in their order, with their settings, whether they are on, their color
+links and their random variation (a linked color takes the value its color variable has
+when pasted, so the link holds even if that variable changed since the copy); sizes are converted so the effects are as large on the
+page as where they were copied (a 10 px blur on an image of 0.1 mm pixels is a 5 px blur on
+one of 0.2 mm pixels), within each setting's range. Groups, and the template editor's
+layers, have no effects to copy or paste. What was copied stays until effects are copied
+again (copying layers keeps it), in the app's window only.
+
 | Effect | Settings |
 |---|---|
 | Brightness / Contrast | brightness, contrast (-100 to 100%) |
@@ -2000,6 +2025,7 @@ The default keys:
 | Make a point smooth or sharp | Double-click it while editing points |
 | Place a smooth point while drawing | Press and drag |
 | Cut / Copy / Paste layer | Ctrl+X / Ctrl+C / Ctrl+V |
+| Copy / Paste effects | Ctrl+Alt+C / Ctrl+Alt+V |
 | Duplicate | Ctrl+D |
 | Rename the selected layer or group in the list | F2, or double-click its name |
 | Group / Ungroup | Ctrl+G / Ctrl+Shift+G |
