@@ -2430,7 +2430,7 @@ fn canvas_cursors_stay_on_the_canvas() {
 }
 
 #[test]
-fn wheel_over_a_window_does_not_zoom_the_canvas() {
+fn wheel_over_a_window_does_not_move_the_canvas() {
     let ctx = egui::Context::default();
     let mut state = CanvasState::default();
     let mut doc = Document::default();
@@ -2454,14 +2454,15 @@ fn wheel_over_a_window_does_not_zoom_the_canvas() {
         out.textures_delta.clear();
     };
     let wheel = |p| {
+        // Ctrl+wheel: zoom.
         vec![
             Event::PointerMoved(p),
             Event::MouseWheel {
                 unit: MouseWheelUnit::Line,
                 delta: vec2(0.0, 1.0),
-                modifiers: Default::default(),
+                modifiers: egui::Modifiers::COMMAND,
                 phase: egui::TouchPhase::Move,
-                source: MouseWheelSource::Wheel,
+                source: egui::MouseWheelSource::Wheel,
             },
         ]
     };
@@ -2475,6 +2476,64 @@ fn wheel_over_a_window_does_not_zoom_the_canvas() {
     assert_eq!(state.camera.zoom, zoom, "window covers the canvas");
     frame(&mut state, 0.3, wheel(pos2(800.0, 600.0)), true);
     assert!(state.camera.zoom > zoom, "bare canvas still zooms");
+}
+
+#[test]
+fn wheel_pans_and_ctrl_wheel_zooms() {
+    let ctx = egui::Context::default();
+    let mut state = CanvasState::default();
+    let mut doc = Document::default();
+    let mut selected = None;
+    let mut time = 0.0;
+    let mut frame = |state: &mut CanvasState, events: Vec<Event>| {
+        time += 0.1;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, &mut doc, &[], &mut selected, state);
+        });
+        out.textures_delta.clear();
+    };
+    let at = pos2(500.0, 400.0);
+    let wheel = |y: f32, modifiers: egui::Modifiers| {
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0.0, y),
+                modifiers,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]
+    };
+    frame(&mut state, vec![Event::PointerMoved(at)]);
+    frame(&mut state, vec![Event::PointerMoved(at)]);
+    let (zoom, pan) = (state.camera.zoom, state.camera.pan);
+
+    // Wheel down: the view goes down, the page up.
+    frame(&mut state, wheel(-1.0, egui::Modifiers::NONE));
+    assert_eq!(state.camera.zoom, zoom);
+    assert_eq!(state.camera.pan.x, pan.x);
+    assert!(state.camera.pan.y < pan.y, "wheel pans vertically");
+
+    // Alt+wheel down: the view goes right, the page left.
+    let pan = state.camera.pan;
+    frame(&mut state, wheel(-1.0, egui::Modifiers::ALT));
+    assert_eq!(state.camera.zoom, zoom);
+    assert_eq!(state.camera.pan.y, pan.y);
+    assert!(state.camera.pan.x < pan.x, "Alt+wheel pans horizontally");
+
+    // Ctrl+wheel up zooms in, around the pointer.
+    let before = state.camera.to_mm(state.rect, at);
+    frame(&mut state, wheel(1.0, egui::Modifiers::COMMAND));
+    assert!(state.camera.zoom > zoom, "Ctrl+wheel zooms");
+    let after = state.camera.to_mm(state.rect, at);
+    assert!((before[0] - after[0]).abs() < 1e-3 && (before[1] - after[1]).abs() < 1e-3);
 }
 
 #[test]
@@ -2853,9 +2912,9 @@ fn trace_run(seed: u64, frames: usize, out: &mut String) {
                         MouseWheelUnit::Page,
                     ][rng.below(3)];
                     let source = [
-                        MouseWheelSource::Wheel,
-                        MouseWheelSource::Unknown,
-                        MouseWheelSource::Trackpad,
+                        egui::MouseWheelSource::Wheel,
+                        egui::MouseWheelSource::Unknown,
+                        egui::MouseWheelSource::Trackpad,
                     ][rng.below(3)];
                     events.push(Event::MouseWheel {
                         unit,

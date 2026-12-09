@@ -50,9 +50,11 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
     on
 }
 
-/// Wheel with the pointer at `pos`: a mouse wheel or Ctrl+scroll zooms, a trackpad
-/// scroll pans, a pinch zooms.
+/// Wheel with the pointer at `pos`: the wheel pans up and down, Alt+wheel left and
+/// right, Ctrl+wheel (Cmd on macOS) zooms. A trackpad scroll pans both ways; a pinch
+/// zooms (on Windows, a touchpad pinch arrives as Ctrl+wheel).
 pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
+    let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
     let events = ui.input(|i| i.events.clone());
     for ev in events {
         match ev {
@@ -60,24 +62,27 @@ pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
                 unit,
                 delta,
                 modifiers,
-                source,
                 ..
             } => {
-                let is_wheel = match source {
-                    MouseWheelSource::Wheel => true,
-                    MouseWheelSource::Unknown => unit != MouseWheelUnit::Point,
-                    _ => false,
-                };
-                if modifiers.command || modifiers.ctrl || is_wheel {
+                if modifiers.command || modifiers.ctrl {
                     let steps = match unit {
                         MouseWheelUnit::Point => delta.y / 40.0,
                         MouseWheelUnit::Line => delta.y,
                         MouseWheelUnit::Page => delta.y * 5.0,
                     };
                     cam.zoom_at(rect, pos, 1.15f32.powf(steps));
-                } else {
-                    cam.pan += delta;
+                    continue;
                 }
+                let delta = match unit {
+                    MouseWheelUnit::Point => delta,
+                    MouseWheelUnit::Line => delta * line,
+                    MouseWheelUnit::Page => delta * rect.height(),
+                };
+                cam.pan += if modifiers.alt {
+                    vec2(delta.x + delta.y, 0.0)
+                } else {
+                    delta
+                };
             }
             Event::Zoom(factor) => cam.zoom_at(rect, pos, factor),
             _ => {}
