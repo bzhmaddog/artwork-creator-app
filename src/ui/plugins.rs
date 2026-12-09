@@ -1047,14 +1047,8 @@ fn shown_version<'a>(loaded: Option<&'a str>, recorded: Option<&'a str>) -> &'a 
 /// A check mark: the plugin was updated, the new version used from the next start.
 pub(crate) fn updated_mark(ui: &mut Ui) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-    let c = rect.center();
-    let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());
-    let points = [
-        c + egui::vec2(-5.0, 0.5),
-        c + egui::vec2(-1.5, 4.0),
-        c + egui::vec2(5.0, -4.0),
-    ];
-    ui.painter().line(points.to_vec(), stroke);
+    let g = crate::ui::icon::Grid::mark(ui.painter(), rect, ui.visuals().weak_text_color());
+    g.line(&crate::ui::icon::CHECK);
     r
 }
 
@@ -1080,14 +1074,12 @@ fn new_version(ui: &mut Ui, u: &repository::Update, enabled: bool) -> egui::Resp
     };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(size, size), sense);
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let (c, radius) = (rect.center(), size / 2.0 - 0.5);
-    let p = ui.painter();
-    p.circle_filled(c, radius, color);
-    let stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-    let (top, bottom) = (c + egui::vec2(0.0, -4.0), c + egui::vec2(0.0, 4.0));
-    p.line_segment([top, bottom], stroke);
-    p.line_segment([top, top + egui::vec2(-3.5, 3.5)], stroke);
-    p.line_segment([top, top + egui::vec2(3.5, 3.5)], stroke);
+    // Lucide's circle-arrow-up, filled.
+    let g = crate::ui::icon::Grid::mark(ui.painter(), rect, color);
+    g.disc((12.0, 12.0), 10.0, color);
+    let ink = egui::Stroke::new(crate::ui::tokens::STROKE, egui::Color32::WHITE);
+    g.path(&[(12.0, 17.5), (12.0, 6.5)], false, 0.0, ink);
+    g.path(&[(7.0, 11.5), (12.0, 6.5), (17.0, 11.5)], false, 0.0, ink);
     let tip = [
         tr!("UPDATE_PLUGIN_HINT", version = &u.version).to_owned(),
         u.changes.clone(),

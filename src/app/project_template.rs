@@ -204,54 +204,40 @@ pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> eg
             })
         }
         Some(template::Origin::User) => egui::Atom::paint(size, |ui, args| {
-            let c = args.rect.center();
+            // Lucide's user, filled: a head over shoulders.
             let color = ui.visuals().widgets.inactive.fg_stroke.color;
-            let painter = ui.painter();
-            // A head over shoulders.
-            painter.circle_filled(c + egui::vec2(0.0, -3.0), 3.0, color);
-            let shoulders: Vec<egui::Pos2> = (0..=12)
-                .map(|k| {
-                    let a = std::f32::consts::PI * k as f32 / 12.0;
-                    c + egui::vec2(-5.5 * a.cos(), 6.5 - 5.0 * a.sin())
-                })
-                .collect();
-            painter.add(egui::Shape::convex_polygon(
-                shoulders,
-                color,
-                egui::Stroke::NONE,
-            ));
+            let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
+            g.disc((12.0, 7.5), 5.0, color);
+            let mut shoulders = g.arc_points((12.0, 21.0), 8.5, 180.0, 360.0);
+            shoulders.push((20.5, 22.0));
+            shoulders.insert(0, (3.5, 22.0));
+            g.fill(&shoulders, color);
         }),
         Some(template::Origin::Installed) => egui::Atom::paint(size, |ui, args| {
-            // A padlock: a shackle over a body.
-            let c = args.rect.center();
+            // A padlock (Lucide's lock), its body filled.
             let color = ui.visuals().widgets.inactive.fg_stroke.color;
-            let painter = ui.painter();
-            let shackle: Vec<egui::Pos2> = (0..=12)
-                .map(|k| {
-                    let a = std::f32::consts::PI * k as f32 / 12.0;
-                    c + egui::vec2(-3.0 * a.cos(), -1.0 - 3.5 * a.sin())
-                })
-                .collect();
-            painter.add(egui::Shape::line(shackle, egui::Stroke::new(1.4, color)));
-            let body =
-                egui::Rect::from_min_max(c + egui::vec2(-5.0, -1.0), c + egui::vec2(5.0, 6.0));
-            painter.rect_filled(body, 1.5, color);
+            let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
+            g.rect_fill((3.0, 11.0), (21.0, 22.0), 2.0, color);
+            let mut shackle = vec![(7.0, 11.0)];
+            shackle.extend(g.arc_points((12.0, 7.0), 5.0, 180.0, 360.0));
+            shackle.push((17.0, 11.0));
+            g.line(&shackle);
         }),
         Some(template::Origin::Project) => egui::Atom::paint(size, |ui, args| {
-            // A sheet with a folded corner: the project's file.
-            let c = args.rect.center();
-            let stroke = egui::Stroke::new(1.2, ui.visuals().widgets.inactive.fg_stroke.color);
-            let (l, r, t, b, fold) = (c.x - 4.5, c.x + 4.5, c.y - 6.0, c.y + 6.0, 3.5);
-            let p = egui::pos2;
-            let painter = ui.painter();
-            painter.add(egui::Shape::closed_line(
-                vec![p(l, t), p(r - fold, t), p(r, t + fold), p(r, b), p(l, b)],
-                stroke,
-            ));
-            painter.add(egui::Shape::line(
-                vec![p(r - fold, t), p(r - fold, t + fold), p(r, t + fold)],
-                stroke,
-            ));
+            // Lucide's file: a sheet with a folded corner, the project's file.
+            let color = ui.visuals().widgets.inactive.fg_stroke.color;
+            let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
+            g.closed(
+                &[
+                    (4.0, 2.0),
+                    (15.0, 2.0),
+                    (20.0, 7.0),
+                    (20.0, 22.0),
+                    (4.0, 22.0),
+                ],
+                2.0,
+            );
+            g.rounded(&[(14.0, 2.0), (14.0, 8.0), (20.0, 8.0)], 2.0);
         }),
     }
 }

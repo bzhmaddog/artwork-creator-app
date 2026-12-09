@@ -1432,9 +1432,7 @@ pub fn verified_mark(ui: &mut Ui) -> egui::Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-        let p = |x: f32, y: f32| rect.min + egui::vec2(x, y) * size;
-        let stroke = egui::Stroke::new(crate::ui::tokens::STROKE, color);
-        (ui.painter()).line(vec![p(0.2, 0.55), p(0.42, 0.76), p(0.82, 0.28)], stroke);
+        crate::ui::icon::Grid::mark(ui.painter(), rect, color).line(&crate::ui::icon::CHECK);
         ui.label(egui::RichText::new(tr!("TEMPLATE_VERIFIED")).color(color));
     })
     .response

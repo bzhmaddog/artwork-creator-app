@@ -1077,17 +1077,16 @@ fn icon_button(
     paint: impl FnOnce(&egui::Painter, Rect, Color32),
 ) -> Response {
     crate::ui::layers::flat_button(ui, vec2(ICON, ICON), true, tip, |p, rect, c| {
-        paint(p, rect.shrink(5.0), c);
+        paint(p, rect, c);
     })
 }
 
-/// The panel's menu button: three lines.
+/// The panel's menu button: three lines (Lucide's menu).
 pub(crate) fn menu_button(ui: &mut Ui) -> Response {
     icon_button(ui, tr!("PANEL_MENU_HINT"), |p, r, c| {
-        let stroke = Stroke::new(crate::ui::tokens::STROKE, c);
-        for k in 0..3 {
-            let y = r.top() + 1.0 + k as f32 * (r.height() - 2.0) / 2.0;
-            p.hline(r.x_range(), y, stroke);
+        let g = crate::ui::icon::Grid::icon(p, r, c);
+        for y in [6.0, 12.0, 18.0] {
+            g.line(&[(4.0, y), (20.0, y)]);
         }
     })
 }
@@ -1100,9 +1099,9 @@ fn close_button(ui: &mut Ui) -> Response {
 /// A cross, to close what it is in, with `tip` as its tooltip.
 pub(crate) fn cross_button(ui: &mut Ui, tip: &str) -> Response {
     icon_button(ui, tip, |p, r, c| {
-        let stroke = Stroke::new(crate::ui::tokens::STROKE, c);
-        p.line_segment([r.left_top(), r.right_bottom()], stroke);
-        p.line_segment([r.right_top(), r.left_bottom()], stroke);
+        let g = crate::ui::icon::Grid::icon(p, r, c);
+        g.line(&[(6.0, 6.0), (18.0, 18.0)]);
+        g.line(&[(18.0, 6.0), (6.0, 18.0)]);
     })
 }
 

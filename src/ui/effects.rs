@@ -651,37 +651,8 @@ pub fn generator_menu(ui: &mut Ui, key: u64, inst: &mut EffectInstance) -> bool 
 pub(crate) fn regenerate_icon(ui: &mut Ui, enabled: bool, tip: &str) -> egui::Response {
     let size = ui.spacing().interact_size.y;
     layers::flat_button(ui, vec2(size, size), enabled, tip, |p, rect, color| {
-        draw_wand(p, rect.center(), size, color);
+        layers::icons::wand(&crate::ui::icon::Grid::icon(p, rect, color));
     })
-}
-
-/// A magic wand in a square of `size` around `c`, in `color`: a new random result here,
-/// Detect shapes on a template's reference.
-pub fn draw_wand(p: &egui::Painter, c: egui::Pos2, size: f32, color: egui::Color32) {
-    {
-        let at = |x: f32, y: f32| c + size * vec2(x, y);
-        let stroke = Stroke::new(crate::ui::tokens::STROKE, color);
-        // The wand, from the bottom left, with a lighter tip under the star.
-        p.line_segment([at(-0.3, 0.3), at(0.02, -0.02)], Stroke::new(2.4, color));
-        p.line_segment([at(0.02, -0.02), at(0.1, -0.1)], stroke);
-        // A four-pointed star at its tip...
-        let star = at(0.2, -0.2);
-        let (outer, inner) = (size * 0.15, size * 0.04);
-        let points = (0..WAND_STAR_POINTS)
-            .map(|i| {
-                let a = i as f32 * std::f32::consts::TAU / WAND_STAR_POINTS as f32;
-                let r = if i % 2 == 0 { outer } else { inner };
-                star + r * vec2(a.sin(), -a.cos())
-            })
-            .collect();
-        p.add(egui::Shape::closed_line(points, stroke));
-        // ...and two sparkles.
-        for (x, y, r) in [(-0.12, -0.28, 0.06), (0.3, 0.1, 0.05)] {
-            let (s, r) = (at(x, y), size * r);
-            p.line_segment([s - vec2(r, 0.0), s + vec2(r, 0.0)], stroke);
-            p.line_segment([s - vec2(0.0, r), s + vec2(0.0, r)], stroke);
-        }
-    }
 }
 
 /// The points of the wand's star, around it: its tips and the corners between them.

@@ -314,17 +314,10 @@ fn measure_menu(
 /// The mark of a tool bar button opening a menu: a small triangle in its bottom right
 /// corner.
 fn menu_mark(ui: &egui::Ui, button: &egui::Response) {
-    let r = button.rect;
     let color = ui.visuals().widgets.inactive.fg_stroke.color;
-    ui.painter().add(Shape::convex_polygon(
-        vec![
-            r.right_bottom() - vec2(1.0, 1.0),
-            r.right_bottom() - vec2(1.0, 5.0),
-            r.right_bottom() - vec2(5.0, 1.0),
-        ],
-        color,
-        Stroke::NONE,
-    ));
+    // In the margin around the icon, on the whole button's grid.
+    let g = crate::ui::icon::Grid::mark(ui.painter(), button.rect, color);
+    g.fill(&[(23.0, 19.0), (23.0, 23.0), (19.0, 23.0)], color);
 }
 
 /// The brush button's corner mark, saying it has more kinds, and the menu of them

@@ -229,16 +229,11 @@ pub(crate) fn paint_icon(ui: &Ui, rect: Rect, intent: Intent, color: Color32) {
         Intent::Warning => Tone::Warning,
         Intent::Error => Tone::Error,
         Intent::Success => {
-            let (c, s) = (rect.center(), rect.width());
-            let p = ui.painter();
-            p.circle_filled(c, s / 2.0, color);
-            let ink = Stroke::new(s * 0.12, ui.visuals().panel_fill);
-            let points = vec![
-                c + vec2(-s * 0.24, 0.0),
-                c + vec2(-s * 0.06, s * 0.18),
-                c + vec2(s * 0.25, -s * 0.16),
-            ];
-            p.line(points, ink);
+            // Lucide's circle-check, filled.
+            let g = crate::ui::icon::Grid::mark(ui.painter(), rect, color);
+            g.disc((12.0, 12.0), 10.0, color);
+            let ink = Stroke::new(crate::ui::tokens::STROKE_BOLD, ui.visuals().panel_fill);
+            g.path(&[(7.0, 12.5), (10.5, 16.0), (17.0, 9.0)], false, 0.0, ink);
             return;
         }
     };

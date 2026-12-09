@@ -503,53 +503,32 @@ pub fn paint_link_stroke(
     stroke: egui::Stroke,
     broken: bool,
 ) {
-    let side = rect.width().min(rect.height());
-    let c = rect.center();
-    // Along the diagonal, from bottom left to top right, as chain icons usually are.
-    let axis = egui::vec2(1.0, -1.0).normalized();
-    let across = egui::vec2(axis.y, -axis.x);
-    let (len, off) = if broken {
-        (side * 0.46, side * 0.29)
+    let g = crate::ui::icon::Grid::icon(painter, rect, stroke.color);
+    // Along the diagonal, from bottom left to top right, as chain icons usually are:
+    // `t` units along it from the middle, `w` across it.
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    let along = |t: f32, w: f32| (12.0 + k * (t + w), 12.0 + k * (w - t));
+    let (len, off, r) = if broken {
+        (10.0, 6.5, 3.5)
     } else {
-        (side * 0.6, side * 0.2)
+        (14.0, 4.5, 3.5)
     };
-    let radius = side * 0.13;
+    let half = len / 2.0 - r;
     for sign in [-1.0, 1.0] {
-        capsule(painter, c + axis * sign * off, axis, len, radius, stroke);
+        let mid = sign * off;
+        g.capsule(along(mid - half, 0.0), along(mid + half, 0.0), r, stroke);
     }
     if broken {
         // Sparks in the gap: a short stroke on each side of it, across the chain.
         for sign in [-1.0, 1.0] {
-            let from = c + across * sign * side * 0.12;
-            let to = c + across * sign * side * 0.3;
-            painter.line_segment([from, to], stroke);
+            g.path(
+                &[along(0.0, sign * 3.0), along(0.0, sign * 7.0)],
+                false,
+                0.0,
+                stroke,
+            );
         }
     }
-}
-
-/// A capsule's outline: a link of a chain, `len` long from end to end along `axis`,
-/// `radius` round at both ends, centered on `center`.
-fn capsule(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    axis: egui::Vec2,
-    len: f32,
-    radius: f32,
-    stroke: egui::Stroke,
-) {
-    let half = (len / 2.0 - radius).max(0.0);
-    let angle = axis.y.atan2(axis.x);
-    let mut points = Vec::with_capacity(20);
-    for (end, from) in [
-        (center + axis * half, -90.0_f32),
-        (center - axis * half, 90.0),
-    ] {
-        for k in 0..=8 {
-            let a = angle + (from + 180.0 * k as f32 / 8.0).to_radians();
-            points.push(end + radius * egui::vec2(a.cos(), a.sin()));
-        }
-    }
-    painter.add(egui::Shape::closed_line(points, stroke));
 }
 
 /// A broken chain in the warning color, for a layer list row whose layer (or group)
@@ -931,31 +910,19 @@ pub fn kind_icon(ui: &mut Ui, kind: Kind) -> Response {
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let color = ui.visuals().weak_text_color();
-        let stroke = egui::Stroke::new(crate::ui::tokens::STROKE, color);
-        let r = rect.shrink(side * 0.2);
+        let g = crate::ui::icon::Grid::icon(painter, rect, color);
         match kind {
             Kind::Length => {
-                let y = r.center().y;
-                painter.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], stroke);
-                for x in [r.left(), r.right()] {
-                    let h = r.height() * 0.3;
-                    painter.line_segment([egui::pos2(x, y - h), egui::pos2(x, y + h)], stroke);
-                }
+                g.line(&[(3.0, 12.0), (21.0, 12.0)]);
+                g.line(&[(3.0, 7.0), (3.0, 17.0)]);
+                g.line(&[(21.0, 7.0), (21.0, 17.0)]);
             }
             Kind::Angle => {
-                let o = r.left_bottom();
-                let len = r.width();
+                // Two rays from the bottom left, 50° apart, and the arc between them.
                 let a = 50f32.to_radians();
-                let tip = o + len * egui::vec2(a.cos(), -a.sin());
-                painter.line_segment([o, r.right_bottom()], stroke);
-                painter.line_segment([o, tip], stroke);
-                let arc: Vec<_> = (0..=8)
-                    .map(|i| {
-                        let t = a * i as f32 / 8.0;
-                        o + len * 0.55 * egui::vec2(t.cos(), -t.sin())
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(arc, stroke));
+                let tip = (3.0 + 18.0 * a.cos(), 20.0 - 18.0 * a.sin());
+                g.line(&[(21.0, 20.0), (3.0, 20.0), tip]);
+                g.line(&g.arc_points((3.0, 20.0), 10.0, 0.0, -50.0));
             }
             Kind::Size | Kind::Number | Kind::Text => {
                 let text = match kind {
@@ -972,17 +939,15 @@ pub fn kind_icon(ui: &mut Ui, kind: Kind) -> Response {
                 );
             }
             Kind::Color => {
-                let d = r.width() * 0.22;
-                let c = r.center();
                 for (k, rgb) in [[230, 70, 70], [70, 180, 90], [70, 120, 230]]
                     .into_iter()
                     .enumerate()
                 {
                     let t = (90.0 + 120.0 * k as f32).to_radians();
                     let [red, green, blue] = rgb;
-                    painter.circle_filled(
-                        c + d * egui::vec2(t.cos(), -t.sin()),
-                        r.width() * 0.3,
+                    g.disc(
+                        (12.0 + 4.5 * t.cos(), 12.0 - 4.5 * t.sin()),
+                        6.0,
                         egui::Color32::from_rgba_unmultiplied(red, green, blue, 200),
                     );
                 }

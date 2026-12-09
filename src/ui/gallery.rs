@@ -159,17 +159,22 @@ fn ui_tokens() {
 
         section(ui, "Strokes");
         block(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(60.0, 12.0), egui::Sense::hover());
-                let c = ui.visuals().text_color();
-                ui.painter().hline(
-                    rect.x_range(),
-                    rect.center().y,
-                    egui::Stroke::new(tokens::STROKE, c),
-                );
-                ui.label("STROKE");
-                ui.weak(format!("{} pt", tokens::STROKE));
-            });
+            for (name, width) in [
+                ("STROKE", tokens::STROKE),
+                ("STROKE_BOLD", tokens::STROKE_BOLD),
+            ] {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(60.0, 12.0), egui::Sense::hover());
+                    let c = ui.visuals().text_color();
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.center().y,
+                        egui::Stroke::new(width, c),
+                    );
+                    ui.label(name);
+                    ui.weak(format!("{width} pt"));
+                });
+            }
         });
 
         section(ui, "Text styles (egui)");

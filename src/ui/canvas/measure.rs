@@ -420,12 +420,9 @@ const MARK_W: f32 = 9.0;
 /// The diameter's mark (Ø), drawn in `rect` rather than typed: the fonts' Ø sits off the
 /// digits' line.
 pub(crate) fn diameter_mark(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.36;
-    let s = Stroke::new(1.2, color);
-    painter.circle_stroke(c, r, s);
-    let d = vec2(r * 1.25, -r * 1.25);
-    painter.line_segment([c - d, c + d], s);
+    let g = crate::ui::icon::Grid::mark(painter, rect, color);
+    g.circle((12.0, 12.0), 8.0, g.stroke());
+    g.line(&[(2.0, 22.0), (22.0, 2.0)]);
 }
 
 /// The line measured, from the first point to the second (or to the pointer), or the

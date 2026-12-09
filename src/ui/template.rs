@@ -588,25 +588,12 @@ impl PropertiesForm {
 /// The **Fit to trim line** icon in `rect`, in color `c`: a small square in the corner of a
 /// large one, open at its top right where an arrow points out of it.
 pub fn draw_fit_page(p: &egui::Painter, rect: Rect, c: egui::Color32) {
-    let k = rect.center();
-    let at = |x: f32, y: f32| k + egui::vec2(x, y);
-    let s = egui::Stroke::new(crate::ui::tokens::STROKE, c);
-    let line = |pts: &[(f32, f32)]| {
-        p.add(egui::Shape::line(
-            pts.iter().map(|&(x, y)| at(x, y)).collect(),
-            s,
-        ));
-    };
-    line(&[(1.5, -8.0), (-8.0, -8.0), (-8.0, -2.5)]);
-    line(&[(-1.5, 8.0), (8.0, 8.0), (8.0, -1.5)]);
-    p.rect_stroke(
-        Rect::from_min_max(at(-8.0, -0.5), at(-1.5, 6.0)),
-        0.0,
-        s,
-        egui::StrokeKind::Middle,
-    );
-    line(&[(0.5, -0.5), (6.5, -6.5)]);
-    line(&[(2.0, -6.5), (6.5, -6.5), (6.5, -2.0)]);
+    let g = crate::ui::icon::Grid::icon(p, rect, c);
+    g.line(&[(14.0, 2.0), (2.0, 2.0), (2.0, 9.0)]);
+    g.line(&[(10.0, 22.0), (22.0, 22.0), (22.0, 10.0)]);
+    g.rect((2.0, 12.0), (10.0, 20.0), 0.0, g.stroke());
+    g.line(&[(12.5, 11.5), (20.0, 4.0)]);
+    g.line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)]);
 }
 
 #[cfg(test)]

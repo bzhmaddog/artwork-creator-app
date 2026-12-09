@@ -75,3 +75,5 @@ pub const LAYER_INDENT: f32 = 14.0;
 
 /// Lines of the drawn icons, and the outline that highlights something.
 pub const STROKE: f32 = 1.5;
+/// The line of a drawn icon that stands out (the trim line of Add outline).
+pub const STROKE_BOLD: f32 = 2.25;
