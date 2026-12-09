@@ -102,7 +102,7 @@ panel (the template editor adds Template properties and Checklist).
 
 ### Canvas navigation
 
-- **Pan**: mouse wheel (up and down), Alt+wheel (left and right), Space+drag, middle
+- **Pan**: mouse wheel (up and down), Alt+wheel or Shift+wheel (left and right), Space+drag, middle
   or right drag, or drag on empty canvas (or outside the page); a trackpad scroll pans
   both ways. Panning never changes the selection. A plain click on empty canvas, without
   dragging, selects nothing.
@@ -2021,7 +2021,7 @@ The default keys:
 | Move / delete a guide | Drag it / drag it off the canvas |
 | Type a guide's position | Double-click it |
 | Pan up / down | Mouse wheel |
-| Pan left / right | Alt+wheel |
+| Pan left / right | Alt+wheel or Shift+wheel |
 | Pan | Space+drag, middle or right drag, or drag on empty canvas |
 | Zoom | Ctrl+wheel, or pinch on a trackpad |
 

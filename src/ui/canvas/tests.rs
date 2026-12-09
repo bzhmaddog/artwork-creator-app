@@ -2453,14 +2453,13 @@ fn wheel_over_a_window_does_not_move_the_canvas() {
         });
         out.textures_delta.clear();
     };
-    let wheel = |p| {
-        // Ctrl+wheel: zoom.
+    let wheel = |p, modifiers| {
         vec![
             Event::PointerMoved(p),
             Event::MouseWheel {
                 unit: MouseWheelUnit::Line,
                 delta: vec2(0.0, 1.0),
-                modifiers: egui::Modifiers::COMMAND,
+                modifiers,
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Wheel,
             },
@@ -2471,10 +2470,35 @@ fn wheel_over_a_window_does_not_move_the_canvas() {
         let hover = vec![Event::PointerMoved(pos2(200.0, 200.0))];
         frame(&mut state, k as f64 * 0.02, hover, true);
     }
-    let zoom = state.camera.zoom;
-    frame(&mut state, 0.2, wheel(pos2(200.0, 200.0)), true);
+    let (zoom, pan) = (state.camera.zoom, state.camera.pan);
+    // Ctrl+wheel zooms, the bare wheel pans: neither through the window.
+    frame(
+        &mut state,
+        0.2,
+        wheel(pos2(200.0, 200.0), egui::Modifiers::COMMAND),
+        true,
+    );
+    frame(
+        &mut state,
+        0.25,
+        wheel(pos2(200.0, 200.0), egui::Modifiers::NONE),
+        true,
+    );
     assert_eq!(state.camera.zoom, zoom, "window covers the canvas");
-    frame(&mut state, 0.3, wheel(pos2(800.0, 600.0)), true);
+    assert_eq!(state.camera.pan, pan, "window covers the canvas");
+    frame(
+        &mut state,
+        0.3,
+        wheel(pos2(800.0, 600.0), egui::Modifiers::NONE),
+        true,
+    );
+    assert_ne!(state.camera.pan, pan, "bare canvas still pans");
+    frame(
+        &mut state,
+        0.35,
+        wheel(pos2(800.0, 600.0), egui::Modifiers::COMMAND),
+        true,
+    );
     assert!(state.camera.zoom > zoom, "bare canvas still zooms");
 }
 
@@ -2527,6 +2551,30 @@ fn wheel_pans_and_ctrl_wheel_zooms() {
     assert_eq!(state.camera.zoom, zoom);
     assert_eq!(state.camera.pan.y, pan.y);
     assert!(state.camera.pan.x < pan.x, "Alt+wheel pans horizontally");
+
+    // Shift+wheel down too.
+    let pan = state.camera.pan;
+    frame(&mut state, wheel(-1.0, egui::Modifiers::SHIFT));
+    assert_eq!(state.camera.pan.y, pan.y);
+    assert!(state.camera.pan.x < pan.x, "Shift+wheel pans horizontally");
+
+    // A sideways-only wheel with Ctrl still zooms.
+    let zoom_before = state.camera.zoom;
+    frame(
+        &mut state,
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(1.0, 0.0),
+                modifiers: egui::Modifiers::COMMAND,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ],
+    );
+    assert!(state.camera.zoom > zoom_before, "Ctrl+tilt wheel zooms");
+    state.camera.zoom = zoom_before;
 
     // Ctrl+wheel up zooms in, around the pointer.
     let before = state.camera.to_mm(state.rect, at);

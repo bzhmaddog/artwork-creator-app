@@ -50,8 +50,8 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
     on
 }
 
-/// Wheel with the pointer at `pos`: the wheel pans up and down, Alt+wheel left and
-/// right, Ctrl+wheel (Cmd on macOS) zooms. A trackpad scroll pans both ways; a pinch
+/// Wheel with the pointer at `pos`: the wheel pans up and down, Alt+wheel or
+/// Shift+wheel left and right, Ctrl+wheel (Cmd on macOS) zooms. A trackpad scroll pans both ways; a pinch
 /// zooms (on Windows, a touchpad pinch arrives as Ctrl+wheel).
 pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
     let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
@@ -64,24 +64,31 @@ pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
                 modifiers,
                 ..
             } => {
+                // A sideways wheel (a tilt wheel, or Shift+wheel on macOS) zooms or pans
+                // sideways like the main one.
+                let along = if delta.y.abs() >= delta.x.abs() {
+                    delta.y
+                } else {
+                    delta.x
+                };
                 if modifiers.command || modifiers.ctrl {
                     let steps = match unit {
-                        MouseWheelUnit::Point => delta.y / 40.0,
-                        MouseWheelUnit::Line => delta.y,
-                        MouseWheelUnit::Page => delta.y * 5.0,
+                        MouseWheelUnit::Point => along / 40.0,
+                        MouseWheelUnit::Line => along,
+                        MouseWheelUnit::Page => along * 5.0,
                     };
                     cam.zoom_at(rect, pos, 1.15f32.powf(steps));
                     continue;
                 }
-                let delta = match unit {
-                    MouseWheelUnit::Point => delta,
-                    MouseWheelUnit::Line => delta * line,
-                    MouseWheelUnit::Page => delta * rect.height(),
-                };
-                cam.pan += if modifiers.alt {
-                    vec2(delta.x + delta.y, 0.0)
+                let delta = if modifiers.alt || modifiers.shift {
+                    vec2(along, 0.0)
                 } else {
                     delta
+                };
+                cam.pan += match unit {
+                    MouseWheelUnit::Point => delta,
+                    MouseWheelUnit::Line => delta * line,
+                    MouseWheelUnit::Page => delta * rect.size(),
                 };
             }
             Event::Zoom(factor) => cam.zoom_at(rect, pos, factor),
