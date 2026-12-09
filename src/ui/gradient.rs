@@ -121,9 +121,11 @@ fn pattern_rows(ui: &mut Ui, p: &mut Pattern, units_per_mm: f32) -> (bool, bool)
                 )
                 .on_hover_cursor(egui::CursorIcon::Text)
                 .on_hover_text(tr!("PATTERN_ANGLE_HINT"));
-            if crate::ui::slider::angle_wheel(&mut r, &mut p.angle_deg) {
-                p.angle_deg = crate::document::variables::wrap_degrees(p.angle_deg);
-            }
+            crate::ui::slider::angle_wheel(
+                &mut r,
+                &mut p.angle_deg,
+                crate::document::variables::wrap_degrees,
+            );
             changed |= r.changed();
             crate::ui::layers::unit(ui, "°");
             changed |= crate::ui::dial::angle_dial(
@@ -334,9 +336,11 @@ fn settings_rows(
                             )
                             .on_hover_cursor(egui::CursorIcon::Text)
                             .on_hover_text(tr!("GRADIENT_ANGLE_HINT"));
-                        if crate::ui::slider::angle_wheel(&mut r, &mut shown) {
-                            shown = crate::document::variables::wrap_degrees(shown);
-                        }
+                        crate::ui::slider::angle_wheel(
+                            &mut r,
+                            &mut shown,
+                            crate::document::variables::wrap_degrees,
+                        );
                         if r.changed() {
                             g.angle = from_top(shown);
                             changed = true;

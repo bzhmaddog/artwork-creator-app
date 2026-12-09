@@ -19,6 +19,18 @@ pub enum Turn {
 /// with Shift; a double click puts it back to `default`; the mouse wheel steps it (see
 /// `slider::angle_wheel`). The angle it sets is between -180 and 180.
 pub fn angle_dial(ui: &mut Ui, deg: &mut f32, turn: Turn, default: f32) -> egui::Response {
+    angle_dial_with(ui, deg, turn, default, true)
+}
+
+/// [angle_dial], the mouse wheel stepping it only when `wheel` (not when a formula sets
+/// the angle: scrolling the panel past it would unlink it).
+pub fn angle_dial_with(
+    ui: &mut Ui,
+    deg: &mut f32,
+    turn: Turn,
+    default: f32,
+    wheel: bool,
+) -> egui::Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::click_and_drag());
     let c = rect.center();
     if r.double_clicked() {
@@ -45,8 +57,8 @@ pub fn angle_dial(ui: &mut Ui, deg: &mut f32, turn: Turn, default: f32) -> egui:
             r.mark_changed();
         }
     }
-    if crate::ui::slider::angle_wheel(&mut r, deg) {
-        *deg = crate::document::variables::wrap_degrees(*deg);
+    if wheel {
+        crate::ui::slider::angle_wheel(&mut r, deg, crate::document::variables::wrap_degrees);
     }
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&r);

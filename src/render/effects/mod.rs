@@ -365,7 +365,11 @@ pub fn scale_sizes(inst: &mut EffectInstance, factor: f32) {
     };
     for spec in effect.params() {
         let ParamKind::Float {
-            min, max, default, ..
+            min,
+            max,
+            default,
+            decimals,
+            ..
         } = &spec.kind
         else {
             continue;
@@ -374,7 +378,10 @@ pub fn scale_sizes(inst: &mut EffectInstance, factor: f32) {
             continue;
         }
         let v = (inst.params.get(&spec.id).and_then(Value::as_f64)).map_or(*default, |v| v as f32);
-        let scaled = (v * factor).clamp(*min, *max);
+        // To the decimals the setting shows, in f64: no f32 noise in the project file.
+        let k = 10f64.powi(i32::try_from(*decimals).unwrap_or(6).min(6));
+        let scaled = f64::from((v * factor).clamp(*min, *max));
+        let scaled = ((scaled * k).round() / k).clamp(f64::from(*min), f64::from(*max));
         inst.params.insert(spec.id.clone(), Value::from(scaled));
     }
 }

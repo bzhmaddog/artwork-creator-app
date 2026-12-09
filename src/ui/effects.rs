@@ -801,9 +801,16 @@ fn param_ui(
                                     .fixed_decimals(*decimals),
                             )
                             .on_hover_cursor(egui::CursorIcon::Text);
-                        if crate::ui::slider::angle_wheel(&mut r, &mut v) {
-                            v = v.clamp(*min, *max);
-                        }
+                        // Around past ±180° as the dial turns, when the range goes all
+                        // the way round; within it otherwise.
+                        let round = *min <= -180.0 && *max >= 180.0;
+                        crate::ui::slider::angle_wheel(&mut r, &mut v, |d| {
+                            if round {
+                                crate::document::variables::wrap_degrees(d)
+                            } else {
+                                d.clamp(*min, *max)
+                            }
+                        });
                         layers::unit(ui, if unit.is_empty() { "°" } else { unit });
                         let mut a = v;
                         let dial = crate::ui::dial::angle_dial(

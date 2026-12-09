@@ -624,9 +624,11 @@ pub(super) fn properties(
                                 )
                                 .on_hover_cursor(egui::CursorIcon::Text)
                                 .on_hover_text(tr!("ROTATE_GROUP_BY_HINT"));
-                            if crate::ui::slider::angle_wheel(&mut r, &mut state.group_turn_deg) {
-                                state.group_turn_deg = state.group_turn_deg.clamp(-360.0, 360.0);
-                            }
+                            crate::ui::slider::angle_wheel(
+                                &mut r,
+                                &mut state.group_turn_deg,
+                                |d| d.clamp(-360.0, 360.0),
+                            );
                             unit(ui, "°");
                             crate::ui::dial::angle_dial(
                                 ui,
@@ -803,7 +805,11 @@ pub(super) fn properties(
                                         );
                                         // Not when a formula sets it.
                                         if !b.contains_key(&Field::Rotation) {
-                                            crate::ui::slider::angle_wheel(&mut r, rot);
+                                            crate::ui::slider::angle_wheel(
+                                                &mut r,
+                                                rot,
+                                                variables::wrap_degrees,
+                                            );
                                         }
                                         r
                                     },
@@ -815,11 +821,14 @@ pub(super) fn properties(
                                     out.changed = true;
                                 }
                                 unit(ui, "°");
-                                out.changed |= crate::ui::dial::angle_dial(
+                                // Not the wheel when a formula sets it.
+                                let wheel = !b.contains_key(&Field::Rotation);
+                                out.changed |= crate::ui::dial::angle_dial_with(
                                     ui,
                                     rot,
                                     crate::ui::dial::Turn::FromTop,
                                     0.0,
+                                    wheel,
                                 )
                                 .changed();
                             });
@@ -844,7 +853,11 @@ pub(super) fn properties(
                                                     d.fixed_decimals(1).speed(0.5)
                                                 });
                                             if !b.contains_key(&field) {
-                                                crate::ui::slider::angle_wheel(&mut r, v);
+                                                crate::ui::slider::angle_wheel(
+                                                    &mut r,
+                                                    v,
+                                                    variables::clamp_tilt,
+                                                );
                                             }
                                             r
                                         })

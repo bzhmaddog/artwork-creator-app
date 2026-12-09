@@ -192,7 +192,7 @@ pub fn reference_section(
                         |ui| {
                             let mut r =
                                 ui.add(DragValue::new(&mut *rot).fixed_decimals(1).speed(0.5));
-                            crate::ui::slider::angle_wheel(&mut r, rot);
+                            crate::ui::slider::angle_wheel(&mut r, rot, variables::wrap_degrees);
                             r
                         },
                     )

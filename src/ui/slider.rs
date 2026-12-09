@@ -72,7 +72,8 @@ fn wheel<N: Numeric>(
         decimals.map_or(0.0, |d| 10f64.powi(-(d as i32)))
     };
     let n = f64::from(notches);
-    let mut next = if log {
+    // A ratio only steps values of one sign: a range below zero steps linearly.
+    let mut next = if log && lo >= 0.0 {
         let ratio: f64 = if fine { 1.025 } else { 1.25 };
         let scaled = v * ratio.powf(n);
         // Near zero a ratio barely moves: up from there by a step at least, down to
@@ -109,9 +110,9 @@ fn wheel<N: Numeric>(
 }
 
 /// Steps the angle `deg` by the wheel turned over `r` (an angle's field or dial): to the
-/// next multiple of 5° a notch, of 1° with Ctrl. Returns true if it changed; the caller
-/// keeps it within its range.
-pub fn angle_wheel(r: &mut Response, deg: &mut f32) -> bool {
+/// next multiple of 5° a notch, of 1° with Ctrl, then `fit` keeps it within its range
+/// (wrapping it or clamping it). Returns true, and marks `r` changed, only if it changed.
+pub fn angle_wheel(r: &mut Response, deg: &mut f32, fit: impl FnOnce(f32) -> f32) -> bool {
     let Some((notches, fine)) = notches(r) else {
         return false;
     };
@@ -122,7 +123,7 @@ pub fn angle_wheel(r: &mut Response, deg: &mut f32) -> bool {
     } else {
         (*deg / step).ceil()
     };
-    let next = (from + notches) * step;
+    let next = fit((from + notches) * step);
     if next == *deg {
         return false;
     }
@@ -344,5 +345,45 @@ mod tests {
         let mut zero = 0.0f32;
         turn(&mut zero, 0.0..=200.0, Some(1), true, 1.0, false);
         assert!(zero > 0.0, "up from zero");
+        // Below zero: steps, no jump to the other sign or to the end.
+        let mut neg = -10.0f32;
+        turn(&mut neg, -100.0..=100.0, Some(1), true, 1.0, false);
+        assert!((neg - 0.0).abs() < 1e-4, "{neg}");
+        turn(&mut neg, -100.0..=100.0, Some(1), true, -1.0, false);
+        assert!((neg + 10.0).abs() < 1e-4, "{neg}");
+    }
+
+    #[test]
+    fn the_wheel_at_a_range_edge_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut deg = 180.0f32;
+        let mut changed = false;
+        let mut at = egui::Pos2::ZERO;
+        for k in 0..3 {
+            let mut events = vec![Event::PointerMoved(at)];
+            if k == 2 {
+                events.push(Event::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, 1.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                });
+            }
+            let input = egui::RawInput {
+                time: Some(f64::from(k) * 0.1),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let mut r = ui.add(egui::DragValue::new(&mut deg));
+                changed = angle_wheel(&mut r, &mut deg, |d| d.clamp(-180.0, 180.0));
+                changed |= r.changed();
+                at = r.rect.center();
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(deg, 180.0);
+        assert!(!changed);
     }
 }

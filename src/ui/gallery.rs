@@ -577,6 +577,7 @@ fn icon_gallery() {
                 (CenterPanel, "CenterPanel"),
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
+                (Paste, "Paste"),
             ] {
                 tool(ui, t, name);
             }
