@@ -90,8 +90,9 @@ fn paint_chain(painter: &egui::Painter, rect: egui::Rect, color: [u8; 4], broken
         (Color32::BLACK, Color32::from_white_alpha(140))
     };
     let icon = rect.shrink(1.0);
-    variables_ui::paint_link_stroke(painter, icon, egui::Stroke::new(3.0, halo), broken);
-    variables_ui::paint_link_stroke(painter, icon, egui::Stroke::new(1.4, ink), broken);
+    let width = crate::ui::tokens::STROKE;
+    variables_ui::paint_link_stroke(painter, icon, egui::Stroke::new(2.0 * width, halo), broken);
+    variables_ui::paint_link_stroke(painter, icon, egui::Stroke::new(width, ink), broken);
 }
 
 /// A swatch of `color`, clickable. The selected one gets a thick frame; the one a color

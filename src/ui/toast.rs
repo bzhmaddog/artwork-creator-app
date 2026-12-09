@@ -4,7 +4,7 @@
 //! one of its buttons or its close button is clicked; the pointer over it keeps it up. An
 //! error stays up until it is closed.
 
-use egui::{Color32, Frame, Margin, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use egui::{Color32, Frame, Margin, Pos2, Rect, Sense, Ui, vec2};
 
 use crate::i18n::tr;
 use crate::ui::callout::{self, Tone};
@@ -232,7 +232,7 @@ pub(crate) fn paint_icon(ui: &Ui, rect: Rect, intent: Intent, color: Color32) {
             // Lucide's circle-check, filled.
             let g = crate::ui::icon::Grid::mark(ui.painter(), rect, color);
             g.disc((12.0, 12.0), 10.0, color);
-            let ink = Stroke::new(crate::ui::tokens::STROKE_BOLD, ui.visuals().panel_fill);
+            let ink = g.sign(ui.visuals().panel_fill);
             g.path(&[(7.0, 12.5), (10.5, 16.0), (17.0, 9.0)], false, 0.0, ink);
             return;
         }

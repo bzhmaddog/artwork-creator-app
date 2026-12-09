@@ -9,7 +9,7 @@ use egui::{
 };
 
 use crate::ui::icon::Grid;
-use crate::ui::tokens::{STROKE, STROKE_BOLD};
+use crate::ui::tokens::STROKE;
 
 /// What a callout says, which sets its color and icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +128,7 @@ pub(crate) fn paint_icon(
     visuals: &Visuals,
 ) {
     let g = Grid::mark(painter, rect, color);
-    let cut = Stroke::new(STROKE_BOLD, visuals.panel_fill);
+    let cut = g.sign(visuals.panel_fill);
     match tone {
         Tone::Info => {
             // Lucide's info, filled: an "i" cut out of a disc.
@@ -152,7 +152,7 @@ fn paint_warning(painter: &Painter, rect: Rect, color: Color32, cut: Color32) {
     // Lucide's triangle-alert, filled.
     let g = Grid::mark(painter, rect, color);
     g.fill(&[(12.0, 2.0), (22.5, 20.5), (1.5, 20.5)], color);
-    let cut = Stroke::new(STROKE_BOLD, cut);
+    let cut = g.sign(cut);
     g.path(&[(12.0, 8.5), (12.0, 13.5)], false, 0.0, cut);
     g.dot((12.0, 17.0), cut);
 }
@@ -191,7 +191,7 @@ pub fn status_icon(ui: &mut Ui, status: Status) -> Response {
     let square = Rect::from_center_size(rect.center(), egui::Vec2::splat(rect.height()));
     let g = Grid::mark(ui.painter(), square, fill);
     g.disc((12.0, 12.0), 10.0, fill);
-    let ink = Stroke::new(STROKE, Color32::WHITE);
+    let ink = g.sign(Color32::WHITE);
     match status {
         Status::Passed => g.path(&[(7.0, 12.5), (10.5, 16.0), (17.0, 9.0)], false, 0.0, ink),
         Status::Failed => {

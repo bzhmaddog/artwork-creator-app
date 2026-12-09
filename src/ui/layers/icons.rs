@@ -87,7 +87,7 @@ pub(crate) fn error_mark(ui: &mut Ui, tip: &str) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let g = Grid::mark(ui.painter(), rect, ui.visuals().error_fg_color);
     g.disc((12.0, 12.0), 10.0, g.color);
-    let ink = Stroke::new(crate::ui::tokens::STROKE_BOLD, Color32::WHITE);
+    let ink = g.sign(Color32::WHITE);
     g.path(&[(12.0, 6.5), (12.0, 13.5)], false, 0.0, ink);
     g.dot((12.0, 17.5), ink);
     r.on_hover_text(tip)

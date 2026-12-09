@@ -703,6 +703,7 @@ fn icon_gallery() {
                 ("origin provided", crate::template::Origin::Provided),
                 ("origin read-only", crate::template::Origin::Installed),
                 ("origin yours", crate::template::Origin::User),
+                ("origin project", crate::template::Origin::Project),
             ] {
                 icon_cell(ui, name, |ui| {
                     let mark = crate::app::origin_mark(ui, Some(origin));

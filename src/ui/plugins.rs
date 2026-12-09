@@ -1077,7 +1077,7 @@ fn new_version(ui: &mut Ui, u: &repository::Update, enabled: bool) -> egui::Resp
     // Lucide's circle-arrow-up, filled.
     let g = crate::ui::icon::Grid::mark(ui.painter(), rect, color);
     g.disc((12.0, 12.0), 10.0, color);
-    let ink = egui::Stroke::new(crate::ui::tokens::STROKE, egui::Color32::WHITE);
+    let ink = g.sign(egui::Color32::WHITE);
     g.path(&[(12.0, 17.5), (12.0, 6.5)], false, 0.0, ink);
     g.path(&[(7.0, 11.5), (12.0, 6.5), (17.0, 11.5)], false, 0.0, ink);
     let tip = [

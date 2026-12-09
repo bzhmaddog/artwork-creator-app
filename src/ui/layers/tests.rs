@@ -841,16 +841,17 @@ fn padlock_right_of_the_size_toggles_the_aspect_ratio() {
         .iter()
         .find(|(t, _)| t == "h")
         .unwrap_or_else(|| panic!("height field: {labels:?}"));
-    // The closed padlock's body: a filled rectangle 18 x 11 units of the icon grid,
-    // right of the height, on the same line.
+    // The closed padlock's body: a filled rectangle 18 x 11 units of the icon grid (its
+    // edges moved to the pixels' edges, so within a pixel of that), right of the
+    // height, on the same line.
     let unit = ICON * (1.0 - 2.0 * crate::ui::icon::MARGIN) / crate::ui::icon::UNITS;
     let body = h
         .fills
         .iter()
         .map(|(r, _)| *r)
         .find(|r| {
-            (r.width() - 18.0 * unit).abs() < 0.1
-                && (r.height() - 11.0 * unit).abs() < 0.1
+            (r.width() - 18.0 * unit).abs() <= 1.0
+                && (r.height() - 11.0 * unit).abs() <= 1.0
                 && r.left() > hpos.x
                 && (r.center().y - hpos.y).abs() < 16.0
         })

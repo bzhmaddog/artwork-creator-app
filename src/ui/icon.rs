@@ -2,7 +2,7 @@
 //! are: 24 units a side, scaled to the icon's square, the drawing kept 2 units from its
 //! edges. Lines are `tokens::STROKE` whatever the icon's size, `STROKE_BOLD` for the
 //! one that stands out; dots and the signs cut out of filled marks follow them too.
-//! `docs/icons.png` shows every icon (`cargo test icon_gallery -- --ignored`).
+//! `docs/icons.png` shows them (`cargo test icon_gallery -- --ignored`).
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 
@@ -24,6 +24,9 @@ pub const CHECK: [(f32, f32); 3] = [(4.0, 12.5), (9.0, 17.5), (20.0, 6.5)];
 pub struct Grid<'a> {
     painter: &'a Painter,
     origin: Pos2,
+    /// The grid's middle, on a pixel's middle: what is snapped to the pixels is snapped
+    /// from it, so that what is centered on it stays centered.
+    mid: Pos2,
     unit: f32,
     pub color: Color32,
 }
@@ -50,6 +53,7 @@ impl<'a> Grid<'a> {
         Self {
             painter,
             origin: mid - vec2(UNITS / 2.0, UNITS / 2.0) * unit,
+            mid,
             unit,
             color,
         }
@@ -68,6 +72,13 @@ impl<'a> Grid<'a> {
     /// The line that stands out.
     pub fn bold(&self) -> Stroke {
         Stroke::new(STROKE_BOLD, self.color)
+    }
+
+    /// The line of a sign cut out of a filled mark (its "!", "i", check or cross), in
+    /// `color`: `STROKE_BOLD`, thinner in a mark too small for it to leave room
+    /// between the sign's parts.
+    pub fn sign(&self, color: Color32) -> Stroke {
+        Stroke::new(STROKE_BOLD.min(2.5 * self.unit), color)
     }
 
     /// A line through `points`.
@@ -128,7 +139,13 @@ impl<'a> Grid<'a> {
         radius: f32,
         fill: Color32,
     ) {
-        let rect = Rect::from_min_max(self.at(x0, y0), self.at(x1, y1));
+        // Its edges between pixels, so that it is drawn sharp.
+        let (a, b) = (self.at(x0, y0), self.at(x1, y1));
+        let (m, e) = (self.mid, |v, m| self.snap_edge(v, m));
+        let rect = Rect::from_min_max(
+            pos2(e(a.x, m.x), e(a.y, m.y)),
+            pos2(e(b.x, m.x), e(b.y, m.y)),
+        );
         self.painter.add(
             egui::epaint::RectShape::filled(rect, radius * self.unit, fill)
                 .with_round_to_pixels(false),
@@ -201,10 +218,10 @@ impl<'a> Grid<'a> {
                 let (x, y) = points[i];
                 let mut p = self.at(x, y);
                 if neighbors(i).any(|q| (q.0 - x).abs() < 1e-3) {
-                    p.x = self.painter.round_to_pixel_center(p.x);
+                    p.x = self.snap(p.x, self.mid.x);
                 }
                 if neighbors(i).any(|q| (q.1 - y).abs() < 1e-3) {
-                    p.y = self.painter.round_to_pixel_center(p.y);
+                    p.y = self.snap(p.y, self.mid.y);
                 }
                 p
             })
@@ -213,9 +230,28 @@ impl<'a> Grid<'a> {
 
     /// The rectangle from `a` to `b` on the screen, its edges on the middle of pixels.
     fn snapped_rect(&self, (x0, y0): (f32, f32), (x1, y1): (f32, f32)) -> Rect {
-        let r = |x: f32| self.painter.round_to_pixel_center(x);
         let (a, b) = (self.at(x0, y0), self.at(x1, y1));
-        Rect::from_min_max(pos2(r(a.x), r(a.y)), pos2(r(b.x), r(b.y)))
+        let (m, s) = (self.mid, |v, m| self.snap(v, m));
+        Rect::from_min_max(
+            pos2(s(a.x, m.x), s(a.y, m.y)),
+            pos2(s(b.x, m.x), s(b.y, m.y)),
+        )
+    }
+
+    /// `v` moved to the middle of the nearest pixel, counted from `mid` (the middle of
+    /// one) and rounding halves away from it: points the same distance either side of
+    /// the grid's middle stay so.
+    fn snap(&self, v: f32, mid: f32) -> f32 {
+        let ppp = self.painter.pixels_per_point();
+        mid + ((v - mid) * ppp).round() / ppp
+    }
+
+    /// `v` moved to the nearest edge between pixels, counted from `mid` (the middle of
+    /// one) the same way either side of it: for the edges of a filled shape.
+    fn snap_edge(&self, v: f32, mid: f32) -> f32 {
+        let ppp = self.painter.pixels_per_point();
+        let d = (v - mid) * ppp;
+        mid + d.signum() * (d.abs().floor() + 0.5) / ppp
     }
 
     /// `points` on the screen, each corner (every point but a line's ends) rounded to
