@@ -51,8 +51,8 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
 }
 
 /// Wheel with the pointer at `pos`: the wheel pans up and down, Alt+wheel or
-/// Shift+wheel left and right, Ctrl+wheel (Cmd on macOS) zooms. A trackpad scroll pans both ways; a pinch
-/// zooms (on Windows, a touchpad pinch arrives as Ctrl+wheel).
+/// Shift+wheel left and right, Ctrl+wheel (Cmd on macOS) zooms. A trackpad scroll pans
+/// both ways; a pinch zooms (on Windows, a touchpad pinch arrives as Ctrl+wheel).
 pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
     let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
     let events = ui.input(|i| i.events.clone());

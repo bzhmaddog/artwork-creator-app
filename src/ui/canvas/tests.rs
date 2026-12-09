@@ -2576,6 +2576,57 @@ fn wheel_pans_and_ctrl_wheel_zooms() {
     assert!(state.camera.zoom > zoom_before, "Ctrl+tilt wheel zooms");
     state.camera.zoom = zoom_before;
 
+    // Point (trackpad) and Page units: pan by that many points, or by the view's size;
+    // with Ctrl, zoom.
+    let raw = |unit, delta, modifiers| {
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]
+    };
+    let pan = state.camera.pan;
+    frame(
+        &mut state,
+        raw(
+            MouseWheelUnit::Point,
+            vec2(3.0, -7.0),
+            egui::Modifiers::NONE,
+        ),
+    );
+    assert_eq!(
+        state.camera.pan,
+        pan + vec2(3.0, -7.0),
+        "a trackpad pans both ways"
+    );
+    let pan = state.camera.pan;
+    frame(
+        &mut state,
+        raw(
+            MouseWheelUnit::Page,
+            vec2(0.0, -1.0),
+            egui::Modifiers::SHIFT,
+        ),
+    );
+    assert_eq!(
+        state.camera.pan,
+        pan - vec2(state.rect.width(), 0.0),
+        "a page sideways"
+    );
+    for unit in [MouseWheelUnit::Point, MouseWheelUnit::Page] {
+        let zoom = state.camera.zoom;
+        frame(
+            &mut state,
+            raw(unit, vec2(0.0, 1.0), egui::Modifiers::COMMAND),
+        );
+        assert!(state.camera.zoom > zoom, "Ctrl+wheel zooms in {unit:?}");
+    }
+
     // Ctrl+wheel up zooms in, around the pointer.
     let before = state.camera.to_mm(state.rect, at);
     frame(&mut state, wheel(1.0, egui::Modifiers::COMMAND));
