@@ -58,11 +58,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\tour\*"; DestDir: "{app}\tour"; Flags: ignoreversion
 Source: "{#PythonDir}\*"; Excludes: ".version"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-; Templates and Python files removed from a new version go away on upgrade.
+; Templates, the tour's sample and Python files removed from a new version go away on upgrade.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\templates"
+Type: filesandordirs; Name: "{app}\tour"
 Type: filesandordirs; Name: "{app}\python"
 
 [Icons]

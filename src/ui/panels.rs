@@ -57,19 +57,21 @@ pub enum PanelId {
 }
 
 impl PanelId {
-    /// In the order of the default layout and of View > Panels.
+    /// In the order of the default layout and of View > Panels. On the left, the template
+    /// editor's first (the others hidden while a template is edited, so that it shows
+    /// Checklist, Template properties and Variables there), then the artwork editor's;
+    /// Layers (Elements) and Properties on the right, in both.
     pub const ALL: [PanelId; 10] = [
+        PanelId::TemplateCheck,
+        PanelId::TemplateSettings,
         PanelId::Template,
         PanelId::Page,
         PanelId::View,
         PanelId::Print,
-        PanelId::Variables,
         PanelId::ColorsInUse,
+        PanelId::Variables,
         PanelId::Layers,
         PanelId::Properties,
-        // On the left, alone there while a template is edited.
-        PanelId::TemplateSettings,
-        PanelId::TemplateCheck,
     ];
 
     pub fn title(self) -> &'static str {
@@ -100,6 +102,14 @@ impl PanelId {
             PanelId::TemplateSettings => 300.0,
             _ => 240.0,
         }
+    }
+
+    /// Whether it is folded in the default layout: those seldom needed at first.
+    fn default_folded(self) -> bool {
+        matches!(
+            self,
+            PanelId::TemplateSettings | PanelId::View | PanelId::Print | PanelId::ColorsInUse
+        )
     }
 
     /// The side it is docked on in the default layout.
@@ -256,9 +266,10 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// Template, Page, View, Print, Variables, Colors in use, Template settings, Reference
-    /// and Template check (shown only while a template is edited) on the left; Layers and
-    /// Properties on the right.
+    /// Checklist and Template properties (shown only while a template is edited),
+    /// Template, Page, View, Print, Colors in use (hidden while one is) and Variables on
+    /// the left; Layers and Properties on the right. Template properties, View, Print and
+    /// Colors in use folded.
     fn default() -> Self {
         Self {
             entries: PanelId::ALL
@@ -267,7 +278,7 @@ impl Default for Layout {
                     id,
                     place: Place::Docked(id.default_side()),
                     open: true,
-                    folded: false,
+                    folded: id.default_folded(),
                     height: None,
                     float_rect: None,
                     window_rect: None,
@@ -375,7 +386,8 @@ impl Layout {
         self.entry_mut(id).open = open;
     }
 
-    fn is_folded(&self, id: PanelId) -> bool {
+    /// Whether panel `id` is folded (one that can't fold never is).
+    pub fn is_folded(&self, id: PanelId) -> bool {
         id.folds() && self.entry(id).folded
     }
 
@@ -1203,7 +1215,9 @@ mod tests {
 
     #[test]
     fn default_layout_has_settings_left_and_layers_right() {
-        let l = Layout::default();
+        let mut l = Layout::default();
+        // The artwork editor.
+        l.set_hidden(&[PanelId::TemplateSettings, PanelId::TemplateCheck]);
         assert_eq!(
             l.docked(Side::Left),
             [
@@ -1211,13 +1225,47 @@ mod tests {
                 PanelId::Page,
                 PanelId::View,
                 PanelId::Print,
+                PanelId::ColorsInUse,
                 PanelId::Variables,
-                PanelId::ColorsInUse
             ]
         );
         assert_eq!(
             l.docked(Side::Right),
             [PanelId::Layers, PanelId::Properties]
+        );
+        // The template editor.
+        let editing = [
+            PanelId::Template,
+            PanelId::Page,
+            PanelId::View,
+            PanelId::Print,
+            PanelId::ColorsInUse,
+        ];
+        l.set_hidden(&editing);
+        assert_eq!(
+            l.docked(Side::Left),
+            [
+                PanelId::TemplateCheck,
+                PanelId::TemplateSettings,
+                PanelId::Variables,
+            ]
+        );
+        assert_eq!(
+            l.docked(Side::Right),
+            [PanelId::Layers, PanelId::Properties]
+        );
+        // Folded: those seldom needed at first.
+        let folded: Vec<PanelId> = (PanelId::ALL.into_iter())
+            .filter(|&id| l.is_folded(id))
+            .collect();
+        assert_eq!(
+            folded,
+            [
+                PanelId::TemplateSettings,
+                PanelId::View,
+                PanelId::Print,
+                PanelId::ColorsInUse,
+            ]
         );
     }
 
@@ -1313,6 +1361,8 @@ mod tests {
         let json = serde_json::to_string(&l).unwrap();
         let mut back: Layout = serde_json::from_str(&json).unwrap();
         back.normalize();
+        // As the artwork editor shows it.
+        back.set_hidden(&[PanelId::TemplateSettings, PanelId::TemplateCheck]);
         assert_eq!(back.docked(Side::Left)[0], PanelId::Properties);
         // A layout saved before a panel existed gets it in its default place.
         back.entries.retain(|e| e.id != PanelId::ColorsInUse);
@@ -1322,8 +1372,14 @@ mod tests {
         let old = json.replacen("\"Template\"", "\"Controller\"", 1);
         let mut old: Layout = serde_json::from_str(&old).unwrap();
         old.normalize();
+        old.set_hidden(&[PanelId::TemplateSettings, PanelId::TemplateCheck]);
         assert!(old.entries.iter().all(|e| e.id != PanelId::Removed));
-        assert_eq!(old.docked(Side::Left)[0], PanelId::Properties);
+        // Template added back below the panel before it in the default layout (Template
+        // properties, hidden here), so above Properties.
+        assert_eq!(
+            old.docked(Side::Left)[..2],
+            [PanelId::Template, PanelId::Properties]
+        );
         assert_eq!(old.entries.len(), PanelId::ALL.len(), "Template added back");
         assert_eq!(back.place(PanelId::ColorsInUse), Place::Docked(Side::Left));
         // A new panel goes below the one before it in the default layout.
@@ -1675,14 +1731,14 @@ mod tests {
         h.drag(from, to);
         assert_eq!(
             h.layout.docked(Side::Left),
-            [Template, Print, Page, View, Variables, ColorsInUse]
+            [Template, Print, Page, View, ColorsInUse, Variables]
         );
         // Template, below the last panel: at the bottom.
-        let (from, to) = (h.title(Template), h.title(ColorsInUse) + vec2(0.0, 30.0));
+        let (from, to) = (h.title(Template), h.title(Variables) + vec2(0.0, 30.0));
         h.drag(from, to);
         assert_eq!(
             h.layout.docked(Side::Left),
-            [Print, Page, View, Variables, ColorsInUse, Template]
+            [Print, Page, View, ColorsInUse, Variables, Template]
         );
         // Properties, onto Layers' title: above it.
         let (from, to) = (h.title(Properties), h.title(Layers));

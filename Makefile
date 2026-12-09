@@ -217,14 +217,15 @@ $(VERSION_STEPS): version-bump-%:
 version-bump:
 	sh scripts/version.sh bump $(APP) $(if $(SDK),--sdk $(SDK))
 
-# The app looks for templates/ next to the executable, so ship them together.
+# The app looks for templates/ (and tour/, the guided tour's sample) next to the
+# executable, so ship them together.
 dist: dist-linux dist-windows
 
 dist-linux: linux-portable python-linux
 	rm -rf $(DIST)/$(APP)-linux
 	mkdir -p $(DIST)/$(APP)-linux
 	cp $(LINUX_BIN) $(DIST)/$(APP)-linux/
-	cp -r templates $(DIST)/$(APP)-linux/
+	cp -r templates tour $(DIST)/$(APP)-linux/
 	cp -r target/python-linux $(DIST)/$(APP)-linux/python
 	rm $(DIST)/$(APP)-linux/python/.version
 	# For desktop menus: see docs/building.md.
@@ -248,7 +249,7 @@ dist-windows: windows python-embed
 	rm -rf $(DIST)/$(APP)-windows
 	mkdir -p $(DIST)/$(APP)-windows
 	cp $(WINDOWS_BIN) $(DIST)/$(APP)-windows/
-	cp -r templates $(DIST)/$(APP)-windows/
+	cp -r templates tour $(DIST)/$(APP)-windows/
 	cp -r target/python-embed $(DIST)/$(APP)-windows/python
 	rm $(DIST)/$(APP)-windows/python/.version
 	rm -f $(DIST)/$(APP)-windows.zip $(DIST)/$(APP)-*-windows.zip

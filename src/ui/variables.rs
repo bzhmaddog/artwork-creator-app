@@ -120,13 +120,21 @@ fn formula_field<'a>(
         rect.right_bottom(),
     )
     .shrink(2.0);
-    let fx = ui.interact(fx_rect, formula_id.with("fx"), egui::Sense::click());
+    // It takes the drags there too, so the number under it isn't dragged; a hand says it
+    // can be clicked, rather than the number's arrows.
+    let fx = ui.interact(
+        fx_rect,
+        formula_id.with("fx"),
+        egui::Sense::click_and_drag(),
+    );
     let hint = match &link {
         Link::None => tr!("LINK_VARIABLE_HINT").to_owned(),
         Link::Linked(_) => tr!("CHANGE_VARIABLE_LINK_HINT").to_owned(),
         Link::Broken(hint) => hint.clone(),
     };
-    let fx = fx.on_hover_text(hint);
+    let fx = fx
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint);
     if ui.is_rect_visible(fx_rect) {
         let painter = ui.painter();
         // Linked, a filled badge in the link color (the warning color when broken), so
@@ -137,25 +145,23 @@ fn formula_field<'a>(
             Link::Broken(_) => Some(ui.visuals().warn_fg_color),
         };
         let color = match badge {
+            // Hovered, lighter.
             Some(fill) => {
                 let fill = if fx.hovered() {
-                    fill.gamma_multiply(0.8)
+                    fill.lerp_to_gamma(egui::Color32::WHITE, 0.25)
                 } else {
                     fill
                 };
                 painter.rect_filled(fx_rect, crate::ui::tokens::RADIUS, fill);
                 ui.visuals().extreme_bg_color
             }
-            None => {
-                if fx.hovered() {
-                    painter.rect_filled(
-                        fx_rect,
-                        crate::ui::tokens::RADIUS,
-                        ui.visuals().widgets.hovered.weak_bg_fill,
-                    );
-                }
-                ui.visuals().weak_text_color()
+            // Hovered, as a button is: its hovered fill and text.
+            None if fx.hovered() => {
+                let hovered = &ui.visuals().widgets.hovered;
+                painter.rect_filled(fx_rect, crate::ui::tokens::RADIUS, hovered.bg_fill);
+                hovered.fg_stroke.color
             }
+            None => ui.visuals().weak_text_color(),
         };
         let mut font = egui::TextStyle::Small.resolve(ui.style());
         font.size *= 1.1;
@@ -1125,6 +1131,52 @@ mod tests {
             "the field keeps its link, broken"
         );
         assert!(ctx.data(|d| d.get_temp::<String>(confirm_id)).is_none());
+    }
+
+    #[test]
+    fn the_fx_button_shows_a_hand_and_lights_up_under_the_pointer() {
+        let ctx = egui::Context::default();
+        let doc = Document {
+            variables: vars(),
+            ..Default::default()
+        };
+        let mut bindings = Bindings::new();
+        let mut x = 1.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut field_rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(input, |ui| {
+                publish(ui.ctx(), &doc);
+                field_rect = field(ui, &mut bindings, Field::X, &mut x, |d| d).rect;
+            });
+            out.textures_delta.clear();
+            // The fx text's color, to tell it lit up.
+            let fx_color = (out.shapes.iter()).find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "fx" => {
+                    Some(t.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            (field_rect, out.platform_output.cursor_icon, fx_color)
+        };
+        let (rect, _, idle) = frame(Vec::new());
+        let fx = egui::pos2(rect.right() - rect.height() / 2.0, rect.center().y);
+        frame(vec![egui::Event::PointerMoved(fx)]);
+        let (_, cursor, hovered) = frame(vec![]);
+        assert_eq!(cursor, egui::CursorIcon::PointingHand);
+        assert_ne!(hovered, idle, "lit up");
+        // The number, left of it: the field's own cursor.
+        let number = egui::pos2(rect.left() + 10.0, rect.center().y);
+        frame(vec![egui::Event::PointerMoved(number)]);
+        let (_, cursor, _) = frame(vec![]);
+        assert_ne!(cursor, egui::CursorIcon::PointingHand);
     }
 
     #[test]

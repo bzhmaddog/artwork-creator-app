@@ -128,6 +128,11 @@ pub enum Outcome {
 impl Manager {
     /// The window, with the repositories' lists of `catalog` if given (already downloaded
     /// at startup), else downloading them.
+    /// Shows its Available tab: opened by the guided tour, to present it.
+    pub fn open_available(&mut self) {
+        self.tab = Tab::Available;
+    }
+
     pub fn new(catalog: Option<Catalog>) -> Self {
         let mut m = Self::with(registry().files(), Settings::read());
         m.pip = python::pip().is_some();
@@ -240,7 +245,8 @@ impl Manager {
             ui.separator();
             let (min, max) = BODY_HEIGHT.into_inner();
             let body = (ctx.content_rect().height() * BODY_SHARE).clamp(min, max);
-            ui.allocate_ui(egui::vec2(WINDOW_WIDTH, body), |ui| {
+            let on_available = self.tab == Tab::Available;
+            let shown = ui.allocate_ui(egui::vec2(WINDOW_WIDTH, body), |ui| {
                 ui.set_min_size(egui::vec2(WINDOW_WIDTH, body));
                 if self.tab == Tab::Available {
                     self.available(ui);
@@ -264,6 +270,11 @@ impl Manager {
                         .show(ui, |ui| error = self.list(ui).err());
                 }
             });
+            // The guided tour's step about the Available tab points at it.
+            if on_available {
+                let anchor = crate::ui::tour::Anchor::AvailablePlugins;
+                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
+            }
             if let Some((plugin, e)) = &self.install_error {
                 ui.add_space(4.0);
                 callout(
@@ -1396,6 +1407,15 @@ fn status(ui: &mut Ui, status: &Status) {
     let r = ui.weak(text);
     if let Status::Failed(e) = status {
         r.on_hover_text(e);
+    }
+}
+
+// After the code the translation check reads (it stops at the first test attribute).
+#[cfg(test)]
+impl Manager {
+    /// Whether it shows its Available tab.
+    pub fn on_available(&self) -> bool {
+        self.tab == Tab::Available
     }
 }
 

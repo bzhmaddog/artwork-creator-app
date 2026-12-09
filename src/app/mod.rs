@@ -198,6 +198,9 @@ pub struct ArtworkApp {
     job_prints: bool,
     /// The Print window is open.
     print_open: bool,
+    /// The Export or Print window was just opened: it is put in the middle of the window
+    /// when next drawn (see `output::output_window`).
+    output_opened: bool,
     /// Print was asked for: the system print dialog opens on the next frame, which has
     /// the window to put it over.
     #[cfg(windows)]
@@ -259,6 +262,9 @@ pub struct ArtworkApp {
     update_channel: version_check::Channel,
     /// The mouse wheel down raises values of sliders and angles (Edit > Preferences).
     reverse_wheel: bool,
+    /// The page sizes the lists offer, and Fit to trim line picks from (Edit >
+    /// Preferences).
+    page_presets: crate::document::PagePresets,
     /// Edit > Preferences, while open.
     preferences: Option<preferences::Preferences>,
     /// Looking for a newer version of the app, from the start (or a change of channel)
@@ -544,6 +550,9 @@ impl ArtworkApp {
         let reverse_wheel = storage
             .and_then(|s| eframe::get_value(s, crate::ui::slider::REVERSED_KEY))
             .unwrap_or(false);
+        let page_presets = storage
+            .and_then(|s| eframe::get_value(s, crate::document::PagePresets::STORAGE_KEY))
+            .unwrap_or_default();
         let mut toasts = crate::ui::toast::Toasts::default();
         if templates.is_empty() {
             toasts.push(Toast::new(
@@ -596,6 +605,7 @@ impl ArtworkApp {
             export_started: Instant::now(),
             job_prints: false,
             print_open: false,
+            output_opened: false,
             #[cfg(windows)]
             print_pending: false,
             #[cfg(not(windows))]
@@ -626,6 +636,7 @@ impl ArtworkApp {
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
             reverse_wheel,
+            page_presets,
             preferences: None,
             version_check,
             plugin_check,
@@ -889,6 +900,11 @@ impl eframe::App for ArtworkApp {
         );
         eframe::set_value(
             storage,
+            crate::document::PagePresets::STORAGE_KEY,
+            &self.page_presets,
+        );
+        eframe::set_value(
+            storage,
             preferences::DWG_CONVERTER_KEY,
             &crate::template::dwg::chosen(),
         );
@@ -925,6 +941,7 @@ impl eframe::App for ArtworkApp {
         }
         let ctx = ui.ctx().clone();
         crate::ui::slider::set_reversed(&ctx, self.reverse_wheel);
+        self.page_presets.set(&ctx);
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
         // its, not the bars' on the canvas.
         let typing = ctx.egui_wants_keyboard_input();
@@ -993,7 +1010,7 @@ impl eframe::App for ArtworkApp {
         });
         tour::mark(&ctx, Anchor::MenuBar, menus.response.rect);
         if self.editing.is_some() {
-            let bar = egui::Panel::top("template_bar")
+            egui::Panel::top("template_bar")
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     if locked {
@@ -1001,7 +1018,6 @@ impl eframe::App for ArtworkApp {
                     }
                     self.template_bar(ui)
                 });
-            tour::mark(&ctx, Anchor::TemplateBar, bar.response.rect);
         }
         let status = egui::Panel::bottom("status")
             .show(ui, |ui| self.status_bar(ui, &elements))
@@ -1093,7 +1109,6 @@ impl eframe::App for ArtworkApp {
             );
         });
         tour::mark(&ctx, Anchor::Canvas, canvas.response.rect);
-        tour::mark(&ctx, Anchor::CanvasTools, self.canvas.bar_rect());
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
         self.panels.drag_overlay(&ctx);
 

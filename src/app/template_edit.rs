@@ -783,8 +783,8 @@ impl ArtworkApp {
     }
 
     /// Starts a new template, without elements (the outline is added with the Elements
-    /// panel's Outline button), named in the Template properties panel, opened with its
-    /// name field in hand.
+    /// panel's Outline button), named in the Template properties panel, opened and
+    /// unfolded with its name field in hand. The first time, the template tour starts with it.
     pub(super) fn new_template(&mut self) {
         let config = template::TemplateConfig {
             version: Some(template::FIRST_VERSION.to_owned()),
@@ -798,7 +798,9 @@ impl ArtworkApp {
         );
         if let Some(editing) = &mut self.editing {
             editing.name_first = true;
-            self.panels.set_open(PanelId::TemplateSettings, true);
+            // Opened and unfolded: its name field has the focus.
+            self.panels.reveal(PanelId::TemplateSettings);
+            self.tour_after_new_template();
         }
     }
 
@@ -1676,6 +1678,14 @@ impl ArtworkApp {
                 let key = skip_key.as_ref();
                 (act, hovered) = choice_bar(ui, choice, step, n, pick, reshaping, key);
             });
+        // The template tour's step about the choices points here, raised above its shade.
+        let r = &shown.response;
+        crate::ui::tour::mark_on(
+            ctx,
+            crate::ui::tour::Anchor::DetectChoices,
+            r.rect,
+            r.layer_id,
+        );
         // Skipped with the Delete command: as with Skip.
         if std::mem::take(&mut p.skip) && act.is_none() && p.reshaping.is_empty() {
             p.picks[step] = None;
@@ -2288,12 +2298,14 @@ impl ArtworkApp {
         }
     }
 
-    /// Opens the dialog to choose the reference of the template being edited.
+    /// Opens the dialog to choose the reference of the template being edited; during the
+    /// template tour's step choosing it, in the folder of the tour's sample, offering it.
     pub(super) fn pick_template_reference(&mut self, ctx: &egui::Context) {
         if self.editing.is_none() {
             return;
         }
-        self.request_file(
+        let sample = self.tour_sample_offered();
+        self.request_file_offering(
             ctx,
             Request {
                 purpose: Purpose::TemplateReference,
@@ -2303,6 +2315,7 @@ impl ArtworkApp {
                 filters: with_dwg_if_readable(REFERENCE_FILTERS, REFERENCE_FILTERS_WITH_DWG),
                 default_name: String::new(),
             },
+            sample.as_deref(),
         );
     }
 
@@ -2462,7 +2475,7 @@ pub(super) enum ChoiceAct {
 }
 
 /// The bar of **Detect shapes**' choices: choice `step` of `n` (one shape), its fits
-/// (`pick` the one picked), Next (Add the shapes for the last), Skip (`pick` then
+/// (`pick` the one picked), Next (Finish for the last, adding the shapes), Skip (`pick` then
 /// `None`, and on to the next, in one click; its shortcut `skip_key`, the Delete
 /// command's; not while `reshaping` the template's polygons), Back and Cancel. Returns
 /// what was clicked and the fit under the pointer.
@@ -4252,7 +4265,7 @@ mod tests {
         assert!(has("A hole"));
         assert!(has("Rounded rectangle 3.6 × 3.8 mm, corners 1.8 mm"));
         assert!(has("Circle Ø3.7 mm"));
-        assert!(has("Next") && has("Back") && !has("Add the shapes"));
+        assert!(has("Next") && has("Back") && !has("Finish"));
         let at = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1 + egui::vec2(4.0, 6.0);
         let click = |ctx: &egui::Context, p: egui::Pos2, pick: &mut Option<usize>| {
             let mut got = (None, None);
@@ -4289,9 +4302,9 @@ mod tests {
             click(&ctx, at("Cancel"), &mut pick).0,
             Some(ChoiceAct::Cancel)
         );
-        // The last choice adds the shapes.
+        // The last choice finishes: it adds the shapes.
         let (_, _, texts) = run_bar(&ctx, 3, &mut pick, vec![]);
-        assert!(texts.iter().any(|(s, _)| s == "Add the shapes"));
+        assert!(texts.iter().any(|(s, _)| s == "Finish"), "{texts:?}");
     }
 
     #[test]

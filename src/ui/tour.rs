@@ -1,14 +1,16 @@
-//! The guided tours: a card that goes through the main parts of the window one at a
-//! time, each outlined where it is, with Back, Next and End tour. One tour for the
-//! artwork editor, one for the template editor, each taken by itself the first time
-//! that editor is shown (see [Seen]) and again from Help > Guided tour.
+//! The guided tours: a card that goes through a first piece of work one step at a time,
+//! each step outlining what to use where it is, with Back, Next (Skip for a step that
+//! asks something, which goes on by itself once done) and End tour. The artwork editor's
+//! tour is taken by itself the first time the app is used (see [Seen]); its last card
+//! offers the template tour, which otherwise starts by itself the first time a new
+//! template is made. Help > Guided tour takes the tour of the editor shown again.
 //!
 //! The rest of the window is shaded and can't be clicked meanwhile; what a step is about
-//! stays clear and usable, so it can be tried at once, and so do the menus, dialogs and
+//! stays clear and usable, so it can be done at once, and so do the menus, dialogs and
 //! toasts, above the shade. The app opens and unfolds a panel a step is about (see
-//! [Running::panel]). The parts of the window say where they were drawn each frame
-//! ([mark]); a step whose part isn't in the window (a panel in a window of its own)
-//! shows its card in the middle of the window, over the shade.
+//! [Running::panel]) and the menu of a menu entry. The parts of the window say where they
+//! were drawn each frame ([mark]); a step whose part isn't in the window (a panel in a
+//! window of its own) shows its card in the middle of the window, over the shade.
 
 use std::collections::HashMap;
 
@@ -44,11 +46,7 @@ const SHADE: Color32 = Color32::from_black_alpha(170);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Anchor {
     MenuBar,
-    /// The bar saying which template is edited, with Back to project.
-    TemplateBar,
     Canvas,
-    /// The tool bar at the canvas' top left.
-    CanvasTools,
     /// The toolbar of the Layers (Elements) panel.
     LayerTools,
     /// A docked or floating panel.
@@ -66,14 +64,37 @@ pub enum Anchor {
     /// The Size row of Properties (its label and fields), scrolled into view for the
     /// step; the Properties panel while it isn't drawn.
     SizeField,
-    /// A command's entry in the File menu, which the tour opens for it; the menu bar
-    /// while the menu isn't drawn.
+    /// A command's entry in a menu, which the tour opens for it (File, or Tools >
+    /// Templates for New template); the menu bar while the menu isn't drawn.
     MenuEntry(Command),
+    /// The Name and Description fields of Template properties, scrolled into view.
+    TemplateName,
+    /// **Choose...** in the Reference section of Template properties, scrolled into view.
+    ChooseReference,
+    /// **Detect shapes** in the Elements toolbar.
+    DetectShapes,
+    /// The bar at the bottom of the canvas where Detect shapes asks which fits to use.
+    DetectChoices,
+    /// **Fit to trim line**, right of the page rows of Template properties.
+    FitPage,
+    /// The Available tab of the template manager, in its window.
+    AvailableTemplates,
+    /// The Available tab of the plugin manager, in its window.
+    AvailablePlugins,
 }
 
-/// Which editor a tour shows.
+/// Which tour it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tour {
+    /// The artwork editor's: a first artwork made step by step.
+    Artwork,
+    /// A first template made from a sample reference.
+    Template,
+}
+
+/// Which editor a step is shown in: the tour ends when the editor shown isn't the step's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Editor {
     Artwork,
     Template,
 }
@@ -117,6 +138,37 @@ pub fn is_tour_template(entry: &crate::template::TemplateEntry) -> bool {
     entry.id == TEMPLATE_ID && entry.origin == crate::template::Origin::Provided
 }
 
+/// The name and the description the template tour asks for, in the language in use.
+pub fn asked_name() -> (&'static str, &'static str) {
+    (
+        tr!("TOUR_TEMPLATE_NAME_VALUE"),
+        tr!("TOUR_TEMPLATE_DESCRIPTION_VALUE"),
+    )
+}
+
+/// A step's text, with the name and description to type in "Name it".
+fn card_text(step: &Step) -> String {
+    let text = translate(step.text);
+    if step.goal != Some(Goal::Named) {
+        return text.to_owned();
+    }
+    let (name, description) = asked_name();
+    crate::i18n::fill(text, &[("name", &name), ("description", &description)])
+}
+
+/// The folder the app ships the template tour's sample in (see [sample_reference]).
+pub const SAMPLE_DIR: &str = "tour";
+/// The template tour's sample reference: a scan of a fight stick panel, at 10 px per mm.
+pub const SAMPLE_FILE: &str = "detect_panel_generic.png";
+
+/// The template tour's sample reference, shipped with the app (in [SAMPLE_DIR], found as
+/// the provided templates are); `None` when it is missing.
+pub fn sample_reference() -> Option<std::path::PathBuf> {
+    crate::shipped_dir(SAMPLE_DIR)
+        .map(|d| d.join(SAMPLE_FILE))
+        .filter(|p| p.is_file())
+}
+
 /// What a step asks the user to do; the app tells when it's done (see
 /// [Running::goal]), and the tour goes on by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,39 +192,96 @@ pub enum Goal {
     Saved,
     /// A PDF was exported.
     ExportedPdf,
+    /// The template editor is open on a new template, not saved yet.
+    NewTemplate,
+    /// The template has the name and the description the step asks for
+    /// ([asked_name]), case and surrounding spaces aside.
+    Named,
+    /// The template has a reference.
+    Reference,
+    /// Detect shapes is over: its shapes added, or its choices asked.
+    Detected,
+    /// No detection running or waiting for choices, and a trim line.
+    ShapesAdded,
+    /// The page is the smallest one the trim line fits on, in the orientation it fits in.
+    PageFits,
+    /// The template is saved, with no changes left.
+    TemplateSaved,
+    /// The template manager is open (on its Available tab, during the tour).
+    TemplateManagerOpen,
+    /// The template manager is closed.
+    TemplateManagerClosed,
+    /// The plugin manager is open (on its Available tab, during the tour).
+    PluginManagerOpen,
+    /// The plugin manager is closed.
+    PluginManagerClosed,
+}
+
+/// What a step's card has besides Next, Back and End tour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extra {
+    None,
+    /// A question in place of Finish: take the template tour, or not now.
+    OfferTemplateTour,
+    /// Shown only when asked for (the choices of Detect shapes, a manager's window the step
+    /// before opened): its goal is already met otherwise, and Back passes it by.
+    WhenAsked,
+    /// Shown only when the tour starts at it (the template tour's intro, when it starts in
+    /// the template editor): passed by otherwise, and not counted.
+    OnlyAtStart,
 }
 
 /// A step: what it is about (`None`: the window as a whole), what it asks the user to
 /// do, if anything, and what its card says.
 struct Step {
+    editor: Editor,
     anchor: Option<Anchor>,
     goal: Option<Goal>,
     title: &'static str,
     text: &'static str,
+    extra: Extra,
 }
 
-/// A step that only shows and tells.
+/// A step of the artwork editor that only shows and tells.
 const fn step(anchor: Option<Anchor>, title: &'static str, text: &'static str) -> Step {
     Step {
+        editor: Editor::Artwork,
         anchor,
         goal: None,
         title,
         text,
+        extra: Extra::None,
     }
 }
 
-/// A step that asks the user to do `goal` with what `anchor` is.
+/// A step of the artwork editor that asks the user to do `goal` with what `anchor` is.
 const fn task(anchor: Anchor, goal: Goal, title: &'static str, text: &'static str) -> Step {
     Step {
+        editor: Editor::Artwork,
         anchor: Some(anchor),
         goal: Some(goal),
         title,
         text,
+        extra: Extra::None,
+    }
+}
+
+impl Step {
+    /// The same step, in the template editor.
+    const fn in_template(mut self) -> Self {
+        self.editor = Editor::Template;
+        self
+    }
+
+    /// The same step, with `extra` on its card.
+    const fn with(mut self, extra: Extra) -> Self {
+        self.extra = extra;
+        self
     }
 }
 
 /// The artwork editor's tour: a first artwork made step by step, on the template
-/// provided for it ([TEMPLATE_ID]).
+/// provided for it ([TEMPLATE_ID]); its last card offers the template tour.
 const ARTWORK: &[Step] = &[
     step(
         None,
@@ -233,56 +342,124 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_EXPORT_PDF_TITLE"),
         tr_noop!("TOUR_EXPORT_PDF"),
     ),
-    step(None, tr_noop!("TOUR_DONE_TITLE"), tr_noop!("TOUR_DONE")),
-];
-
-/// The template editor's tour.
-const TEMPLATE: &[Step] = &[
+    task(
+        Anchor::MenuEntry(Command::ManageTemplates),
+        Goal::TemplateManagerOpen,
+        tr_noop!("TOUR_MANAGE_TEMPLATES_TITLE"),
+        tr_noop!("TOUR_MANAGE_TEMPLATES"),
+    ),
+    // Shown while the window the step before opened is: Back passes it by.
+    task(
+        Anchor::AvailableTemplates,
+        Goal::TemplateManagerClosed,
+        tr_noop!("TOUR_AVAILABLE_TEMPLATES_TITLE"),
+        tr_noop!("TOUR_AVAILABLE_TEMPLATES"),
+    )
+    .with(Extra::WhenAsked),
+    task(
+        Anchor::MenuEntry(Command::ManagePlugins),
+        Goal::PluginManagerOpen,
+        tr_noop!("TOUR_MANAGE_PLUGINS_TITLE"),
+        tr_noop!("TOUR_MANAGE_PLUGINS"),
+    ),
+    task(
+        Anchor::AvailablePlugins,
+        Goal::PluginManagerClosed,
+        tr_noop!("TOUR_AVAILABLE_PLUGINS_TITLE"),
+        tr_noop!("TOUR_AVAILABLE_PLUGINS"),
+    )
+    .with(Extra::WhenAsked),
     step(
         None,
-        tr_noop!("TOUR_TEMPLATE_EDITOR_TITLE"),
-        tr_noop!("TOUR_TEMPLATE_EDITOR"),
+        tr_noop!("TOUR_OFFER_TEMPLATE_TITLE"),
+        tr_noop!("TOUR_OFFER_TEMPLATE"),
+    )
+    .with(Extra::OfferTemplateTour),
+];
+
+/// The template tour: a first template made from the sample reference. Its first step,
+/// in the artwork editor, is taken only from the artwork tour's offer.
+const TEMPLATE: &[Step] = &[
+    task(
+        Anchor::MenuEntry(Command::NewTemplate),
+        Goal::NewTemplate,
+        tr_noop!("TOUR_NEW_TEMPLATE_TITLE"),
+        tr_noop!("TOUR_NEW_TEMPLATE"),
     ),
     step(
-        Some(Anchor::TemplateBar),
-        tr_noop!("TOUR_TEMPLATE_BAR_TITLE"),
-        tr_noop!("TOUR_TEMPLATE_BAR"),
-    ),
-    step(
-        Some(Anchor::Panel(PanelId::TemplateSettings)),
-        tr_noop!("TOUR_TEMPLATE_PROPERTIES_TITLE"),
-        tr_noop!("TOUR_TEMPLATE_PROPERTIES"),
-    ),
-    step(
-        Some(Anchor::LayerTools),
-        tr_noop!("TOUR_ADD_ELEMENTS_TITLE"),
-        tr_noop!("TOUR_ADD_ELEMENTS"),
-    ),
+        None,
+        tr_noop!("TOUR_TEMPLATE_INTRO_TITLE"),
+        tr_noop!("TOUR_TEMPLATE_INTRO"),
+    )
+    .in_template()
+    .with(Extra::OnlyAtStart),
+    task(
+        Anchor::TemplateName,
+        Goal::Named,
+        tr_noop!("TOUR_TEMPLATE_NAME_TITLE"),
+        tr_noop!("TOUR_TEMPLATE_NAME"),
+    )
+    .in_template(),
+    task(
+        Anchor::ChooseReference,
+        Goal::Reference,
+        tr_noop!("TOUR_CHOOSE_REFERENCE_TITLE"),
+        tr_noop!("TOUR_CHOOSE_REFERENCE"),
+    )
+    .in_template(),
+    task(
+        Anchor::DetectShapes,
+        Goal::Detected,
+        tr_noop!("TOUR_DETECT_SHAPES_TITLE"),
+        tr_noop!("TOUR_DETECT_SHAPES"),
+    )
+    .in_template(),
+    task(
+        Anchor::DetectChoices,
+        Goal::ShapesAdded,
+        tr_noop!("TOUR_DETECT_CHOICES_TITLE"),
+        tr_noop!("TOUR_DETECT_CHOICES"),
+    )
+    .in_template()
+    .with(Extra::WhenAsked),
     step(
         Some(Anchor::Panel(PanelId::Layers)),
         tr_noop!("TOUR_ELEMENTS_TITLE"),
         tr_noop!("TOUR_ELEMENTS"),
-    ),
+    )
+    .in_template(),
     step(
-        Some(Anchor::Panel(PanelId::Properties)),
-        tr_noop!("TOUR_PROPERTIES_TITLE"),
-        tr_noop!("TOUR_SHAPE_PROPERTIES"),
-    ),
-    step(
-        Some(Anchor::CanvasTools),
-        tr_noop!("TOUR_TOOLS_TITLE"),
-        tr_noop!("TOUR_TEMPLATE_TOOLS"),
-    ),
+        Some(Anchor::Panel(PanelId::Variables)),
+        tr_noop!("TOUR_TEMPLATE_VARIABLES_TITLE"),
+        tr_noop!("TOUR_TEMPLATE_VARIABLES"),
+    )
+    .in_template(),
+    task(
+        Anchor::FitPage,
+        Goal::PageFits,
+        tr_noop!("TOUR_FIT_PAGE_TITLE"),
+        tr_noop!("TOUR_FIT_PAGE"),
+    )
+    .in_template(),
     step(
         Some(Anchor::Panel(PanelId::TemplateCheck)),
         tr_noop!("TOUR_CHECKLIST_TITLE"),
         tr_noop!("TOUR_CHECKLIST"),
-    ),
-    step(
-        Some(Anchor::MenuEntry(Command::Save)),
+    )
+    .in_template(),
+    task(
+        Anchor::MenuEntry(Command::Save),
+        Goal::TemplateSaved,
         tr_noop!("TOUR_SAVE_TEMPLATE_TITLE"),
         tr_noop!("TOUR_SAVE_TEMPLATE"),
-    ),
+    )
+    .in_template(),
+    step(
+        None,
+        tr_noop!("TOUR_TEMPLATE_DONE_TITLE"),
+        tr_noop!("TOUR_TEMPLATE_DONE"),
+    )
+    .in_template(),
 ];
 
 impl Tour {
@@ -299,12 +476,31 @@ impl Tour {
 pub struct Running {
     tour: Tour,
     step: usize,
+    /// The step it started at: Back goes no further, and the steps are counted from it.
+    first: usize,
 }
 
 impl Running {
     /// `tour`, from its first step.
     pub fn new(tour: Tour) -> Self {
-        Self { tour, step: 0 }
+        Self::at(tour, 0)
+    }
+
+    /// `tour`, from its first step shown in `editor` (the template tour from its intro in
+    /// the template editor).
+    pub fn in_editor(tour: Tour, editor: Editor) -> Self {
+        let first = (tour.steps().iter())
+            .position(|s| s.editor == editor)
+            .unwrap_or(0);
+        Self::at(tour, first)
+    }
+
+    fn at(tour: Tour, step: usize) -> Self {
+        Self {
+            tour,
+            step,
+            first: step,
+        }
     }
 
     pub fn tour(self) -> Tour {
@@ -316,13 +512,18 @@ impl Running {
         self.step
     }
 
+    /// The editor the step is shown in.
+    pub fn editor(self) -> Option<Editor> {
+        Some(self.tour.steps().get(self.step)?.editor)
+    }
+
     /// What the step asks the user to do, if anything: once the app sees it done, it
     /// calls [Self::advance].
     pub fn goal(self) -> Option<Goal> {
         self.tour.steps().get(self.step)?.goal
     }
 
-    /// The File menu entry the step is about: the app opens the menu for it.
+    /// The menu entry the step is about: the app opens its menu for it.
     pub fn menu_entry(self) -> Option<Command> {
         match self.tour.steps().get(self.step)?.anchor? {
             Anchor::MenuEntry(command) => Some(command),
@@ -330,9 +531,38 @@ impl Running {
         }
     }
 
-    /// To the next step, the step's goal done. Not past the last.
+    /// Whether step `i` is part of this run: one shown only at the start is, only when
+    /// the tour started at it.
+    fn takes(self, i: usize) -> bool {
+        self.tour.steps()[i].extra != Extra::OnlyAtStart || i == self.first
+    }
+
+    /// To the next step of this run (see [Self::takes]), the step's goal done or skipped.
+    /// Not past the last.
     pub fn advance(&mut self) {
-        self.step = (self.step + 1).min(self.tour.steps().len() - 1);
+        let len = self.tour.steps().len();
+        if let Some(next) = (self.step + 1..len).find(|&i| self.takes(i)) {
+            self.step = next;
+        }
+    }
+
+    /// The step Back goes to: the one before, past those shown only when asked or not
+    /// part of this run, not before the first, nor in another editor.
+    fn back_to(self) -> Option<usize> {
+        let steps = self.tour.steps();
+        let editor = steps.get(self.step)?.editor;
+        let to = (self.first..self.step)
+            .rev()
+            .find(|&i| steps[i].extra != Extra::WhenAsked && self.takes(i))?;
+        (steps[to].editor == editor).then_some(to)
+    }
+
+    /// Where the step is in this run, from 1, and how many steps the run has.
+    fn position(self) -> (usize, usize) {
+        let len = self.tour.steps().len();
+        let n = (self.first..=self.step).filter(|&i| self.takes(i)).count();
+        let count = (self.first..len).filter(|&i| self.takes(i)).count();
+        (n, count)
     }
 
     /// The panel the step is about, or holding what it is about (the Layers panel for
@@ -340,10 +570,13 @@ impl Running {
     pub fn panel(self) -> Option<PanelId> {
         match self.tour.steps().get(self.step)?.anchor? {
             Anchor::Panel(id) => Some(id),
-            Anchor::LayerTools | Anchor::AddShape => Some(PanelId::Layers),
+            Anchor::LayerTools | Anchor::AddShape | Anchor::DetectShapes => Some(PanelId::Layers),
             Anchor::TemplatePicker => Some(PanelId::Template),
             Anchor::AddVariable | Anchor::VariableValue => Some(PanelId::Variables),
             Anchor::Effects | Anchor::SizeField => Some(PanelId::Properties),
+            Anchor::TemplateName | Anchor::ChooseReference | Anchor::FitPage => {
+                Some(PanelId::TemplateSettings)
+            }
             _ => None,
         }
     }
@@ -451,22 +684,44 @@ enum Clicked {
     Next,
     Back,
     End,
+    TakeTemplateTour,
+}
+
+/// What the app tells [show] about the frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Situation {
+    /// A window of the app's is open (Export, a file browser...) or a dialog: the card
+    /// steps aside, the tour going on.
+    pub hidden: bool,
+    /// What the step is about meanwhile, in place of its own (the canvas, while Detect
+    /// shapes runs).
+    pub instead: Option<Anchor>,
+}
+
+/// What came of [show].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The tour goes on.
+    Going,
+    /// Finished or ended.
+    Over,
+    /// The artwork tour's last card answered: take the template tour now.
+    TakeTemplateTour,
 }
 
 /// The card of `running`'s step, over what the step is about, which it outlines.
-/// Called once the window's parts are drawn, so they say where they are. False once the
-/// tour is over: finished or ended. Hidden, the tour going on, while a modal dialog is
-/// open, or when `hidden` (a window of the app's is: Export, a file browser...).
-pub fn show(ctx: &Context, running: &mut Running, hidden: bool) -> bool {
-    if hidden || ctx.memory(|m| m.top_modal_layer()).is_some() {
-        return true;
+/// Called once the window's parts are drawn, so they say where they are. Hidden, the
+/// tour going on, as `situation` says.
+pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outcome {
+    if situation.hidden {
+        return Outcome::Going;
     }
     let steps = running.tour.steps();
     let Some(step) = steps.get(running.step) else {
-        return false;
+        return Outcome::Over;
     };
     set_current(ctx, *running, step.anchor);
-    let drawn = step.anchor.and_then(|a| {
+    let drawn = situation.instead.or(step.anchor).and_then(|a| {
         drawn(ctx, a).or_else(|| match a {
             Anchor::MenuEntry(_) => drawn(ctx, Anchor::MenuBar),
             // A control not drawn: its panel (the panel is opened for the step).
@@ -475,14 +730,24 @@ pub fn show(ctx: &Context, running: &mut Running, hidden: bool) -> bool {
             Anchor::AddVariable | Anchor::VariableValue => {
                 drawn(ctx, Anchor::Panel(PanelId::Variables))
             }
-            Anchor::AddShape => drawn(ctx, Anchor::LayerTools),
+            Anchor::AddShape | Anchor::DetectShapes => drawn(ctx, Anchor::LayerTools),
+            Anchor::TemplateName | Anchor::ChooseReference | Anchor::FitPage => {
+                drawn(ctx, Anchor::Panel(PanelId::TemplateSettings))
+            }
+            Anchor::DetectChoices => drawn(ctx, Anchor::Canvas),
             _ => None,
         })
     });
     let layer = drawn.and_then(|(_, layer)| layer);
     // With room around what it shows, clear of the shade too, as far as the window goes.
     let target = drawn.map(|(rect, _)| rect.expand(PADDING).intersect(ctx.content_rect()));
-    shade(ctx, target, layer);
+    // What the step is about, and the part of the window it is done in when larger.
+    let clear = situation.instead.or(step.anchor).and_then(work_area);
+    let hole = match (target, clear.and_then(|a| self::drawn(ctx, a))) {
+        (Some(t), Some((area, _))) => Some(t.union(area).intersect(ctx.content_rect())),
+        (t, _) => t,
+    };
+    shade(ctx, hole, layer);
     if let Some(rect) = target {
         outline(ctx, rect, layer);
     }
@@ -497,14 +762,14 @@ pub fn show(ctx: &Context, running: &mut Running, hidden: bool) -> bool {
     let last = running.step + 1 == steps.len();
     let mut clicked = None;
     let shown = egui::Area::new(id)
-        .order(Order::Foreground)
+        .order(above(ctx, layer))
         .fixed_pos(at)
         .show(ctx, |ui| {
             egui::Frame::window(ui.style())
                 .inner_margin(egui::Margin::same(DIALOG_MARGIN))
                 .show(ui, |ui| {
                     ui.set_width(WIDTH);
-                    clicked = card(ui, step, running.step, steps.len());
+                    clicked = card(ui, step, *running);
                 });
         });
     if let (Some(target), Some(side)) = (target, side) {
@@ -512,19 +777,48 @@ pub fn show(ctx: &Context, running: &mut Running, hidden: bool) -> bool {
         arrow(ctx, r.layer_id, r.rect, target, side);
     }
     match clicked {
-        Some(Clicked::Next) if last => return false,
-        Some(Clicked::Next) => running.step += 1,
-        Some(Clicked::Back) => running.step = running.step.saturating_sub(1),
-        Some(Clicked::End) => return false,
+        Some(Clicked::Next) if last => return Outcome::Over,
+        Some(Clicked::Next) => running.advance(),
+        Some(Clicked::Back) => {
+            if let Some(to) = running.back_to() {
+                running.step = to;
+            }
+        }
+        Some(Clicked::End) => return Outcome::Over,
+        Some(Clicked::TakeTemplateTour) => return Outcome::TakeTemplateTour,
         None => {}
     }
-    true
+    Outcome::Going
 }
 
-/// The card's contents: how far the tour is, the step's title and text, and its buttons.
-fn card(ui: &mut egui::Ui, step: &Step, index: usize, count: usize) -> Option<Clicked> {
+/// The order the card (and the outline) is drawn at over `layer`, what the step is about
+/// when it floats: Foreground, over the menus' entries; over a modal window (a manager the
+/// step is about), Tooltip, as the window asks to be on top of Foreground every frame.
+/// Tooltip still takes clicks.
+fn above(ctx: &Context, layer: Option<LayerId>) -> Order {
+    let modal = ctx.memory(|m| m.top_modal_layer());
+    if layer.is_some() && modal == layer {
+        Order::Tooltip
+    } else {
+        Order::Foreground
+    }
+}
+
+/// The part of the window a step about `anchor` is done in, when larger than `anchor`:
+/// kept clear of the shade with it. The canvas for the choices of Detect shapes, whose
+/// shapes are shown there.
+fn work_area(anchor: Anchor) -> Option<Anchor> {
+    match anchor {
+        Anchor::DetectChoices => Some(Anchor::Canvas),
+        _ => None,
+    }
+}
+
+/// The card's contents: how far the tour is (counted from the step it started at), the
+/// step's title and text, and its buttons.
+fn card(ui: &mut egui::Ui, step: &Step, running: Running) -> Option<Clicked> {
     let mut clicked = None;
-    let n = index + 1;
+    let (n, count) = running.position();
     ui.label(
         RichText::new(tr!("TOUR_STEP", n = n, count = count))
             .small()
@@ -532,24 +826,45 @@ fn card(ui: &mut egui::Ui, step: &Step, index: usize, count: usize) -> Option<Cl
     );
     ui.label(RichText::new(translate(step.title)).strong().size(15.0));
     ui.add_space(2.0);
-    ui.add(Label::new(translate(step.text)).wrap());
+    ui.add(Label::new(card_text(step)).wrap());
     ui.add_space(10.0);
     let last = n == count;
+    // The step before a last card that only closes the tour (not a question): its button
+    // finishes the tour, there being nothing left to skip to, and it has no End tour.
+    let steps = running.tour.steps();
+    let finishes = n + 1 == count && steps.last().is_some_and(|s| s.extra == Extra::None);
+    let back = running.back_to().is_some();
     crate::app::dialog_button_row(ui, |ui| {
-        // A step asking for something goes on by itself once it's done: its button
-        // skips it.
-        let next = match (last, step.goal) {
-            (true, _) => tr!("TOUR_FINISH"),
-            (false, Some(_)) => tr!("TOUR_SKIP"),
-            (false, None) => tr!("TOUR_NEXT"),
-        };
-        if ui.button(next).clicked() {
-            clicked = Some(Clicked::Next);
+        if step.extra == Extra::OfferTemplateTour {
+            if ui.button(tr!("TOUR_TAKE_TEMPLATE_TOUR")).clicked() {
+                clicked = Some(Clicked::TakeTemplateTour);
+            }
+            if ui.button(tr!("TOUR_NOT_NOW")).clicked() {
+                clicked = Some(Clicked::End);
+            }
+        } else {
+            // A step asking for something goes on by itself once it's done: its button
+            // skips it.
+            // The last card closes the tour: OK.
+            let next = match (last, step.goal) {
+                (true, _) => tr!("OK"),
+                _ if finishes => tr!("TOUR_FINISH"),
+                (false, Some(_)) => tr!("TOUR_SKIP"),
+                (false, None) => tr!("TOUR_NEXT"),
+            };
+            if ui.button(next).clicked() {
+                clicked = Some(if finishes {
+                    Clicked::End
+                } else {
+                    Clicked::Next
+                });
+            }
         }
-        if index > 0 && ui.button(tr!("TOUR_BACK")).clicked() {
+        // Not from the last card: there is nothing left to go back for.
+        if back && !last && ui.button(tr!("TOUR_BACK")).clicked() {
             clicked = Some(Clicked::Back);
         }
-        if !last {
+        if !last && !finishes {
             crate::app::at_left_edge(ui, |ui| {
                 if ui.button(tr!("TOUR_END")).clicked() {
                     clicked = Some(Clicked::End);
@@ -606,7 +921,7 @@ fn around(screen: Rect, hole: Option<Rect>) -> Vec<Rect> {
 /// menu or a popup.
 fn outline(ctx: &Context, rect: Rect, layer: Option<LayerId>) {
     let order = match layer {
-        Some(l) if l.order == Order::Foreground => Order::Foreground,
+        Some(l) if l.order == Order::Foreground => above(ctx, layer),
         _ => Order::Middle,
     };
     let rect = rect.intersect(ctx.content_rect());
@@ -810,18 +1125,26 @@ mod tests {
 
     #[test]
     fn a_step_about_a_control_opens_its_panel() {
-        let at = |anchor| Running {
-            tour: Tour::Artwork,
-            step: ARTWORK
-                .iter()
-                .position(|s| s.anchor == Some(anchor))
-                .unwrap(),
+        let at = |anchor| {
+            let artwork = ARTWORK.iter().position(|s| s.anchor == Some(anchor));
+            match artwork {
+                Some(step) => Running::at(Tour::Artwork, step),
+                None => Running::at(Tour::Template, at_anchor(TEMPLATE, anchor)),
+            }
         };
         assert_eq!(at(Anchor::AddShape).panel(), Some(PanelId::Layers));
         assert_eq!(at(Anchor::AddVariable).panel(), Some(PanelId::Variables));
         assert_eq!(at(Anchor::TemplatePicker).panel(), Some(PanelId::Template));
         assert_eq!(at(Anchor::SizeField).panel(), Some(PanelId::Properties));
         assert_eq!(at(Anchor::Canvas).panel(), None);
+        assert_eq!(at(Anchor::DetectShapes).panel(), Some(PanelId::Layers));
+        for anchor in [
+            Anchor::TemplateName,
+            Anchor::ChooseReference,
+            Anchor::FitPage,
+        ] {
+            assert_eq!(at(anchor).panel(), Some(PanelId::TemplateSettings));
+        }
     }
 
     #[test]
@@ -833,9 +1156,15 @@ mod tests {
         }
     }
 
+    /// The step of `steps` about `anchor`.
+    fn at_anchor(steps: &[Step], anchor: Anchor) -> usize {
+        steps.iter().position(|s| s.anchor == Some(anchor)).unwrap()
+    }
+
     /// Clicks the button `text` of the card shown for `running`.
-    fn click(ctx: &Context, running: &mut Running, text: &str) -> bool {
-        let mut on = true;
+    fn click(ctx: &Context, running: &mut Running, text: &str) -> Outcome {
+        let situation = &Situation::default();
+        let mut on = Outcome::Going;
         let mut run = |events: Vec<egui::Event>, running: &mut Running| {
             let input = egui::RawInput {
                 screen_rect: Some(SCREEN),
@@ -843,7 +1172,7 @@ mod tests {
                 ..Default::default()
             };
             let mut shapes = Vec::new();
-            let mut out = ctx.run_ui(input, |ui| on = show(ui.ctx(), running, false));
+            let mut out = ctx.run_ui(input, |ui| on = show(ui.ctx(), running, situation));
             out.textures_delta.clear();
             for c in out.shapes {
                 if let egui::Shape::Text(t) = c.shape {
@@ -890,7 +1219,8 @@ mod tests {
                     .inner_margin(egui::Margin::same(DIALOG_MARGIN))
                     .show(ui, |ui| {
                         ui.set_width(WIDTH);
-                        ui.vertical(|ui| card(ui, &ARTWORK[5], 5, ARTWORK.len()));
+                        let running = Running::at(Tour::Artwork, 5);
+                        ui.vertical(|ui| card(ui, &ARTWORK[5], running));
                     })
                     .response
                     .rect;
@@ -902,29 +1232,190 @@ mod tests {
     #[test]
     fn next_and_back_go_through_the_steps_and_end_tour_ends_it() {
         let ctx = Context::default();
-        let mut running = Running::new(Tour::Template);
-        assert!(click(&ctx, &mut running, tr!("TOUR_NEXT")));
-        assert!(click(&ctx, &mut running, tr!("TOUR_NEXT")));
+        let mut running = Running::new(Tour::Artwork);
+        assert_eq!(click(&ctx, &mut running, tr!("TOUR_NEXT")), Outcome::Going);
+        assert_eq!(click(&ctx, &mut running, tr!("TOUR_SKIP")), Outcome::Going);
         assert_eq!(running.step, 2);
-        assert!(click(&ctx, &mut running, tr!("TOUR_BACK")));
+        assert_eq!(click(&ctx, &mut running, tr!("TOUR_BACK")), Outcome::Going);
         assert_eq!(running.step, 1);
-        assert!(!click(&ctx, &mut running, tr!("TOUR_END")));
-        // The last step finishes it.
-        let mut running = Running {
-            tour: Tour::Template,
-            step: TEMPLATE.len() - 1,
+        assert_eq!(click(&ctx, &mut running, tr!("TOUR_END")), Outcome::Over);
+        // The template tour's last card closes it.
+        let mut running = Running::at(Tour::Template, TEMPLATE.len() - 1);
+        assert_eq!(click(&ctx, &mut running, tr!("OK")), Outcome::Over);
+    }
+
+    #[test]
+    fn the_step_before_the_last_card_finishes_the_tour() {
+        let ctx = Context::default();
+        // The texts of the card shown for `running`.
+        let texts = |running: &mut Running| {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(SCREEN),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    show(ui.ctx(), running, &Situation::default());
+                });
+                out.textures_delta.clear();
+                texts = (out.shapes.into_iter())
+                    .filter_map(|c| match c.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            texts
         };
-        assert!(!click(&ctx, &mut running, tr!("TOUR_FINISH")));
+        let has = |texts: &[String], key: &str| texts.iter().any(|t| t == translate(key));
+        let save = at_anchor(TEMPLATE, Anchor::MenuEntry(Command::Save));
+        assert_eq!(save, TEMPLATE.len() - 2, "the last card follows");
+        let mut running = Running::in_editor(Tour::Template, Editor::Template);
+        running.step = save;
+        let on_save = texts(&mut running);
+        assert!(has(&on_save, "TOUR_FINISH") && has(&on_save, "TOUR_BACK"));
+        assert!(!has(&on_save, "TOUR_SKIP") && !has(&on_save, "TOUR_END"));
+        assert_eq!(click(&ctx, &mut running, tr!("TOUR_FINISH")), Outcome::Over);
+        // The last card: OK alone, no Back.
+        let mut running = Running::in_editor(Tour::Template, Editor::Template);
+        running.step = TEMPLATE.len() - 1;
+        let last = texts(&mut running);
+        assert!(has(&last, "OK"), "{last:?}");
+        for key in ["TOUR_BACK", "TOUR_FINISH", "TOUR_END"] {
+            assert!(!has(&last, key), "{key} in {last:?}");
+        }
+        assert_eq!(click(&ctx, &mut running, tr!("OK")), Outcome::Over);
+        // The step before: Skip and End tour, as every other.
+        let mut running = Running::at(Tour::Template, save - 2);
+        let before = texts(&mut running);
+        assert!(has(&before, "TOUR_SKIP") && has(&before, "TOUR_END"));
+        // The artwork tour's last card is a question: the step before it keeps them too.
+        let mut running = Running::at(Tour::Artwork, ARTWORK.len() - 2);
+        let before_offer = texts(&mut running);
+        assert!(has(&before_offer, "TOUR_END"), "{before_offer:?}");
+    }
+
+    #[test]
+    fn the_artwork_tour_ends_offering_the_template_tour() {
+        let ctx = Context::default();
+        let last = ARTWORK.len() - 1;
+        let mut running = Running::at(Tour::Artwork, last);
+        let take = tr!("TOUR_TAKE_TEMPLATE_TOUR");
+        assert_eq!(click(&ctx, &mut running, take), Outcome::TakeTemplateTour);
+        assert_eq!(
+            click(&ctx, &mut running, tr!("TOUR_NOT_NOW")),
+            Outcome::Over
+        );
+    }
+
+    #[test]
+    fn the_template_tour_starts_in_the_template_editor_with_its_intro() {
+        let mut running = Running::in_editor(Tour::Template, Editor::Template);
+        assert_eq!(TEMPLATE[running.step].title, "TOUR_TEMPLATE_INTRO_TITLE");
+        assert_eq!(running.goal(), None);
+        // Counted from there, and no Back to the step in the artwork editor.
+        assert_eq!(running.position(), (1, TEMPLATE.len() - 1));
+        assert_eq!(running.back_to(), None);
+        running.advance();
+        assert_eq!(running.goal(), Some(Goal::Named));
+        assert_eq!(running.back_to(), Some(1), "back to the intro");
+        // From the artwork tour's offer: New template, then naming it, no intro.
+        let mut from_offer = Running::new(Tour::Template);
+        assert_eq!(from_offer.editor(), Some(Editor::Artwork));
+        assert_eq!(from_offer.menu_entry(), Some(Command::NewTemplate));
+        from_offer.advance();
+        assert_eq!(from_offer.goal(), Some(Goal::Named));
+        assert_eq!(from_offer.position(), (2, TEMPLATE.len() - 1));
+        assert_eq!(from_offer.back_to(), None, "not back to the other editor");
+        assert_eq!(Running::in_editor(Tour::Artwork, Editor::Artwork).step(), 0);
+    }
+
+    #[test]
+    fn back_passes_by_the_step_shown_only_when_asked() {
+        // The step after the choices of Detect shapes.
+        let elements = at_anchor(TEMPLATE, Anchor::Panel(PanelId::Layers));
+        assert_eq!(elements, at_anchor(TEMPLATE, Anchor::DetectChoices) + 1);
+        let mut running = Running::in_editor(Tour::Template, Editor::Template);
+        running.step = elements;
+        assert_eq!(
+            running.back_to(),
+            Some(at_anchor(TEMPLATE, Anchor::DetectShapes))
+        );
+    }
+
+    #[test]
+    fn the_canvas_stays_clear_while_detect_shapes_asks_for_the_fits() {
+        let ctx = Context::default();
+        let step = at_anchor(TEMPLATE, Anchor::DetectChoices);
+        let mut running = Running::at(Tour::Template, step);
+        let canvas = Rect::from_min_max(pos2(300.0, 30.0), pos2(900.0, 780.0));
+        let bar = Rect::from_min_max(pos2(450.0, 700.0), pos2(750.0, 764.0));
+        let frame = |running: &mut Running| {
+            let input = egui::RawInput {
+                screen_rect: Some(SCREEN),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx();
+                mark(ctx, Anchor::Canvas, canvas);
+                let layer = LayerId::new(Order::Middle, Id::unique("bar"));
+                mark_on(ctx, Anchor::DetectChoices, bar, layer);
+                assert_eq!(show(ctx, running, &Situation::default()), Outcome::Going);
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut running);
+        frame(&mut running);
+        // The shade around the canvas, none over it.
+        let shades: Vec<Rect> = (0..4)
+            .filter_map(|k| ctx.memory(|m| m.area_rect(Id::unique(("tour_shade", k)))))
+            .collect();
+        assert!(!shades.is_empty());
+        for shade in &shades {
+            assert!(
+                !shade.intersects(canvas.shrink(1.0)),
+                "{shade:?} over the canvas"
+            );
+        }
+        // The outline on the bar, not the whole canvas.
+        let outline = ctx
+            .memory(|m| m.area_rect(Id::unique("tour_outline")))
+            .unwrap();
+        assert!(outline.width() < canvas.width(), "{outline:?}");
+    }
+
+    #[test]
+    fn a_step_can_point_at_something_else_meanwhile() {
+        let ctx = Context::default();
+        let step = at_anchor(TEMPLATE, Anchor::DetectShapes);
+        let mut running = Running::at(Tour::Template, step);
+        let canvas = Rect::from_min_max(pos2(300.0, 30.0), pos2(900.0, 780.0));
+        let situation = Situation {
+            instead: Some(Anchor::Canvas),
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            mark(ui.ctx(), Anchor::Canvas, canvas);
+            assert_eq!(show(ui.ctx(), &mut running, &situation), Outcome::Going);
+        });
+        out.textures_delta.clear();
+        // The card inside the canvas, the canvas outlined.
+        let card = ctx
+            .memory(|m| m.area_rect(Id::unique("tour_card")))
+            .unwrap();
+        assert!(canvas.contains_rect(card), "{card:?}");
     }
 
     #[test]
     fn a_step_about_a_control_scrolls_to_it_outlines_it_and_points_at_it() {
         let ctx = Context::default();
         let effects = |s: &Step| s.anchor == Some(Anchor::Effects);
-        let mut running = Running {
-            tour: Tour::Artwork,
-            step: ARTWORK.iter().position(effects).unwrap(),
-        };
+        let mut running = Running::at(Tour::Artwork, ARTWORK.iter().position(effects).unwrap());
         // A long panel at the left, Effects far down it, out of sight at first.
         let frame = |running: &mut Running| {
             let input = egui::RawInput {
@@ -941,7 +1432,7 @@ mod tests {
                         at = r;
                     });
                 });
-                show(ui.ctx(), running, false);
+                show(ui.ctx(), running, &Situation::default());
             });
             out.textures_delta.clear();
             at
@@ -962,10 +1453,7 @@ mod tests {
     fn a_step_about_a_menu_entry_is_outlined_over_the_menu() {
         let ctx = Context::default();
         let save = |s: &Step| s.anchor == Some(Anchor::MenuEntry(Command::Save));
-        let mut running = Running {
-            tour: Tour::Artwork,
-            step: ARTWORK.iter().position(save).unwrap(),
-        };
+        let mut running = Running::at(Tour::Artwork, ARTWORK.iter().position(save).unwrap());
         let frame = |open: bool, running: &mut Running| {
             let input = egui::RawInput {
                 screen_rect: Some(SCREEN),
@@ -979,7 +1467,8 @@ mod tests {
                     let entry = Rect::from_min_size(pos2(0.0, 30.0), vec2(160.0, 20.0));
                     mark_on(ui.ctx(), Anchor::MenuEntry(Command::Save), entry, menu);
                 }
-                assert!(show(ui.ctx(), running, false));
+                let shown = show(ui.ctx(), running, &Situation::default());
+                assert_eq!(shown, Outcome::Going);
             });
             out.textures_delta.clear();
         };
@@ -990,7 +1479,13 @@ mod tests {
         assert!(ctx.memory(|m| m.layer_ids().any(|l| l == outline)));
         // Hidden while a window of the app's is open: shown again after.
         let input = egui::RawInput::default();
-        let _ = ctx.run_ui(input, |ui| assert!(show(ui.ctx(), &mut running, true)));
+        let hidden = Situation {
+            hidden: true,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            assert_eq!(show(ui.ctx(), &mut running, &hidden), Outcome::Going)
+        });
     }
 
     #[test]

@@ -21,12 +21,13 @@ const WIDTH: f32 = 460.0;
 const CHOICE_WIDTH: f32 = 260.0;
 
 /// The labels of the window's grid, which sizes its first column to the widest.
-const LABELS: [&str; 8] = [
+const LABELS: [&str; 9] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
     tr_noop!("PREFERENCES_UPDATE_CHANNEL"),
     tr_noop!("PREFERENCES_MOUSE_WHEEL"),
+    tr_noop!("PREFERENCES_PAGE_SIZES"),
     tr_noop!("PREFERENCES_KEYBOARD_SHORTCUTS"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
@@ -78,6 +79,8 @@ pub(super) struct Settings<'a> {
     pub channel: &'a mut version_check::Channel,
     /// The mouse wheel down raises values (see `ui::slider`).
     pub reverse_wheel: &'a mut bool,
+    /// The page sizes the lists offer, and Fit to trim line picks from.
+    pub page_presets: &'a mut crate::document::PagePresets,
     /// The Keyboard shortcuts command's key, shown in its button's tooltip.
     pub shortcuts_key: Option<&'a String>,
 }
@@ -115,6 +118,7 @@ impl ArtworkApp {
             autosave: &mut self.autosave.minutes,
             channel: &mut self.update_channel,
             reverse_wheel: &mut self.reverse_wheel,
+            page_presets: &mut self.page_presets,
             shortcuts_key: keys.get(&Command::KeyboardShortcuts),
         };
         let response =
@@ -260,6 +264,21 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             .changed()
         {
             crate::ui::slider::set_reversed(ui.ctx(), *settings.reverse_wheel);
+        }
+        ui.end_row();
+
+        ui.label(tr!("PREFERENCES_PAGE_SIZES"))
+            .on_hover_text(tr!("PAGE_SIZES_HINT"));
+        let all = crate::document::PagePresets::ALL;
+        if choice(
+            ui,
+            "page_sizes",
+            settings.page_presets,
+            &all,
+            |p| p.label(),
+            |_| None,
+        ) {
+            settings.page_presets.set(ui.ctx());
         }
         ui.end_row();
 
@@ -459,6 +478,7 @@ mod tests {
         autosave: u32,
         channel: version_check::Channel,
         reverse_wheel: bool,
+        page_presets: crate::document::PagePresets,
     }
 
     impl Values {
@@ -468,6 +488,7 @@ mod tests {
                 autosave: 2,
                 channel: version_check::Channel::Stable,
                 reverse_wheel: false,
+                page_presets: crate::document::PagePresets::Metric,
             }
         }
 
@@ -477,6 +498,7 @@ mod tests {
                 autosave: &mut self.autosave,
                 channel: &mut self.channel,
                 reverse_wheel: &mut self.reverse_wheel,
+                page_presets: &mut self.page_presets,
                 shortcuts_key: None,
             };
             body(ui, &mut settings, dwg)
@@ -508,6 +530,8 @@ mod tests {
             "English (US)",
             tr!("PREFERENCES_AUTOSAVE"),
             "Every 2 minutes",
+            tr!("PREFERENCES_PAGE_SIZES"),
+            tr!("PAGE_SIZES_METRIC"),
             tr!("PREFERENCES_KEYBOARD_SHORTCUTS"),
             tr!("PREFERENCES_DWG_CONVERTER"),
             "LibreDWG dwg2dxf (found automatically)",

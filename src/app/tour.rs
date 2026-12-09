@@ -1,9 +1,10 @@
-//! Help > Guided tour, and the tours taken by themselves the first time each editor
-//! shows (see `ui::tour`).
+//! Help > Guided tour, the artwork tour taken by itself the first time the app is used,
+//! and the template tour it offers, taken by itself the first time a new template is
+//! made (see `ui::tour`).
 
 use super::*;
 use crate::document::variables::use_count;
-use crate::ui::tour::{self, Goal, Running, Tour};
+use crate::ui::tour::{self, Editor, Goal, Outcome, Running, Situation, Tour};
 
 /// The project as a tour's step found it: what its goal compares with.
 pub(super) struct Baseline {
@@ -50,21 +51,55 @@ fn layer_count(nodes: &[Node]) -> usize {
         .sum()
 }
 
+/// Whether the page of the template `doc` is the smallest one its trim line fits on, in
+/// the orientation it fits in (what **Fit to trim line** picks, among the sizes
+/// `presets` offers).
+fn page_fits(doc: &Document, presets: crate::document::PagePresets) -> bool {
+    use crate::template::edit;
+    let Some((lo, hi)) = edit::outline_bounds(doc) else {
+        return false;
+    };
+    let Some((page, orientation)) =
+        PageSize::smallest_fitting([hi[0] - lo[0], hi[1] - lo[1]], presets)
+    else {
+        return false;
+    };
+    let setup = (edit::config(doc).and_then(|c| c.page.as_ref())).and_then(|p| p.setup().ok());
+    setup.is_some_and(|s| s.size == Some(page) && s.orientation == Some(orientation))
+}
+
 impl ArtworkApp {
-    /// The tour of the editor shown: the template editor's while a template is edited.
-    fn tour_shown(&self) -> Tour {
+    /// The editor shown: the template editor while a template is edited.
+    fn editor_shown(&self) -> Editor {
         if self.editing.is_some() {
-            Tour::Template
+            Editor::Template
         } else {
-            Tour::Artwork
+            Editor::Artwork
         }
     }
 
-    /// Help > Guided tour: the tour of the editor shown, from its first step.
+    /// Help > Guided tour: the tour of the editor shown, from its first step there (the
+    /// template tour from naming the template).
     pub(super) fn start_tour(&mut self) {
-        let shown = self.tour_shown();
-        self.tours_seen.set(shown);
-        self.tour = Some(Running::new(shown));
+        let tour = match self.editor_shown() {
+            Editor::Artwork => Tour::Artwork,
+            Editor::Template => Tour::Template,
+        };
+        self.take_tour(Running::in_editor(tour, self.editor_shown()));
+    }
+
+    /// Takes `running`'s tour, marked as seen.
+    fn take_tour(&mut self, running: Running) {
+        self.tours_seen.set(running.tour());
+        self.tour = Some(running);
+    }
+
+    /// A new template was started: the template tour, from naming it, the first time,
+    /// unless a tour is being taken (the template tour's first step made it).
+    pub(super) fn tour_after_new_template(&mut self) {
+        if self.tour.is_none() && !self.tours_seen.has(Tour::Template) {
+            self.take_tour(Running::in_editor(Tour::Template, Editor::Template));
+        }
     }
 
     /// The templates the lists offer (the Template panel, the template manager, the
@@ -83,9 +118,36 @@ impl ArtworkApp {
             .collect()
     }
 
+    /// The template tour's sample reference, while the tour's step asks to choose a
+    /// reference: the file dialog offers it (see `pick_template_reference`).
+    pub(super) fn tour_sample_offered(&self) -> Option<std::path::PathBuf> {
+        let choosing = self.tour.is_some_and(|t| t.goal() == Some(Goal::Reference));
+        choosing.then(tour::sample_reference).flatten()
+    }
+
+    /// Whether Detect shapes is running (its progress window open).
+    pub(super) fn detecting(&self) -> bool {
+        self.editing.as_ref().is_some_and(|e| e.detecting.is_some())
+    }
+
     /// A window of the app's is open (Export, Print, Preferences, a manager, the
-    /// built-in file browser...): the tour steps aside meanwhile, as for a dialog.
+    /// built-in file browser...) or a dialog: the tour steps aside meanwhile. Not for
+    /// the progress window of Detect shapes, which the tour waits for.
+    /// What the tour's step asks for, if a tour runs.
+    pub(super) fn tour_goal(&self) -> Option<Goal> {
+        self.tour.and_then(|t| t.goal())
+    }
+
     fn tour_hidden(&self, ctx: &egui::Context) -> bool {
+        // A manager the step is about: shown over it.
+        let goal = self.tour_goal();
+        let on_templates = goal == Some(Goal::TemplateManagerClosed);
+        let on_plugins = goal == Some(Goal::PluginManagerClosed);
+        if (on_templates && self.template_manager.is_some())
+            || (on_plugins && self.plugin_manager.is_some())
+        {
+            return self.browser.is_open() || !self.messages.is_empty();
+        }
         self.export_open
             || self.print_open
             || self.preferences.is_some()
@@ -93,13 +155,15 @@ impl ArtworkApp {
             || self.plugin_manager.is_some()
             || self.shortcuts_editor.is_some()
             || self.browser.is_open()
-            || ctx.memory(|m| m.top_modal_layer()).is_some()
+            || (ctx.memory(|m| m.top_modal_layer()).is_some() && !self.detecting())
     }
 
-    /// The tour's step is about an entry of the File menu: the menu is kept open, but
-    /// while the tour steps aside (that entry's window is open).
-    pub(super) fn tour_opens_file_menu(&self, ctx: &egui::Context) -> bool {
-        self.tour.and_then(|t| t.menu_entry()).is_some() && !self.tour_hidden(ctx)
+    /// The menu entry the tour's step is about: its menu is kept open, but while the
+    /// tour steps aside (that entry's window is open).
+    pub(super) fn tour_menu_entry(&self, ctx: &egui::Context) -> Option<Command> {
+        self.tour
+            .and_then(|t| t.menu_entry())
+            .filter(|_| !self.tour_hidden(ctx))
     }
 
     /// Nothing else asks for the user's attention: the tour can start by itself. Not
@@ -142,6 +206,8 @@ impl ArtworkApp {
             return false;
         };
         let doc = &self.doc;
+        let editing = self.editing.as_ref();
+        let has_trim_line = crate::template::edit::outline_bounds(doc).is_some();
         match goal {
             Goal::Template => doc.template.as_deref() == Some(tour::TEMPLATE_ID),
             // One added since the step began.
@@ -164,6 +230,30 @@ impl ArtworkApp {
             Goal::Effect => effect_count(&doc.layers) > base.effects,
             Goal::Saved => self.project_path.is_some() && !self.dirty,
             Goal::ExportedPdf => self.tour_exported_pdf,
+            Goal::NewTemplate => editing.is_some_and(|e| e.id.is_none() && e.copy_of.is_none()),
+            // As soon as both are typed: no Enter needed.
+            Goal::Named => {
+                let (name, description) = crate::ui::tour::asked_name();
+                let is = |v: Option<&String>, asked: &str| {
+                    v.is_some_and(|v| v.trim().to_lowercase() == asked.to_lowercase())
+                };
+                crate::template::edit::config(doc).is_some_and(|c| {
+                    is(c.name.as_ref(), name) && is(c.description.as_ref(), description)
+                })
+            }
+            Goal::Reference => crate::template::edit::reference(doc).is_some(),
+            Goal::Detected => editing.is_some_and(|e| {
+                e.detecting.is_none()
+                    && !e.confirm_detect
+                    && (e.detect_choices.is_some() || has_trim_line)
+            }),
+            Goal::ShapesAdded => !self.shapes_busy() && has_trim_line,
+            Goal::PageFits => page_fits(doc, self.page_presets),
+            Goal::TemplateSaved => editing.is_some_and(|e| e.id.is_some()) && !self.dirty,
+            Goal::TemplateManagerOpen => self.template_manager.is_some(),
+            Goal::TemplateManagerClosed => self.template_manager.is_none(),
+            Goal::PluginManagerOpen => self.plugin_manager.is_some(),
+            Goal::PluginManagerClosed => self.plugin_manager.is_none(),
         }
     }
 
@@ -180,6 +270,13 @@ impl ArtworkApp {
             return;
         };
         if self.tour_goal_done(ctx, goal) {
+            // A field the task was typed in (the template's description, met as it is
+            // typed) is left: the keys aren't typed in it during the next step.
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
             if let Some(running) = &mut self.tour {
                 running.advance();
                 let running = *running;
@@ -201,22 +298,35 @@ impl ArtworkApp {
         }
     }
 
-    /// The tour's card, once the window's parts are drawn. The tour of an editor no longer
-    /// shown ends; the tour of the one shown starts the first time it can.
+    /// The tour's card, once the window's parts are drawn. It goes on once its step is
+    /// done, and ends when the editor shown isn't its step's (once a step done has
+    /// switched editors, as New template does). The artwork tour starts the first time it
+    /// can, in the artwork editor.
     pub(super) fn tour_frame(&mut self, ctx: &egui::Context) {
-        let shown = self.tour_shown();
-        if self.tour.is_some_and(|t| t.tour() != shown) {
-            self.tour = None;
-        }
-        if self.tour.is_none() && !self.tours_seen.has(shown) && self.tour_can_start(ctx) {
+        let shown = self.editor_shown();
+        if self.tour.is_none()
+            && shown == Editor::Artwork
+            && !self.tours_seen.has(Tour::Artwork)
+            && self.tour_can_start(ctx)
+        {
             self.start_tour();
         }
         self.tour_progress(ctx);
-        let hidden = self.tour_hidden(ctx);
-        if let Some(running) = &mut self.tour
-            && !tour::show(ctx, running, hidden)
-        {
+        if self.tour.is_some_and(|t| t.editor() != Some(shown)) {
             self.tour = None;
+        }
+        let situation = Situation {
+            hidden: self.tour_hidden(ctx),
+            // While Detect shapes runs, its progress window in the middle of the window.
+            instead: self.detecting().then_some(tour::Anchor::Canvas),
+        };
+        let Some(running) = &mut self.tour else {
+            return;
+        };
+        match tour::show(ctx, running, &situation) {
+            Outcome::Going => {}
+            Outcome::Over => self.tour = None,
+            Outcome::TakeTemplateTour => self.take_tour(Running::new(Tour::Template)),
         }
     }
 }

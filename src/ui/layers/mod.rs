@@ -489,7 +489,10 @@ pub fn show(
             } else {
                 tr!("NO_TEMPLATE_REFERENCE").to_owned()
             };
-            out.detect_shapes |= tool_button(ui, Tool::DetectShapes, can_detect, &tip);
+            let detect = tool_icon(ui, Tool::DetectShapes, can_detect, &tip);
+            // The template tour's step detecting the shapes points here.
+            crate::ui::tour::mark(ui.ctx(), crate::ui::tour::Anchor::DetectShapes, detect.rect);
+            out.detect_shapes |= can_detect && detect.clicked();
             // Shapes read from a drawing: needs no reference.
             let tip = state.hint(tr!("IMPORT_TEMPLATE_SHAPES"), Command::ImportShapes)
                 + "\n"

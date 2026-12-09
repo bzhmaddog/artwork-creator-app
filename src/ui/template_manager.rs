@@ -241,6 +241,11 @@ pub enum Outcome {
 impl Manager {
     /// The window, downloading the repositories' indexes; `templates` are those
     /// installed.
+    /// Shows its Available tab: opened by the guided tour, to present it.
+    pub fn open_available(&mut self) {
+        self.tab = Tab::Available;
+    }
+
     pub fn new(templates: &[TemplateEntry]) -> Self {
         let mut m = Self::with(Repositories::read());
         m.repos = (m.settings.list().into_iter())
@@ -375,7 +380,7 @@ impl Manager {
                 });
             });
             ui.separator();
-            ui.allocate_ui(egui::vec2(width, body), |ui| {
+            let shown = ui.allocate_ui(egui::vec2(width, body), |ui| {
                 ui.set_min_size(egui::vec2(width, body));
                 match self.tab {
                     Tab::Installed => self.installed_tab(ui),
@@ -383,6 +388,11 @@ impl Manager {
                     Tab::Repositories => self.repositories(ui),
                 }
             });
+            // The guided tour's step about the Available tab points at it.
+            if self.tab == Tab::Available {
+                let anchor = crate::ui::tour::Anchor::AvailableTemplates;
+                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
+            }
             if let Some(text) = &self.download_error {
                 ui.add_space(4.0);
                 callout(ui, Tone::Warning, text);
@@ -1446,6 +1456,15 @@ impl Manager {
         let mut m = Self::with(Repositories::read_from(None));
         m.set_templates(templates);
         m
+    }
+}
+
+// After the code the translation check reads (it stops at the first test attribute).
+#[cfg(test)]
+impl Manager {
+    /// Whether it shows its Available tab.
+    pub fn on_available(&self) -> bool {
+        self.tab == Tab::Available
     }
 }
 

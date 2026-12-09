@@ -260,6 +260,154 @@ pub enum PageSize {
 /// Smallest and largest side of a custom page, in mm.
 pub const CUSTOM_PAGE_RANGE_MM: std::ops::RangeInclusive<f32> = 20.0..=1500.0;
 
+/// The page sizes the lists offer, set in Preferences: A sizes, U.S. ones, or both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PagePresets {
+    /// A5 to A2, in mm.
+    #[default]
+    Metric,
+    /// Letter, Legal and Tabloid, in inches.
+    Imperial,
+    Both,
+}
+
+impl PagePresets {
+    pub const ALL: [PagePresets; 3] = [
+        PagePresets::Metric,
+        PagePresets::Imperial,
+        PagePresets::Both,
+    ];
+    /// Where Preferences keeps it.
+    pub const STORAGE_KEY: &str = "page_presets";
+
+    /// The paper it keeps to; `None` for both.
+    fn family(self) -> Option<PaperFamily> {
+        match self {
+            PagePresets::Metric => Some(PaperFamily::Iso),
+            PagePresets::Imperial => Some(PaperFamily::NorthAmerican),
+            PagePresets::Both => None,
+        }
+    }
+
+    /// Whether it offers pages of `family`.
+    fn offers(self, family: Option<PaperFamily>) -> bool {
+        self.family().is_none() || self.family() == family
+    }
+
+    /// As Preferences lists it.
+    pub fn label(self) -> &'static str {
+        crate::i18n::translate(match self {
+            PagePresets::Metric => crate::i18n::tr_noop!("PAGE_SIZES_METRIC"),
+            PagePresets::Imperial => crate::i18n::tr_noop!("PAGE_SIZES_IMPERIAL"),
+            PagePresets::Both => crate::i18n::tr_noop!("PAGE_SIZES_BOTH"),
+        })
+    }
+
+    /// The one set for `ctx` with [Self::set] (by the app, each frame), for the widgets
+    /// that list page sizes.
+    pub fn of(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp(egui::Id::unique(Self::STORAGE_KEY)))
+            .unwrap_or_default()
+    }
+
+    pub fn set(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(Self::STORAGE_KEY), self));
+    }
+}
+
+/// The paper sizes a region uses, which **Fit to trim line** picks from first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaperFamily {
+    /// A5, A4, A3, A2: most of the world.
+    Iso,
+    /// Letter, Legal, Tabloid: the United States, Canada, Mexico and some of Latin America
+    /// and the Philippines.
+    NorthAmerican,
+}
+
+impl PaperFamily {
+    /// The regions using Letter (Unicode CLDR's), by ISO 3166 code.
+    const LETTER_REGIONS: [&str; 14] = [
+        "US", "CA", "MX", "BZ", "CL", "CO", "CR", "GT", "NI", "PA", "PH", "PR", "SV", "VE",
+    ];
+
+    /// The family of a page size; `None` for a custom one.
+    fn of(page: PageSize) -> Option<Self> {
+        match page {
+            PageSize::A5 | PageSize::A4 | PageSize::A3 | PageSize::A2 => Some(Self::Iso),
+            PageSize::Letter | PageSize::Legal | PageSize::Tabloid => Some(Self::NorthAmerican),
+            PageSize::Custom => None,
+        }
+    }
+
+    /// The family of the region of a locale such as `fr-FR`, `en_US.UTF-8` or
+    /// `zh-Hans-CN`. Without a region, Letter's for English (the app's English being U.S.
+    /// English then) and A sizes for any other language.
+    pub fn from_locale(locale: &str) -> Self {
+        let mut parts = locale.split(['-', '_', '.', '@']);
+        let language = parts.next().unwrap_or("").to_ascii_lowercase();
+        // The region is the part of two letters (a script has four).
+        let region = parts.find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()));
+        match region {
+            Some(r) if Self::LETTER_REGIONS.contains(&r.to_ascii_uppercase().as_str()) => {
+                Self::NorthAmerican
+            }
+            Some(_) => Self::Iso,
+            None if language == "en" => Self::NorthAmerican,
+            None => Self::Iso,
+        }
+    }
+
+    /// The family of the paper set in environment variables `var` (`LC_ALL`, else
+    /// `LC_PAPER`, else `LANG`, as the system reads them, an empty one unset): the paper
+    /// can be set apart from the language (U.S. English texts on A4 paper).
+    #[cfg(any(not(windows), test))]
+    fn from_env(var: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        ["LC_ALL", "LC_PAPER", "LANG"]
+            .into_iter()
+            .find_map(|name| var(name).filter(|v| !v.is_empty()))
+            .map(|l| Self::from_locale(&l))
+    }
+
+    /// The paper size set for the region in Windows' settings: Letter or Legal, else A
+    /// sizes; `None` when it can't be read.
+    #[cfg(windows)]
+    fn from_windows() -> Option<Self> {
+        use windows_sys::Win32::Globalization::{
+            GetLocaleInfoEx, LOCALE_IPAPERSIZE, LOCALE_RETURN_NUMBER,
+        };
+        let mut size: u32 = 0;
+        // The user's locale (no name), the number in place of text: 2 UTF-16 units.
+        let read = unsafe {
+            GetLocaleInfoEx(
+                std::ptr::null(),
+                LOCALE_IPAPERSIZE | LOCALE_RETURN_NUMBER,
+                (&mut size as *mut u32).cast(),
+                2,
+            )
+        };
+        // 1 is Letter, 5 Legal; 8 A3, 9 A4.
+        (read != 0).then_some(match size {
+            1 | 5 => Self::NorthAmerican,
+            _ => Self::Iso,
+        })
+    }
+
+    /// The family of the system's paper, read once: Windows' paper size setting, the
+    /// paper locale on Linux, else the system's locale; A sizes when none can be read.
+    pub fn system() -> Self {
+        static FAMILY: std::sync::OnceLock<PaperFamily> = std::sync::OnceLock::new();
+        *FAMILY.get_or_init(|| {
+            #[cfg(windows)]
+            let set = Self::from_windows();
+            #[cfg(not(windows))]
+            let set = Self::from_env(|name| std::env::var(name).ok());
+            set.or_else(|| sys_locale::get_locale().map(|l| Self::from_locale(&l)))
+                .unwrap_or(Self::Iso)
+        })
+    }
+}
+
 impl PageSize {
     pub const ALL: [PageSize; 8] = [
         PageSize::A5,
@@ -272,10 +420,32 @@ impl PageSize {
         PageSize::Custom,
     ];
 
-    /// The smallest named page (by area) that `size` (width, height in mm) fits on, and
-    /// the orientation it fits in: the one of its own shape when it fits in both. `None`
-    /// when it is larger than all of them.
-    pub fn smallest_fitting(size: P2) -> Option<(PageSize, Orientation)> {
+    /// The page sizes the lists offer with `presets`: those of its paper, the one `current`
+    /// (in use, kept even when not preferred) and Custom, in [Self::ALL]'s order.
+    pub fn offered(presets: PagePresets, current: PageSize) -> Vec<PageSize> {
+        Self::ALL
+            .into_iter()
+            .filter(|&p| {
+                p == current || p == PageSize::Custom || presets.offers(PaperFamily::of(p))
+            })
+            .collect()
+    }
+
+    /// The smallest page offered with `presets` that `size` (width, height in mm) fits on,
+    /// and the orientation it fits in: with both papers offered, those of the system's
+    /// first ([PaperFamily::system]; see [Self::smallest_fitting_in]).
+    pub fn smallest_fitting(size: P2, presets: PagePresets) -> Option<(PageSize, Orientation)> {
+        match presets.family() {
+            None => Self::smallest_fitting_in(size, PaperFamily::system()),
+            Some(family) => Self::smallest_fitting_in(size, family)
+                .filter(|&(p, _)| PaperFamily::of(p) == Some(family)),
+        }
+    }
+
+    /// The smallest page (by area) of `family` that `size` (width, height in mm) fits on,
+    /// else the smallest of the others, and the orientation it fits in: the one of its own
+    /// shape when it fits in both. `None` when it is larger than all of them.
+    pub fn smallest_fitting_in(size: P2, family: PaperFamily) -> Option<(PageSize, Orientation)> {
         // Room for rounding: a trim line drawn at the page's exact size fits.
         const SLACK: f32 = 0.01;
         let fits = |page: P2| size[0] <= page[0] + SLACK && size[1] <= page[1] + SLACK;
@@ -301,7 +471,11 @@ impl PageSize {
                     .find(|&o| fits(mm(o)))
                     .map(|o| (p, o, w * h))
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2))
+            // The family's first, then by area.
+            .min_by(|a, b| {
+                let other = |p: PageSize| PaperFamily::of(p) != Some(family);
+                (other(a.0), a.2).partial_cmp(&(other(b.0), b.2)).unwrap()
+            })
             .map(|(p, o, _)| (p, o))
     }
 
@@ -1485,21 +1659,108 @@ pub(crate) fn migrate_layer(l: &mut Layer) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_smallest_page_a_size_fits_on() {
-        use super::{Orientation::*, PageSize, PageSize::*};
-        let fit = PageSize::smallest_fitting;
+    fn the_smallest_page_a_size_fits_on_in_the_regions_paper() {
+        use super::{Orientation::*, PageSize, PageSize::*, PaperFamily};
+        // A sizes first.
+        let fit = |size| PageSize::smallest_fitting_in(size, PaperFamily::Iso);
         assert_eq!(fit([140.0, 200.0]), Some((A5, Portrait)));
         assert_eq!(fit([200.0, 140.0]), Some((A5, Landscape)));
         // Square: in landscape, both fitting.
         assert_eq!(fit([100.0, 100.0]), Some((A5, Landscape)));
-        // Letter is smaller than A4, when it fits.
-        assert_eq!(fit([250.0, 180.0]), Some((Letter, Landscape)));
-        // Exactly A4, and too long for Letter.
+        // A4, though Letter is smaller.
+        assert_eq!(fit([250.0, 180.0]), Some((A4, Landscape)));
         assert_eq!(fit([297.0, 210.0]), Some((A4, Landscape)));
-        assert_eq!(fit([300.0, 200.0]), Some((Legal, Landscape)));
+        assert_eq!(fit([300.0, 200.0]), Some((A3, Landscape)));
         // Too wide one way, fits turned.
-        assert_eq!(fit([200.0, 420.0]), Some((Tabloid, Portrait)));
+        assert_eq!(fit([200.0, 420.0]), Some((A3, Portrait)));
+        // The tour's sample: A3, though Tabloid is smaller.
+        assert_eq!(fit([325.8, 224.5]), Some((A3, Landscape)));
+        assert_eq!(fit([500.0, 400.0]), Some((A2, Landscape)));
         assert_eq!(fit([600.0, 100.0]), None);
+        // Letter, Legal and Tabloid first; A sizes when none of them is large enough.
+        let fit = |size| PageSize::smallest_fitting_in(size, PaperFamily::NorthAmerican);
+        assert_eq!(fit([140.0, 200.0]), Some((Letter, Portrait)));
+        assert_eq!(fit([250.0, 180.0]), Some((Letter, Landscape)));
+        assert_eq!(fit([297.0, 210.0]), Some((Legal, Landscape)));
+        assert_eq!(fit([200.0, 420.0]), Some((Tabloid, Portrait)));
+        assert_eq!(fit([325.8, 224.5]), Some((Tabloid, Landscape)));
+        assert_eq!(fit([500.0, 400.0]), Some((A2, Landscape)));
+        assert_eq!(fit([600.0, 100.0]), None);
+    }
+
+    #[test]
+    fn the_page_sizes_offered_are_those_preferred() {
+        use super::{Orientation::*, PagePresets, PageSize, PageSize::*};
+        // Custom always, and the size in use even when not preferred.
+        assert_eq!(
+            PageSize::offered(PagePresets::Metric, A4),
+            [A5, A4, A3, A2, Custom]
+        );
+        assert_eq!(
+            PageSize::offered(PagePresets::Metric, Tabloid),
+            [A5, A4, A3, A2, Tabloid, Custom]
+        );
+        assert_eq!(
+            PageSize::offered(PagePresets::Imperial, Custom),
+            [Letter, Legal, Tabloid, Custom]
+        );
+        assert_eq!(PageSize::offered(PagePresets::Both, A4), PageSize::ALL);
+        // Fit to trim line picks among them only.
+        let fit = PageSize::smallest_fitting;
+        let tour = [325.8, 224.5];
+        assert_eq!(fit(tour, PagePresets::Metric), Some((A3, Landscape)));
+        assert_eq!(fit(tour, PagePresets::Imperial), Some((Tabloid, Landscape)));
+        assert_eq!(fit([500.0, 400.0], PagePresets::Imperial), None);
+        assert_eq!(
+            fit([500.0, 400.0], PagePresets::Both),
+            Some((A2, Landscape))
+        );
+        assert_eq!(PagePresets::default(), PagePresets::Metric);
+    }
+
+    #[test]
+    fn the_paper_setting_wins_over_the_language() {
+        use super::PaperFamily::{self, *};
+        let env = |vars: &[(&str, &str)]| {
+            PaperFamily::from_env(|name| {
+                (vars.iter())
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        // U.S. English texts, French paper: A sizes.
+        let us_texts = [("LANG", "en_US.UTF-8"), ("LC_PAPER", "fr_FR.UTF-8")];
+        assert_eq!(env(&us_texts), Some(Iso));
+        assert_eq!(
+            env(&[("LANG", "fr_FR.UTF-8"), ("LC_PAPER", "en_US.UTF-8")]),
+            Some(NorthAmerican)
+        );
+        // LC_ALL over both; an empty one is unset.
+        let all = [("LC_ALL", "en_CA.UTF-8"), ("LC_PAPER", "fr_FR.UTF-8")];
+        assert_eq!(env(&all), Some(NorthAmerican));
+        assert_eq!(env(&[("LC_ALL", ""), ("LANG", "de_DE.UTF-8")]), Some(Iso));
+        assert_eq!(env(&[]), None);
+    }
+
+    #[test]
+    fn the_paper_family_is_the_regions() {
+        use super::PaperFamily::{self, *};
+        for (locale, family) in [
+            ("fr-FR", Iso),
+            ("en-GB", Iso),
+            ("de_DE.UTF-8", Iso),
+            ("zh-Hans-CN", Iso),
+            ("en_US.UTF-8", NorthAmerican),
+            ("en-US", NorthAmerican),
+            ("fr_CA", NorthAmerican),
+            ("es-MX", NorthAmerican),
+            // No region: U.S. paper for English, as its texts are U.S. English.
+            ("en", NorthAmerican),
+            ("fr", Iso),
+            ("C", Iso),
+        ] {
+            assert_eq!(PaperFamily::from_locale(locale), family, "{locale}");
+        }
     }
 
     #[test]

@@ -9,6 +9,35 @@ const APP_UPDATE_TOAST: &str = "app_update";
 
 use crate::ui::tour::{self, Anchor};
 
+/// Opens the menu of the menu bar's button `button`, if it isn't: for the tour's step about
+/// one of its entries. It shows from the next frame.
+/// The entries of the Tools menu the tour's steps are about: in Templates, but
+/// Manage plugins, in Plugins.
+fn in_tools(command: Command) -> bool {
+    matches!(
+        command,
+        Command::ManageTemplates | Command::NewTemplate | Command::ManagePlugins
+    )
+}
+
+fn keep_menu_open(ctx: &egui::Context, button: &egui::Response) {
+    let id = egui::Popup::default_response_id(button);
+    if !egui::Popup::is_id_open(ctx, id) {
+        egui::Popup::open_id(ctx, id);
+    }
+}
+
+/// Opens the submenu of `button`, an entry of the menu `ui` draws: for the tour's step
+/// about one of its entries. It shows from the next frame.
+fn keep_submenu_open(ui: &egui::Ui, button: &egui::Response) {
+    use egui::containers::menu::{MenuState, SubMenu};
+    let id = SubMenu::id_from_widget_id(button.id);
+    // Marked shown too: egui drops an open item whose submenu looks closed for a frame
+    // (as when another submenu of the menu was open on the step before).
+    MenuState::mark_shown(ui.ctx(), id);
+    MenuState::from_ui(ui, |state, _| state.open_item = Some(id));
+}
+
 impl ArtworkApp {
     /// File, Edit and View menus.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -77,11 +106,9 @@ impl ArtworkApp {
                 }
             });
             // The tour's step about one of its entries keeps it open.
-            if self.tour_opens_file_menu(ui.ctx()) {
-                let id = egui::Popup::default_response_id(&file.response);
-                if !egui::Popup::is_id_open(ui.ctx(), id) {
-                    egui::Popup::open_id(ui.ctx(), id);
-                }
+            let tour_entry = self.tour_menu_entry(ui.ctx());
+            if tour_entry.is_some_and(|c| !in_tools(c)) {
+                keep_menu_open(ui.ctx(), &file.response);
             }
             ui.menu_button(tr!("MENU_EDIT"), |ui| {
                 let ctx = ui.ctx().clone();
@@ -160,8 +187,8 @@ impl ArtworkApp {
             // Not in the template editor: none of its entries works there (its own panels
             // have Delete and Compare).
             if self.editing.is_none() {
-                ui.menu_button(tr!("MENU_TOOLS"), |ui| {
-                    ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
+                let tools = ui.menu_button(tr!("MENU_TOOLS"), |ui| {
+                    let templates = ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
                         let keys = self.shortcuts.texts(ui.ctx());
                         // Not while an import waits for the user's choice, nor under the
                         // template manager.
@@ -176,21 +203,37 @@ impl ArtworkApp {
                             (Command::DeleteTemplate, self.template_to_delete().is_some()),
                         ] {
                             let entry = menu_entry(command.label(), keys.get(&command));
-                            if ui.add_enabled(can, entry).clicked() {
+                            let entry = ui.add_enabled(can, entry);
+                            let anchor = Anchor::MenuEntry(command);
+                            tour::mark_on(ui.ctx(), anchor, entry.rect, ui.layer_id());
+                            if entry.clicked() {
                                 self.run_command(ui.ctx(), command);
                                 ui.close();
                             }
                         }
                     });
-                    ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
+                    // The tour's steps about an entry of a submenu keep it open.
+                    let plugins_entry = tour_entry == Some(Command::ManagePlugins);
+                    if tour_entry.is_some_and(in_tools) && !plugins_entry {
+                        keep_submenu_open(ui, &templates.response);
+                    }
+                    let plugins = ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
                         let keys = self.shortcuts.texts(ui.ctx());
                         let c = Command::ManagePlugins;
-                        if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
+                        let entry = ui.add(menu_entry(c.label(), keys.get(&c)));
+                        tour::mark_on(ui.ctx(), Anchor::MenuEntry(c), entry.rect, ui.layer_id());
+                        if entry.clicked() {
                             self.run_command(ui.ctx(), c);
                             ui.close();
                         }
                     });
+                    if plugins_entry {
+                        keep_submenu_open(ui, &plugins.response);
+                    }
                 });
+                if tour_entry.is_some_and(in_tools) {
+                    keep_menu_open(ui.ctx(), &tools.response);
+                }
             }
             ui.menu_button(tr!("MENU_HELP"), |ui| {
                 let keys = self.shortcuts.texts(ui.ctx());
@@ -495,10 +538,19 @@ impl ArtworkApp {
                 if let Some(job) = self.template_download.take() {
                     manager.resume_download(job);
                 }
+                // The guided tour opens it to present the templates to install.
+                if self.tour_goal() == Some(tour::Goal::TemplateManagerOpen) {
+                    manager.open_available();
+                }
                 self.template_manager = Some(manager);
             }
             Command::ManagePlugins => {
-                self.plugin_manager = Some(crate::ui::plugins::Manager::new(None));
+                let mut manager = crate::ui::plugins::Manager::new(None);
+                // The guided tour opens it to present the plugins to install.
+                if self.tour_goal() == Some(tour::Goal::PluginManagerOpen) {
+                    manager.open_available();
+                }
+                self.plugin_manager = Some(manager);
             }
             // Only while a canvas is selected, to paint in.
             Command::PencilTool | Command::BrushTool | Command::EraserTool => {
@@ -699,7 +751,7 @@ impl ArtworkApp {
 
     /// Closes the template manager. A download going on is finished by the app
     /// (`template_download_done`).
-    fn close_template_manager(&mut self) {
+    pub(super) fn close_template_manager(&mut self) {
         let manager = self.template_manager.take();
         self.template_download = manager.and_then(|mut m| m.take_download());
     }

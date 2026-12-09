@@ -11,7 +11,7 @@ impl ArtworkApp {
             .width(ui.available_width())
             .selected_text(self.doc.page.label(custom))
             .show_ui(ui, |ui| {
-                for p in PageSize::ALL {
+                for p in PageSize::offered(self.page_presets, self.doc.page) {
                     ui.selectable_value(&mut self.doc.page, p, p.label(custom));
                 }
             });

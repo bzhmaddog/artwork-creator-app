@@ -346,7 +346,8 @@ impl PropertiesForm {
     /// and the orientation it fits in. Grayed out without a trim line, or with one larger
     /// than every page offered (its tooltip says why).
     fn fit_to_trim_line_button(&mut self, ui: &mut Ui) {
-        let fit = self.trim_size.map(PageSize::smallest_fitting);
+        let presets = crate::document::PagePresets::of(ui.ctx());
+        let fit = (self.trim_size).map(|size| PageSize::smallest_fitting(size, presets));
         let tip = match fit {
             None => tr!("FIT_PAGE_NO_TRIM_LINE_HINT"),
             Some(None) => tr!("FIT_PAGE_TRIM_LINE_TOO_LARGE_HINT"),
@@ -364,6 +365,8 @@ impl PropertiesForm {
             },
         );
         self.fit_button = r.rect;
+        // The template tour's step fitting the page points here.
+        crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::FitPage, r.rect);
         if r.clicked()
             && let Some(Some((page, orientation))) = fit
         {
@@ -405,7 +408,9 @@ impl PropertiesForm {
                     .selected_text(label(self.page))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.page, None, label(None));
-                        for p in PageSize::ALL {
+                        let presets = crate::document::PagePresets::of(ui.ctx());
+                        let current = self.page.unwrap_or(PageSize::Custom);
+                        for p in PageSize::offered(presets, current) {
                             ui.selectable_value(&mut self.page, Some(p), label(Some(p)));
                         }
                     });
@@ -532,10 +537,13 @@ impl PropertiesForm {
                     ui.add_space(2.0);
                     ui.add(egui::Label::new(tr!("TEMPLATE_DESCRIPTION")).extend());
                 });
-                field_error(ui, description_error.as_deref(), |ui| {
+                let description = field_error(ui, description_error.as_deref(), |ui| {
                     description_field(ui, &mut self.description)
                         .on_hover_text(tr!("TEMPLATE_DESCRIPTION_TOOLTIP"))
                 });
+                // The template tour's step naming the template points at both fields.
+                let fields = name.rect.union(description.rect);
+                crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::TemplateName, fields);
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_VERSION"));
                 let version = field_error(ui, version_error.as_deref(), |ui| {
@@ -739,9 +747,14 @@ mod tests {
         // Without a trim line, grayed out.
         let mut form = PropertiesForm::new(&config(json));
         assert_eq!(click(&mut form), None);
+        // The page Fit picks (A4, or Legal in a region using Letter: see the document's
+        // tests), set.
         form.trim_size = Some([280.0, 200.0]);
         let page = click(&mut form).expect("a new page").page.unwrap();
-        assert_eq!(page.size, Some(PageSizeConfig::Named("A4".into())));
+        let both = crate::document::PagePresets::Both;
+        let (fit, _) = PageSize::smallest_fitting([280.0, 200.0], both).unwrap();
+        assert!(matches!(fit, PageSize::A4 | PageSize::Legal));
+        assert_eq!(page.size, Some(PageSizeConfig::Named(format!("{fit:?}"))));
         assert_eq!(page.orientation.as_deref(), Some("landscape"));
         // Larger than every page: grayed out.
         let mut form = PropertiesForm::new(&config(json));
@@ -793,6 +806,42 @@ mod tests {
             form.config().description.as_deref(),
             Some("Arcade controller")
         );
+    }
+
+    #[test]
+    fn enter_in_the_description_field_types_a_space_and_stays_in_it() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut focused = false;
+        let mut frame = |events: Vec<egui::Event>, text: &mut String| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = description_field(ui, text);
+                if !focused {
+                    r.request_focus();
+                    focused = true;
+                }
+            });
+            out.textures_delta.clear();
+        };
+        frame(vec![], &mut text);
+        frame(vec![egui::Event::Text("Arcade stick".into())], &mut text);
+        assert!(ctx.egui_wants_keyboard_input());
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![enter], &mut text);
+        frame(vec![egui::Event::Text("controller".into())], &mut text);
+        // A description is one line: the line break is a space.
+        assert_eq!(text, "Arcade stick controller");
+        assert!(ctx.egui_wants_keyboard_input(), "still typing in it");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The Microsoft Store package (MSIX): the executable, its templates folder, the python
-  folder (python.org's embeddable Python, for the Python plugins: scripts/python-embed.sh)
+  The Microsoft Store package (MSIX): the executable, its templates folder, the tour folder
+  (the guided tour's sample), the python folder (python.org's embeddable Python, for the
+  Python plugins: scripts/python-embed.sh)
   and the icons in Assets/. scripts/msix.sh (make msix, and the Release workflow) fills in @VERSION@
   and packs it, unsigned: the Store signs it.
 
