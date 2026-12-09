@@ -1495,7 +1495,8 @@ another and paste, as many times as needed. An effect's menu (right-click on its
 **Copy effect**, for that one alone, and Paste effects; Paste effects is also a clipboard
 button next to **Add effect**, grayed out until effects are copied. Pasted effects are added on top
 of the layer's own, in their order, with their settings, whether they are on, their color
-links and their random variation; sizes are converted so the effects are as large on the
+links and their random variation (a linked color takes the value its color variable has
+when pasted, so the link holds even if that variable changed since the copy); sizes are converted so the effects are as large on the
 page as where they were copied (a 10 px blur on an image of 0.1 mm pixels is a 5 px blur on
 one of 0.2 mm pixels), within each setting's range. Groups, and the template editor's
 layers, have no effects to copy or paste. What was copied stays until effects are copied

@@ -183,9 +183,13 @@ impl Clipboard {
         if !takes_effects(doc, id) {
             return false;
         }
-        // Copied from another project: their links name colors this one may not have.
+        // Their links keep to the color variables of their names, with the colors those
+        // have now. Copied from another project, they may name colors this one lacks.
         let mut carrier = Layer::new(0, String::new(), Default::default());
         carrier.effects = copied.stack.clone();
+        for inst in &mut carrier.effects {
+            crate::document::colors::follow_links(&doc.variables, inst);
+        }
         let mut carrier = Node::Layer(Box::new(carrier));
         crate::document::colors::adopt_links(&mut doc.variables, &mut carrier);
         crate::document::text_links::adopt_links(&mut doc.variables, &mut carrier);
@@ -324,6 +328,42 @@ mod tests {
         clip.copy(&d, Some(1)).unwrap();
         assert!(clip.paste_effects(&mut d, Some(3)));
         assert_eq!(ids(&d, 3), ["builtin.invert"]);
+    }
+
+    #[test]
+    fn pasted_effects_keep_their_color_links() {
+        use crate::document::variables::{Value, Variable};
+        let color = |c: [u8; 4]| Variable {
+            formula: None,
+            name: "brand".into(),
+            value: Value::Color(c),
+        };
+        let (red, blue) = ([200, 0, 0, 255], [0, 0, 200, 255]);
+        let mut d = doc_with(vec![layer(1, 0.0), layer(2, 0.0)]);
+        d.variables = vec![color(red)];
+        let mut shadow = EffectInstance::new(
+            crate::render::effects::registry()
+                .get("builtin.drop_shadow")
+                .unwrap(),
+        );
+        shadow.params.insert(
+            "color".into(),
+            crate::render::effects::color_to_hex(red).into(),
+        );
+        shadow.links.insert("color".into(), "brand".into());
+        d.layer_mut(1).unwrap().effects = vec![shadow];
+        let mut clip = Clipboard::default();
+        assert!(clip.copy_effects(&d, Some(1), None));
+        // The variable changes between the copy and the paste.
+        d.variables = vec![color(blue)];
+        assert!(clip.paste_effects(&mut d, Some(2)));
+        let fx = &d.layer(2).unwrap().effects[0];
+        assert_eq!(fx.links["color"], "brand", "still linked");
+        assert_eq!(
+            fx.params["color"].as_str(),
+            Some(crate::render::effects::color_to_hex(blue).as_str())
+        );
+        assert_eq!(d.variables, [color(blue)], "no variable added");
     }
 
     #[test]
