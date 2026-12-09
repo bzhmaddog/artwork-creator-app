@@ -1,0 +1,29 @@
+{
+  "name": "Vewlix 8 buttons",
+  "description": "Vewlix layout: 8 action buttons of 30 mm and a 24 mm lever hole, used by the guided tour",
+  "version": "1.0",
+  "page": {
+    "size": "A4",
+    "orientation": "landscape"
+  },
+  "elements": [
+    {
+      "kind": "outline",
+      "id": "outline",
+      "name": "Trim line",
+      "color": "#ff00ff"
+    },
+    {
+      "kind": "holes",
+      "id": "lever",
+      "name": "Lever",
+      "color": "#ff8c00"
+    },
+    {
+      "kind": "holes",
+      "id": "action-buttons",
+      "name": "Action buttons",
+      "color": "#00aaff"
+    }
+  ]
+}
