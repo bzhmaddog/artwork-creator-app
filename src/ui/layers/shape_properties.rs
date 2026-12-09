@@ -332,7 +332,8 @@ pub fn diameter_icon(ui: &mut egui::Ui) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
         let color = ui.visuals().weak_text_color();
-        crate::ui::canvas::diameter_mark(ui.painter(), rect.shrink(side * 0.15), color);
+        let square = rect.shrink(side * crate::ui::icon::MARGIN);
+        crate::ui::canvas::diameter_mark(ui.painter(), square, color);
     }
     response.on_hover_text(tr!("SHAPE_DIAMETER"));
 }
@@ -344,17 +345,8 @@ pub fn corner_icon(ui: &mut egui::Ui) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
         let color = ui.visuals().weak_text_color();
-        let stroke = egui::Stroke::new(crate::ui::tokens::STROKE, color);
-        let r = rect.shrink(side * 0.22);
-        let rad = r.width() * 0.55;
-        let c = r.left_top() + egui::vec2(rad, rad);
-        let mut line = vec![r.left_bottom()];
-        line.extend((0..=8).map(|i| {
-            let t = std::f32::consts::PI * (1.0 + 0.5 * i as f32 / 8.0);
-            c + rad * egui::vec2(t.cos(), t.sin())
-        }));
-        line.push(r.right_top());
-        ui.painter().add(egui::Shape::line(line, stroke));
+        let g = crate::ui::icon::Grid::icon(ui.painter(), rect, color);
+        g.rounded(&[(4.0, 20.0), (4.0, 4.0), (20.0, 4.0)], 9.0);
     }
     response.on_hover_text(tr!("SHAPE_CORNER_RADIUS"));
 }

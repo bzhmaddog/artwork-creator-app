@@ -82,17 +82,9 @@ fn list_button(
         .add(egui::Button::new("").min_size(egui::vec2(side, side)))
         .on_hover_text(crate::i18n::tr!("SUGGEST_LIST_HINT"));
     // A triangle pointing down, as a drop-down's.
-    let c = button.rect.center();
     let color = ui.style().interact(&button).fg_stroke.color;
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            c + egui::vec2(-3.5, -1.75),
-            c + egui::vec2(3.5, -1.75),
-            c + egui::vec2(0.0, 2.25),
-        ],
-        color,
-        egui::Stroke::NONE,
-    ));
+    let g = crate::ui::icon::Grid::icon(ui.painter(), button.rect, color);
+    g.fill(&[(6.5, 9.5), (17.5, 9.5), (12.0, 15.5)], color);
     let mut picked = None;
     // Whether this opening of the list has scrolled to the value held yet.
     let scrolled = button.id.with("scrolled");

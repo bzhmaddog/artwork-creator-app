@@ -4,9 +4,12 @@
 //! for information (sizes, counts, paths) stays plain weak text.
 
 use egui::{
-    Color32, CornerRadius, Frame, Label, Margin, Painter, Rect, Response, RichText, Sense, Shape,
-    Stroke, Ui, Visuals, pos2, vec2,
+    Color32, CornerRadius, Frame, Label, Margin, Painter, Rect, Response, RichText, Sense, Stroke,
+    Ui, Visuals, pos2, vec2,
 };
+
+use crate::ui::icon::Grid;
+use crate::ui::tokens::STROKE;
 
 /// What a callout says, which sets its color and icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,52 +127,34 @@ pub(crate) fn paint_icon(
     color: Color32,
     visuals: &Visuals,
 ) {
-    let c = rect.center();
-    let s = rect.width();
-    let cut = visuals.panel_fill;
+    let g = Grid::mark(painter, rect, color);
+    let cut = g.sign(visuals.panel_fill);
     match tone {
         Tone::Info => {
-            painter.circle_filled(c, s / 2.0, color);
-            painter.circle_filled(c + vec2(0.0, -s * 0.24), s * 0.08, cut);
-            painter.line_segment(
-                [c + vec2(0.0, -s * 0.06), c + vec2(0.0, s * 0.28)],
-                Stroke::new(s * 0.14, cut),
-            );
+            // Lucide's info, filled: an "i" cut out of a disc.
+            g.disc((12.0, 12.0), 10.0, color);
+            g.dot((12.0, 7.5), cut);
+            g.path(&[(12.0, 11.0), (12.0, 17.0)], false, 0.0, cut);
         }
         Tone::Tip => {
-            // The bulb, its base and its rays.
-            let bulb = c + vec2(0.0, -s * 0.1);
-            painter.circle_filled(bulb, s * 0.3, color);
-            let base = Rect::from_center_size(c + vec2(0.0, s * 0.3), vec2(s * 0.3, s * 0.16));
-            painter.rect_filled(base, 1.0, color);
-            painter.line_segment(
-                [c + vec2(-s * 0.13, s * 0.45), c + vec2(s * 0.13, s * 0.45)],
-                Stroke::new(s * 0.08, color),
-            );
-            // A glint on the glass.
-            painter.circle_filled(bulb + vec2(-s * 0.1, -s * 0.08), s * 0.06, cut);
+            // Lucide's lightbulb, filled: the bulb, a glint on its glass, its base.
+            g.disc((12.0, 9.5), 7.0, color);
+            g.rect_fill((8.5, 13.0), (15.5, 18.0), 1.0, color);
+            g.path(&[(9.5, 21.0), (14.5, 21.0)], false, 0.0, g.bold());
+            g.dot((9.5, 8.0), Stroke::new(STROKE, visuals.panel_fill));
         }
-        Tone::Warning | Tone::Error => paint_warning(painter, rect, color, cut),
+        Tone::Warning | Tone::Error => paint_warning(painter, rect, color, visuals.panel_fill),
     }
 }
 
 /// Draws the warning triangle in `rect`, in `color`, its "!" cut out in `cut`.
 fn paint_warning(painter: &Painter, rect: Rect, color: Color32, cut: Color32) {
-    let c = rect.center();
-    let s = rect.width();
-    let top = pos2(c.x, rect.top() + s * 0.04);
-    let left = pos2(rect.left(), rect.bottom() - s * 0.06);
-    let right = pos2(rect.right(), rect.bottom() - s * 0.06);
-    painter.add(Shape::convex_polygon(
-        vec![top, right, left],
-        color,
-        Stroke::NONE,
-    ));
-    painter.line_segment(
-        [c + vec2(0.0, -s * 0.12), c + vec2(0.0, s * 0.16)],
-        Stroke::new(s * 0.12, cut),
-    );
-    painter.circle_filled(c + vec2(0.0, s * 0.3), s * 0.07, cut);
+    // Lucide's triangle-alert, filled.
+    let g = Grid::mark(painter, rect, color);
+    g.fill(&[(12.0, 2.0), (22.5, 20.5), (1.5, 20.5)], color);
+    let cut = g.sign(cut);
+    g.path(&[(12.0, 8.5), (12.0, 13.5)], false, 0.0, cut);
+    g.dot((12.0, 17.0), cut);
 }
 
 /// A warning triangle in `color` at the cursor, as tall as a line of text: drawn, so it
@@ -202,26 +187,20 @@ pub fn status_icon(ui: &mut Ui, status: Status) -> Response {
         Status::Warning => v.warn_fg_color,
         Status::Failed => v.error_fg_color,
     };
-    let c = rect.center();
-    let r = 6.5;
-    let painter = ui.painter();
-    painter.circle_filled(c, r, fill);
-    let stroke = Stroke::new(1.6, Color32::WHITE);
-    let at = |x: f32, y: f32| pos2(c.x + x * r, c.y + y * r);
+    // A disc as tall as the line, its sign in white.
+    let square = Rect::from_center_size(rect.center(), egui::Vec2::splat(rect.height()));
+    let g = Grid::mark(ui.painter(), square, fill);
+    g.disc((12.0, 12.0), 10.0, fill);
+    let ink = g.sign(Color32::WHITE);
     match status {
-        Status::Passed => {
-            painter.add(Shape::line(
-                vec![at(-0.5, 0.0), at(-0.12, 0.38), at(0.5, -0.36)],
-                stroke,
-            ));
-        }
+        Status::Passed => g.path(&[(7.0, 12.5), (10.5, 16.0), (17.0, 9.0)], false, 0.0, ink),
         Status::Failed => {
-            painter.line_segment([at(-0.38, -0.38), at(0.38, 0.38)], stroke);
-            painter.line_segment([at(0.38, -0.38), at(-0.38, 0.38)], stroke);
+            g.path(&[(8.0, 8.0), (16.0, 16.0)], false, 0.0, ink);
+            g.path(&[(16.0, 8.0), (8.0, 16.0)], false, 0.0, ink);
         }
         Status::Warning => {
-            painter.line_segment([at(0.0, -0.55), at(0.0, 0.15)], stroke);
-            painter.circle_filled(at(0.0, 0.48), 1.0, Color32::WHITE);
+            g.path(&[(12.0, 6.5), (12.0, 13.0)], false, 0.0, ink);
+            g.dot((12.0, 17.0), ink);
         }
     }
     response

@@ -7,6 +7,7 @@ pub mod file_dialog;
 #[cfg(test)]
 mod gallery;
 pub mod gradient;
+pub mod icon;
 pub mod layers;
 pub mod panels;
 pub mod plugins;

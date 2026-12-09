@@ -28,8 +28,8 @@ use text_properties::text_section;
 
 use egui::collapsing_header::CollapsingState;
 use egui::{
-    Button, Color32, DragAndDrop, DragValue, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Button, Color32, DragAndDrop, DragValue, Rect, Response, RichText, Sense, Stroke, StrokeKind,
+    Ui, pos2, vec2,
 };
 
 use std::collections::HashMap;

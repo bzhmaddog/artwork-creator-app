@@ -2,6 +2,7 @@
 //! app.
 
 use super::*;
+use crate::ui::icon::Grid;
 
 /// Color of a toggle icon: follows hover, faded when off, dimmer when `dim`.
 pub(super) fn icon_color(ui: &Ui, r: &Response, on: bool, dim: bool) -> Color32 {
@@ -18,29 +19,23 @@ pub(crate) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response
         r.mark_changed();
     }
     let c = icon_color(ui, &r, *visible, dim);
-    let p = ui.painter();
-    let (cx, cy) = (rect.center().x, rect.center().y);
-    let (w, h) = (7.0, 5.5);
-    let stroke = Stroke::new(1.3, c);
-    let (left, right) = (pos2(cx - w, cy), pos2(cx + w, cy));
-    let curve = |dy: f32| {
-        Shape::QuadraticBezier(egui::epaint::QuadraticBezierShape::from_points_stroke(
-            [left, pos2(cx, cy + dy), right],
-            false,
-            Color32::TRANSPARENT,
-            stroke,
-        ))
-    };
+    let g = Grid::icon(ui.painter(), rect, c);
+    let s = g.stroke();
     if *visible {
-        p.add(curve(-h * 1.5));
-        p.add(curve(h * 1.5));
-        p.circle_filled(rect.center(), 2.4, c);
+        // Lucide's eye: the lids, then the iris.
+        g.cubic([(2.0, 12.0), (6.0, 4.5), (18.0, 4.5), (22.0, 12.0)], s);
+        g.cubic([(2.0, 12.0), (6.0, 19.5), (18.0, 19.5), (22.0, 12.0)], s);
+        g.circle((12.0, 12.0), 3.0, s);
     } else {
-        // Closed eye: the lower lid with lashes.
-        p.add(curve(h * 1.2));
-        for (dx, lx) in [(-4.0, -1.5), (0.0, 0.0), (4.0, 1.5)] {
-            let base = pos2(cx + dx, cy + h * 0.6 - dx.abs() * 0.12);
-            p.line_segment([base, base + vec2(lx, 2.5)], stroke);
+        // Closed (Lucide's eye-closed): the lower lid with lashes.
+        g.cubic([(2.0, 8.0), (6.0, 17.3), (18.0, 17.3), (22.0, 8.0)], s);
+        for (a, b) in [
+            ((4.0, 15.0), (5.7, 13.0)),
+            ((9.0, 18.0), (9.7, 14.8)),
+            ((15.0, 18.0), (14.3, 14.8)),
+            ((20.0, 15.0), (18.3, 13.0)),
+        ] {
+            g.line(&[a, b]);
         }
     }
     r.on_hover_text(if *visible {
@@ -66,27 +61,23 @@ pub(crate) fn lock_toggle(ui: &mut Ui, locked: &mut bool, dim: bool) -> Response
     })
 }
 
-/// A padlock centered in `rect`, closed when `locked`.
+/// A padlock in the square `rect` (Lucide's lock and lock-open): closed and its body
+/// filled when `locked`.
 pub(super) fn paint_lock(p: &egui::Painter, rect: Rect, locked: bool, c: Color32) {
-    let body = Rect::from_center_size(rect.center() + vec2(0.0, 3.0), vec2(10.0, 7.0));
+    let g = Grid::icon(p, rect, c);
     if locked {
-        p.rect_filled(body, 1.5, c);
+        g.rect_fill((3.0, 11.0), (21.0, 22.0), 2.0, c);
     } else {
-        p.rect_stroke(body, 1.5, Stroke::new(1.2, c), StrokeKind::Inside);
+        g.rect((3.0, 11.0), (21.0, 22.0), 2.0, g.stroke());
     }
-    // Shackle: a half circle above the body, lifted and shifted when unlocked.
-    let (lift, shift) = if locked { (0.0, 0.0) } else { (2.0, 2.5) };
-    let center = pos2(body.center().x + shift, body.top() - 1.0 - lift);
-    let pts: Vec<Pos2> = (0..=10)
-        .map(|k| {
-            let a = std::f32::consts::PI * (1.0 + k as f32 / 10.0);
-            center + vec2(a.cos(), a.sin()) * 3.3
-        })
-        .collect();
-    let mut shackle = vec![pts[0] + vec2(0.0, 1.0 + lift)];
-    shackle.extend(pts.iter().copied());
-    shackle.push(pts[10] + vec2(0.0, 1.0 + lift * 0.3));
-    p.add(Shape::line(shackle, Stroke::new(1.3, c)));
+    // The shackle, its right end out of the body when unlocked.
+    let end = if locked { 360.0 } else { 348.0 };
+    let mut shackle = vec![(7.0, 11.0)];
+    shackle.extend(g.arc_points((12.0, 7.0), 5.0, 180.0, end));
+    if locked {
+        shackle.push((17.0, 11.0));
+    }
+    g.line(&shackle);
 }
 
 /// An error mark: a red disc with a white exclamation point, as tall as the row.
@@ -94,21 +85,11 @@ pub(crate) fn error_mark(ui: &mut Ui, tip: &str) -> Response {
     // As tall as the row, to be seen at once.
     let size = ui.spacing().interact_size.y.max(ICON);
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let c = ui.visuals().error_fg_color;
-    let p = ui.painter();
-    let center = rect.center();
-    let radius = size / 2.0 - 0.5;
-    p.circle_filled(center, radius, c);
-    let ink = Color32::WHITE;
-    let stroke = Stroke::new(radius * 0.26, ink);
-    p.line_segment(
-        [
-            center + vec2(0.0, -radius * 0.58),
-            center + vec2(0.0, radius * 0.18),
-        ],
-        stroke,
-    );
-    p.circle_filled(center + vec2(0.0, radius * 0.52), radius * 0.15, ink);
+    let g = Grid::mark(ui.painter(), rect, ui.visuals().error_fg_color);
+    g.disc((12.0, 12.0), 10.0, g.color);
+    let ink = g.sign(Color32::WHITE);
+    g.path(&[(12.0, 6.5), (12.0, 13.5)], false, 0.0, ink);
+    g.dot((12.0, 17.5), ink);
     r.on_hover_text(tip)
 }
 
@@ -165,30 +146,30 @@ pub(super) fn thumbnail(
         .rect_stroke(rect, radius, border, StrokeKind::Inside);
 }
 
-/// Folder icon shown in place of a group's thumbnail.
+/// Folder icon shown in place of a group's thumbnail, filled.
 pub(crate) fn folder_icon(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
-    let c = ui.visuals().widgets.inactive.fg_stroke.color;
-    let body = Rect::from_center_size(rect.center() + vec2(0.0, 2.0), vec2(22.0, 15.0));
-    let tab = Rect::from_min_size(body.min - vec2(0.0, 3.0), vec2(9.0, 4.0));
-    let p = ui.painter();
-    p.rect_filled(tab, 1.0, c.gamma_multiply(0.7));
-    p.rect_filled(body, 2.0, c.gamma_multiply(0.7));
+    let c = ui
+        .visuals()
+        .widgets
+        .inactive
+        .fg_stroke
+        .color
+        .gamma_multiply(0.7);
+    let g = Grid::mark(ui.painter(), rect, c);
+    g.rect_fill((2.0, 4.0), (10.5, 9.0), 1.5, c);
+    g.rect_fill((2.0, 6.5), (22.0, 20.0), 2.0, c);
 }
 
 /// Bent arrow before a clipped node's thumbnail, pointing down to the layer it is
-/// clipped to.
+/// clipped to (Lucide's corner-right-down).
 pub(crate) fn clip_mark(ui: &mut Ui) {
     let (rect, r) = ui.allocate_exact_size(vec2(ICON * 0.8, ICON), Sense::hover());
     r.on_hover_text(tr!("CLIPPED_TO_LAYER_BELOW"));
     let c = ui.visuals().widgets.inactive.fg_stroke.color;
-    let stroke = Stroke::new(crate::ui::tokens::STROKE, c);
-    let k = rect.center();
-    let p = ui.painter();
-    p.line_segment([k + vec2(-5.0, -5.0), k + vec2(1.0, -5.0)], stroke);
-    p.line_segment([k + vec2(1.0, -5.0), k + vec2(1.0, 5.0)], stroke);
-    p.line_segment([k + vec2(-2.5, 2.0), k + vec2(1.0, 5.5)], stroke);
-    p.line_segment([k + vec2(4.5, 2.0), k + vec2(1.0, 5.5)], stroke);
+    let g = Grid::mark(ui.painter(), rect, c);
+    g.rounded(&[(4.0, 4.0), (15.0, 4.0), (15.0, 20.0)], 4.0);
+    g.line(&[(10.0, 15.0), (15.0, 20.0), (20.0, 15.0)]);
 }
 
 /// Triangle that opens or closes a group in the list.
@@ -198,22 +179,12 @@ pub(crate) fn expander(ui: &mut Ui, expanded: &mut bool) {
         *expanded = !*expanded;
     }
     let c = ui.style().interact(&r).fg_stroke.color;
-    let k = rect.center();
-    let pts = if *expanded {
-        vec![
-            k + vec2(-4.0, -2.0),
-            k + vec2(4.0, -2.0),
-            k + vec2(0.0, 3.0),
-        ]
+    let g = Grid::mark(ui.painter(), rect, c);
+    if *expanded {
+        g.fill(&[(5.0, 8.5), (19.0, 8.5), (12.0, 16.5)], c);
     } else {
-        vec![
-            k + vec2(-2.0, -4.0),
-            k + vec2(3.0, 0.0),
-            k + vec2(-2.0, 4.0),
-        ]
-    };
-    ui.painter()
-        .add(Shape::convex_polygon(pts, c, Stroke::NONE));
+        g.fill(&[(8.5, 5.0), (16.5, 12.0), (8.5, 19.0)], c);
+    }
 }
 
 /// Icons of the toolbar above the layer list.
@@ -403,443 +374,359 @@ pub fn icon_entry(
     r
 }
 
-/// Draws `tool`'s icon in `rect`, in color `c`; parts cut out of it show `back`.
+/// Draws `tool`'s icon in `rect`, in color `c`; parts cut out of it show `back`. Laid
+/// out on the icon grid (`ui::icon`), most after Lucide's icon of the same action.
 pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Color32) {
-    let s = Stroke::new(1.4, c);
-    let k = rect.center();
-    let at = |x: f32, y: f32| k + vec2(x, y);
-    let folder = |dx: f32| {
-        let body = Rect::from_center_size(at(dx, 1.5), vec2(13.0, 9.0));
-        let tab = Rect::from_min_size(body.min - vec2(0.0, 2.5), vec2(5.5, 3.0));
-        p.rect_filled(tab, 1.0, c);
-        p.rect_stroke(body, 1.5, s, StrokeKind::Inside);
-    };
-    let chevron = |dy: f32, up: bool| {
-        let d = if up { -3.0 } else { 3.0 };
-        p.add(Shape::line(
-            vec![at(-5.0, dy - d), at(0.0, dy + d), at(5.0, dy - d)],
-            s,
-        ));
+    use crate::document::paint::BrushKind;
+    let g = Grid::icon(p, rect, c);
+    let s = g.stroke();
+    // Lucide's folder.
+    let folder = || {
+        g.closed(
+            &[
+                (2.0, 3.0),
+                (9.0, 3.0),
+                (11.0, 6.0),
+                (22.0, 6.0),
+                (22.0, 21.0),
+                (2.0, 21.0),
+            ],
+            2.0,
+        );
     };
     match tool {
         Tool::Add => {
-            p.line_segment([at(-6.0, 0.0), at(6.0, 0.0)], s);
-            p.line_segment([at(0.0, -6.0), at(0.0, 6.0)], s);
+            g.line(&[(5.0, 12.0), (19.0, 12.0)]);
+            g.line(&[(12.0, 5.0), (12.0, 19.0)]);
         }
         Tool::AddImage => {
-            // A framed picture: hills under a sun.
-            p.rect_stroke(
-                Rect::from_center_size(k, vec2(15.0, 12.0)),
-                1.5,
-                s,
-                StrokeKind::Inside,
-            );
-            p.add(Shape::line(
-                vec![
-                    at(-6.0, 4.5),
-                    at(-2.0, 0.0),
-                    at(1.0, 3.0),
-                    at(3.0, 1.0),
-                    at(6.0, 4.5),
-                ],
-                s,
-            ));
-            p.circle_filled(at(3.0, -2.5), 1.4, c);
+            // A framed picture: a sun over a hill (Lucide's image).
+            g.rect((3.0, 4.0), (21.0, 20.0), 2.0, s);
+            g.circle((8.5, 9.5), 1.75, s);
+            g.rounded(&[(21.0, 15.0), (16.0, 10.0), (5.0, 20.0)], 1.0);
         }
         Tool::AddText => {
-            // A capital T next to a text cursor.
-            let bold = Stroke::new(1.8, c);
-            p.line_segment([at(-7.0, -5.5), at(2.0, -5.5)], bold);
-            p.line_segment([at(-2.5, -5.5), at(-2.5, 6.0)], bold);
-            p.line_segment([at(6.0, -6.0), at(6.0, 6.0)], s);
-            p.line_segment([at(4.5, -6.0), at(7.5, -6.0)], s);
-            p.line_segment([at(4.5, 6.0), at(7.5, 6.0)], s);
+            // A capital T, bold, next to a text cursor.
+            let bold = g.bold();
+            g.path(&[(2.5, 5.0), (14.5, 5.0)], false, 0.0, bold);
+            g.path(&[(8.5, 5.0), (8.5, 19.0)], false, 0.0, bold);
+            g.line(&[(19.0, 4.0), (19.0, 20.0)]);
+            g.line(&[(16.5, 4.0), (21.5, 4.0)]);
+            g.line(&[(16.5, 20.0), (21.5, 20.0)]);
         }
         Tool::AddShape => {
             // A square behind a circle.
-            p.rect_stroke(
-                Rect::from_min_size(at(-7.0, -7.0), vec2(9.0, 9.0)),
-                1.0,
-                s,
-                StrokeKind::Inside,
-            );
-            p.circle_filled(at(2.5, 2.5), 5.5, back);
-            p.circle_stroke(at(2.5, 2.5), 5.0, s);
+            g.rect((2.0, 2.0), (13.0, 13.0), 2.0, s);
+            g.disc((15.0, 15.0), 8.0, back);
+            g.circle((15.0, 15.0), 6.5, s);
         }
         Tool::AddCanvas => {
             // A frame with a painted wave across it.
-            p.rect_stroke(
-                Rect::from_center_size(k, vec2(16.0, 13.0)),
-                1.0,
-                s,
-                StrokeKind::Inside,
-            );
-            p.add(Shape::line(
-                (0..=12)
-                    .map(|i| {
-                        let x = -5.0 + i as f32 * 10.0 / 12.0;
-                        at(x, -1.5 * (x * 0.6).sin() + 0.5)
-                    })
-                    .collect(),
-                Stroke::new(2.0, c),
-            ));
+            g.rect((2.0, 4.0), (22.0, 20.0), 2.0, s);
+            let wave: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let x = 6.0 + 12.0 * i as f32 / 16.0;
+                    let a = (x - 6.0) / 12.0 * std::f32::consts::TAU;
+                    (x, 12.0 - 2.5 * a.sin())
+                })
+                .collect();
+            g.line(&wave);
         }
         Tool::AddOutline => {
-            p.rect_stroke(
-                Rect::from_center_size(k, vec2(17.0, 12.0)),
-                3.5,
-                Stroke::new(2.2, c),
-                StrokeKind::Inside,
-            );
+            // A trim line: a rounded panel, bold.
+            g.rect((2.0, 5.0), (22.0, 19.0), 4.0, g.bold());
         }
-        // An element is a group of the template's shapes: the same folder with a plus.
+        // An element is a group of the template's shapes: the same folder with a plus
+        // (Lucide's folder-plus).
         Tool::Group | Tool::AddElement => {
-            folder(-2.0);
-            p.line_segment([at(4.0, 4.5), at(10.0, 4.5)], s);
-            p.line_segment([at(7.0, 1.5), at(7.0, 7.5)], s);
+            folder();
+            g.line(&[(8.0, 13.5), (16.0, 13.5)]);
+            g.line(&[(12.0, 9.5), (12.0, 17.5)]);
         }
         Tool::Ungroup => {
-            folder(-2.0);
-            p.rect_filled(
-                Rect::from_center_size(at(7.0, 4.5), vec2(8.0, 4.0)),
-                0.0,
-                back,
-            );
-            p.line_segment([at(4.0, 4.5), at(10.0, 4.5)], s);
+            folder();
+            g.line(&[(8.0, 13.5), (16.0, 13.5)]);
         }
         Tool::Duplicate => {
-            p.rect_stroke(
-                Rect::from_center_size(at(-2.0, -2.0), vec2(10.0, 10.0)),
-                1.5,
-                s,
-                StrokeKind::Inside,
+            // Lucide's copy: a sheet in front of another.
+            g.rounded(
+                &[
+                    (8.0, 16.0),
+                    (2.0, 16.0),
+                    (2.0, 2.0),
+                    (16.0, 2.0),
+                    (16.0, 8.0),
+                ],
+                2.0,
             );
-            let front = Rect::from_center_size(at(2.5, 2.5), vec2(10.0, 10.0));
-            p.rect_filled(front, 1.5, back);
-            p.rect_stroke(front, 1.5, s, StrokeKind::Inside);
+            g.rect((8.0, 8.0), (22.0, 22.0), 2.0, s);
         }
         Tool::Delete => {
-            // Trash can: lid, handle and a tapered bin with ribs.
-            p.line_segment([at(-6.5, -4.5), at(6.5, -4.5)], s);
-            p.add(Shape::line(
-                vec![at(-2.5, -4.5), at(-2.0, -7.0), at(2.0, -7.0), at(2.5, -4.5)],
-                s,
-            ));
-            p.add(Shape::closed_line(
-                vec![at(-5.0, -4.5), at(-4.0, 7.0), at(4.0, 7.0), at(5.0, -4.5)],
-                s,
-            ));
-            for x in [-1.8, 1.8] {
-                p.line_segment([at(x, -2.0), at(x, 4.5)], s);
-            }
+            // Lucide's trash-2: the lid, its handle, the bin and its ribs.
+            g.line(&[(3.0, 6.0), (21.0, 6.0)]);
+            g.rounded(&[(5.0, 6.0), (5.0, 22.0), (19.0, 22.0), (19.0, 6.0)], 2.0);
+            g.rounded(&[(8.0, 6.0), (8.0, 2.0), (16.0, 2.0), (16.0, 6.0)], 2.0);
+            g.line(&[(10.0, 11.0), (10.0, 17.0)]);
+            g.line(&[(14.0, 11.0), (14.0, 17.0)]);
+        }
+        Tool::Top => {
+            g.line(&[(5.0, 6.0), (19.0, 6.0)]);
+            g.line(&[(6.0, 18.0), (12.0, 12.0), (18.0, 18.0)]);
+        }
+        Tool::Up => g.line(&[(6.0, 15.0), (12.0, 9.0), (18.0, 15.0)]),
+        Tool::Down => g.line(&[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]),
+        Tool::Bottom => {
+            g.line(&[(5.0, 18.0), (19.0, 18.0)]);
+            g.line(&[(6.0, 6.0), (12.0, 12.0), (18.0, 6.0)]);
         }
         Tool::Reset => {
-            // Most of a circle, open at the top, the arrowhead at its right end pointing
-            // back up and left.
-            let r = 6.0;
-            let start = -std::f32::consts::FRAC_PI_2 + 0.6;
-            let sweep = std::f32::consts::TAU - 1.2;
-            let point = |a: f32| at(r * a.cos(), r * a.sin() + 0.5);
-            let arc: Vec<Pos2> = (0..=24)
-                .map(|i| point(start + sweep * i as f32 / 24.0))
-                .collect();
-            p.add(Shape::line(arc, s));
-            // Against the way the arc goes from its start.
-            let dir = -vec2(-start.sin(), start.cos());
-            let side = vec2(-dir.y, dir.x);
-            let tip = point(start) + dir * 2.5;
-            let back = point(start) - dir * 1.5;
-            p.add(Shape::convex_polygon(
-                vec![tip, back + side * 3.0, back - side * 3.0],
-                c,
-                Stroke::NONE,
-            ));
+            // Lucide's rotate-ccw: most of a circle, from its left round the bottom to
+            // the top and back down to the left, where the arrowhead's corner is.
+            let mut arc = g.arc_points((12.0, 12.0), 9.0, 180.0, -135.0);
+            arc.push((3.0, 8.0));
+            g.line(&arc);
+            g.line(&[(3.0, 3.0), (3.0, 8.0), (8.0, 8.0)]);
         }
         Tool::Select => {
-            p.add(Shape::convex_polygon(
-                vec![at(-4.5, -7.0), at(5.0, 2.5), at(0.5, 2.5), at(-4.5, 7.0)],
-                c,
-                Stroke::NONE,
-            ));
-            p.line_segment([at(0.5, 2.0), at(3.0, 7.0)], Stroke::new(2.0, c));
+            // Lucide's mouse-pointer-2.
+            g.closed(&[(4.0, 4.0), (21.0, 11.0), (13.5, 13.5), (11.0, 21.0)], 1.0);
         }
         Tool::Pencil => {
-            // Along the diagonal: the body, then the sharpened tip at the bottom left.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let tip = at(-7.0, 7.0);
-            let wood = tip + d * 4.0;
-            let end = tip + d * 18.0;
-            p.add(Shape::closed_line(
-                vec![wood + n * 2.5, end + n * 2.5, end - n * 2.5, wood - n * 2.5],
-                s,
-            ));
-            p.add(Shape::convex_polygon(
-                vec![tip, wood + n * 2.5, wood - n * 2.5],
-                c,
-                Stroke::NONE,
-            ));
-            p.line_segment([end - d * 3.0 + n * 2.5, end - d * 3.0 - n * 2.5], s);
+            // Lucide's pencil: the body on the diagonal, the sharpened end at the bottom
+            // left, a band near the rounded top.
+            let mut body = vec![diag(0.7, 0.0), diag(5.2, -2.1), diag(24.0, -2.1)];
+            body.extend(cap(&g, 24.0, 2.1));
+            body.extend([diag(24.0, 2.1), diag(5.2, 2.1)]);
+            g.closed(&body, 0.5);
+            g.line(&[diag(20.0, -2.1), diag(20.0, 2.1)]);
         }
-        Tool::Brush(crate::document::paint::BrushKind::Calligraphy) => {
-            // A pen nib pointing to the bottom left, its slit and breather hole, then the
-            // holder.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let tip = at(-7.5, 7.5);
-            let shoulder = tip + d * 8.0;
-            let back_end = tip + d * 11.5;
-            p.add(Shape::convex_polygon(
-                vec![tip, shoulder + n * 3.8, back_end, shoulder - n * 3.8],
-                c,
-                Stroke::NONE,
-            ));
-            p.line_segment([tip, tip + d * 5.5], Stroke::new(1.0, back));
-            p.circle_filled(tip + d * 6.3, 1.1, back);
-            p.line_segment([back_end - d * 0.5, at(7.5, -7.5)], Stroke::new(2.6, c));
+        Tool::Brush(BrushKind::Round) => {
+            // Lucide's brush: a handle, then the round tuft of bristles at the bottom left.
+            let mut handle = vec![(10.0, 17.0), (21.4, 5.6)];
+            handle.extend(g.arc_points((19.9, 4.1), 2.12, 45.0, -135.0));
+            handle.push((7.0, 14.0));
+            g.line(&handle);
+            g.line(&[(11.0, 10.0), (14.0, 13.0)]);
+            let mut tuft = g.arc_points((6.5, 17.5), 3.5, 90.0, -180.0);
+            tuft.extend([(2.7, 19.2), (3.0, 21.0)]);
+            g.closed(&tuft, 0.8);
         }
-        Tool::Brush(crate::document::paint::BrushKind::Marker) => {
-            // A marker on the diagonal, its chisel tip filled at the bottom left.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let tip = at(-7.0, 7.0);
-            let neck = tip + d * 4.5;
-            let end = tip + d * 19.0;
-            p.add(Shape::convex_polygon(
-                vec![
-                    tip + n * 2.0,
-                    neck + n * 2.0,
-                    neck - n * 2.0,
-                    tip - n * 0.5 + d * 2.0,
+        Tool::Brush(BrushKind::Calligraphy) => {
+            // Lucide's pen-tool, turned to point to the bottom left: the nib, its slit
+            // and breather hole, then the holder.
+            g.closed(&[(15.0, 2.5), (12.5, 5.0), (18.5, 11.0), (21.0, 8.5)], 1.0);
+            g.rounded(
+                &[
+                    (18.0, 11.0),
+                    (16.6, 17.9),
+                    (3.2, 22.0),
+                    (2.0, 20.8),
+                    (5.4, 8.1),
+                    (13.0, 6.0),
                 ],
-                c,
-                Stroke::NONE,
-            ));
-            p.add(Shape::closed_line(
-                vec![neck + n * 3.2, end + n * 3.2, end - n * 3.2, neck - n * 3.2],
-                s,
-            ));
-            p.line_segment([neck + d * 6.0 + n * 3.2, neck + d * 6.0 - n * 3.2], s);
-        }
-        Tool::Brush(crate::document::paint::BrushKind::Spray) => {
-            // A spray can, its nozzle at the top, dots spraying to the top right.
-            p.rect_stroke(
-                Rect::from_min_max(at(-7.0, -1.5), at(1.0, 8.0)),
-                1.5,
-                s,
-                StrokeKind::Inside,
+                1.0,
             );
-            p.rect_filled(Rect::from_min_max(at(-5.0, -4.5), at(-1.0, -1.5)), 0.5, c);
-            for (x, y) in [
-                (2.5, -6.0),
-                (5.0, -7.5),
-                (7.5, -5.5),
-                (4.5, -3.5),
-                (7.0, -2.0),
-                (3.5, -9.0),
-                (8.0, -9.0),
+            g.line(&[(2.3, 21.7), (9.6, 14.4)]);
+            g.circle((11.0, 13.0), 2.0, s);
+        }
+        Tool::Brush(BrushKind::Marker) => {
+            // Lucide's highlighter: the chisel tip at the bottom left, then the body.
+            g.rounded(
+                &[
+                    (9.0, 11.0),
+                    (3.0, 17.0),
+                    (3.0, 20.0),
+                    (12.0, 20.0),
+                    (15.0, 17.0),
+                ],
+                1.0,
+            );
+            g.rounded(&[(22.0, 12.0), (16.0, 18.0), (8.0, 10.0), (14.0, 4.0)], 2.0);
+        }
+        Tool::Brush(BrushKind::Spray) => {
+            // Lucide's spray-can: dots sprayed to the top left of the can and its nozzle.
+            for d in [
+                (3.0, 3.0),
+                (7.0, 5.0),
+                (11.0, 7.0),
+                (3.0, 7.0),
+                (7.0, 9.0),
+                (3.0, 11.0),
             ] {
-                p.circle_filled(at(x, y), 0.95, c);
+                g.dot(d, s);
             }
-        }
-        Tool::Brush(crate::document::paint::BrushKind::Bristle) => {
-            // A handle and a flat ferrule, then bristles spreading apart at the bottom
-            // left.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let base = at(-2.0, 2.0);
-            p.line_segment([base + d * 4.0, at(7.5, -7.5)], Stroke::new(2.2, c));
-            p.add(Shape::convex_polygon(
-                vec![
-                    base + n * 3.2,
-                    base + d * 4.0 + n * 2.2,
-                    base + d * 4.0 - n * 2.2,
-                    base - n * 3.2,
+            g.rect((15.0, 5.0), (19.0, 9.0), 0.5, s);
+            g.closed(
+                &[
+                    (15.0, 9.0),
+                    (19.0, 9.0),
+                    (21.0, 11.0),
+                    (21.0, 22.0),
+                    (13.0, 22.0),
+                    (13.0, 11.0),
                 ],
-                c,
-                Stroke::NONE,
-            ));
-            for k in [-2.6f32, -0.9, 0.9, 2.6] {
-                let from = base + n * k;
-                let to = base - d * 7.5 + n * (k * 1.45);
-                p.line_segment([from, to], Stroke::new(1.1, c));
-            }
+                1.0,
+            );
+            g.line(&[(13.0, 14.5), (21.0, 12.5)]);
+            g.line(&[(13.0, 19.0), (21.0, 17.0)]);
         }
-        Tool::Brush(crate::document::paint::BrushKind::Round) => {
-            // A handle, then the bristles at the bottom left in a soft drop.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let base = at(-3.0, 3.0);
-            p.line_segment([base + d * 2.0, at(7.5, -7.5)], Stroke::new(2.2, c));
-            p.add(Shape::convex_polygon(
-                vec![
-                    base + n * 2.6,
-                    base + d * 2.0 + n * 2.0,
-                    base + d * 2.0 - n * 2.0,
-                    base - n * 2.6,
-                    at(-7.5, 7.5),
+        Tool::Brush(BrushKind::Bristle) => {
+            // Lucide's paintbrush: the handle and its flat ferrule, then the bristles
+            // spreading at the bottom left.
+            let mut handle = vec![
+                (14.0, 7.0),
+                (11.0, 4.0),
+                (8.0, 7.0),
+                (17.0, 16.0),
+                (20.0, 13.0),
+                (17.0, 10.0),
+                (21.4, 5.6),
+            ];
+            handle.extend(g.arc_points((19.9, 4.1), 2.12, 45.0, -135.0));
+            g.closed(&handle, 1.5);
+            g.rounded(
+                &[
+                    (9.0, 8.0),
+                    (6.0, 11.0),
+                    (2.0, 12.0),
+                    (10.0, 22.0),
+                    (13.5, 19.0),
+                    (16.0, 15.0),
                 ],
-                c,
-                Stroke::NONE,
-            ));
+                2.0,
+            );
+            g.line(&[(14.5, 17.5), (4.5, 15.0)]);
+        }
+        Tool::Eraser => {
+            // Lucide's eraser: a block on the diagonal, its rubber end at the bottom left,
+            // on the line it rubs out.
+            g.rounded(
+                &[
+                    (22.0, 21.0),
+                    (7.0, 21.0),
+                    (2.0, 16.0),
+                    (14.0, 4.0),
+                    (22.0, 12.0),
+                    (13.0, 21.0),
+                ],
+                1.5,
+            );
+            g.line(&[(5.0, 13.0), (13.0, 21.0)]);
+        }
+        Tool::Eyedropper => {
+            // Lucide's pipette: the tube down to the tip at the bottom left, the collar,
+            // then the bulb.
+            g.line(&[(2.0, 22.0), (3.0, 21.0), (6.0, 21.0), (15.0, 12.0)]);
+            g.line(&[(3.0, 21.0), (3.0, 18.0), (12.0, 9.0)]);
+            let mut bulb = vec![(15.0, 6.0)];
+            bulb.extend(g.arc_points((19.9, 4.1), 2.12, 225.0, 405.0));
+            bulb.push((18.0, 9.0));
+            bulb.extend(g.arc_points((16.9, 10.9), 2.12, -45.0, 135.0));
+            bulb.extend(g.arc_points((13.1, 7.1), 2.12, 135.0, 315.0));
+            bulb.push((15.0, 6.0));
+            g.line(&bulb);
         }
         Tool::ClearPaint => {
             // A frame with a painted wave in it, a cross over its bottom right corner.
-            let frame = Rect::from_min_max(at(-7.5, -6.5), at(5.0, 4.5));
-            p.rect_stroke(frame, 1.5, s, StrokeKind::Inside);
-            p.add(Shape::line(
-                vec![at(-5.0, 1.0), at(-3.0, -2.5), at(-0.5, 0.5), at(2.0, -3.0)],
-                Stroke::new(1.8, c),
-            ));
-            p.circle_filled(at(4.5, 4.5), 4.6, back);
-            let x = Stroke::new(1.6, c);
-            p.line_segment([at(2.0, 2.0), at(7.0, 7.0)], x);
-            p.line_segment([at(7.0, 2.0), at(2.0, 7.0)], x);
+            g.rect((2.0, 3.0), (20.0, 17.0), 2.0, s);
+            g.rounded(&[(5.0, 13.0), (8.5, 8.0), (12.0, 11.5), (16.0, 6.5)], 1.5);
+            g.disc((18.5, 18.5), 5.5, back);
+            g.line(&[(15.5, 15.5), (21.5, 21.5)]);
+            g.line(&[(21.5, 15.5), (15.5, 21.5)]);
         }
         Tool::Measure => {
             // A ruler across, its ticks along its top edge, long and short in turn.
-            let ruler = Rect::from_center_size(k, vec2(17.0, 7.0));
-            p.rect_stroke(ruler, 1.0, s, StrokeKind::Inside);
-            for (i, x) in [-5.5f32, -3.0, -0.5, 2.0, 4.5].into_iter().enumerate() {
-                let len = if i % 2 == 0 { 3.5 } else { 2.0 };
-                p.line_segment([at(x, -3.5), at(x, -3.5 + len)], s);
+            g.rect((2.0, 8.0), (22.0, 16.0), 1.5, s);
+            for (i, x) in [6.0f32, 9.0, 12.0, 15.0, 18.0].into_iter().enumerate() {
+                let len = if i % 2 == 0 { 4.0 } else { 2.5 };
+                g.line(&[(x, 8.0), (x, 8.0 + len)]);
             }
         }
         Tool::MeasureDistance => {
             // |<->|
-            p.line_segment([at(-8.0, -5.0), at(-8.0, 5.0)], s);
-            p.line_segment([at(8.0, -5.0), at(8.0, 5.0)], s);
-            p.line_segment([at(-7.0, 0.0), at(7.0, 0.0)], s);
-            for x in [-1.0f32, 1.0] {
-                p.add(Shape::line(
-                    vec![at(x * 4.0, -3.0), at(x * 7.0, 0.0), at(x * 4.0, 3.0)],
-                    s,
-                ));
-            }
+            g.line(&[(3.0, 7.0), (3.0, 17.0)]);
+            g.line(&[(21.0, 7.0), (21.0, 17.0)]);
+            g.line(&[(4.5, 12.0), (19.5, 12.0)]);
+            g.line(&[(8.0, 8.5), (4.5, 12.0), (8.0, 15.5)]);
+            g.line(&[(16.0, 8.5), (19.5, 12.0), (16.0, 15.5)]);
         }
         Tool::MeasureDiameter => {
             // A circle crossed by its diameter, its ends past the edge: Ø.
-            p.circle_stroke(k, 6.5, s);
-            p.line_segment([at(-8.0, 8.0), at(8.0, -8.0)], s);
+            g.circle((12.0, 12.0), 7.5, s);
+            g.line(&[(3.0, 21.0), (21.0, 3.0)]);
         }
-        Tool::DetectShapes => crate::ui::effects::draw_wand(p, k, rect.height(), c),
+        Tool::DetectShapes => wand(&g),
         Tool::OpenFolder => {
-            let body = Rect::from_center_size(at(0.0, 1.5), vec2(15.0, 11.0));
-            let tab = Rect::from_min_size(body.min - vec2(0.0, 2.5), vec2(6.0, 3.0));
-            p.rect_filled(tab, 1.0, c);
-            p.rect_stroke(body, 1.5, s, StrokeKind::Inside);
+            // Lucide's folder-open: the back, then the front tipped open.
+            g.rounded(
+                &[
+                    (20.0, 10.0),
+                    (20.0, 7.0),
+                    (11.0, 7.0),
+                    (9.0, 4.0),
+                    (2.0, 4.0),
+                    (2.0, 20.0),
+                    (18.5, 20.0),
+                    (22.0, 10.0),
+                    (8.5, 10.0),
+                    (6.0, 15.0),
+                ],
+                1.5,
+            );
         }
         Tool::Export => {
-            p.add(Shape::line(
-                vec![at(-7.0, 1.5), at(-7.0, 7.0), at(7.0, 7.0), at(7.0, 1.5)],
-                s,
-            ));
-            p.line_segment([at(0.0, 3.5), at(0.0, -7.0)], s);
-            p.add(Shape::line(
-                vec![at(-3.75, -3.25), at(0.0, -7.0), at(3.75, -3.25)],
-                s,
-            ));
+            // Lucide's upload: an arrow going up out of an open tray.
+            g.rounded(&[(21.0, 15.0), (21.0, 21.0), (3.0, 21.0), (3.0, 15.0)], 2.0);
+            g.line(&[(17.0, 8.0), (12.0, 3.0), (7.0, 8.0)]);
+            g.line(&[(12.0, 3.0), (12.0, 15.0)]);
         }
         Tool::Paste => {
-            let board = Rect::from_center_size(at(0.0, 1.0), vec2(12.0, 14.0));
-            p.rect_stroke(board, 1.5, s, StrokeKind::Inside);
-            // The clip over the board's top edge, the edge hidden behind it.
-            let clip = Rect::from_center_size(at(0.0, -6.0), vec2(6.0, 3.5));
-            p.rect_filled(clip, 1.0, back);
-            p.rect_stroke(clip, 1.0, s, StrokeKind::Inside);
+            // Lucide's clipboard: the board, its clip at the top.
+            g.rounded(
+                &[
+                    (16.0, 4.0),
+                    (20.0, 4.0),
+                    (20.0, 22.0),
+                    (4.0, 22.0),
+                    (4.0, 4.0),
+                    (8.0, 4.0),
+                ],
+                2.0,
+            );
+            g.rect((8.0, 2.0), (16.0, 6.0), 1.0, s);
         }
         Tool::ImportShapes => {
-            // An arrow going into a sheet from the left, through the gap in its left
-            // side; the sheet's top right corner folded (Lucide's file-input).
-            p.add(Shape::line(
-                vec![
-                    at(-6.0, -3.0),
-                    at(-6.0, -7.5),
-                    at(2.25, -7.5),
-                    at(6.0, -3.75),
-                    at(6.0, 7.5),
-                    at(-6.0, 7.5),
+            // Lucide's file-input: an arrow going into a sheet from the left, through the
+            // gap in its left side; the sheet's top right corner folded.
+            g.rounded(
+                &[
+                    (4.0, 8.0),
+                    (4.0, 2.0),
+                    (15.0, 2.0),
+                    (20.0, 7.0),
+                    (20.0, 22.0),
+                    (4.0, 22.0),
                 ],
-                s,
-            ));
-            p.add(Shape::line(
-                vec![at(2.25, -7.5), at(2.25, -3.75), at(6.0, -3.75)],
-                s,
-            ));
-            p.line_segment([at(-8.0, 2.25), at(0.0, 2.25)], s);
-            p.add(Shape::line(
-                vec![at(-2.75, -0.5), at(0.0, 2.25), at(-2.75, 5.0)],
-                s,
-            ));
-        }
-        Tool::Eyedropper => {
-            // Along the diagonal: the bulb at the top right, the collar across, then the
-            // glass tube down to the tip at the bottom left.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let tip = at(-7.0, 7.0);
-            let collar = tip + d * 11.0;
-            p.add(Shape::closed_line(
-                vec![tip + d * 1.5, collar + n * 1.8, collar - n * 1.8],
-                s,
-            ));
-            p.line_segment([collar + n * 3.5, collar - n * 3.5], Stroke::new(2.0, c));
-            p.circle_filled(collar + d * 3.5, 2.8, c);
-        }
-        Tool::Eraser => {
-            // A block on the diagonal, its lower part filled.
-            let d = vec2(1.0, -1.0).normalized();
-            let n = d.rot90();
-            let a = at(-6.0, 6.0);
-            let m = a + d * 7.0;
-            let b = a + d * 15.0;
-            p.add(Shape::convex_polygon(
-                vec![a + n * 3.5, m + n * 3.5, m - n * 3.5, a - n * 3.5],
-                c,
-                Stroke::NONE,
-            ));
-            p.add(Shape::closed_line(
-                vec![a + n * 3.5, b + n * 3.5, b - n * 3.5, a - n * 3.5],
-                s,
-            ));
-        }
-        Tool::Up => chevron(0.0, true),
-        Tool::Down => chevron(0.0, false),
-        Tool::Top => {
-            p.line_segment([at(-6.0, -5.5), at(6.0, -5.5)], s);
-            chevron(1.5, true);
-        }
-        Tool::Bottom => {
-            p.line_segment([at(-6.0, 5.5), at(6.0, 5.5)], s);
-            chevron(-1.5, false);
+                2.0,
+            );
+            g.rounded(&[(14.0, 2.0), (14.0, 8.0), (20.0, 8.0)], 2.0);
+            g.line(&[(2.0, 15.0), (12.0, 15.0)]);
+            g.line(&[(9.0, 12.0), (12.0, 15.0), (9.0, 18.0)]);
         }
         Tool::CenterPanel => {
-            // Its middle on a pixel's middle and the frame a whole number of pixels
-            // from it, the frame not rounded to the pixels on its own: frame, ticks and
-            // dot stay centered on each other at any scale.
-            let mid = egui::pos2(p.round_to_pixel_center(k.x), p.round_to_pixel_center(k.y));
-            let px = |v: f32| (v * p.pixels_per_point()).round() / p.pixels_per_point();
-            let (hw, hh) = (px(8.0), px(6.0));
-            let at = |x: f32, y: f32| mid + vec2(x, y);
-            let frame = Rect::from_center_size(mid, vec2(2.0 * hw, 2.0 * hh));
-            p.add(
-                egui::epaint::RectShape::stroke(frame, 2.5, s, StrokeKind::Middle)
-                    .with_round_to_pixels(false),
-            );
-            // Ticks from the middle of each side toward its middle, marked by a dot.
-            for (a, b) in [
-                ((-hw, 0.0), (-4.5, 0.0)),
-                ((hw, 0.0), (4.5, 0.0)),
-                ((0.0, -hh), (0.0, -3.5)),
-                ((0.0, hh), (0.0, 3.5)),
-            ] {
-                p.line_segment([at(a.0, a.1), at(b.0, b.1)], s);
-            }
-            p.circle_filled(mid, 1.8, c);
+            // A rounded panel, ticks from the middle of its sides pointing at a dot at
+            // its middle.
+            g.rect((2.0, 5.0), (22.0, 19.0), 3.0, s);
+            g.line(&[(2.0, 12.0), (7.0, 12.0)]);
+            g.line(&[(22.0, 12.0), (17.0, 12.0)]);
+            g.line(&[(12.0, 5.0), (12.0, 8.5)]);
+            g.line(&[(12.0, 19.0), (12.0, 15.5)]);
+            g.disc((12.0, 12.0), 1.75, c);
         }
         Tool::Align(a) => {
-            // A guide line and two bars of different lengths lined up against it.
-            // Drawn for horizontal alignment, then swapped for vertical.
+            // A guide line and two filled bars of different lengths lined up against
+            // it, the drawing centered as the middle ones are. Drawn for horizontal
+            // alignment, then swapped for vertical.
             let (vertical, pos) = match a {
                 Align::Left => (false, -1.0),
                 Align::CenterX => (false, 0.0),
@@ -848,25 +735,53 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                 Align::CenterY => (true, 0.0),
                 Align::Bottom => (true, 1.0),
             };
-            let pt = |x: f32, y: f32| if vertical { at(y, x) } else { at(x, y) };
-            // The drawing runs from the guide (8 from the middle) to the end of the long
-            // bar (13.5 from the guide): moved back by half the difference so it is
-            // centered, as the middle ones are.
-            let guide = pos * 8.0 - pos * (8.0 - 13.5 / 2.0);
-            p.line_segment([pt(guide, -8.0), pt(guide, 8.0)], s);
-            for (y, len) in [(-3.0, 12.0), (3.0, 7.0)] {
+            let pt = |x: f32, y: f32| if vertical { (y, x) } else { (x, y) };
+            // From the guide to the end of the long bar: a gap and the bar, 17 units.
+            let (gap, long, short) = (2.0, 15.0, 9.0);
+            let guide = 12.0 + pos * (gap + long) / 2.0;
+            g.line(&[pt(guide, 2.0), pt(guide, 22.0)]);
+            for (y, len) in [(8.25, long), (15.75, short)] {
                 let x0 = match pos {
-                    p if p < 0.0 => guide + 1.5,
-                    p if p > 0.0 => guide - 1.5 - len,
-                    _ => -len / 2.0,
+                    p if p < 0.0 => guide + gap,
+                    p if p > 0.0 => guide - gap - len,
+                    _ => 12.0 - len / 2.0,
                 };
-                let bar = if vertical {
-                    Rect::from_min_size(at(y - 1.5, x0), vec2(3.0, len))
-                } else {
-                    Rect::from_min_size(at(x0, y - 1.5), vec2(len, 3.0))
-                };
-                p.rect_filled(bar, 1.0, c);
+                let (a, b) = (pt(x0, y - 2.0), pt(x0 + len, y + 2.0));
+                g.rect_fill(a, b, 1.0, c);
             }
         }
+    }
+}
+
+/// The point `t` units along the diagonal from the grid's bottom left corner to its
+/// top right, `w` units across it (to the bottom right): to draw tools held at 45°.
+fn diag(t: f32, w: f32) -> (f32, f32) {
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    (2.0 + k * (t + w), 22.0 + k * (w - t))
+}
+
+/// The rounded end of a tool held on the diagonal (see [diag]), `w` units wide around
+/// the point `t` along it: from its left side over the top to its right side.
+fn cap(g: &Grid, t: f32, w: f32) -> Vec<(f32, f32)> {
+    g.arc_points(diag(t, 0.0), w, 225.0, 405.0)
+}
+
+/// A magic wand: the wand from the bottom left, a four-pointed star at its tip and two
+/// sparkles (Lucide's wand-sparkles). Detect shapes and a new random result.
+pub(crate) fn wand(g: &Grid) {
+    g.path(&[(3.0, 21.0), (13.0, 11.0)], false, 0.0, g.bold());
+    let (sx, sy) = (16.5, 7.5);
+    let n = crate::ui::effects::WAND_STAR_POINTS;
+    let star: Vec<(f32, f32)> = (0..n)
+        .map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / n as f32;
+            let r = if i % 2 == 0 { 5.0 } else { 1.4 };
+            (sx + r * a.sin(), sy - r * a.cos())
+        })
+        .collect();
+    g.closed(&star, 0.0);
+    for (x, y, r) in [(6.0, 6.0, 2.0), (19.0, 17.0, 2.0)] {
+        g.line(&[(x - r, y), (x + r, y)]);
+        g.line(&[(x, y - r), (x, y + r)]);
     }
 }

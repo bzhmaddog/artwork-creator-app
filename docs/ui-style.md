@@ -43,8 +43,26 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   fonts lack many, such as ⚠: use `callout::warning_icon` / `warning_mark`).
 - An icon button is `layers::flat_button`: nothing behind it until hovered or pressed,
   then a `weak_bg_fill` rectangle with 3 pt corners; the icon drawn in the color it is
-  given, strokes about 1.3 to 1.5 pt; faded when disabled. Examples: `layers::tool_icon`,
-  `panels::icon_button`, `effects::regenerate_button`.
+  given; faded when disabled. Examples: `layers::tool_icon`, `panels::icon_button`,
+  `effects::regenerate_button`.
+- Every drawn icon of the interface is laid out on the icon grid (`ui::icon::Grid`), as
+  Material's and Lucide's icons are: 24 units a side, scaled to its square, the drawing
+  kept 2 units from its edges. An icon in a widget's square with a hover fill
+  (`ICON_TOOL`, `ICON_PANEL`, `ICON_ROW`, a field's height) is `Grid::icon`, which
+  leaves `icon::MARGIN` (a tenth of the side) around the grid for that fill; a mark,
+  set in a line of text (a callout's or a status' sign, a check, the Ø of a diameter)
+  or drawn edge to edge in a list row with no hover fill (the group expander, the clip
+  arrow, the folder thumbnail), is `Grid::mark`, the grid filling its square. Lines
+  are `tokens::STROKE` at any size, `STROKE_BOLD` for the one that stands out (the
+  trim line of Add outline, the T of Add text); the sign cut out of a filled mark is
+  `Grid::sign`, `STROKE_BOLD` but thinner in a mark too small for it. Line icons are
+  outlines, as Lucide's, but for a shape that reads better filled at this size (the
+  bars of the Align icons); a mark of a state (info, warning, error, done) is a filled
+  disc or triangle, its sign cut out. A new icon starts from the common icon sets'
+  drawing of the action (Lucide first), redrawn on the grid; `docs/icons.png` shows
+  them (`cargo test icon_gallery -- --ignored`). The badges drawn over the artwork on
+  the canvas (a locked layer's padlock, a shape left out of the template) are bolder,
+  to show on any picture, and stay out of this rule.
 - A card that is the one in use (the template manager's card of the project's template)
   has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
   thinner so it stays the size of the others, and says so on hover.
