@@ -1,23 +1,24 @@
 # Template repository: design
 
 Status: in progress. Built: reading the index (`src/template/repository.rs`), the Manage
-templates window's Available and Repositories tabs, and installing (`source.json`). Not
-yet: the Installed tab, updates, the zip's contents on a template's page, description and
-translations in `template.json`, the app's thumbnails and the command-line tools. It covers two items of the [roadmap](../ROADMAP.md):
-"Publish template to a repository" and "Template library". This file covers the app's
-side. The repository's side (its layout, versions, the `templates.json` index, checks,
-releases and submissions) is in the templates repository's
+templates window's three tabs, and installing (`source.json`). Not yet: updates (and the
+Installed tab's update icon), the list / grid switch, the zip's contents on a template's
+page, description and translations in `template.json`, the app's thumbnails and the
+command-line tools. This file covers the app's side. The repository's side (its layout,
+versions, the `templates.json` index, checks, releases) is in the templates repository's
 [design](https://github.com/bzhmaddog/artwork-creator-templates/blob/main/docs/design.md).
 
 ## Goals
 
 - Browse, install and update templates shared by others, from the app.
-- Publish templates: the official ones first (by the maintainer), the community's later.
+- Publish the official templates, made by the maintainer. Users can't publish theirs to
+  the official repository from the app.
 - Use only what GitHub offers: a repository
   ([artwork-creator-templates](https://github.com/bzhmaddog/artwork-creator-templates)), its
   releases and its Pages site. There is no server.
 
-Not in scope: hosting anywhere other than GitHub, accounts, ratings, or paid templates.
+Not in scope: publishing from the app, hosting anywhere other than GitHub, accounts,
+ratings, or paid templates.
 
 ## Why the plugin model fits
 
@@ -44,7 +45,7 @@ Nothing opens on screen. It must ship in a release before the templates reposito
 can use it.
 
 **Description and translations.** `template.json` gains two optional fields, written by
-the template editor, so templates carry them into exports, submissions and the
+the template editor, so templates carry them into exports and the
 repository's index:
 
 ```json
@@ -77,7 +78,7 @@ writes `thumbnail.jpg` (512 px wide, a white page with the trim line and holes i
 elements' colors, as the canvas draws them) into the template's folder:
 
 - when the template editor saves a template;
-- when a template is exported or submitted, so the zip carries it;
+- when a template is exported, so the zip carries it;
 - when a template is imported or installed. The zip's copy is never kept, so an image
   made by hand doesn't come in this way either;
 - for a template without one (every template today, and a provided one): drawn when the
@@ -105,16 +106,17 @@ saved as the indexes are, and read from that copy when it can't be downloaded.
 
 ### Manage templates
 
-The roadmap's **Manage templates** window (Tools > Templates) gets the plugin manager's
+The **Manage templates** window (Tools > Templates) gets the plugin manager's
 three tabs:
 
-- **Installed**: every template by vendor, with its origin (provided, yours, or the
-  repository it came from), version and problems. The actions are those the roadmap
-  lists, plus an update icon when the repository has a later version that works here.
+- **Installed**: every template, the latest installed or updated first, with its origin (provided, yours, or the
+  repository it came from), version and problems, the one the project uses outlined, and its actions: Edit..., Open folder,
+  Export... and Delete...; New template beside Import template... at the top. Still to
+  come: an update icon when the repository has a later version that works here.
 - **Available**: the template explorer. The templates of one repository as a grid of
   cards (thumbnail, vendor and name, description, version, and **Verified** when the index
-  marks that version `"verified": true`: printed and checked on the controller), grouped by vendor, with a search
-  box, like the repository's web page. Thumbnails are downloaded
+  marks that version `"verified": true`: printed and checked on the controller), the latest released first, with a search
+  box and Vendor and Model fields, like the repository's web page. Thumbnails are downloaded
   with the index (a few KB each), checked against their SHA-256, cached by hash in the
   app's cache folder, and decoded with `image`, which the app already has. Selecting a card
   downloads its zip (a few KB) and shows the thumbnail large, with its page, its elements
@@ -166,6 +168,10 @@ being renamed (" (2)"), which the import does today.
   folder's files no longer match `source.json`'s fingerprint (edited since it was
   installed), the update asks first and offers **Keep both** instead, so local edits are
   never lost silently.
+- An editable copy has no `source.json`, but one installed from a repository gets an
+  `imported.json` holding the same fingerprint. Installing a later version as an editable
+  copy again replaces it only while its files still match: edited, or without the file
+  (the user's own template), only **Keep both** is offered. Built.
 - Projects keep their own copy. After an update, the existing "installed template
   differs" popup offers **Compare**, **Use installed** and **Keep project's**. Nothing
   else changes for projects.
@@ -174,15 +180,9 @@ being renamed (" (2)"), which the import does today.
 
 ## Publishing
 
-- **Now:** nothing in the app; the maintainer adds templates to the repository.
-- **Submit template...** in the template editor exports the zip (as **Export
-  template...** does) and opens the repository's "New template" issue form in the
-  browser, with the vendor, name and version filled in from URL parameters. The user
-  attaches the zip; the repository's Action checks it and opens the pull request. This
-  is the "Publish template to a repository" item of the roadmap.
-- **Later, if submissions grow: GitHub login in the app.** The device flow needs no
-  client secret, so it needs no server. The app forks the repository and opens the pull
-  request through the GitHub API, with the template check already passed.
+Nothing in the app: the maintainer adds templates to the official repository. Anyone can
+still host a repository of their own with the same layout, which users add in the
+Repositories tab.
 
 ## Rollout
 
@@ -191,7 +191,6 @@ being renamed (" (2)"), which the import does today.
 2. The templates repository is set up and its first templates released (see its design).
 3. The Manage templates window (Installed tab), then the Available and Repositories tabs,
    installing and updating.
-4. **Submit template...**, once the repository accepts submissions.
 
 ## Open questions
 

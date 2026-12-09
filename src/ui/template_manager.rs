@@ -1,13 +1,18 @@
 //! The template manager (Tools > Templates > Manage templates...). Its Installed tab shows
-//! the templates installed, as cards with a preview drawn from each. Its Available tab shows
+//! the templates installed, as cards with a preview drawn from each, the problems the
+//! template check finds, and buttons to use, edit, show, export or delete each. Its Available tab shows
 //! the templates of a repository (the official one until removed, and those the user
-//! added) as cards, grouped by vendor, with a search box; selecting one shows it large
+//! added) as cards. Both tabs show their cards as many to a row as the window's width
+//! allows, the latest first, with a
+//! search box and Vendor and Model fields; selecting an available one shows it large
 //! with its versions, to install. Installing downloads its zip and hands it to the app,
 //! which imports it as a zip the user picked (asking first when it is installed already).
 //! Its Repositories tab adds and removes repositories.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
+use std::time::SystemTime;
 
 use egui::Ui;
 
@@ -15,20 +20,53 @@ use crate::app::dialog;
 use crate::i18n::tr;
 use crate::render::effects::repository::Download;
 use crate::template::archive::Imported;
+use crate::template::check::Severity;
 use crate::template::repository::{self, Entry, Index, Repositories, Source, Version};
 use crate::template::{ElementKind, Origin, Template, TemplateEntry};
 use crate::ui::callout::{Tone, callout};
+use crate::ui::layers::Tool;
 use crate::ui::repositories;
+use crate::ui::suggest::suggest_field;
 
-/// Width of the window.
-const WINDOW_WIDTH: f32 = 860.0;
-/// Height of the tabs' contents, as a share of the app's window, within these bounds.
+/// Width of the window until resized, as a share of the app's window, within these
+/// bounds.
+const WINDOW_SHARE: f32 = 0.7;
+const WINDOW_WIDTH: std::ops::RangeInclusive<f32> = 640.0..=1280.0;
+/// Height of the tabs' contents until resized, as a share of the app's window, within
+/// these bounds.
 const BODY_SHARE: f32 = 0.65;
 const BODY_HEIGHT: std::ops::RangeInclusive<f32> = 320.0..=720.0;
+/// The smallest the window can be resized to: two cards wide, and its contents this high.
+const MIN_WIDTH: f32 = 460.0;
+const MIN_BODY: f32 = 240.0;
+/// Room the window always leaves around it in the app's window; the height of what is
+/// above and below its tabs' contents (title, tabs, margins), at most.
+const WINDOW_ROOM: f32 = 16.0;
+const CHROME_HEIGHT: f32 = 160.0;
+/// The side of the resize grip, in the window's bottom right corner.
+const GRIP: f32 = 12.0;
+/// Where the size the window was resized to, and how far it was moved from the middle of
+/// the app's window, are kept in the app's memory (saved with it).
+const SIZE_KEY: &str = "template_manager_size";
+const OFFSET_KEY: &str = "template_manager_offset";
 /// Width of the drop-down of versions.
 const VERSION_WIDTH: f32 = 130.0;
-/// Width of a card, and of the picture in a template's page.
+/// Width inside a card, for the tests that draw one alone.
+#[cfg_attr(not(test), allow(dead_code))]
 const CARD_WIDTH: f32 = 196.0;
+/// The narrowest a card gets, frame included: as many as fit at this width go in a row,
+/// widened to fill it (four in a window 860 points wide). With this much space between
+/// them.
+const CARD_MIN_WIDTH: f32 = 200.0;
+const CARD_GAP: f32 = 10.0;
+/// A card's inner margin.
+const CARD_MARGIN: f32 = 8.0;
+/// The width of the border of the card of the template the project uses.
+const IN_USE_STROKE: f32 = 2.0;
+/// Width of the Vendor and Model fields above the cards, and the narrowest the search
+/// field beside them gets.
+const PICK_WIDTH: f32 = 140.0;
+const MIN_SEARCH_WIDTH: f32 = 120.0;
 const LARGE_WIDTH: f32 = 400.0;
 /// Height of a picture for its width: an A4 page in landscape, as most templates are.
 const PICTURE_RATIO: f32 = 210.0 / 297.0;
@@ -117,6 +155,9 @@ pub struct Manager {
     source: String,
     /// What the templates shown must contain.
     filter: String,
+    /// The vendor and model the templates shown must have, if typed.
+    vendor: String,
+    model: String,
     /// The template whose page is shown, by id, in the repository shown.
     selected: Option<String>,
     /// The version picked to install, by repository address and template id; the latest
@@ -130,25 +171,43 @@ pub struct Manager {
     installed: Vec<Installed>,
     /// The templates installed (provided, read-only and yours), for the Installed tab.
     templates: Vec<TemplateEntry>,
-    /// What the Installed tab's templates must contain.
+    /// What the Installed tab's templates must contain, and the vendor and model they must
+    /// have, if typed.
     installed_filter: String,
+    installed_vendor: String,
+    installed_model: String,
+    /// When each installed template was last installed, updated or saved, by folder (see
+    /// `changed`), read when they are listed: the latest are shown first.
+    changed: HashMap<PathBuf, SystemTime>,
     /// The previews of the installed templates, by folder, read in the background the
     /// first time they are shown.
     previews: HashMap<std::path::PathBuf, Preview>,
     /// The folders of the installed templates whose version is verified (see
     /// `TemplateEntry::verified`), read when they are listed.
     verified: std::collections::HashSet<std::path::PathBuf>,
-    /// The template whose Delete... was clicked, by folder.
-    delete: Option<String>,
-    /// The template whose Export... was clicked, by folder.
-    export: Option<String>,
-    /// The shortcut of Import template..., shown in its button's tooltip.
+    /// The button clicked on an installed template's card, with the template's folder.
+    card: Option<(CardAction, String)>,
+    /// The shortcuts of Import template... and New template, shown in their buttons'
+    /// tooltips.
     pub import_key: Option<String>,
+    pub new_key: Option<String>,
+    /// The template the open project uses, by folder: its card's border is in the
+    /// selection color.
+    pub in_use: Option<String>,
+    /// Where each card's buttons were drawn last, with the template's folder: for the
+    /// tests, as the icons have no text to find them by.
+    #[cfg_attr(not(test), allow(dead_code))]
+    card_buttons: Vec<(String, CardAction, egui::Rect)>,
+    /// Where the resize grip was drawn last, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    grip: egui::Rect,
 }
 
 /// A button of an installed template's card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CardAction {
+    Edit,
+    OpenFolder,
     Export,
     Delete,
 }
@@ -162,6 +221,15 @@ pub enum Outcome {
     /// Import a template from a zip file (as Import template... does); the window stays
     /// open.
     Import,
+    /// Start a new template in the template editor (as New template does); the window
+    /// closes.
+    New,
+    /// Edit the installed template of this folder in the template editor (a copy of a
+    /// provided or read-only one); the window closes.
+    Edit(String),
+    /// Show the installed template of this folder in the file manager; the window stays
+    /// open.
+    OpenFolder(String),
     /// Export the installed template of this folder into a zip file; the window stays
     /// open.
     Export(String),
@@ -196,6 +264,8 @@ impl Manager {
             add_error: None,
             source: String::new(),
             filter: String::new(),
+            vendor: String::new(),
+            model: String::new(),
             selected: None,
             versions: BTreeMap::new(),
             thumbs: HashMap::new(),
@@ -204,22 +274,38 @@ impl Manager {
             installed: Vec::new(),
             templates: Vec::new(),
             installed_filter: String::new(),
+            installed_vendor: String::new(),
+            installed_model: String::new(),
+            changed: HashMap::new(),
             previews: HashMap::new(),
             verified: Default::default(),
-            delete: None,
-            export: None,
+            card: None,
             import_key: None,
+            new_key: None,
+            in_use: None,
+            card_buttons: Vec::new(),
+            grip: egui::Rect::NOTHING,
         }
     }
 
     /// The templates installed, listed again.
     pub fn set_templates(&mut self, templates: &[TemplateEntry]) {
-        // Listed again: their previews are read again too, as they may have changed.
+        // Listed again: the previews of those whose files changed (or that are gone) are
+        // read again; the others are kept.
         self.templates = (templates.iter())
             .filter(|t| t.origin != Origin::Project)
             .cloned()
             .collect();
-        self.previews.clear();
+        let changed: HashMap<PathBuf, SystemTime> = (self.templates.iter())
+            .filter_map(|t| Some((t.folder.clone(), changed(&t.folder)?)))
+            .collect();
+        let old = std::mem::take(&mut self.changed);
+        (self.previews).retain(|folder, _| {
+            changed
+                .get(folder)
+                .is_some_and(|now| old.get(folder) == Some(now))
+        });
+        self.changed = changed;
         self.verified = (self.templates.iter())
             .filter(|t| t.verified())
             .map(|t| t.folder.clone())
@@ -245,9 +331,20 @@ impl Manager {
         self.update_downloads(ctx);
         let mut outcome = self.finished_download();
         let mut import = false;
-        let response = dialog(ctx, "templates").show(ctx, |ui| {
-            ui.set_width(WINDOW_WIDTH);
+        let mut new = false;
+        self.card_buttons.clear();
+        let [width, body] = window_size(ctx);
+        let offset_id = egui::Id::unique(OFFSET_KEY);
+        let offset = ctx
+            .data_mut(|d| d.get_persisted::<egui::Vec2>(offset_id))
+            .unwrap_or_default();
+        let mut modal = dialog(ctx, "templates");
+        modal.area = modal.area.anchor(egui::Align2::CENTER_CENTER, offset);
+        let mut moved = offset;
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(width);
             close = repositories::title_bar(ui, tr!("TEMPLATES_TITLE"));
+            moved = move_by_title(ui, offset);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let installed = tr!("TEMPLATES_INSTALLED_TAB");
@@ -268,13 +365,18 @@ impl Manager {
                     {
                         import = true;
                     }
+                    let hint = crate::ui::shortcuts::with_key(
+                        tr!("NEW_TEMPLATE_HINT"),
+                        self.new_key.as_ref(),
+                    );
+                    if ui.button(tr!("NEW_TEMPLATE")).on_hover_text(hint).clicked() {
+                        new = true;
+                    }
                 });
             });
             ui.separator();
-            let (min, max) = BODY_HEIGHT.into_inner();
-            let body = (ctx.content_rect().height() * BODY_SHARE).clamp(min, max);
-            ui.allocate_ui(egui::vec2(WINDOW_WIDTH, body), |ui| {
-                ui.set_min_size(egui::vec2(WINDOW_WIDTH, body));
+            ui.allocate_ui(egui::vec2(width, body), |ui| {
+                ui.set_min_size(egui::vec2(width, body));
                 match self.tab {
                     Tab::Installed => self.installed_tab(ui),
                     Tab::Available => self.available(ui),
@@ -285,19 +387,35 @@ impl Manager {
                 ui.add_space(4.0);
                 callout(ui, Tone::Warning, text);
             }
+            self.grip = resize_grip(ui, [width, body]);
         });
+        // Kept inside the app's window, wherever it was dragged. Not a centered one, which
+        // its size limits keep in (and which egui hasn't placed yet when it first opens).
+        let rect = response.response.rect.translate(moved - offset);
+        let app = ctx.content_rect();
+        let mut kept = moved;
+        if moved != egui::Vec2::ZERO {
+            kept.x += (app.left() - rect.left()).max(0.0) - (rect.right() - app.right()).max(0.0);
+            kept.y += (app.top() - rect.top()).max(0.0) - (rect.bottom() - app.bottom()).max(0.0);
+        }
+        if kept != offset {
+            ctx.data_mut(|d| d.insert_persisted(offset_id, kept));
+        }
         if import && matches!(outcome, Outcome::Open) {
             outcome = Outcome::Import;
         }
-        if let Some(id) = self.export.take()
-            && matches!(outcome, Outcome::Open)
-        {
-            outcome = Outcome::Export(id);
+        if new && matches!(outcome, Outcome::Open) {
+            outcome = Outcome::New;
         }
-        if let Some(id) = self.delete.take()
+        if let Some((action, id)) = self.card.take()
             && matches!(outcome, Outcome::Open)
         {
-            outcome = Outcome::Delete(id);
+            outcome = match action {
+                CardAction::Edit => Outcome::Edit(id),
+                CardAction::OpenFolder => Outcome::OpenFolder(id),
+                CardAction::Export => Outcome::Export(id),
+                CardAction::Delete => Outcome::Delete(id),
+            };
         }
         if close || response.should_close() {
             outcome = match outcome {
@@ -448,22 +566,37 @@ impl Manager {
     }
 
     /// The Installed tab: the templates installed (provided, read-only and yours) that
-    /// match the search, as cards grouped by vendor (those without one first), each with
-    /// a preview of its page and elements, its origin and its version.
+    /// match the search and the Vendor and Model fields, as cards (see `card_rows`), the
+    /// latest installed, updated or saved first, each with a preview of its page and
+    /// elements, its origin and its version.
     fn installed_tab(&mut self, ui: &mut Ui) {
-        ui.add(
-            egui::TextEdit::singleline(&mut self.installed_filter)
-                .hint_text(tr!("FILTER_TEMPLATES_HINT"))
-                .desired_width(f32::INFINITY),
-        );
+        let pairs: Vec<_> = (self.templates.iter())
+            .map(|t| (t.vendor.clone(), t.config.model.clone()))
+            .collect();
+        ui.horizontal(|ui| {
+            search_field(ui, &mut self.installed_filter);
+            vendor_model_fields(
+                ui,
+                "installed",
+                &mut self.installed_vendor,
+                &mut self.installed_model,
+                &pairs,
+            );
+        });
         ui.add_space(4.0);
         let filter = self.installed_filter.trim().to_lowercase();
         let mut shown: Vec<TemplateEntry> = (self.templates.iter())
             .filter(|t| {
                 let vendor = t.vendor.as_deref().unwrap_or_default();
-                [t.id.as_str(), &t.name, vendor]
+                let model = t.config.model.as_deref().unwrap_or_default();
+                let description = t.config.description.as_deref().unwrap_or_default();
+                [t.id.as_str(), &t.name, vendor, model, description]
                     .iter()
                     .any(|s| s.to_lowercase().contains(&filter))
+            })
+            .filter(|t| {
+                let (vendor, model) = (t.vendor.as_deref(), t.config.model.as_deref());
+                picked_by(vendor, model, &self.installed_vendor, &self.installed_model)
             })
             .cloned()
             .collect();
@@ -471,26 +604,24 @@ impl Manager {
             callout(ui, Tone::Info, tr!("NO_INSTALLED_TEMPLATES"));
             return;
         }
-        let lower = |s: Option<&str>| s.map(str::to_lowercase);
-        shown.sort_by_key(|t| (lower(t.vendor.as_deref()), t.name.to_lowercase()));
+        // The latest first; those of the same time (or none) by name.
+        shown.sort_by(|a, b| {
+            (self
+                .changed
+                .get(&b.folder)
+                .cmp(&self.changed.get(&a.folder)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for group in
-                    shown.chunk_by(|a, b| lower(a.vendor.as_deref()) == lower(b.vendor.as_deref()))
-                {
-                    if let Some(vendor) = &group[0].vendor {
-                        ui.add_space(4.0);
-                        ui.strong(vendor);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                        for t in group {
-                            match self.installed_card(ui, t) {
-                                Some(CardAction::Export) => self.export = Some(t.id.clone()),
-                                Some(CardAction::Delete) => self.delete = Some(t.id.clone()),
-                                None => {}
+                let (columns, width) = card_rows(ui);
+                for row in shown.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        for t in row {
+                            if let Some(action) = self.installed_card(ui, t, width) {
+                                self.card = Some((action, t.id.clone()));
                             }
                         }
                     });
@@ -498,58 +629,122 @@ impl Manager {
             });
     }
 
-    /// An installed template's card: its preview, name, origin and version (its origin
-    /// told in full on hover), and Export... and Delete... at the right. Returns the one
-    /// clicked.
-    fn installed_card(&mut self, ui: &mut Ui, t: &TemplateEntry) -> Option<CardAction> {
+    /// An installed template's card, `width` wide inside: its preview, name (its origin
+    /// told in full on hover, and a mark after it when the template check finds problems,
+    /// listed on hover), vendor and model, description, and
+    /// its version with its icon buttons at its right: Edit, Open folder, Export and Delete,
+    /// each told on hover. The template the project uses has its border in the selection
+    /// color, and says so on hover. Returns the one clicked.
+    fn installed_card(&mut self, ui: &mut Ui, t: &TemplateEntry, width: f32) -> Option<CardAction> {
         let mut action = None;
         let verified = self.verified.contains(&t.folder);
+        let in_use = self.in_use.as_deref() == Some(t.id.as_str());
+        let mut drawn = Vec::new();
         let preview = self.preview(t);
-        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
+        let mut frame =
+            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
+        // The template the project uses: its border in the selection color, thicker, its
+        // margin as much thinner, so that it is as large as the others.
+        if in_use {
+            let stroke = egui::Stroke::new(IN_USE_STROKE, ui.visuals().selection.bg_fill);
+            let thicker = (IN_USE_STROKE - frame.stroke.width) as i8;
+            frame = (frame.stroke(stroke))
+                .inner_margin(egui::Margin::same(CARD_MARGIN as i8 - thicker));
+        }
         let hint = match t.origin {
             Origin::User => tr!("TEMPLATE_USER_HINT"),
             Origin::Installed => tr!("TEMPLATE_READ_ONLY_HINT"),
             _ => tr!("TEMPLATE_PROVIDED_HINT"),
         };
         frame.show(ui, |ui| {
-            ui.set_width(CARD_WIDTH);
+            ui.set_width(width);
             ui.vertical(|ui| {
-                template_preview(ui, t, preview, CARD_WIDTH);
+                template_preview(ui, t, preview, width);
                 ui.add_space(4.0);
-                // Its name after the mark of its origin, as the template list shows it.
+                // Its name after the mark of its origin, and the mark of its problems
+                // after it, as the template list shows them.
                 let mark = crate::app::origin_mark(ui, Some(t.origin));
                 let name = egui::RichText::new(&t.name).strong();
-                ui.add(egui::Button::new((mark, name)).frame(false).truncate())
-                    .on_hover_text(hint);
-                ui.horizontal(|ui| {
+                let problems = &t.problems;
+                let button = if problems.is_empty() {
+                    egui::Button::new((mark, name))
+                } else {
+                    let worst = if crate::template::check::has_errors(problems) {
+                        Severity::Error
+                    } else {
+                        Severity::Warning
+                    };
+                    let color = crate::app::problem_color(ui, worst);
+                    let warning = crate::ui::callout::warning_mark(color);
+                    egui::Button::new((mark, name, warning))
+                };
+                ui.add(button.frame(false).truncate()).on_hover_ui(|ui| {
+                    ui.label(hint);
+                    if in_use {
+                        ui.label(tr!("TEMPLATE_IN_USE_HINT"));
+                    }
+                    if !problems.is_empty() {
+                        crate::app::problems_tooltip(ui, problems);
+                    }
+                });
+                let description = t.config.description.as_deref().unwrap_or_default();
+                about(
+                    ui,
+                    t.vendor.as_deref(),
+                    t.config.model.as_deref(),
+                    description,
+                );
+                // One icon high, its version centered beside its buttons.
+                let row = egui::vec2(ui.available_width(), crate::ui::tokens::ICON_TOOL);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(row, layout, |ui| {
                     if let Some(v) = &t.version {
                         ui.weak(v);
                     }
                     if verified {
                         verified_mark(ui);
                     }
+                    // Its buttons at the right, Delete... last.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         // Not one provided with the app: the app never changes those.
-                        let delete = egui::Button::new(tr!("DELETE_TEMPLATE_ELLIPSIS")).small();
-                        if ui
-                            .add_enabled(t.can_be_deleted(), delete)
-                            .on_hover_text(tr!("DELETE_TEMPLATE_HINT"))
-                            .on_disabled_hover_text(tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT"))
-                            .clicked()
-                        {
-                            action = Some(CardAction::Delete);
-                        }
-                        if ui
-                            .small_button(tr!("EXPORT_TEMPLATE_ELLIPSIS"))
-                            .on_hover_text(tr!("EXPORT_TEMPLATE_HINT"))
-                            .clicked()
-                        {
-                            action = Some(CardAction::Export);
+                        let deletable = t.can_be_deleted();
+                        let tip = if deletable {
+                            tr!("DELETE_TEMPLATE_HINT")
+                        } else {
+                            tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT")
+                        };
+                        let edit_tip = match t.origin {
+                            Origin::User => tr!("EDIT_TEMPLATE_HINT"),
+                            _ => tr!("EDIT_INSTALLED_TEMPLATE_COPY_HINT"),
+                        };
+                        for (tool, enabled, tip, act) in [
+                            (Tool::Delete, deletable, tip, CardAction::Delete),
+                            (
+                                Tool::Export,
+                                true,
+                                tr!("EXPORT_TEMPLATE_HINT"),
+                                CardAction::Export,
+                            ),
+                            (
+                                Tool::OpenFolder,
+                                true,
+                                tr!("OPEN_TEMPLATE_FOLDER_HINT"),
+                                CardAction::OpenFolder,
+                            ),
+                            (Tool::Pencil, true, edit_tip, CardAction::Edit),
+                        ] {
+                            let r = crate::ui::layers::tool_icon(ui, tool, enabled, tip);
+                            drawn.push((act, r.rect));
+                            if enabled && r.clicked() {
+                                action = Some(act);
+                            }
                         }
                     });
                 });
             });
         });
+        (self.card_buttons).extend(drawn.into_iter().map(|(a, r)| (t.id.clone(), a, r)));
         action
     }
 
@@ -573,6 +768,9 @@ impl Manager {
             callout(ui, Tone::Info, tr!("NO_TEMPLATE_REPOSITORIES"));
             return;
         };
+        // The search and the Vendor and Model fields beside the drop-down, or under it when
+        // the window is too narrow for them.
+        let mut beside = false;
         ui.horizontal(|ui| {
             let repos = self.repos.iter().map(|r| (r.url.as_str(), &r.index));
             if let Some(url) = repositories::source_picker(ui, "template_source", repos, &current) {
@@ -580,15 +778,17 @@ impl Manager {
                 self.selected = None;
             }
             if self.selected.is_none() {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text(tr!("FILTER_TEMPLATES_HINT"))
-                        .desired_width(f32::INFINITY),
-                );
+                beside = ui.available_width() >= filters_width(ui);
+                if beside {
+                    self.available_filters(ui);
+                }
             } else if ui.button(tr!("ALL_TEMPLATES")).clicked() {
                 self.selected = None;
             }
         });
+        if self.selected.is_none() && !beside {
+            ui.horizontal(|ui| self.available_filters(ui));
+        }
         ui.add_space(4.0);
         let Some(r) = self.source() else { return };
         let index = match &r.index {
@@ -615,8 +815,25 @@ impl Manager {
         }
     }
 
-    /// The templates of `index` (at `url`) that match the search, as cards grouped by
-    /// vendor (those without one first), in the order of their names.
+    /// The Available tab's search field and Vendor and Model fields, suggesting the vendors
+    /// and models of the repository shown.
+    fn available_filters(&mut self, ui: &mut Ui) {
+        let pairs: Vec<_> = (self.source().and_then(|r| match &r.index {
+            Fetch::Ready(index) => Some(index),
+            _ => None,
+        }))
+        .map(|index| {
+            (index.templates.iter())
+                .map(|t| (t.vendor.clone(), t.model.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+        search_field(ui, &mut self.filter);
+        vendor_model_fields(ui, "available", &mut self.vendor, &mut self.model, &pairs);
+    }
+
+    /// The templates of `index` (at `url`) that match the search and the Vendor and Model
+    /// fields, as cards (see `card_rows`), the latest released first.
     fn cards(&mut self, ui: &mut Ui, url: &str, index: &Index) {
         let filter = self.filter.trim().to_lowercase();
         let mut shown: Vec<&Entry> = (index.templates.iter())
@@ -628,29 +845,36 @@ impl Manager {
                     .iter()
                     .any(|s| s.to_lowercase().contains(&filter))
             })
+            .filter(|t| {
+                picked_by(
+                    t.vendor.as_deref(),
+                    t.model.as_deref(),
+                    &self.vendor,
+                    &self.model,
+                )
+            })
             .collect();
         if shown.is_empty() {
             callout(ui, Tone::Info, tr!("NO_AVAILABLE_TEMPLATES"));
             return;
         }
-        let lower = |s: Option<&str>| s.map(str::to_lowercase);
-        shown.sort_by_key(|t| (lower(t.vendor.as_deref()), t.name.to_lowercase()));
+        // The latest released first (dates as `2026-12-05` sort as text); those released
+        // the same day by name.
+        let released = |t: &Entry| t.versions.iter().map(|v| v.released.clone()).max();
+        shown.sort_by(|a, b| {
+            (released(b).cmp(&released(a)))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         let mut open = None;
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for group in
-                    shown.chunk_by(|a, b| lower(a.vendor.as_deref()) == lower(b.vendor.as_deref()))
-                {
-                    if let Some(vendor) = &group[0].vendor {
-                        ui.add_space(4.0);
-                        ui.strong(vendor);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                        for t in group {
-                            if self.card(ui, url, t).clicked() {
+                let (columns, width) = card_rows(ui);
+                for row in shown.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        for t in row {
+                            if self.card(ui, url, t, width).clicked() {
                                 open = Some(t.id.clone());
                             }
                         }
@@ -662,22 +886,23 @@ impl Manager {
         }
     }
 
-    /// A template's card: its thumbnail, name, description and latest version.
-    fn card(&mut self, ui: &mut Ui, url: &str, t: &Entry) -> egui::Response {
+    /// A template's card, `width` wide inside: its thumbnail, name, vendor and model,
+    /// description and latest version.
+    fn card(&mut self, ui: &mut Ui, url: &str, t: &Entry, width: f32) -> egui::Response {
         let version = self.picked(url, t).cloned();
         let installed = self.installed_version(url, t);
         let thumb = (version.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
             .map_or(Shown::Missing, |d| self.thumb(d));
-        let frame = egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8));
+        let frame =
+            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
         let response = frame.show(ui, |ui| {
-            ui.set_width(CARD_WIDTH);
+            ui.set_width(width);
             ui.vertical(|ui| {
-                picture(ui, &thumb, CARD_WIDTH);
+                picture(ui, &thumb, width);
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(egui::RichText::new(&t.name).strong()).truncate());
-                let description = egui::RichText::new(&t.description).weak();
-                ui.add(egui::Label::new(description).truncate());
+                about(ui, t.vendor.as_deref(), t.model.as_deref(), &t.description);
                 ui.horizontal(|ui| {
                     if let Some(v) = &version {
                         ui.weak(&v.version);
@@ -873,14 +1098,237 @@ impl Manager {
     }
 }
 
-/// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide; the frame
-/// alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
+/// The width of the window's contents and the height of its tabs' contents: as resized
+/// last (see `resize_grip`), else a share of the app's window; within the bounds, and
+/// never more than the app's window holds.
+fn window_size(ctx: &egui::Context) -> [f32; 2] {
+    let app = ctx.content_rect().size();
+    let resized = ctx.data_mut(|d| d.get_persisted::<egui::Vec2>(egui::Id::unique(SIZE_KEY)));
+    let size = resized.unwrap_or_else(|| {
+        let (w_min, w_max) = WINDOW_WIDTH.into_inner();
+        let (h_min, h_max) = BODY_HEIGHT.into_inner();
+        egui::vec2(
+            (app.x * WINDOW_SHARE).clamp(w_min, w_max),
+            (app.y * BODY_SHARE).clamp(h_min, h_max),
+        )
+    });
+    let margin = 2.0 * f32::from(crate::ui::tokens::DIALOG_MARGIN);
+    // The smallest wins over what the app's window holds: a tiny app window cuts it.
+    let width = size.x.min(app.x - WINDOW_ROOM - margin).max(MIN_WIDTH);
+    let body = (size.y.min(app.y - WINDOW_ROOM - CHROME_HEIGHT)).max(MIN_BODY);
+    [width, body]
+}
+
+/// Dragging the window's title bar (above, in `ui`; not its close button) moves the
+/// window from `offset`, how far its middle is from the app's window's; a double click
+/// centers it again. Returns where it goes.
+fn move_by_title(ui: &mut Ui, offset: egui::Vec2) -> egui::Vec2 {
+    let mut bar = ui.min_rect();
+    // Not over the close button, at its right.
+    bar.max.x -= bar.height() + ui.spacing().item_spacing.x;
+    let response = ui.interact(
+        bar,
+        ui.scope_id().with("move_window"),
+        egui::Sense::click_and_drag(),
+    );
+    if response.double_clicked() {
+        return egui::Vec2::ZERO;
+    }
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        return offset + response.drag_delta();
+    }
+    offset
+}
+
+/// The grip in the bottom right corner of the window, in its margin: dragging it resizes
+/// the window from `size` (its contents' width and its tabs' height), kept for the next
+/// time it opens. The window stays centered, so it grows by twice the drag. Returns
+/// where it is.
+fn resize_grip(ui: &mut Ui, size: [f32; 2]) -> egui::Rect {
+    let margin = f32::from(crate::ui::tokens::DIALOG_MARGIN);
+    // The window frame's inner corner, a little in from its edge.
+    let corner = ui.min_rect().right_bottom() + egui::vec2(margin, margin) - egui::vec2(3.0, 3.0);
+    let rect = egui::Rect::from_min_max(corner - egui::vec2(GRIP, GRIP), corner);
+    let response = ui
+        .interact(rect, ui.scope_id().with("resize_grip"), egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+        let resized = egui::vec2(size[0], size[1]) + 2.0 * response.drag_delta();
+        let id = egui::Id::unique(SIZE_KEY);
+        ui.ctx().data_mut(|d| d.insert_persisted(id, resized));
+    }
+    // Diagonal strokes in the corner, as egui's resizable windows have.
+    let color = ui.style().interact(&response).fg_stroke.color;
+    let stroke = egui::Stroke::new(1.0, color);
+    let mut w = 2.0;
+    while w <= GRIP {
+        let (a, b) = (corner - egui::vec2(w, 0.0), corner - egui::vec2(0.0, w));
+        ui.painter().line_segment([a, b], stroke);
+        w += 4.0;
+    }
+    rect
+}
+
+/// The width the search field (at its narrowest) and the Vendor and Model fields take in a
+/// row, with the search field's own margin (egui's 4 points each side, not in its desired
+/// width).
+fn filters_width(ui: &Ui) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    MIN_SEARCH_WIDTH + 8.0 + 2.0 * (PICK_WIDTH + gap)
+}
+
+/// The search field of a tab, as wide as the row leaves beside the Vendor and Model fields,
+/// `MIN_SEARCH_WIDTH` at least.
+fn search_field(ui: &mut Ui, filter: &mut String) {
+    let width =
+        (ui.available_width() - (filters_width(ui) - MIN_SEARCH_WIDTH)).max(MIN_SEARCH_WIDTH);
+    ui.add(
+        egui::TextEdit::singleline(filter)
+            .hint_text(tr!("FILTER_TEMPLATES_HINT"))
+            .desired_width(width),
+    );
+}
+
+/// The Vendor and Model fields of a tab (`tab` names it, to tell their widgets apart),
+/// `PICK_WIDTH` wide each, completing what is typed
+/// (see `suggest::suggest_field`): with the vendors of `templates` (their vendor and
+/// model), and with the models of the vendor typed, or of all when none is.
+fn vendor_model_fields(
+    ui: &mut Ui,
+    tab: &str,
+    vendor: &mut String,
+    model: &mut String,
+    templates: &[(Option<String>, Option<String>)],
+) {
+    let starting = |values: &[String], typed: &str| -> Vec<String> {
+        let typed = typed.to_lowercase();
+        (values.iter())
+            .filter(|v| v.to_lowercase().starts_with(&typed))
+            .cloned()
+            .collect()
+    };
+    let vendors = distinct(templates.iter().filter_map(|(v, _)| v.as_deref()));
+    suggest_field(
+        ui,
+        &format!("{tab}_vendor"),
+        vendor,
+        tr!("TEMPLATE_VENDOR"),
+        PICK_WIDTH,
+        |typed| starting(&vendors, typed),
+        || vendors.clone(),
+    )
+    .on_hover_text(tr!("FILTER_VENDOR_HINT"));
+    let models = distinct(
+        (templates.iter())
+            .filter(|(v, _)| picked_by(v.as_deref(), None, vendor, ""))
+            .filter_map(|(_, m)| m.as_deref()),
+    );
+    suggest_field(
+        ui,
+        &format!("{tab}_model"),
+        model,
+        tr!("TEMPLATE_MODEL"),
+        PICK_WIDTH,
+        |typed| starting(&models, typed),
+        || models.clone(),
+    )
+    .on_hover_text(tr!("FILTER_MODEL_HINT"));
+}
+
+/// `values` once each (in any case, the first spelling kept), sorted in any case; blank
+/// ones left out.
+fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for v in values.map(str::trim).filter(|v| !v.is_empty()) {
+        if !out.iter().any(|o| o.to_lowercase() == v.to_lowercase()) {
+            out.push(v.to_owned());
+        }
+    }
+    out.sort_by_key(|v| v.to_lowercase());
+    out
+}
+
+/// Whether a template of `vendor` and `model` passes the Vendor and Model fields holding
+/// `want_vendor` and `want_model`: each blank, or the same in any case.
+fn picked_by(
+    vendor: Option<&str>,
+    model: Option<&str>,
+    want_vendor: &str,
+    want_model: &str,
+) -> bool {
+    let same = |have: Option<&str>, want: &str| {
+        let want = want.trim().to_lowercase();
+        want.is_empty() || have.is_some_and(|h| h.trim().to_lowercase() == want)
+    };
+    same(vendor, want_vendor) && same(model, want_model)
+}
+
+/// When the template in `folder` was last installed, updated or saved: the latest time
+/// a file in it (or in a folder in it) was written. Its preview is read again once it
+/// changes.
+fn changed(folder: &Path) -> Option<SystemTime> {
+    let mut latest = None;
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else if let Ok(t) = meta.modified() {
+                latest = latest.max(Some(t));
+            }
+        }
+    }
+    latest
+}
+
+/// Sets `ui` up for rows of cards across it, `CARD_GAP` apart: as many as fit at
+/// `CARD_MIN_WIDTH`, two at least (narrower then, in a narrow app window). Returns how many go in a row, and the width inside
+/// each card.
+fn card_rows(ui: &mut Ui) -> (usize, f32) {
+    ui.spacing_mut().item_spacing = egui::vec2(CARD_GAP, CARD_GAP);
+    let columns = ((ui.available_width() + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP))
+        .floor()
+        .max(2.0);
+    let outer = (ui.available_width() - CARD_GAP * (columns - 1.0)) / columns;
+    // The card's frame: its inner margin and its stroke, each side.
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke.width;
+    (
+        columns as usize,
+        (outer - 2.0 * (CARD_MARGIN + stroke)).floor(),
+    )
+}
+
+/// A card's vendor and model ("Cosmox · T16") and its description, weak, each on one line
+/// cut short (told in full on hover); a line missing is left blank, so that the cards of a
+/// row line up.
+fn about(ui: &mut Ui, vendor: Option<&str>, model: Option<&str>, description: &str) {
+    let maker = [vendor, model]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    for text in [maker.as_str(), description.trim()] {
+        let text = if text.is_empty() { " " } else { text };
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+    }
+}
+
+/// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide, white once
+/// shown; the frame alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
 fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let visuals = ui.visuals();
-    ui.painter()
-        .rect_filled(rect, 3.0, visuals.extreme_bg_color);
+    // Shown: white around it, as around an installed template's preview.
+    let fill = match thumb {
+        Shown::Ready(_) => egui::Color32::WHITE,
+        _ => ui.visuals().extreme_bg_color,
+    };
+    ui.painter().rect_filled(rect, 3.0, fill);
     match thumb {
         Shown::Ready(t) => {
             let room = rect.shrink(PICTURE_PADDING);
@@ -900,20 +1348,27 @@ fn spinner(ui: &mut Ui, rect: egui::Rect) {
     ui.put(spinner, egui::Spinner::new());
 }
 
-/// The preview of the installed template `t`, `width` wide in a page-shaped frame: its
-/// page in white, and its elements' shapes in their colors centered on it as a project
+/// The preview of the installed template `t`, `width` wide in a white page-shaped frame:
+/// its page in white with a gray edge, and its elements' shapes in their colors centered on it as a project
 /// places them, holes first, the outline on top (as the repository's thumbnails are
 /// drawn). A spinner in the frame while `template` is read, the frame alone if it can't be.
 fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
     let template = match template {
         Shown::Ready(template) => template,
-        Shown::Loading => return spinner(ui, rect),
-        Shown::Missing => return,
+        Shown::Loading => {
+            painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+            return spinner(ui, rect);
+        }
+        Shown::Missing => {
+            painter.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+            return;
+        }
     };
+    // Shown: white around the page too, as a sheet of paper.
+    painter.rect_filled(rect, 3.0, egui::Color32::WHITE);
     let page = page_mm(t, template);
     let room = rect.shrink(PICTURE_PADDING);
     let fitted = fit(egui::vec2(page[0], page[1]), room.size());
@@ -984,6 +1439,16 @@ pub fn verified_mark(ui: &mut Ui) -> egui::Response {
     })
     .response
     .on_hover_text(tr!("TEMPLATE_VERIFIED_HINT"))
+}
+
+#[cfg(test)]
+impl Manager {
+    /// The window for the app's tests: no repositories, nothing downloaded.
+    pub fn for_tests(templates: &[TemplateEntry]) -> Self {
+        let mut m = Self::with(Repositories::read_from(None));
+        m.set_templates(templates);
+        m
+    }
 }
 
 #[cfg(test)]
@@ -1101,7 +1566,23 @@ mod tests {
         };
         let t16 = crate::template::tests::t16();
         let template = crate::template::load(&t16).unwrap();
-        crate::ui::preview::render(&path, egui::vec2(440.0, 260.0), |ui| {
+        // Two cards: the provided T16, which the project uses, and one of the user's with
+        // a problem.
+        let mut mine = t16.clone();
+        mine.id = "my stick".into();
+        mine.origin = Origin::User;
+        mine.name = "My stick".into();
+        mine.problems = vec![crate::template::check::Problem {
+            severity: Severity::Warning,
+            text: "A warning".into(),
+            layer: None,
+            item: crate::template::check::Item::Outline,
+        }];
+        let mut m = Manager::with(Repositories::read_from(None));
+        m.in_use = Some(t16.id.clone());
+        (m.previews).insert(t16.folder.clone(), Preview::Ready(template.clone()));
+        let m = std::cell::RefCell::new(m);
+        crate::ui::preview::render(&path, egui::vec2(660.0, 520.0), |ui| {
             ui.horizontal(|ui| {
                 template_preview(ui, &t16, Shown::Ready(&template), CARD_WIDTH);
                 template_preview(ui, &t16, Shown::Loading, CARD_WIDTH);
@@ -1110,7 +1591,253 @@ mod tests {
                 let mark = crate::app::origin_mark(ui, Some(origin));
                 ui.add(egui::Button::new((mark, egui::RichText::new("T16").strong())).frame(false));
             }
+            ui.horizontal_top(|ui| {
+                let mut m = m.borrow_mut();
+                m.installed_card(ui, &t16, CARD_WIDTH);
+                m.installed_card(ui, &mine, CARD_WIDTH);
+            });
         });
+    }
+
+    /// The Installed tab's templates for the tests: the T16 the project uses, and some of
+    /// the user's, one with a problem.
+    fn tab_scene() -> Manager {
+        let t16 = crate::template::tests::t16();
+        let template = crate::template::load(&t16).unwrap();
+        let mut m = Manager::with(Repositories::read_from(None));
+        let made = |id: &str, vendor: Option<&str>, model: Option<&str>, description: &str| {
+            let mut t = t16.clone();
+            t.id = id.into();
+            t.name = id.into();
+            t.origin = Origin::User;
+            t.vendor = vendor.map(Into::into);
+            t.config.model = model.map(Into::into);
+            t.config.description = Some(description.into()).filter(|d: &String| !d.is_empty());
+            t
+        };
+        let mut mine = made(
+            "Mine",
+            Some("Cosmox"),
+            Some("T16"),
+            "My own T16, with a bigger hole for the lever",
+        );
+        mine.problems = vec![crate::template::check::Problem {
+            severity: Severity::Warning,
+            text: "A warning".into(),
+            layer: None,
+            item: crate::template::check::Item::Outline,
+        }];
+        let templates = vec![
+            t16.clone(),
+            mine,
+            made(
+                "Hitbox v2",
+                Some("Hit Box"),
+                Some("Hitbox"),
+                "Leverless, all buttons",
+            ),
+            made("Snack", Some("Snack Box"), Some("Micro"), ""),
+            made("Plain", None, None, "No vendor"),
+        ];
+        m.set_templates(&templates);
+        m.in_use = Some(t16.id.clone());
+        for t in &templates {
+            (m.previews).insert(t.folder.clone(), Preview::Ready(template.clone()));
+        }
+        m
+    }
+
+    /// Draws the Installed tab with a few templates, to look at it:
+    /// `TEMPLATE_TAB=out.png cargo test installed_tab_image -- --ignored`.
+    #[test]
+    #[ignore]
+    fn installed_tab_image() {
+        let Ok(path) = std::env::var("TEMPLATE_TAB") else {
+            return;
+        };
+        let m = std::cell::RefCell::new(tab_scene());
+        // As wide as the window was, then narrower and wider.
+        let widths = [860.0, 640.0, 1280.0, 380.0];
+        crate::ui::preview::render(&path, egui::vec2(1300.0, 2000.0), |ui| {
+            for width in widths {
+                // Each its own ids: drawn in one frame, they would clash.
+                ui.push_id(width as u32, |ui| {
+                    ui.allocate_ui(egui::vec2(width, 480.0), |ui| {
+                        ui.set_width(width);
+                        m.borrow_mut().installed_tab(ui);
+                    });
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_cards_name_tells_its_origin_problems_and_use() {
+        let mut m = tab_scene();
+        let ctx = egui::Context::default();
+        // Tooltips at once: the frames here have no clock.
+        ctx.all_styles_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        for _ in 0..3 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        let hover = |m: &mut Manager, name: &str| {
+            let (_, texts) = frame(&ctx, m, Vec::new());
+            let at = find(&texts, name).unwrap().center();
+            frame(&ctx, m, vec![egui::Event::PointerMoved(at)]);
+            frame(&ctx, m, Vec::new());
+            frame(&ctx, m, Vec::new()).1
+        };
+        let texts = hover(&mut m, "Mine");
+        assert!(find(&texts, "A warning").is_some(), "{texts:?}");
+        assert!(find(&texts, tr!("TEMPLATE_IN_USE_HINT")).is_none());
+        let texts = hover(&mut m, "T16");
+        assert!(
+            find(&texts, tr!("TEMPLATE_IN_USE_HINT")).is_some(),
+            "{texts:?}"
+        );
+        // The latest first, those of the same time by name; the vendor field narrows them.
+        m.installed_vendor = "hit box".into();
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, "Hitbox v2").is_some() && find(&texts, "Snack").is_none());
+    }
+
+    #[test]
+    fn previews_are_kept_while_their_files_are_unchanged() {
+        let t16 = crate::template::tests::t16();
+        let template = crate::template::load(&t16).unwrap();
+        let mut m = Manager::with(Repositories::read_from(None));
+        m.set_templates(std::slice::from_ref(&t16));
+        (m.previews).insert(t16.folder.clone(), Preview::Ready(template));
+        // Listed again (the app's window got the focus back): kept.
+        m.set_templates(std::slice::from_ref(&t16));
+        assert!(m.previews.contains_key(&t16.folder));
+        // Gone from the list: dropped.
+        m.set_templates(&[]);
+        assert!(m.previews.is_empty());
+        assert!(changed(&t16.folder).is_some());
+    }
+
+    #[test]
+    fn the_window_is_resized_by_its_grip_and_keeps_its_size() {
+        let mut m = Manager::with(Repositories::read_from(None));
+        let ctx = egui::Context::default();
+        // Placed once it has been laid out.
+        for _ in 0..3 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        let before = window_size(&ctx);
+        let start = m.grip.center();
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let end = start + egui::vec2(-40.0, 30.0);
+        frame(&ctx, &mut m, vec![egui::Event::PointerMoved(start)]);
+        frame(&ctx, &mut m, vec![press(start, true)]);
+        frame(&ctx, &mut m, vec![egui::Event::PointerMoved(end)]);
+        frame(&ctx, &mut m, vec![press(end, false)]);
+        // Centered, it changes by twice the drag: narrower and higher.
+        let after = window_size(&ctx);
+        assert_eq!([after[0], after[1]], [before[0] - 80.0, before[1] + 60.0]);
+        // Drawn at that size: the grip followed the pointer.
+        for _ in 0..2 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        assert!(
+            (m.grip.center() - end).length() < 1.0,
+            "{:?} {end:?}",
+            m.grip.center()
+        );
+        // Never smaller than two cards, nor larger than the app's window.
+        ctx.data_mut(|d| {
+            d.insert_persisted(egui::Id::unique(SIZE_KEY), egui::vec2(10.0, 10_000.0))
+        });
+        frame(&ctx, &mut m, Vec::new());
+        let [w, h] = window_size(&ctx);
+        assert_eq!(w, MIN_WIDTH);
+        assert!(h < 800.0);
+    }
+
+    #[test]
+    fn the_window_is_moved_by_its_title_bar_and_stays_in_the_app() {
+        let mut m = Manager::with(Repositories::read_from(None));
+        let ctx = egui::Context::default();
+        // Placed by its size of the frame before: settled after a few.
+        for _ in 0..6 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let title = find(&texts, tr!("TEMPLATES_TITLE")).unwrap();
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let drag = |m: &mut Manager, from: egui::Pos2, by: egui::Vec2| {
+            frame(&ctx, m, vec![egui::Event::PointerMoved(from)]);
+            frame(&ctx, m, vec![press(from, true)]);
+            frame(&ctx, m, vec![egui::Event::PointerMoved(from + by)]);
+            frame(&ctx, m, vec![press(from + by, false)]);
+            for _ in 0..2 {
+                frame(&ctx, m, Vec::new());
+            }
+        };
+        let grip = m.grip;
+        drag(&mut m, title.center(), egui::vec2(-20.0, 15.0));
+        assert!((m.grip.center() - (grip.center() + egui::vec2(-20.0, 15.0))).length() < 1.0);
+        // Never out of the app's window, however far it is dragged.
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let title = find(&texts, tr!("TEMPLATES_TITLE")).unwrap();
+        drag(&mut m, title.center(), egui::vec2(5000.0, 5000.0));
+        assert!(
+            m.grip.max.x <= 1000.0 && m.grip.max.y <= 800.0,
+            "{:?}",
+            m.grip
+        );
+        // A double click centers it again.
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let at = find(&texts, tr!("TEMPLATES_TITLE")).unwrap().center();
+        frame(&ctx, &mut m, vec![egui::Event::PointerMoved(at)]);
+        for _ in 0..2 {
+            frame(&ctx, &mut m, vec![press(at, true)]);
+            frame(&ctx, &mut m, vec![press(at, false)]);
+        }
+        for _ in 0..4 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        assert!((m.grip.center() - grip.center()).length() < 1.0);
+    }
+
+    #[test]
+    fn the_vendor_and_model_fields_narrow_the_templates_shown() {
+        assert!(picked_by(Some("Cosmox"), Some("T16"), "", ""));
+        assert!(picked_by(Some("Cosmox"), Some("T16"), " cosmox ", "t16"));
+        assert!(!picked_by(Some("Cosmox"), Some("T16"), "Cos", ""));
+        assert!(!picked_by(None, Some("T16"), "Cosmox", ""));
+        assert!(!picked_by(Some("Cosmox"), None, "", "T16"));
+        assert_eq!(distinct(["b", "A", "a", " ", "B "].into_iter()), ["A", "b"]);
+        // In the Installed tab, one vendor's templates only.
+        let mut m = Manager::with(Repositories::read_from(None));
+        let mut other = crate::template::tests::t16();
+        other.id = "other".into();
+        other.name = "Other".into();
+        other.vendor = Some("Hit Box".into());
+        m.set_templates(&[crate::template::tests::t16(), other]);
+        let ctx = egui::Context::default();
+        wait(&ctx, &mut m, |_, m| {
+            (m.previews.values()).all(|p| matches!(p, Preview::Ready(_))) && !m.previews.is_empty()
+        });
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, "T16").is_some() && find(&texts, "Other").is_some());
+        m.installed_vendor = "hit box".into();
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, "T16").is_none() && find(&texts, "Other").is_some());
     }
 
     #[test]
@@ -1118,6 +1845,7 @@ mod tests {
         let mut m = Manager::with(Repositories::read_from(None));
         assert_eq!(m.tab, Tab::Installed);
         let mut mine = crate::template::tests::t16();
+        mine.id = "my stick".into();
         mine.origin = Origin::User;
         mine.name = "My stick".into();
         let mut project = crate::template::tests::t16();
@@ -1135,24 +1863,34 @@ mod tests {
         assert!(find(&texts, "My stick").is_some());
         // Not the project's own copy: it isn't installed.
         assert!(find(&texts, "Project's own").is_none());
-        // Delete... asks the app to delete the user's; the provided one's does nothing.
-        let deletes: Vec<_> = (texts.iter())
-            .filter(|(t, _)| t == tr!("DELETE_TEMPLATE_ELLIPSIS"))
-            .map(|(_, r)| *r)
-            .collect();
-        assert_eq!(deletes.len(), 2, "one on each card");
-        let outcomes: Vec<_> = (deletes.iter())
-            .map(|r| click(&ctx, &mut m, r.center()))
-            .collect();
-        let asked = (outcomes.iter())
-            .filter(|o| matches!(o, Outcome::Delete(id) if id == "cosmox - T16"))
-            .count();
-        assert_eq!(asked, 1, "only the user's");
-        // Export... asks the app to export it.
-        let export = find(&texts, tr!("EXPORT_TEMPLATE_ELLIPSIS")).unwrap();
-        assert!(
-            matches!(click(&ctx, &mut m, export.center()), Outcome::Export(id) if id == "cosmox - T16")
-        );
+        // Each icon button asks the app for its action on its card's template; the provided
+        // one's Delete does nothing. The mark on the template the project uses isn't a
+        // button.
+        m.in_use = Some("cosmox - T16".into());
+        frame(&ctx, &mut m, Vec::new());
+        let buttons = m.card_buttons.clone();
+        assert_eq!(buttons.len(), 8, "four on each card");
+        let mut asked = Vec::new();
+        for (id, action, rect) in buttons {
+            let outcome = click(&ctx, &mut m, rect.center());
+            let expected = match action {
+                CardAction::Edit => matches!(&outcome, Outcome::Edit(i) if *i == id),
+                CardAction::OpenFolder => matches!(&outcome, Outcome::OpenFolder(i) if *i == id),
+                CardAction::Export => matches!(&outcome, Outcome::Export(i) if *i == id),
+                CardAction::Delete => matches!(&outcome, Outcome::Delete(i) if *i == id),
+            };
+            if expected {
+                asked.push((id, action));
+            } else {
+                assert!(matches!(outcome, Outcome::Open), "{id} {action:?}");
+            }
+        }
+        assert!(!asked.contains(&("cosmox - T16".to_owned(), CardAction::Delete)));
+        assert_eq!(asked.len(), 7, "{asked:?}");
+        // New template, at the top.
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let new = find(&texts, tr!("NEW_TEMPLATE")).unwrap();
+        assert!(matches!(click(&ctx, &mut m, new.center()), Outcome::New));
         // The search leaves out what doesn't match.
         m.installed_filter = "stick".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());

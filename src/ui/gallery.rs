@@ -575,6 +575,8 @@ fn icon_gallery() {
                 (DetectShapes, "DetectShapes"),
                 (ImportShapes, "ImportShapes"),
                 (CenterPanel, "CenterPanel"),
+                (OpenFolder, "OpenFolder"),
+                (Export, "Export"),
             ] {
                 tool(ui, t, name);
             }

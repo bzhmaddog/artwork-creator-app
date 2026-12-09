@@ -531,6 +531,9 @@ impl ArtworkApp {
     /// The template "Edit template" opens: the installed one the project uses, or its
     /// own copy when it isn't installed.
     pub(super) fn template_to_edit(&self) -> Option<&TemplateEntry> {
+        if let Some(id) = &self.edit_target {
+            return self.installed(id);
+        }
         self.doc
             .template
             .as_deref()
@@ -598,7 +601,11 @@ impl ArtworkApp {
         let entry = entry.clone();
         // What saving it unchanged gives is worked out on that thread too.
         let installed = id.as_deref().and_then(|id| self.installed(id)).cloned();
-        let from = self.doc.template.clone();
+        // Saved, the project takes it only if it is the project's template: not one
+        // picked in the template manager that the project doesn't use.
+        let from =
+            (self.doc.template.clone()).filter(|t| self.edit_target.is_none() || *t == entry.id);
+        self.edit_target = None;
         let empty = crate::template::edit::new_document(config.clone());
         if !self.begin_template_editing(id, copy_of, from, empty, (None, None)) {
             return;
@@ -759,6 +766,20 @@ impl ArtworkApp {
             moved: Vec::new(),
             skip: false,
         });
+    }
+
+    /// Edits the installed template `id`, picked in the template manager, as Edit
+    /// template... edits the project's: a provided or read-only one as a copy, asked first.
+    pub(super) fn edit_installed(&mut self, id: String) {
+        if !self.can_start_template_editing() || self.installed(&id).is_none() {
+            return;
+        }
+        self.edit_target = Some(id);
+        self.edit_template(None);
+        // Asked about a copy first: kept until answered (see `template_dialog_modal`).
+        if self.template_dialog.is_none() {
+            self.edit_target = None;
+        }
     }
 
     /// Starts a new template, without elements (the outline is added with the Elements
@@ -5299,6 +5320,74 @@ mod tests {
             assert!(editing.ask_units.is_none());
             assert!(app.messages.is_empty(), "{:?}", app.messages);
             assert!(edit::reference(&app.doc).is_some() || editing.reference_to_import.is_some());
+        }
+    }
+
+    /// Edit... on a card of the template manager.
+    mod from_the_manager {
+        use super::super::*;
+
+        /// An app with the provided T16 and one of the user's installed, its project using
+        /// `uses`.
+        fn app(uses: Option<&str>) -> ArtworkApp {
+            i18n::set(i18n::Language::English);
+            let mut app = ArtworkApp::for_tests();
+            let mut mine = crate::template::tests::t16();
+            mine.id = "my stick".into();
+            mine.origin = template::Origin::User;
+            app.templates = vec![crate::template::tests::t16(), mine];
+            app.doc.template = uses.map(str::to_owned);
+            app
+        }
+
+        #[test]
+        fn a_template_of_the_users_is_edited_at_once_and_left_out_of_the_project() {
+            let mut app = app(Some("cosmox - T16"));
+            app.edit_installed("my stick".into());
+            let editing = app.editing.as_ref().expect("editing");
+            assert_eq!(editing.id.as_deref(), Some("my stick"));
+            // Saved, the project keeps its own template.
+            assert_eq!(editing.from, None);
+            assert!(app.edit_target.is_none());
+        }
+
+        #[test]
+        fn the_projects_template_is_edited_as_by_edit_template() {
+            let mut app = app(Some("my stick"));
+            app.edit_installed("my stick".into());
+            let editing = app.editing.as_ref().expect("editing");
+            assert_eq!(editing.from.as_deref(), Some("my stick"));
+        }
+
+        #[test]
+        fn a_provided_template_is_edited_as_a_copy_once_asked() {
+            let mut app = app(None);
+            app.edit_installed("cosmox - T16".into());
+            assert!(app.editing.is_none());
+            assert!(matches!(
+                app.template_dialog,
+                Some(crate::ui::template::Dialog::EditCopy { .. })
+            ));
+            assert_eq!(app.edit_target.as_deref(), Some("cosmox - T16"));
+            // As the dialog's Edit copy does.
+            app.edit_template(Some("Copy of T16".into()));
+            let editing = app.editing.as_ref().expect("editing");
+            assert_eq!(
+                editing.copy_of.as_ref().map(|e| e.id.as_str()),
+                Some("cosmox - T16")
+            );
+            assert_eq!(editing.from, None);
+            assert!(app.edit_target.is_none());
+        }
+
+        #[test]
+        fn nothing_is_edited_under_the_template_manager_or_when_not_installed() {
+            let mut app = app(None);
+            app.edit_installed("gone".into());
+            assert!(app.editing.is_none() && app.template_dialog.is_none());
+            app.template_manager = Some(crate::ui::template_manager::Manager::new(&[]));
+            app.edit_installed("my stick".into());
+            assert!(app.editing.is_none());
         }
     }
 }

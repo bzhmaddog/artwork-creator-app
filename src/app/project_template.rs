@@ -257,7 +257,7 @@ pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> eg
 }
 
 /// The color of the mark of a problem of `severity` found in a template.
-pub(super) fn problem_color(ui: &egui::Ui, severity: Severity) -> Color32 {
+pub(crate) fn problem_color(ui: &egui::Ui, severity: Severity) -> Color32 {
     match severity {
         Severity::Error => ui.visuals().error_fg_color,
         Severity::Warning => ui.visuals().warn_fg_color,
@@ -266,7 +266,7 @@ pub(super) fn problem_color(ui: &egui::Ui, severity: Severity) -> Color32 {
 
 /// The problems found in a template, errors first, one per line after its mark: for a
 /// tooltip.
-pub(super) fn problems_tooltip(ui: &mut egui::Ui, problems: &[Problem]) {
+pub(crate) fn problems_tooltip(ui: &mut egui::Ui, problems: &[Problem]) {
     let mut sorted: Vec<&Problem> = problems.iter().collect();
     sorted.sort_by_key(|p| p.severity);
     ui.label(tr!("TEMPLATE_CHECK_LIST_HINT"));
@@ -467,6 +467,8 @@ impl ArtworkApp {
     /// Loads the project's copy of its template. A project saved before projects kept
     /// their template gets a copy of the installed one, kept from then on.
     pub(super) fn load_template(&mut self) {
+        // A change of template asked about was for the template replaced here.
+        self.ask_template_change = None;
         self.template = None;
         self.template_entry = None;
         self.doc.template_variables.clear();
@@ -771,7 +773,58 @@ impl ArtworkApp {
         self.template_entry.as_ref()
     }
 
-    /// The dialog naming, changing or deleting a template, and what it decides.
+    /// Makes `id` the project's template (`None`: none) and takes its page, unless it is
+    /// already. When layers or variables follow the template in use (see
+    /// `variables::template_dependents`), asks first: the links to what the new one lacks
+    /// break.
+    pub(super) fn change_template(&mut self, id: Option<String>) {
+        if id == self.doc.template {
+            return;
+        }
+        if variables::template_dependents(&self.doc) != (0, 0) {
+            self.ask_template_change = Some(id);
+            return;
+        }
+        self.select_template(id);
+        self.use_template_page();
+    }
+
+    /// Asks whether to change the template when layers or variables follow the one in use:
+    /// says how many, and what happens to their links.
+    pub(super) fn template_change_modal(&mut self, ctx: &egui::Context) {
+        let Some(id) = &self.ask_template_change else {
+            return;
+        };
+        let (layers, vars) = variables::template_dependents(&self.doc);
+        let name = (id.as_ref())
+            .and_then(|id| self.installed(id))
+            .map_or_else(|| tr!("NO_TEMPLATE").to_string(), TemplateEntry::full_name);
+        let (mut change, mut done) = (false, false);
+        let response = dialog(ctx, "template_change").show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.strong(tr!("CHANGE_TEMPLATE_TITLE", name = name));
+            ui.add_space(4.0);
+            if layers > 0 {
+                ui.label(tr_n!("CHANGE_TEMPLATE_LAYERS", layers));
+            }
+            if vars > 0 {
+                ui.label(tr_n!("CHANGE_TEMPLATE_VARIABLES", vars));
+            }
+            ui.label(tr!("CHANGE_TEMPLATE_INFO"));
+            ui.add_space(8.0);
+            let (ok, cancel) = dialog_buttons(ui, tr!("CHANGE_TEMPLATE_BUTTON"), true);
+            change = ok;
+            done = ok || cancel;
+        });
+        if change && let Some(id) = self.ask_template_change.take() {
+            self.select_template(id);
+            self.use_template_page();
+        }
+        if done || response.should_close() {
+            self.ask_template_change = None;
+        }
+    }
+
     /// After a layer was dropped on a template shape's center: asks whether its position
     /// should follow that shape, which links its X and Y to the shape's (see
     /// `variables::point_names`), its offset from it kept.
@@ -810,6 +863,7 @@ impl ArtworkApp {
         }
     }
 
+    /// The dialog naming, changing or deleting a template, and what it decides.
     pub(super) fn template_dialog_modal(&mut self, ctx: &egui::Context) {
         use crate::ui::template::Outcome;
         let Some(dialog) = &mut self.template_dialog else {
@@ -830,9 +884,10 @@ impl ArtworkApp {
         if let Err(e) = result {
             self.messages.push(e);
         }
-        // Done with the template picked in the template manager, deleted or not.
+        // Done with the template picked in the template manager, deleted or edited or not.
         if self.template_dialog.is_none() {
             self.delete_target = None;
+            self.edit_target = None;
         }
     }
 
@@ -868,6 +923,17 @@ impl ArtworkApp {
             };
         }
         self.refresh_installed();
+    }
+
+    /// Lists the templates again when the app's window gets the focus back: they may have
+    /// been added, changed or removed in another program meanwhile (the file manager
+    /// opened by Open folder). Not while a template is edited: ending that lists them.
+    pub(super) fn rescan_on_focus(&mut self, ctx: &egui::Context) {
+        let focused =
+            ctx.input(|i| (i.events.iter()).any(|e| matches!(e, egui::Event::WindowFocused(true))));
+        if focused && self.editing.is_none() {
+            self.rescan_templates();
+        }
     }
 
     /// Reads again the installed template of the project's: its stamp, its fingerprint,
@@ -957,10 +1023,7 @@ impl ArtworkApp {
                 });
             },
         );
-        if choice != self.doc.template {
-            self.select_template(choice);
-            self.use_template_page();
-        }
+        self.change_template(choice);
         self.template_differs_note(ui);
         let Some(t) = &self.template else {
             return;
