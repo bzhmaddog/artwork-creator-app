@@ -102,10 +102,11 @@ panel (the template editor adds Template properties and Checklist).
 
 ### Canvas navigation
 
-- **Pan**: Space+drag, middle or right drag, or drag on empty canvas (or outside the
-  page). Panning never changes the selection. A plain click on empty canvas, without
+- **Pan**: mouse wheel (up and down), Alt+wheel or Shift+wheel (left and right), Space+drag, middle
+  or right drag, or drag on empty canvas (or outside the page); a trackpad scroll pans
+  both ways. Panning never changes the selection. A plain click on empty canvas, without
   dragging, selects nothing.
-- **Zoom**: mouse wheel, Ctrl+scroll, or Ctrl++ / Ctrl+-, from 30% to about 21000%.
+- **Zoom**: Ctrl+wheel (Cmd on macOS), pinch on a trackpad, or Ctrl++ / Ctrl+-, from 30% to about 21000%.
   The zoom bar has **-** / **+**, the zoom in percent (100% is real size on a 96 DPI screen), **Fit** (fit the page in the view, F)
   and **Real size**.
 
@@ -2019,8 +2020,10 @@ The default keys:
 | Add a guide | Drag from a ruler |
 | Move / delete a guide | Drag it / drag it off the canvas |
 | Type a guide's position | Double-click it |
+| Pan up / down | Mouse wheel |
+| Pan left / right | Alt+wheel or Shift+wheel |
 | Pan | Space+drag, middle or right drag, or drag on empty canvas |
-| Zoom | Mouse wheel, or Ctrl+scroll |
+| Zoom | Ctrl+wheel, or pinch on a trackpad |
 
 Modifier keys while dragging on the canvas: **Shift** (free scaling, 15° steps), **Alt**
 (stretch from the center, drag without snapping, move one curve handle), **Ctrl**

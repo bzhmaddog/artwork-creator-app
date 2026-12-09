@@ -33,8 +33,8 @@ use tools::{
 
 use egui::epaint::Vertex;
 use egui::{
-    Color32, CursorIcon, Event, Key, Mesh, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
-    Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2,
+    Color32, CursorIcon, Event, Key, Mesh, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, Shape,
+    Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 
 use std::collections::HashMap;
