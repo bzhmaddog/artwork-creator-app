@@ -16,8 +16,8 @@ pub enum Turn {
 
 /// A dial for an angle in degrees, counted as `turn` says: a ring with a dot at the
 /// angle. Dragging or clicking on it turns it there, in whole degrees, or in 15° steps
-/// with Shift; a double click puts it back to `default`. The angle it sets is between
-/// -180 and 180.
+/// with Shift; a double click puts it back to `default`; the mouse wheel steps it (see
+/// `slider::angle_wheel`). The angle it sets is between -180 and 180.
 pub fn angle_dial(ui: &mut Ui, deg: &mut f32, turn: Turn, default: f32) -> egui::Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::click_and_drag());
     let c = rect.center();
@@ -44,6 +44,9 @@ pub fn angle_dial(ui: &mut Ui, deg: &mut f32, turn: Turn, default: f32) -> egui:
             *deg = if a > 180.0 { a - 360.0 } else { a };
             r.mark_changed();
         }
+    }
+    if crate::ui::slider::angle_wheel(&mut r, deg) {
+        *deg = crate::document::variables::wrap_degrees(*deg);
     }
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&r);

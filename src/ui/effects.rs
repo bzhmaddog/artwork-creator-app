@@ -2,7 +2,7 @@
 //! from each effect's parameter list.
 
 use egui::collapsing_header::CollapsingState;
-use egui::{ComboBox, CursorIcon, DragAndDrop, RichText, Sense, Slider, Stroke, Ui, vec2};
+use egui::{ComboBox, CursorIcon, DragAndDrop, RichText, Sense, Stroke, Ui, vec2};
 use serde_json::Value;
 
 use crate::i18n::{tr, tr_n, translate};
@@ -63,7 +63,28 @@ fn drag_handle(ui: &mut Ui, active: bool) -> egui::Response {
     r
 }
 
-/// Shows the effect stack of a layer. Returns true if it changed. With `px_mm`, the
+/// What an effect's menu needs from the app for its copy and paste entries.
+pub struct Menu<'a> {
+    /// Effects were copied: Paste effects is enabled.
+    pub can_paste: bool,
+    /// The shortcuts of Copy effects and Paste effects, as text.
+    pub copy_key: Option<&'a str>,
+    pub paste_key: Option<&'a str>,
+}
+
+/// What happened in the Effects section, for the app to act on.
+#[derive(Default)]
+pub struct Shown {
+    /// The stack changed.
+    pub changed: bool,
+    /// Copy was picked in an effect's menu: all the effects (`Some(None)`) or the one at
+    /// that index in the stack.
+    pub copy: Option<Option<usize>>,
+    /// Paste effects was picked in an effect's menu.
+    pub paste: bool,
+}
+
+/// Shows the effect stack of a layer. With `px_mm`, the
 /// length of a layer pixel on the page and a tooltip saying how it changes, sizes in
 /// pixels are shown in mm: for text and shape layers, whose pixels are a fraction of the
 /// font size (see `text::EM`) or of a mm (see `shape::UNITS_PER_MM`).
@@ -72,9 +93,11 @@ pub fn show(
     layer_id: u64,
     stack: &mut Vec<EffectInstance>,
     px_mm: Option<(f32, &str)>,
-) -> bool {
+    menu: &Menu,
+) -> Shown {
     let mut added = None;
-    let mut changed = false;
+    let mut paste = false;
+    let mut shown = Shown::default();
     let title = match stack.len() {
         0 => tr!("EFFECTS_SECTION").to_owned(),
         n => tr!("EFFECTS_SECTION_WITH_COUNT", n = n),
@@ -85,16 +108,71 @@ pub fn show(
         RichText::new(title).strong(),
         |ui| {
             added = add_menu(ui);
-            added.is_some()
+            let tip = crate::ui::shortcuts::with_key(
+                tr!("PASTE_EFFECTS"),
+                menu.paste_key.map(str::to_owned).as_ref(),
+            );
+            paste = layers::tool_button(ui, Tool::Paste, menu.can_paste, &tip);
+            added.is_some() || paste
         },
-        |ui| changed = stack_ui(ui, layer_id, stack, px_mm),
+        |ui| {
+            // A right click on the section's empty area (where it was last frame, under
+            // and between the effects, which take their own) opens its menu. A line ends
+            // the section, as one starts each, below some room to right-click in.
+            let area_id = ui.make_persistent_id(("effects_area", layer_id));
+            let mut copy_all = false;
+            let mut area_paste = false;
+            if let Some(rect) = ui.data(|d| d.get_temp::<egui::Rect>(area_id)) {
+                let has = !stack.is_empty();
+                ui.interact(rect, area_id, Sense::click())
+                    .context_menu(|ui| {
+                        let (copy, pasted) = area_menu(ui, menu, has);
+                        copy_all |= copy;
+                        area_paste |= pasted;
+                    });
+            }
+            let top = ui.cursor().top();
+            shown = stack_ui(ui, layer_id, stack, px_mm, menu);
+            ui.add_space(AREA_BELOW);
+            let rect =
+                egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+            ui.separator();
+            ui.data_mut(|d| d.insert_temp(area_id, rect));
+            if copy_all {
+                shown.copy = Some(None);
+            }
+            shown.paste |= area_paste;
+        },
     );
+    shown.paste |= paste;
     // Added after the list was shown: it appears on the next frame.
     if let Some(e) = added {
         stack.push(e);
-        changed = true;
+        shown.changed = true;
     }
-    changed
+    shown
+}
+
+/// Room left under the last effect, above the line that ends the section, for its menu.
+const AREA_BELOW: f32 = 20.0;
+
+/// The menu of the Effects section's empty area: Copy effects (when the layer has some)
+/// and Paste effects. Returns which was picked.
+fn area_menu(ui: &mut Ui, menu: &Menu, has: bool) -> (bool, bool) {
+    let entry = |text: &str, key: Option<&str>| {
+        let b = egui::Button::new(text);
+        match key {
+            Some(k) => b.shortcut_text(k),
+            None => b,
+        }
+    };
+    let copy = ui
+        .add_enabled(has, entry(tr!("COPY_EFFECTS"), menu.copy_key))
+        .clicked();
+    let paste = ui
+        .add_enabled(menu.can_paste, entry(tr!("PASTE_EFFECTS"), menu.paste_key))
+        .clicked();
+    (copy, paste)
 }
 
 /// The "Add effect" menu. Returns the effect picked.
@@ -143,17 +221,20 @@ fn add_menu(ui: &mut Ui) -> Option<EffectInstance> {
     added
 }
 
-/// The effects of the stack, with their controls. Returns true if it changed.
+/// The effects of the stack, with their controls.
 fn stack_ui(
     ui: &mut Ui,
     layer_id: u64,
     stack: &mut Vec<EffectInstance>,
     px_mm: Option<(f32, &str)>,
-) -> bool {
+    menu: &Menu,
+) -> Shown {
     let mut changed = false;
+    let mut copy = None;
+    let mut paste = false;
     if stack.is_empty() {
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("EFFECTS_INTRO"));
-        return changed;
+        return Shown::default();
     }
     if stack.len() > 1 {
         crate::ui::callout::callout(
@@ -239,6 +320,18 @@ fn stack_ui(
                             }
                             if ui.button(tr!("REMOVE_EFFECT")).clicked() {
                                 remove = Some(i);
+                            }
+                            ui.separator();
+                            if ui.button(tr!("COPY_EFFECT")).clicked() {
+                                copy = Some(Some(i));
+                            }
+                            let b = egui::Button::new(tr!("PASTE_EFFECTS"));
+                            let b = match menu.paste_key {
+                                Some(k) => b.shortcut_text(k),
+                                None => b,
+                            };
+                            if ui.add_enabled(menu.can_paste, b).clicked() {
+                                paste = true;
                             }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -344,7 +437,11 @@ fn stack_ui(
     if let Some((from, to)) = drop {
         changed |= move_effect(stack, from, to);
     }
-    changed
+    Shown {
+        changed,
+        copy,
+        paste,
+    }
 }
 
 /// Asks whether to remove the effect `name`. Returns (remove, cancel, closed otherwise).
@@ -682,15 +779,13 @@ fn param_ui(
                 .horizontal(|ui| match in_mm {
                     Some((k, hint)) => {
                         let k = f64::from(k.max(1e-6));
-                        let r = ui
-                            .add(
-                                Slider::new(&mut v, *min..=*max)
-                                    .logarithmic(log)
-                                    .custom_formatter(move |n, _| format!("{:.2}", n * k))
+                        let r =
+                            crate::ui::slider::add_with(ui, &mut v, *min..=*max, None, log, |s| {
+                                s.custom_formatter(move |n, _| format!("{:.2}", n * k))
                                     .custom_parser(move |s| {
                                         s.trim().parse::<f64>().ok().map(|mm| mm / k)
-                                    }),
-                            )
+                                    })
+                            })
                             .on_hover_text(hint);
                         layers::unit(ui, "mm");
                         r
@@ -698,7 +793,7 @@ fn param_ui(
                     // An angle: its value, and a dial to turn it, counterclockwise as
                     // effects take angles.
                     None if role == Some(Role::Angle) => {
-                        let r = ui
+                        let mut r = ui
                             .add(
                                 egui::DragValue::new(&mut v)
                                     .range(*min..=*max)
@@ -706,6 +801,9 @@ fn param_ui(
                                     .fixed_decimals(*decimals),
                             )
                             .on_hover_cursor(egui::CursorIcon::Text);
+                        if crate::ui::slider::angle_wheel(&mut r, &mut v) {
+                            v = v.clamp(*min, *max);
+                        }
                         layers::unit(ui, if unit.is_empty() { "°" } else { unit });
                         let mut a = v;
                         let dial = crate::ui::dial::angle_dial(
@@ -720,10 +818,13 @@ fn param_ui(
                         r | dial
                     }
                     None => {
-                        let r = ui.add(
-                            Slider::new(&mut v, *min..=*max)
-                                .logarithmic(log)
-                                .fixed_decimals(*decimals),
+                        let r = crate::ui::slider::add_with(
+                            ui,
+                            &mut v,
+                            *min..=*max,
+                            Some(*decimals),
+                            log,
+                            |s| s,
                         );
                         layers::unit(ui, unit);
                         r
@@ -735,7 +836,7 @@ fn param_ui(
         ParamKind::Int { min, max, unit, .. } => {
             let mut v = p.i32(id);
             ui.horizontal(|ui| {
-                let r = ui.add(Slider::new(&mut v, *min..=*max));
+                let r = crate::ui::slider::add(ui, &mut v, *min..=*max, None);
                 layers::unit(ui, unit);
                 r
             })
@@ -1114,7 +1215,14 @@ mod tests {
             };
             let px_mm = drawn.then_some((1.0, ""));
             let mut changed = false;
-            let mut out = ctx.run_ui(input, |ui| changed = stack_ui(ui, 1, stack, px_mm));
+            let mut out = ctx.run_ui(input, |ui| {
+                let menu = Menu {
+                    can_paste: false,
+                    copy_key: None,
+                    paste_key: None,
+                };
+                changed = stack_ui(ui, 1, stack, px_mm, &menu).changed;
+            });
             out.textures_delta.clear();
             let label = out.shapes.iter().find_map(|c| match &c.shape {
                 egui::Shape::Text(t) if t.galley.text() == "Include the stroke" => {
@@ -1310,6 +1418,71 @@ mod tests {
             !texts.iter().any(|t| t == "Grain size"),
             "folded: {texts:?}"
         );
+    }
+
+    #[test]
+    fn a_right_click_on_the_empty_area_offers_copy_effects() {
+        let ctx = egui::Context::default();
+        let mut stack = stack(&["builtin.invert", "builtin.grayscale"]);
+        let mut time = 0.0;
+        let mut frame = |stack: &mut Vec<EffectInstance>, events: Vec<egui::Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(400.0, 800.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let menu = Menu {
+                can_paste: false,
+                copy_key: None,
+                paste_key: None,
+            };
+            let mut shown = Shown::default();
+            let mut bottom = 0.0;
+            let mut out = ctx.run_ui(input, |ui| {
+                shown = show(ui, 1, stack, None, &menu);
+                bottom = ui.min_rect().bottom();
+            });
+            out.textures_delta.clear();
+            let texts: Vec<(String, egui::Pos2)> = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
+                    _ => None,
+                })
+                .collect();
+            (shown, bottom, texts)
+        };
+        frame(&mut stack, vec![]);
+        let (_, bottom, texts) = frame(&mut stack, vec![]);
+        assert!(!texts.iter().any(|(t, _)| t == "Copy effects"));
+        // In the room under the last effect, above the line that ends the section.
+        let p = egui::pos2(200.0, bottom - AREA_BELOW / 2.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut stack, vec![egui::Event::PointerMoved(p), click(true)]);
+        frame(&mut stack, vec![click(false)]);
+        let (_, _, texts) = frame(&mut stack, vec![]);
+        let entry = texts.iter().find(|(t, _)| t == "Copy effects");
+        let at = entry.expect("the menu is open").1 + vec2(4.0, 4.0);
+        let left = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut stack, vec![egui::Event::PointerMoved(at), left(true)]);
+        let (shown, _, _) = frame(&mut stack, vec![left(false)]);
+        assert_eq!(shown.copy, Some(None), "copies them all");
     }
 
     #[test]

@@ -591,6 +591,20 @@ pub struct DrawnParts {
 }
 
 impl Layer {
+    /// The length on the page, in mm, of one pixel of its effects, which their sizes are
+    /// counted in (see `render::effects::Role::Size`): a fraction of the font size for a
+    /// text (see `text::EM`), a fixed fraction of a mm for a shape (see
+    /// `shape::UNITS_PER_MM`), an image pixel for an image.
+    pub fn effect_px_mm(&self) -> f32 {
+        if self.text.is_some() {
+            self.transform.scale[1].abs()
+        } else if self.shape.is_some() {
+            1.0 / shape::UNITS_PER_MM
+        } else {
+            (self.transform.scale[0].abs() + self.transform.scale[1].abs()) / 2.0
+        }
+    }
+
     /// Its effects' settings, then its fill generator's (a shape's), which hold parameters
     /// and color links alike.
     pub fn param_sets(&self) -> impl Iterator<Item = &EffectInstance> {

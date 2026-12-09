@@ -41,6 +41,8 @@ pub enum Command {
     Cut,
     Copy,
     Paste,
+    CopyEffects,
+    PasteEffects,
     Duplicate,
     Rename,
     Delete,
@@ -147,7 +149,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 62] = [
+    pub const ALL: [Command; 64] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -160,6 +162,8 @@ impl Command {
         Command::Cut,
         Command::Copy,
         Command::Paste,
+        Command::CopyEffects,
+        Command::PasteEffects,
         Command::Duplicate,
         Command::Rename,
         Command::Delete,
@@ -227,6 +231,8 @@ impl Command {
             Command::Cut => tr_noop!("CUT_LAYER"),
             Command::Copy => tr_noop!("COPY_LAYER"),
             Command::Paste => tr_noop!("PASTE_LAYER"),
+            Command::CopyEffects => tr_noop!("COPY_EFFECTS"),
+            Command::PasteEffects => tr_noop!("PASTE_EFFECTS"),
             Command::Duplicate => tr_noop!("DUPLICATE_LAYER"),
             Command::Rename => tr_noop!("RENAME_LAYER"),
             Command::Delete => tr_noop!("DELETE_LAYER"),
@@ -294,6 +300,8 @@ impl Command {
             | Command::Cut
             | Command::Copy
             | Command::Paste
+            | Command::CopyEffects
+            | Command::PasteEffects
             | Command::Duplicate
             | Command::Rename
             | Command::Delete
@@ -357,6 +365,8 @@ impl Command {
             Command::Print => vec![sc(CMD, Key::P)],
             Command::Undo => vec![sc(CMD, Key::Z)],
             Command::Redo => vec![sc(CMD_SHIFT, Key::Z), sc(CMD, Key::Y)],
+            Command::CopyEffects => vec![sc(CMD_ALT, Key::C)],
+            Command::PasteEffects => vec![sc(CMD_ALT, Key::V)],
             Command::Duplicate => vec![sc(CMD, Key::D)],
             Command::Rename => vec![sc(NONE, Key::F2)],
             Command::Preferences => vec![sc(CMD, Key::Comma)],
@@ -413,6 +423,8 @@ impl Command {
             Command::Cut => "cut",
             Command::Copy => "copy",
             Command::Paste => "paste",
+            Command::CopyEffects => "copy_effects",
+            Command::PasteEffects => "paste_effects",
             Command::Duplicate => "duplicate",
             Command::Rename => "rename",
             Command::Delete => "delete",

@@ -8,10 +8,6 @@ Planned features. Items may still move or change as the work goes on.
 
 - **CMYK / ICC profile** support for PDF export to print shops.
 
-### Editing
-
-- **Copy and paste effects** from one layer to others.
-
 ### Plugins
 
 - **Import / export plugins** for other file formats => requires SDK evolution.

@@ -375,8 +375,7 @@ pub(super) fn brush_options(ui: &mut egui::Ui, brushes: &mut crate::document::pa
         }
         BrushKind::Spray => {
             let mut percent = brushes.spray_density * 100.0;
-            if ui
-                .add(egui::Slider::new(&mut percent, 1.0..=100.0).max_decimals(0))
+            if crate::ui::slider::add(ui, &mut percent, 1.0..=100.0, Some(0))
                 .on_hover_text(tr!("SPRAY_DENSITY_HINT"))
                 .changed()
             {

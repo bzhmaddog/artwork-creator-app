@@ -75,6 +75,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A position or size in mm is `mm_value` (one decimal, up to 5000 mm).
 - A 0 to 100 % value is a slider, unless something else already sets it (a gradient
   stop is dragged on its bar, so its position is a plain field).
+- A slider is `ui::slider::add` (`add_with` for a logarithmic one or other settings),
+  never a bare `egui::Slider`: the mouse wheel over it steps its value. An angle's field
+  passes its response to `slider::angle_wheel` (`dial::angle_dial` does it itself).
 - A list of values is a drop-down (`properties::choice`, 130 pt wide); one of names that
   run longer (the plugin manager's repositories) is 260 pt wide.
 - A color is a color button (`colors::button`, `linked_button` when it can be linked to
@@ -156,6 +159,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`shortcuts::with_key`). A command gets a default key when its siblings have one.
 - A menu entry with an icon is `layers::icon_entry`, as wide as the other entries of its
   menu.
+- A section with a right-click menu on its empty area (Effects: Copy effects, Paste
+  effects) ends with a separator, as one starts each section, 20 pt below its last row:
+  that room and the gaps between its rows take the right click; rows with a menu of their
+  own keep theirs.
 - A question about something on the canvas (Detect shapes' choices between fits, Import shapes' trim line) is a
   bar at the bottom of the canvas, not a modal dialog, so what it asks about stays in
   sight: drawn dotted on the canvas (`CanvasState::proposed`) and framed in the view

@@ -1,6 +1,7 @@
 //! Edit > Preferences: the app's own settings, kept between sessions and not with any
 //! project: the theme, the language, how often unsaved changes are autosaved, which new
-//! versions to tell about, the keyboard shortcuts (their own window) and the DWG
+//! versions to tell about, the mouse wheel's direction on values, the keyboard shortcuts
+//! (their own window) and the DWG
 //! converter. A change takes effect at once; the window's cross closes it.
 
 use super::*;
@@ -20,11 +21,12 @@ const WIDTH: f32 = 460.0;
 const CHOICE_WIDTH: f32 = 260.0;
 
 /// The labels of the window's grid, which sizes its first column to the widest.
-const LABELS: [&str; 7] = [
+const LABELS: [&str; 8] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
     tr_noop!("PREFERENCES_UPDATE_CHANNEL"),
+    tr_noop!("PREFERENCES_MOUSE_WHEEL"),
     tr_noop!("PREFERENCES_KEYBOARD_SHORTCUTS"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
@@ -74,6 +76,8 @@ pub(super) struct Settings<'a> {
     pub language: &'a mut i18n::Preference,
     pub autosave: &'a mut u32,
     pub channel: &'a mut version_check::Channel,
+    /// The mouse wheel down raises values (see `ui::slider`).
+    pub reverse_wheel: &'a mut bool,
     /// The Keyboard shortcuts command's key, shown in its button's tooltip.
     pub shortcuts_key: Option<&'a String>,
 }
@@ -110,6 +114,7 @@ impl ArtworkApp {
             language: &mut self.language,
             autosave: &mut self.autosave.minutes,
             channel: &mut self.update_channel,
+            reverse_wheel: &mut self.reverse_wheel,
             shortcuts_key: keys.get(&Command::KeyboardShortcuts),
         };
         let response =
@@ -247,6 +252,16 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             );
             ui.end_row();
         }
+
+        ui.label(tr!("PREFERENCES_MOUSE_WHEEL"));
+        if ui
+            .checkbox(settings.reverse_wheel, tr!("REVERSE_WHEEL"))
+            .on_hover_text(tr!("REVERSE_WHEEL_HINT"))
+            .changed()
+        {
+            crate::ui::slider::set_reversed(ui.ctx(), *settings.reverse_wheel);
+        }
+        ui.end_row();
 
         ui.label(tr!("PREFERENCES_KEYBOARD_SHORTCUTS"));
         let tip = crate::ui::shortcuts::with_key(
@@ -443,6 +458,7 @@ mod tests {
         language: i18n::Preference,
         autosave: u32,
         channel: version_check::Channel,
+        reverse_wheel: bool,
     }
 
     impl Values {
@@ -451,6 +467,7 @@ mod tests {
                 language: i18n::Preference::English,
                 autosave: 2,
                 channel: version_check::Channel::Stable,
+                reverse_wheel: false,
             }
         }
 
@@ -459,6 +476,7 @@ mod tests {
                 language: &mut self.language,
                 autosave: &mut self.autosave,
                 channel: &mut self.channel,
+                reverse_wheel: &mut self.reverse_wheel,
                 shortcuts_key: None,
             };
             body(ui, &mut settings, dwg)

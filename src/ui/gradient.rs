@@ -11,9 +11,7 @@
 //! stop picked last shows its color button (linked to color variables like any color),
 //! its position and a button removing it.
 
-use egui::{
-    Color32, ComboBox, DragValue, Id, Mesh, Pos2, Rect, Sense, Slider, Stroke, Ui, pos2, vec2,
-};
+use egui::{Color32, ComboBox, DragValue, Id, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::document::gradient::{Gradient, GradientKind, MAX_STOPS, Stop};
 use crate::document::pattern::Pattern;
@@ -114,7 +112,7 @@ fn pattern_rows(ui: &mut Ui, p: &mut Pattern, units_per_mm: f32) -> (bool, bool)
             changed |= mm(ui, &mut p.size, "", 0.1, tr!("PATTERN_TILE_HINT"));
             ui.label("mm");
             ui.label(tr!("PATTERN_ANGLE"));
-            changed |= ui
+            let mut r = ui
                 .add(
                     DragValue::new(&mut p.angle_deg)
                         .range(-180.0..=180.0)
@@ -122,8 +120,11 @@ fn pattern_rows(ui: &mut Ui, p: &mut Pattern, units_per_mm: f32) -> (bool, bool)
                         .fixed_decimals(0),
                 )
                 .on_hover_cursor(egui::CursorIcon::Text)
-                .on_hover_text(tr!("PATTERN_ANGLE_HINT"))
-                .changed();
+                .on_hover_text(tr!("PATTERN_ANGLE_HINT"));
+            if crate::ui::slider::angle_wheel(&mut r, &mut p.angle_deg) {
+                p.angle_deg = crate::document::variables::wrap_degrees(p.angle_deg);
+            }
+            changed |= r.changed();
             crate::ui::layers::unit(ui, "°");
             changed |= crate::ui::dial::angle_dial(
                 ui,
@@ -324,7 +325,7 @@ fn settings_rows(
                         // the dial's dot points where the colors run; kept from the
                         // right, counterclockwise.
                         let mut shown = from_top(g.angle);
-                        if ui
+                        let mut r = ui
                             .add(
                                 DragValue::new(&mut shown)
                                     .range(-180.0..=180.0)
@@ -332,9 +333,11 @@ fn settings_rows(
                                     .fixed_decimals(0),
                             )
                             .on_hover_cursor(egui::CursorIcon::Text)
-                            .on_hover_text(tr!("GRADIENT_ANGLE_HINT"))
-                            .changed()
-                        {
+                            .on_hover_text(tr!("GRADIENT_ANGLE_HINT"));
+                        if crate::ui::slider::angle_wheel(&mut r, &mut shown) {
+                            shown = crate::document::variables::wrap_degrees(shown);
+                        }
+                        if r.changed() {
                             g.angle = from_top(shown);
                             changed = true;
                         }
@@ -360,7 +363,7 @@ fn settings_rows(
                                 }
                                 let mut p = *v * 100.0;
                                 let r = if max <= 100.0 {
-                                    ui.add(Slider::new(&mut p, 0.0..=max).fixed_decimals(0))
+                                    crate::ui::slider::add(ui, &mut p, 0.0..=max, Some(0))
                                 } else {
                                     ui.add(
                                         DragValue::new(&mut p)

@@ -256,6 +256,8 @@ pub struct ArtworkApp {
     plugin_generation: usize,
     /// Which new versions of the app to tell about (Edit > Preferences).
     update_channel: version_check::Channel,
+    /// The mouse wheel down raises values of sliders and angles (Edit > Preferences).
+    reverse_wheel: bool,
     /// Edit > Preferences, while open.
     preferences: Option<preferences::Preferences>,
     /// Looking for a newer version of the app, from the start (or a change of channel)
@@ -523,6 +525,9 @@ impl ArtworkApp {
         } = startup;
         let language = i18n::Preference::load(storage);
         let update_channel = version_check::Channel::load(storage);
+        let reverse_wheel = storage
+            .and_then(|s| eframe::get_value(s, crate::ui::slider::REVERSED_KEY))
+            .unwrap_or(false);
         let mut toasts = crate::ui::toast::Toasts::default();
         if templates.is_empty() {
             toasts.push(Toast::new(
@@ -604,6 +609,7 @@ impl ArtworkApp {
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
+            reverse_wheel,
             preferences: None,
             version_check,
             plugin_check,
@@ -850,6 +856,11 @@ impl eframe::App for ArtworkApp {
         self.update_channel.save(storage);
         eframe::set_value(
             storage,
+            crate::ui::slider::REVERSED_KEY,
+            &self.reverse_wheel,
+        );
+        eframe::set_value(
+            storage,
             preferences::DWG_CONVERTER_KEY,
             &crate::template::dwg::chosen(),
         );
@@ -884,6 +895,7 @@ impl eframe::App for ArtworkApp {
             self.choose_printer(frame);
         }
         let ctx = ui.ctx().clone();
+        crate::ui::slider::set_reversed(&ctx, self.reverse_wheel);
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
         // its, not the bars' on the canvas.
         let typing = ctx.egui_wants_keyboard_input();

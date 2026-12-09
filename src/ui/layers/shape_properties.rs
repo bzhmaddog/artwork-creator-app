@@ -147,8 +147,7 @@ pub(super) fn shape_section(
                             ui.label(tr!("SHAPE_INNER_RADIUS"));
                             let mut pct = s.inner_ratio * 100.0;
                             ui.horizontal(|ui| {
-                                if ui
-                                    .add(Slider::new(&mut pct, 1.0..=100.0).fixed_decimals(0))
+                                if crate::ui::slider::add(ui, &mut pct, 1.0..=100.0, Some(0))
                                     .on_hover_text(tr!("SHAPE_INNER_RADIUS_HINT"))
                                     .changed()
                                 {

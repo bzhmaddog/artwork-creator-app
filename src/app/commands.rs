@@ -100,6 +100,19 @@ impl ArtworkApp {
                 {
                     self.edit(&ctx, Edit::Paste);
                 }
+                // Not in the template editor, whose layers have no effects.
+                if self.editing.is_none() {
+                    ui.separator();
+                    let copy = entry(tr_noop!("COPY_EFFECTS"), Command::CopyEffects);
+                    if ui.add_enabled(self.has_effects(), copy).clicked() {
+                        self.edit(&ctx, Edit::CopyEffects);
+                    }
+                    let paste = entry(tr_noop!("PASTE_EFFECTS"), Command::PasteEffects);
+                    if ui.add_enabled(self.can_paste_effects(), paste).clicked() {
+                        self.edit(&ctx, Edit::PasteEffects);
+                    }
+                    ui.separator();
+                }
                 let duplicate = entry(tr_noop!("DUPLICATE_LAYER"), Command::Duplicate);
                 if ui.add_enabled(has, duplicate).clicked() {
                     self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
@@ -302,6 +315,8 @@ impl ArtworkApp {
                 | Command::Group
                 | Command::Ungroup
                 | Command::Clip
+                | Command::CopyEffects
+                | Command::PasteEffects
                 | Command::ShowTemplate
                 | Command::PreviewCuts
                 | Command::PreviewBleed
@@ -383,6 +398,8 @@ impl ArtworkApp {
             Command::Duplicate => {
                 self.dirty |= layers::duplicate(&mut self.doc, &mut self.selected);
             }
+            Command::CopyEffects => self.edit(ctx, Edit::CopyEffects),
+            Command::PasteEffects => self.edit(ctx, Edit::PasteEffects),
             Command::Rename => self.layers_panel.rename(self.selected),
             Command::Delete if self.skip_detect_choice() => ctx.request_repaint(),
             Command::Delete => {

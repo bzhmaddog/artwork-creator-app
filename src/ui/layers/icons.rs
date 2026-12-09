@@ -271,6 +271,8 @@ pub enum Tool {
     OpenFolder,
     /// Exporting into a file: an arrow going up out of an open tray (Lucide's upload).
     Export,
+    /// Pasting: a clipboard, its clip at the top.
+    Paste,
 }
 
 pub(super) const TOOL: f32 = crate::ui::tokens::ICON_TOOL;
@@ -737,6 +739,14 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                 vec![at(-3.75, -3.25), at(0.0, -7.0), at(3.75, -3.25)],
                 s,
             ));
+        }
+        Tool::Paste => {
+            let board = Rect::from_center_size(at(0.0, 1.0), vec2(12.0, 14.0));
+            p.rect_stroke(board, 1.5, s, StrokeKind::Inside);
+            // The clip over the board's top edge, the edge hidden behind it.
+            let clip = Rect::from_center_size(at(0.0, -6.0), vec2(6.0, 3.5));
+            p.rect_filled(clip, 1.0, back);
+            p.rect_stroke(clip, 1.0, s, StrokeKind::Inside);
         }
         Tool::ImportShapes => {
             // An arrow going into a sheet from the left, through the gap in its left
