@@ -71,5 +71,8 @@
   "VARIABLES_EMPTY": "No variables yet. Add one, then use it with a field's fx button, a colour picker or a text's link button.",
   "VARIABLE_KIND_COLOR": "Colour",
   "DXF_UNITS_MM": "Millimetres",
-  "DXF_UNITS_SAY_INCHES_WHY": "In inches, though, it would be far too large for a panel: drawings made from an imperial template often say inches while being drawn in millimetres."
+  "DXF_UNITS_SAY_INCHES_WHY": "In inches, though, it would be far too large for a panel: drawings made from an imperial template often say inches while being drawn in millimetres.",
+  "TOUR_ELEMENTS": "The trim line, then the holes and the holes groups. Select one to set its kind and colour in Properties; double-click a name to rename it.",
+  "TOUR_SHAPE_PROPERTIES": "The selected shape's settings, and its element's kind and colour. Reset puts the shape back where it was, and as large as it was, when the template was last saved.",
+  "TOUR_PLACE_SHAPE": "Drag the layer on the canvas near one of the holes: it snaps to the hole's centre. Then click Link, so that the layer follows that hole if the template changes."
 }

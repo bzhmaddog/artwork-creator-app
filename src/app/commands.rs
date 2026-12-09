@@ -7,11 +7,13 @@ const PLUGIN_UPDATES_TOAST: &str = "plugin_updates";
 /// The key of the toast saying a newer version of the app is out.
 const APP_UPDATE_TOAST: &str = "app_update";
 
+use crate::ui::tour::{self, Anchor};
+
 impl ArtworkApp {
     /// File, Edit and View menus.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(tr!("MENU_FILE"), |ui| {
+            let file = ui.menu_button(tr!("MENU_FILE"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
                 // While a template is edited, only Save (it) and Quit; Save only when the
@@ -38,6 +40,12 @@ impl ArtworkApp {
                         menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
                     )
                     .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"));
+                tour::mark_on(
+                    &ctx,
+                    Anchor::MenuEntry(Command::Save),
+                    save.rect,
+                    ui.layer_id(),
+                );
                 if save.clicked() {
                     self.run_command(&ctx, Command::Save);
                 }
@@ -55,6 +63,8 @@ impl ArtworkApp {
                 let export = ui
                     .add_enabled(!check_fails, menu_entry(export, keys.get(&Command::Export)))
                     .on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"));
+                let entry = Anchor::MenuEntry(Command::Export);
+                tour::mark_on(&ctx, entry, export.rect, ui.layer_id());
                 if export.clicked() {
                     self.run_command(&ctx, Command::Export);
                 }
@@ -66,6 +76,13 @@ impl ArtworkApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            // The tour's step about one of its entries keeps it open.
+            if self.tour_opens_file_menu(ui.ctx()) {
+                let id = egui::Popup::default_response_id(&file.response);
+                if !egui::Popup::is_id_open(ui.ctx(), id) {
+                    egui::Popup::open_id(ui.ctx(), id);
+                }
+            }
             ui.menu_button(tr!("MENU_EDIT"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
@@ -180,6 +197,11 @@ impl ArtworkApp {
                 let entry = menu_entry(tr!("MENU_ABOUT"), keys.get(&Command::About));
                 if ui.add(entry).clicked() {
                     self.about = true;
+                }
+                let entry = menu_entry(tr!("MENU_TOUR"), keys.get(&Command::Tour));
+                if ui.add(entry).clicked() {
+                    self.run_command(ui.ctx(), Command::Tour);
+                    ui.close();
                 }
             });
         });
@@ -453,6 +475,7 @@ impl ArtworkApp {
             Command::DetectShapes => self.detect_template_shapes(ctx),
             Command::ImportShapes => self.pick_template_shapes(ctx),
             Command::About => self.about = true,
+            Command::Tour => self.start_tour(),
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
                 self.canvas.eyedropper = false;
@@ -466,7 +489,8 @@ impl ArtworkApp {
             Command::ManageTemplates => {
                 // Listed again: templates may have been added or removed outside the app.
                 self.rescan_templates();
-                let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
+                let mut manager =
+                    crate::ui::template_manager::Manager::new(&self.listed_templates());
                 // A download started before it was closed is shown again.
                 if let Some(job) = self.template_download.take() {
                     manager.resume_download(job);

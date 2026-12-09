@@ -335,7 +335,9 @@ fn formula_editor(
                     });
                 ui.data_mut(|d| d.insert_temp(filter_id, filter));
             }
-            ui.add_space(4.0);
+            // The buttons apart from what they act on.
+            ui.add_space(2.0);
+            ui.separator();
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             // As in the app's dialogs: OK at the right edge, Cancel on its left; Unlink,
             // when linked, apart at the left edge.
@@ -667,12 +669,20 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                         }
                         changed |= var.formula != before;
                     } else if let Some(v) = var.value.number_mut() {
-                        changed |= ui
-                            .add_sized(
-                                [value_width, row_height],
-                                DragValue::new(v).speed(0.1).max_decimals(2),
-                            )
-                            .changed();
+                        let r = ui.add_sized(
+                            [value_width, row_height],
+                            DragValue::new(v).speed(0.1).max_decimals(2),
+                        );
+                        value_rect = Some(r.rect);
+                        changed |= r.changed();
+                    }
+                    // The guided tour's step setting the value of the variable just added
+                    // (the last one) points here.
+                    if i + 1 == names.len()
+                        && let Some(rect) = value_rect
+                    {
+                        let anchor = crate::ui::tour::Anchor::VariableValue;
+                        crate::ui::tour::mark_scrolled(ui, anchor, rect);
                     }
                     // The name is edited in a draft, applied when the field is left, so the
                     // formulas and links follow from one valid name to the next.
@@ -791,7 +801,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            ui.menu_button(tr!("ADD_VARIABLE"), |ui| {
+            let add = ui.menu_button(tr!("ADD_VARIABLE"), |ui| {
                 for &kind in kinds {
                     let clicked = ui
                         .horizontal(|ui| {
@@ -810,6 +820,9 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                     }
                 }
             });
+            // The guided tour's step creating a variable points here.
+            let anchor = crate::ui::tour::Anchor::AddVariable;
+            crate::ui::tour::mark_scrolled(ui, anchor, add.response.rect);
         },
     );
     ui.add_space(6.0);

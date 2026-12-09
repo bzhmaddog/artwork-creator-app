@@ -25,4 +25,5 @@ pub mod text_links;
 pub mod theme;
 pub mod toast;
 pub mod tokens;
+pub mod tour;
 pub mod variables;

@@ -110,7 +110,12 @@ impl ArtworkApp {
         let result = self.export_job.take().map(|j| j.join());
         match result {
             // Success is silent: the progress window closing is enough.
-            Some(Ok(Ok(paths))) => log::info!("exported {paths:?}"),
+            Some(Ok(Ok(paths))) => {
+                log::info!("exported {paths:?}");
+                // The guided tour's last task.
+                let pdf = |p: &PathBuf| p.extension().is_some_and(|e| e == "pdf");
+                self.tour_exported_pdf |= !self.job_prints && paths.iter().any(pdf);
+            }
             Some(Ok(Err(e))) if e == render::CANCELED => {
                 let title = match self.job_prints {
                     true => tr!("PRINT_CANCELED"),

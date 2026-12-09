@@ -421,7 +421,7 @@ pub fn show(
 
     // Toolbar above the list, always in sight however long the list.
     let top = ui.cursor().top();
-    ui.horizontal(|ui| {
+    let tools = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let id = sel.unwrap_or(0);
         // One button per kind of layer, so each says what it adds.
@@ -512,6 +512,8 @@ pub fn show(
                 None => tr!("ADD_SHAPE_LAYER").to_owned(),
             };
             let button = tool_icon(ui, Tool::AddShape, true, &hint);
+            // The guided tour's step adding a shape points here.
+            crate::ui::tour::mark(ui.ctx(), crate::ui::tour::Anchor::AddShape, button.rect);
             egui::Popup::menu(&button).show(|ui| {
                 let key = state.keys.get(&Command::AddShape);
                 if let Some(kind) = shape_entries(ui, &ShapeKind::ALL, state.shape_kind, key) {
@@ -599,6 +601,8 @@ pub fn show(
             }
         });
     });
+    use crate::ui::tour::{Anchor, mark};
+    mark(ui.ctx(), Anchor::LayerTools, tools.response.rect);
     ui.separator();
     let toolbar = ui.cursor().top() - top;
 

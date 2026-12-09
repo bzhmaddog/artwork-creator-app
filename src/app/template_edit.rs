@@ -1358,9 +1358,8 @@ impl ArtworkApp {
         };
         let in_use = self.doc.template.as_deref() == Some(id.as_str());
         let others = in_use.then(|| {
-            (self.templates.iter())
+            (self.listed_templates().into_iter())
                 .filter(|t| t.id != id)
-                .cloned()
                 .collect()
         });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {
@@ -1379,10 +1378,8 @@ impl ArtworkApp {
         };
         // What the project may use instead: any other template.
         let others = in_use.then(|| {
-            self.templates
-                .iter()
+            (self.listed_templates().into_iter())
                 .filter(|t| t.id != entry.id)
-                .cloned()
                 .collect()
         });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {

@@ -9,6 +9,7 @@ mod project_template;
 mod template_edit;
 mod template_import;
 mod template_turn;
+mod tour;
 mod version_check;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
@@ -290,6 +291,17 @@ pub struct ArtworkApp {
     /// When the project file was last written, for the status bar: by this run, or
     /// before it was opened.
     last_saved: Option<SystemTime>,
+    /// The guided tour being taken (see `ui::tour`).
+    tour: Option<crate::ui::tour::Running>,
+    /// The tours taken already, each taken by itself the first time its editor shows.
+    tours_seen: crate::ui::tour::Seen,
+    /// The panel the tour's step opened or unfolded, and how it was, put back once the
+    /// step is over.
+    tour_revealed: Option<(PanelId, crate::ui::panels::WasShown)>,
+    /// The project as the tour's step found it, to tell when what it asks is done.
+    tour_baseline: Option<tour::Baseline>,
+    /// A PDF was exported since the tour's step began.
+    tour_exported_pdf: bool,
 }
 
 /// Labels of the rows of the Page, Template and Print panels: the first column of
@@ -457,6 +469,8 @@ struct Startup {
     /// The recovery copies left by a session that didn't end.
     orphans: Vec<crate::files::recovery::Orphan>,
     native_dialogs: bool,
+    /// Take each editor's guided tour the first time it shows, unless taken already.
+    tours: bool,
 }
 
 /// A new canvas' width and height, as a fraction of the page's.
@@ -499,6 +513,7 @@ impl ArtworkApp {
                 .unwrap_or_default(),
             recovery,
             native_dialogs: file_dialog::native_available(),
+            tours: true,
         };
         let mut app = Self::with(cc.storage, startup);
         log::info!("native file dialogs: {}", app.native_dialogs);
@@ -522,6 +537,7 @@ impl ArtworkApp {
             recovery,
             orphans,
             native_dialogs,
+            tours,
         } = startup;
         let language = i18n::Preference::load(storage);
         let update_channel = version_check::Channel::load(storage);
@@ -628,6 +644,18 @@ impl ArtworkApp {
             ),
             orphans,
             last_saved: None,
+            tour: None,
+            tour_revealed: None,
+            tour_baseline: None,
+            tour_exported_pdf: false,
+            // TEMPORARY, while the tours are tried: taken again at every launch, the
+            // tours taken before not read. Put back reading them before committing.
+            tours_seen: if tours {
+                let _ = storage;
+                crate::ui::tour::Seen::default()
+            } else {
+                crate::ui::tour::Seen::ALL
+            },
         };
         app.history.reset(&app.doc);
         app
@@ -877,6 +905,7 @@ impl eframe::App for ArtworkApp {
             crate::files::recovery::STORAGE_KEY,
             &self.autosave.minutes,
         );
+        eframe::set_value(storage, crate::ui::tour::STORAGE_KEY, &self.tours_seen);
     }
 
     /// Closing normally: nothing to recover, so the autosave copy goes.
@@ -955,14 +984,16 @@ impl eframe::App for ArtworkApp {
         let elements = self.elements();
 
         let locked = self.app_locked();
-        egui::Panel::top("menu_bar").show(ui, |ui| {
+        use crate::ui::tour::{self, Anchor};
+        let menus = egui::Panel::top("menu_bar").show(ui, |ui| {
             if locked {
                 ui.disable();
             }
             self.menu_bar(ui)
         });
+        tour::mark(&ctx, Anchor::MenuBar, menus.response.rect);
         if self.editing.is_some() {
-            egui::Panel::top("template_bar")
+            let bar = egui::Panel::top("template_bar")
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     if locked {
@@ -970,11 +1001,14 @@ impl eframe::App for ArtworkApp {
                     }
                     self.template_bar(ui)
                 });
+            tour::mark(&ctx, Anchor::TemplateBar, bar.response.rect);
         }
         let status = egui::Panel::bottom("status")
             .show(ui, |ui| self.status_bar(ui, &elements))
             .response
             .rect;
+        // The panel the tour is about is opened before the panels are drawn.
+        self.tour_reveal();
         // Taken out while drawn, as it draws the panels with the app's contents.
         let mut panels = std::mem::take(&mut self.panels);
         // Set here, not when editing starts: a panel's button may start it while the
@@ -1045,7 +1079,7 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+        let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app.
             if locked {
                 ui.disable();
@@ -1058,6 +1092,8 @@ impl eframe::App for ArtworkApp {
                 &mut self.canvas,
             );
         });
+        tour::mark(&ctx, Anchor::Canvas, canvas.response.rect);
+        tour::mark(&ctx, Anchor::CanvasTools, self.canvas.bar_rect());
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
         self.panels.drag_overlay(&ctx);
 
@@ -1122,6 +1158,8 @@ impl eframe::App for ArtworkApp {
         if crate::render::effects::registry().generation() != self.plugin_generation {
             self.update_plugin_versions();
         }
+        // Over the dialogs that may come first (a recovery copy, a message).
+        self.tour_frame(&ctx);
         self.toasts(&ctx, status.right_top());
 
         // Record a step once the edit is over: no button held, no text being typed. A

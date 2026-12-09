@@ -1839,6 +1839,16 @@ pub(crate) mod tests {
             let t = load(&entry).unwrap();
             assert!(t.elements.iter().any(|e| e.kind == ElementKind::Outline));
             assert!(entry.page.size.is_some(), "{} sets its page", entry.id);
+            // The guided tour's template: 8 buttons and the lever, and nothing to fix.
+            if entry.id == crate::ui::tour::TEMPLATE_ID {
+                let problems = crate::template::check::check_entry(&entry);
+                assert!(problems.is_empty(), "{problems:?}");
+                let holes = |name: &str| {
+                    let e = t.elements.iter().find(|e| e.name == name).expect(name);
+                    e.polylines.len()
+                };
+                assert_eq!((holes("Action buttons"), holes("Lever")), (8, 1));
+            }
             if entry.id == "blank - A4 landscape" {
                 let [w, h] = t.size_mm;
                 assert!(

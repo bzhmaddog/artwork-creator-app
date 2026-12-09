@@ -102,6 +102,7 @@ pub fn show(
         0 => tr!("EFFECTS_SECTION").to_owned(),
         n => tr!("EFFECTS_SECTION_WITH_COUNT", n = n),
     };
+    let top = ui.cursor().top();
     layers::section(
         ui,
         "effects",
@@ -144,6 +145,9 @@ pub fn show(
             shown.paste |= area_paste;
         },
     );
+    // The guided tour's step about effects points here.
+    let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+    crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::Effects, rect);
     shown.paste |= paste;
     // Added after the list was shown: it appears on the next frame.
     if let Some(e) = added {

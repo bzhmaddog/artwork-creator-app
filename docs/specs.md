@@ -76,7 +76,8 @@ In short:
   submenu: Manage templates… (see [Template repositories](#template-repositories)), New
   template, Edit template…, Delete template…; **Plugins** submenu: Manage plugins… (see
   [Plugins](#plugins)).
-- **Help**: About Artwork Creator (version and build date).
+- **Help**: About Artwork Creator (version and build date), Guided tour (see [Guided
+  tour](#guided-tour)).
 
 Menu entries show their current keyboard shortcut.
 
@@ -154,6 +155,46 @@ filter, Ctrl+click to select several files. Saving over an existing file asks fi
 
 A dialog's buttons sit at the right of its bottom row, the main one rightmost and Cancel on
 its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warning).
+
+### Guided tour
+
+A tour of the window's main parts, one step at a time: each step outlines a part of the
+window (a panel, the menu bar, the canvas, a tool bar) in the selection color and says
+what it does in a card beside it, an arrow pointing from the card to it, "3 of 14" at its top, **Next** (**Finish** on the last
+step) at the right, **Back** on its left, and **End tour** at the left edge. The rest of the
+window is shaded, darker than behind a dialog, and can't be clicked; what the step is about stays
+clear and usable, so it can be tried at once, and so do the menus and dialogs it opens. A
+step about a panel opens it when hidden and unfolds it when folded, and puts it back as it
+was when the step is over. The card and the shade hide while a dialog or one of the app's
+windows (Export, Print, Preferences, a manager, the built-in file browser) is open, and come
+back once it is closed. A step about a panel in a window of its own shows its card in the
+middle of the window.
+
+- A step asking for a click points at what to click (the template field, Add a variable,
+  the Shape button, the Size row, the Effects section, a File menu entry), its panel opened
+  and scrolled to it, rather than at the whole panel; at the panel while it isn't drawn.
+- The artwork editor's tour makes a first artwork with the user, each step asking for
+  something and going on by itself once it's done (its **Skip** button, in place of
+  Next, goes on without it): pick the **Vewlix 8 buttons** template in the Template panel;
+  add a variable in the Variables panel (Add a variable), then set its value (a step of its
+  own, pointing at the new variable's value field, going on once it changed and the field
+  is left); add a layer (a shape, or a
+  text); link one of its fields to a project variable in Properties (the step points at the
+  Size row, scrolled into view, and its fx); drop it
+  snapped on a hole's center and link its position to it (**Link**); add an effect to it
+  in Properties (the step points at the Effects section, scrolled into view, and its +); save the project
+  and export a PDF, each step opening the File menu and pointing at its entry (Save,
+  Export...), the menu kept open while the step waits. It starts and ends with a card in the
+  middle of the window. A step whose task is already done (the template already picked)
+  goes on at once.
+- The template editor's tour: the bar saying which template is edited (Back to project),
+  Template properties and its reference, the Elements panel's toolbar and list,
+  Properties, the template tool bar, the Checklist, and saving.
+- Each starts by itself the first time its editor shows (the app's first start; the first
+  time a template is edited), once nothing else asks for attention (a message, a
+  recovery copy offered back, a dialog, a template being read); it is then not started by
+  itself again. **Help > Guided tour** takes the tour of the editor shown, from its start.
+  Moving from one editor to the other ends the tour being taken.
 
 ## Preferences
 
@@ -250,7 +291,12 @@ does not fit on the page is flagged.
 
 - The **provided** templates: a `templates` folder next to the executable, then in the
   current directory; installed, `../share/artwork-creator/templates` from the executable.
-  The app never changes them, so an update can replace them.
+  The app never changes them, so an update can replace them. They are a blank A4
+  landscape page and **Vewlix 8 buttons**, the one the guided tour uses: a 280 x 180 mm
+  panel with the Vewlix layout of 8 action buttons of 30 mm and a 24 mm lever hole. That
+  one is listed only while the guided tour is taken, and then alone (in the Template
+  panel, the template manager and the question asked before deleting a template); a
+  project using it still opens with it.
 - **Your** templates: the `templates` folder of the app's data folder
   (`~/.local/share/artwork-creator/templates` on Linux,
   `%APPDATA%\Artwork Creator\data\templates` on Windows). One of yours named like a
@@ -1981,7 +2027,7 @@ default:
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
 - Save As, Quit, Real size, the View panel's options, the template commands (Manage, New, Import,
-  Edit, Export, Delete, Open folder, Check) and the window itself have no key by default; you can give
+  Edit, Export, Delete, Open folder, Check), About, Guided tour and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
 - While you type in a text field, only the File commands work, and only with Ctrl or Alt

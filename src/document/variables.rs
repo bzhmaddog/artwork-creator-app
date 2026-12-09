@@ -536,6 +536,23 @@ pub fn uses_variables(formula: &str) -> bool {
 }
 
 /// True if `formula` names the variable `name`.
+/// Whether a layer's position follows a shape of the template (a hole's center), as
+/// linking it after snapping to one does (see `offset_formula`).
+pub fn follows_template(doc: &Document) -> bool {
+    fn walk(nodes: &[Node], names: &[String]) -> bool {
+        nodes.iter().any(|n| match n {
+            Node::Group(g) => walk(&g.children, names),
+            Node::Layer(l) => [Field::X, Field::Y]
+                .iter()
+                .any(|f| (l.bindings.get(f)).is_some_and(|f| names.iter().any(|n| uses(f, n)))),
+        })
+    }
+    let names: Vec<String> = (doc.template_points.iter())
+        .flat_map(|(id, _)| point_names(id))
+        .collect();
+    walk(&doc.layers, &names)
+}
+
 fn uses(formula: &str, name: &str) -> bool {
     tokenize(formula).is_ok_and(|t| t.contains(&Token::Name(name.to_owned())))
 }
@@ -1454,5 +1471,40 @@ mod tests {
                 .unwrap()
                 .contains("variables")
         );
+    }
+
+    #[test]
+    fn a_layer_follows_the_template_when_its_position_uses_a_point_of_it() {
+        let layer = |x: &str| {
+            let kind = crate::document::shape::ShapeKind::Ellipse;
+            let mut layer = crate::document::shape::new_layer(1, kind, [0.0, 0.0]);
+            layer.bindings.insert(Field::X, x.into());
+            crate::document::Node::Layer(Box::new(layer))
+        };
+        let group = |children| {
+            crate::document::Node::Group(crate::document::Group {
+                id: 5,
+                name: "g".into(),
+                visible: true,
+                locked: false,
+                opacity: 1.0,
+                clip: false,
+                blend: crate::document::BlendMode::Normal,
+                expanded: true,
+                children,
+                element: None,
+            })
+        };
+        let mut doc = Document {
+            layers: vec![group(vec![layer("b_1_x + 5")])],
+            template_points: vec![("b-1".into(), [40.0, 60.0])],
+            ..Default::default()
+        };
+        assert!(follows_template(&doc), "in a group");
+        doc.layers = vec![layer("length1")];
+        assert!(!follows_template(&doc), "another variable");
+        doc.layers = vec![layer("b_1_x")];
+        doc.template_points.clear();
+        assert!(!follows_template(&doc), "no point of the template");
     }
 }

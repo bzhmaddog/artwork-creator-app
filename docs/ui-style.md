@@ -170,6 +170,8 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
   tabs does. Its settings sit in a two-column grid of labels and controls, its drop-downs
   260 pt wide.
+- A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK) has a
+  separator above their row, apart from what they act on.
 - A popup with text fields has a fixed width: a field with `desired_width(f32::INFINITY)`
   would stretch it across the screen.
 - A button or menu entry that runs a command (`ui::shortcuts::Command`) shows its
@@ -187,6 +189,24 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`CanvasState::reveal`). Several such questions are asked one at a time, "2 of 4" in
   the bar's title; Next (the last one's says what it does) at the right, Back on its
   left, Cancel at the left edge; Enter goes on and Esc cancels.
+- A guided tour step (`ui::tour`) outlines what it is about with a `STROKE_BOLD` line in the
+  selection color, 6 pt out from it (less against the window's edge, the line inside it),
+  above the shade but under the menus and popups opened from it, and puts its card, framed as a window with
+  `DIALOG_MARGIN` of room, beside it on the first side with room (right, left, below,
+  above), centered on its middle so that an arrow out of the card's edge facing it, in the
+  card's fill and border, is in the middle of that edge (moved along it, as far as the
+  card's corners let it, when the window's edge pushes the card aside); else inside it at its bottom (the
+  canvas), else in the middle of the window, without an arrow: "2 of
+  9" small and weak at its top, the step's title in the strong color, its text, then Next
+  (Finish on the last; Skip on a step that asks for something and goes on by itself once
+  it is done) at the right, Back on its left, End tour at the left edge. The rest
+  of the window is shaded, darker than behind a modal dialog (black at alpha 170) and takes the
+  clicks, over the panels and the canvas but under the menus, dialogs and toasts; what the
+  step is about stays clear and usable (a floating panel raised above the shade). A panel a
+  step is about is opened and unfolded for it, then put back. The tour steps aside (no card, no
+  shade) while a dialog or a window of the app's is open. A part of the window a step
+  can be about says where it is drawn each frame (`tour::mark`, `mark_on` for a floating
+  one).
 - A job that makes the user wait (Export, Print, Detect shapes, opening a template for
   editing, converting a DWG) shows a modal progress
   window: its title, then `ui::progress::show`, what is being done at the left with how

@@ -143,6 +143,14 @@ pub enum Place {
     Window,
 }
 
+/// Whether a panel was open and folded before the guided tour showed it (see
+/// [Layout::reveal]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WasShown {
+    open: bool,
+    folded: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
     id: PanelId,
@@ -369,6 +377,26 @@ impl Layout {
 
     fn is_folded(&self, id: PanelId) -> bool {
         id.folds() && self.entry(id).folded
+    }
+
+    /// Opens panel `id` and unfolds it, for the guided tour to show it; how it was, to
+    /// put it back with [Self::restore].
+    pub fn reveal(&mut self, id: PanelId) -> WasShown {
+        let e = self.entry_mut(id);
+        let was = WasShown {
+            open: e.open,
+            folded: e.folded,
+        };
+        e.open = true;
+        e.folded = false;
+        was
+    }
+
+    /// Puts panel `id` back as it was before [Self::reveal].
+    pub fn restore(&mut self, id: PanelId, was: WasShown) {
+        let e = self.entry_mut(id);
+        e.open = was.open;
+        e.folded = was.folded;
     }
 
     /// The panels shown on a side, top to bottom.
@@ -886,6 +914,7 @@ impl Layout {
                     let rect =
                         Rect::from_x_y_ranges(ui.max_rect().x_range(), start..=ui.cursor().top());
                     self.set_slot(side, id, rect);
+                    crate::ui::tour::mark(ui.ctx(), crate::ui::tour::Anchor::Panel(id), rect);
                 }
                 let used = ui.cursor().top() - top;
                 self.set_overhead(ui.ctx(), side, used - contents);
@@ -977,6 +1006,10 @@ impl Layout {
                 self.contents(ui, app, id, None);
             });
             if let Some(shown) = shown {
+                // Kept above the tour's shade while it is about this panel.
+                let anchor = crate::ui::tour::Anchor::Panel(id);
+                let layer = shown.response.layer_id;
+                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, layer);
                 self.set_float_rect(id, shown.response.rect);
             }
         }

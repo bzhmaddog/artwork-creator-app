@@ -720,8 +720,8 @@ pub(super) fn properties(
                         });
                         ui.end_row();
 
-                        ui.label(tr!("LAYER_SIZE"));
-                        ui.add_enabled_ui(!locked, |ui| {
+                        let label = ui.label(tr!("LAYER_SIZE")).rect;
+                        let fields = ui.add_enabled_ui(!locked, |ui| {
                             ui.horizontal(|ui| {
                                 if layer.shape.is_some() {
                                     out.changed |= shape_size(ui, layer, state);
@@ -776,6 +776,9 @@ pub(super) fn properties(
                                 }
                             });
                         });
+                        // The guided tour's step linking a field to a variable points here.
+                        let row = label.union(fields.response.rect);
+                        crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::SizeField, row);
                         ui.end_row();
 
                         ui.label(tr!("LAYER_ROTATION"));
