@@ -102,6 +102,15 @@ impl ArtworkApp {
         }
     }
 
+    /// Whether a new template is made in the template tour: taken, or started with it
+    /// (see [Self::tour_after_new_template]).
+    pub(super) fn new_template_in_tour(&self) -> bool {
+        match self.tour {
+            Some(running) => running.tour() == Tour::Template,
+            None => !self.tours_seen.has(Tour::Template),
+        }
+    }
+
     /// The templates the lists offer (the Template panel, the template manager, the
     /// question asked before deleting one): only the tour's template while the artwork
     /// editor's tour is taken (all of them when it isn't installed), the others otherwise.
@@ -323,10 +332,20 @@ impl ArtworkApp {
         let Some(running) = &mut self.tour else {
             return;
         };
+        let (step, goal) = (running.step(), running.goal());
         match tour::show(ctx, running, &situation) {
             Outcome::Going => {}
             Outcome::Over => self.tour = None,
             Outcome::TakeTemplateTour => self.take_tour(Running::new(Tour::Template)),
+        }
+        // A step waiting for a window to be closed, skipped: the window is closed, as its
+        // task asked.
+        if self.tour.is_some_and(|t| t.step() > step) {
+            match goal {
+                Some(Goal::TemplateManagerClosed) => self.close_template_manager(),
+                Some(Goal::PluginManagerClosed) => self.plugin_manager = None,
+                _ => {}
+            }
         }
     }
 }

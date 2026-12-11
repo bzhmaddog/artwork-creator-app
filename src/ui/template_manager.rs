@@ -388,9 +388,14 @@ impl Manager {
                     Tab::Repositories => self.repositories(ui),
                 }
             });
-            // The guided tour's step about the Available tab points at it.
-            if self.tab == Tab::Available {
-                let anchor = crate::ui::tour::Anchor::AvailableTemplates;
+            // The guided tour's step about the Available tab points at it, and tells about
+            // the other tabs while they are shown.
+            let anchor = match self.tab {
+                Tab::Available => Some(crate::ui::tour::Anchor::AvailableTemplates),
+                Tab::Repositories => Some(crate::ui::tour::Anchor::TemplateRepositories),
+                Tab::Installed => Some(crate::ui::tour::Anchor::InstalledTemplates),
+            };
+            if let Some(anchor) = anchor {
                 crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             }
             if let Some(text) = &self.download_error {
@@ -1069,6 +1074,7 @@ impl Manager {
     /// The Repositories tab: the repositories, to add or remove.
     fn repositories(&mut self, ui: &mut Ui) {
         let texts = repositories::Texts {
+            intro: tr!("TEMPLATE_REPOSITORIES_INTRO"),
             hint: tr!("TEMPLATE_REPOSITORY_URL_HINT"),
             empty: tr!("NO_TEMPLATE_REPOSITORIES"),
             name: tr!("REPOSITORY_NAME"),

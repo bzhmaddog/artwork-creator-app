@@ -757,8 +757,12 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
         "{texts:?}"
     );
     assert!(outlined("templates"));
-    // Closed: on to the plugin manager, opened on its Available tab too.
-    app.close_template_manager();
+    // Skip closes it: on to the plugin manager, opened on its Available tab too.
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
+        app.templates_window(ctx);
+        app.tour_frame(ctx);
+    });
+    assert!(app.template_manager.is_none());
     windows(&mut app);
     assert_eq!(goal(&app), Some(Goal::PluginManagerOpen));
     let texts = menus(&mut app);
@@ -776,15 +780,14 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
         "{texts:?}"
     );
     assert!(outlined("plugins"));
-    // The card takes clicks over the window: Skip goes on, the window left open.
+    // The card takes clicks over the window: Skip goes on and closes it.
     testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
         app.plugins_window(ctx);
         app.tour_frame(ctx);
     });
-    assert!(app.plugin_manager.is_some());
+    assert!(app.plugin_manager.is_none());
     assert_ne!(goal(&app), Some(Goal::PluginManagerClosed), "skipped");
-    // Closed: then the offer of the template tour.
-    app.plugin_manager = None;
+    // Then the offer of the template tour.
     let texts = windows(&mut app);
     assert!(has(&texts, tr!("TOUR_TAKE_TEMPLATE_TOUR")), "{texts:?}");
     // Outside the tour, they open on their Installed tab.
@@ -837,6 +840,9 @@ fn the_template_tour_makes_a_template_from_the_sample() {
         Some(Goal::Named),
         "on to naming it, in the template editor"
     );
+    // Its page is A2, larger than needed, for Fit to trim line to change.
+    assert_eq!(app.doc.page, PageSize::A2);
+    assert_eq!(app.doc.orientation, Orientation::Landscape);
     // Named and described.
     let mut config = crate::template::edit::config(&app.doc).cloned().unwrap();
     let (name, description) = crate::ui::tour::asked_name();

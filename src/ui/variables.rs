@@ -163,19 +163,8 @@ fn formula_field<'a>(
             }
             None => ui.visuals().weak_text_color(),
         };
-        let mut font = egui::TextStyle::Small.resolve(ui.style());
-        font.size *= 1.1;
         let mut job = egui::text::LayoutJob::default();
-        job.append(
-            "fx",
-            0.0,
-            egui::TextFormat {
-                font_id: font,
-                color,
-                italics: true,
-                ..Default::default()
-            },
-        );
+        job.append("fx", 0.0, fx_format(ui.style(), color));
         let galley = painter.layout_job(job);
         painter.galley(fx_rect.center() - galley.size() / 2.0, galley, color);
     }
@@ -187,6 +176,29 @@ fn formula_field<'a>(
         response.mark_changed();
     }
     response
+}
+
+/// The format of a [`field`]'s "fx" in `color`: italic, a little larger than small text.
+pub fn fx_format(style: &egui::Style, color: egui::Color32) -> egui::TextFormat {
+    let mut font = egui::TextStyle::Small.resolve(style);
+    font.size *= 1.1;
+    egui::TextFormat {
+        font_id: font,
+        color,
+        italics: true,
+        ..Default::default()
+    }
+}
+
+/// An "fx" written as a [`field`]'s unlinked fx button looks under the pointer: its
+/// hovered fill and text, for texts telling where to click (the tour's).
+pub fn hovered_fx_format(style: &egui::Style) -> egui::TextFormat {
+    let hovered = &style.visuals.widgets.hovered;
+    egui::TextFormat {
+        background: hovered.bg_fill,
+        expand_bg: 1.0,
+        ..fx_format(style, hovered.fg_stroke.color)
+    }
 }
 
 /// Width of the formula editor's contents, in points.

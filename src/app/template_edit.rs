@@ -785,9 +785,16 @@ impl ArtworkApp {
     /// Starts a new template, without elements (the outline is added with the Elements
     /// panel's Outline button), named in the Template properties panel, opened and
     /// unfolded with its name field in hand. The first time, the template tour starts with it.
+    /// In the tour, its page is A2, landscape: larger than the sample's trim line needs,
+    /// so that **Fit to trim line** visibly changes it.
     pub(super) fn new_template(&mut self) {
+        let page = self.new_template_in_tour().then(|| template::PageConfig {
+            size: Some(template::PageSizeConfig::Named("A2".into())),
+            orientation: Some("landscape".into()),
+        });
         let config = template::TemplateConfig {
             version: Some(template::FIRST_VERSION.to_owned()),
+            page,
             ..Default::default()
         };
         self.start_template_editing(

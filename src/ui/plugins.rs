@@ -245,7 +245,8 @@ impl Manager {
             ui.separator();
             let (min, max) = BODY_HEIGHT.into_inner();
             let body = (ctx.content_rect().height() * BODY_SHARE).clamp(min, max);
-            let on_available = self.tab == Tab::Available;
+            // The tab drawn, for the tour (the window's contents may change it).
+            let tab = self.tab;
             let shown = ui.allocate_ui(egui::vec2(WINDOW_WIDTH, body), |ui| {
                 ui.set_min_size(egui::vec2(WINDOW_WIDTH, body));
                 if self.tab == Tab::Available {
@@ -270,9 +271,14 @@ impl Manager {
                         .show(ui, |ui| error = self.list(ui).err());
                 }
             });
-            // The guided tour's step about the Available tab points at it.
-            if on_available {
-                let anchor = crate::ui::tour::Anchor::AvailablePlugins;
+            // The guided tour's step about the Available tab points at it, and tells about
+            // the other tabs while they are shown.
+            let anchor = match tab {
+                Tab::Available => Some(crate::ui::tour::Anchor::AvailablePlugins),
+                Tab::Repositories => Some(crate::ui::tour::Anchor::PluginRepositories),
+                Tab::Installed => Some(crate::ui::tour::Anchor::InstalledPlugins),
+            };
+            if let Some(anchor) = anchor {
                 crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             }
             if let Some((plugin, e)) = &self.install_error {
@@ -457,6 +463,7 @@ impl Manager {
     /// The Repositories tab: the repositories, to add or remove.
     fn repositories(&mut self, ui: &mut Ui) {
         let texts = repositories::Texts {
+            intro: tr!("PLUGIN_REPOSITORIES_INTRO"),
             hint: tr!("REPOSITORY_URL_HINT"),
             empty: tr!("NO_REPOSITORIES"),
             name: tr!("PLUGIN_NAME"),

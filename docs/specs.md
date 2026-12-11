@@ -203,13 +203,18 @@ template).
   Tools > Plugins > **Manage plugins...**, the menu and its submenu kept open), and,
   over its window, which the tour opens on its **Available** tab (outside the tour they
   open on Installed), what that tab offers to install (the official repository's
-  templates or plugins, Install, the Repositories tab), going on once the window is
-  closed (Back passes that step by). It starts with a card in the middle
+  templates or plugins, Install, the Repositories tab), and while another tab is shown,
+  what that tab is for instead: **Installed**, what is installed and what can be done with
+  it; **Repositories**, what a repository is and adding one by the address of its list
+  (for plugins, to add only those you trust). It goes on once the window is
+  closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
   of the window, and ends with one asking "Make your own template now?": **Take the
   template tour** starts it, **Not now** ends the tour. A step whose task is already done
   (the template already picked) goes on at once.
 - The template tour makes a first template with the user, from a sample reference: create
-  it (Tools > Templates > **New template**; only when taken from the artwork tour's offer);
+  it (Tools > Templates > **New template**; only when taken from the artwork tour's offer),
+  its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later
+  changes it visibly (outside the tour a new template gets no page);
   name it (the card says what to type in Name and Description, "My stick panel" and
   "12-button fight stick" in English; on as soon as both fields hold them, case and
   surrounding spaces aside, no Enter needed, the field being typed in left as the tour goes
@@ -493,7 +498,9 @@ template** does.
   no `source.json` (it is yours) but an `imported.json` with the fingerprint of its files
   as installed, which tells later whether you edited it (see Replace above); it is neither
   exported nor kept in projects.
-- **Repositories** lists the repositories (name, address, number of templates); type a
+- **Repositories** says what a repository is (a list of templates on the web, added by
+  the address of its `templates.json`), then lists the repositories (name, address,
+  number of templates); type a
   template list's address and **Add repository** (it must be readable), or **Remove** one,
   the official one too; its templates stay installed. The list is kept in
   `template-repositories.json` in the app's data folder. Thumbnails and zips downloaded
@@ -1716,7 +1723,8 @@ look there, so `make run` finds the `plugins` folder of the repository.
 - **Installing plugins from a repository**: the manager's **Available** tab lists the
   plugins of one repository at a time, picked in its drop-down (the official one by
   default, else the first; its address in the tooltip) among those listed on its
-  **Repositories** tab (name, address, number of
+  **Repositories** tab (which says what a repository is, the address of its
+  `plugins.json` to add one, and to add only those you trust; name, address, number of
   plugins or why its list could not be read), a list of plugins on the web (a `plugins.json` file, format
   described in `src/render/effects/repository.rs`). The official one,
   [artwork-creator-plugins](https://github.com/bzhmaddog/artwork-creator-plugins), is

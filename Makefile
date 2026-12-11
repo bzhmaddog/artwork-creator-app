@@ -10,8 +10,9 @@
 #   make windows      release build for Windows (.exe)
 #   make run-debug    remove the previous debug executables (the app's and the test
 #                     binaries in target/debug), then build and run the app in debug
-#                     (WAYLAND_DISPLAY unset, so it uses X11, and Mesa's d3d12 driver, for
-#                     WSLg); compiled dependencies and incremental caches stay
+#                     (under WSL only: WAYLAND_DISPLAY unset, so it uses X11, and Mesa's
+#                     d3d12 driver, for WSLg); compiled dependencies and incremental
+#                     caches stay
 #   make debug-linux, debug-windows
 #                     debug build for Linux or for Windows
 #   make run          run the Linux debug build
@@ -112,12 +113,16 @@ windows:
 	$(CARGO) build --quiet --release --target $(WINDOWS)
 
 # WSLg: X11 instead of Wayland, rendered by Mesa's d3d12 driver (the GPU through DirectX).
+# Only under WSL (WSL_DISTRO_NAME set): on native Linux the d3d12 driver doesn't exist and
+# Mesa would fall back to software rendering.
+WSLG_ENV := $(if $(WSL_DISTRO_NAME),WAYLAND_DISPLAY= GALLIUM_DRIVER=d3d12)
+
 # Only executables: deps/ files without an extension (the app and test binaries; libraries
 # end in .rlib, .rmeta, .so or .d). Cargo then just relinks the app from its caches.
 run-debug:
 	rm -f target/debug/$(APP)
 	[ ! -d target/debug/deps ] || find target/debug/deps -maxdepth 1 -type f -executable ! -name '*.*' -delete
-	WAYLAND_DISPLAY= GALLIUM_DRIVER=d3d12 $(CARGO) run -- $(ARGS)
+	$(WSLG_ENV) $(CARGO) run -- $(ARGS)
 
 debug-linux:
 	$(CARGO) build --target $(LINUX)

@@ -133,6 +133,8 @@ impl<T: Listing> Fetch<T> {
 
 /// The texts of a manager's Repositories tab, translated.
 pub struct Texts<'a> {
+    /// What a repository is and what adding one does, at the top.
+    pub intro: &'a str,
     /// The hint of the field taking a repository's address.
     pub hint: &'a str,
     /// Said when there are no repositories.
@@ -152,7 +154,7 @@ pub enum Action {
     Remove(usize),
 }
 
-/// The Repositories tab: the field taking the address of a repository to add (`adding`:
+/// The Repositories tab: what a repository is, the field taking the address of a repository to add (`adding`:
 /// one is being downloaded; `error`: why the last one could not be added), then the
 /// repositories (`repos`: their addresses and indexes), to remove. `id` is the grid's.
 pub fn tab<T: Listing>(
@@ -165,6 +167,10 @@ pub fn tab<T: Listing>(
     texts: &Texts,
 ) -> Action {
     let mut action = Action::None;
+    if !texts.intro.is_empty() {
+        callout(ui, Tone::Info, texts.intro);
+        ui.add_space(4.0);
+    }
     ui.horizontal(|ui| {
         let field = ui.add_enabled(
             !adding,
@@ -340,6 +346,7 @@ mod tests {
         assert_eq!(status, tr!("REPOSITORY_STATUS_SAVED", count = count));
         assert!(hint.unwrap().contains("timed out"));
         let texts = Texts {
+            intro: "",
             hint: "",
             empty: "",
             name: "Name",

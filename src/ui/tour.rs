@@ -81,6 +81,14 @@ pub enum Anchor {
     AvailableTemplates,
     /// The Available tab of the plugin manager, in its window.
     AvailablePlugins,
+    /// The Installed tab of the template manager, in its window.
+    InstalledTemplates,
+    /// The Installed tab of the plugin manager, in its window.
+    InstalledPlugins,
+    /// The Repositories tab of the template manager, in its window.
+    TemplateRepositories,
+    /// The Repositories tab of the plugin manager, in its window.
+    PluginRepositories,
 }
 
 /// Which tour it is.
@@ -154,6 +162,33 @@ fn card_text(step: &Step) -> String {
     }
     let (name, description) = asked_name();
     crate::i18n::fill(text, &[("name", &name), ("description", &description)])
+}
+
+/// A card's `text`, laid out in the body style but for each "fx" word, drawn as the
+/// fields' fx button looks under the pointer, so it is recognized there.
+fn card_job(style: &egui::Style, text: &str) -> egui::text::LayoutJob {
+    let body = egui::TextFormat {
+        font_id: egui::TextStyle::Body.resolve(style),
+        color: style.visuals.text_color(),
+        ..Default::default()
+    };
+    let fx = crate::ui::variables::hovered_fx_format(style);
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut job = egui::text::LayoutJob::default();
+    let mut start = 0;
+    for (i, _) in text.match_indices("fx") {
+        let before = text[..i].chars().next_back();
+        let after = text[i + 2..].chars().next();
+        if before.is_some_and(word) || after.is_some_and(word) {
+            continue;
+        }
+        job.append(&text[start..i], 0.0, body.clone());
+        // Spaces inside the fill, as the button is wider than its text.
+        job.append(" fx ", 0.0, fx.clone());
+        start = i + 2;
+    }
+    job.append(&text[start..], 0.0, body);
+    job
 }
 
 /// The folder the app ships the template tour's sample in (see [sample_reference]).
@@ -232,7 +267,9 @@ enum Extra {
 }
 
 /// A step: what it is about (`None`: the window as a whole), what it asks the user to
-/// do, if anything, and what its card says.
+/// do, if anything, and what its card says; and what it is about and says instead while
+/// another part is shown (the other tabs of its window).
+#[derive(Clone, Copy)]
 struct Step {
     editor: Editor,
     anchor: Option<Anchor>,
@@ -240,6 +277,15 @@ struct Step {
     title: &'static str,
     text: &'static str,
     extra: Extra,
+    asides: &'static [Aside],
+}
+
+/// What a step is about and says while `anchor` is drawn, in place of its own.
+#[derive(Clone, Copy)]
+struct Aside {
+    anchor: Anchor,
+    title: &'static str,
+    text: &'static str,
 }
 
 /// A step of the artwork editor that only shows and tells.
@@ -251,6 +297,7 @@ const fn step(anchor: Option<Anchor>, title: &'static str, text: &'static str) -
         title,
         text,
         extra: Extra::None,
+        asides: &[],
     }
 }
 
@@ -263,6 +310,7 @@ const fn task(anchor: Anchor, goal: Goal, title: &'static str, text: &'static st
         title,
         text,
         extra: Extra::None,
+        asides: &[],
     }
 }
 
@@ -277,6 +325,25 @@ impl Step {
     const fn with(mut self, extra: Extra) -> Self {
         self.extra = extra;
         self
+    }
+
+    /// The same step, as each of `asides` says while its part is drawn.
+    const fn or_on(mut self, asides: &'static [Aside]) -> Self {
+        self.asides = asides;
+        self
+    }
+
+    /// The step as shown this frame: as an aside says while its part is drawn.
+    fn shown(&self, ctx: &Context) -> Self {
+        match self.asides.iter().find(|a| drawn(ctx, a.anchor).is_some()) {
+            Some(a) => Self {
+                anchor: Some(a.anchor),
+                title: a.title,
+                text: a.text,
+                ..*self
+            },
+            _ => *self,
+        }
     }
 }
 
@@ -355,7 +422,19 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_AVAILABLE_TEMPLATES_TITLE"),
         tr_noop!("TOUR_AVAILABLE_TEMPLATES"),
     )
-    .with(Extra::WhenAsked),
+    .with(Extra::WhenAsked)
+    .or_on(&[
+        Aside {
+            anchor: Anchor::InstalledTemplates,
+            title: tr_noop!("TOUR_INSTALLED_TEMPLATES_TITLE"),
+            text: tr_noop!("TOUR_INSTALLED_TEMPLATES"),
+        },
+        Aside {
+            anchor: Anchor::TemplateRepositories,
+            title: tr_noop!("TOUR_TEMPLATE_REPOSITORIES_TITLE"),
+            text: tr_noop!("TOUR_TEMPLATE_REPOSITORIES"),
+        },
+    ]),
     task(
         Anchor::MenuEntry(Command::ManagePlugins),
         Goal::PluginManagerOpen,
@@ -368,7 +447,19 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_AVAILABLE_PLUGINS_TITLE"),
         tr_noop!("TOUR_AVAILABLE_PLUGINS"),
     )
-    .with(Extra::WhenAsked),
+    .with(Extra::WhenAsked)
+    .or_on(&[
+        Aside {
+            anchor: Anchor::InstalledPlugins,
+            title: tr_noop!("TOUR_INSTALLED_PLUGINS_TITLE"),
+            text: tr_noop!("TOUR_INSTALLED_PLUGINS"),
+        },
+        Aside {
+            anchor: Anchor::PluginRepositories,
+            title: tr_noop!("TOUR_PLUGIN_REPOSITORIES_TITLE"),
+            text: tr_noop!("TOUR_PLUGIN_REPOSITORIES"),
+        },
+    ]),
     step(
         None,
         tr_noop!("TOUR_OFFER_TEMPLATE_TITLE"),
@@ -721,6 +812,7 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
         return Outcome::Over;
     };
     set_current(ctx, *running, step.anchor);
+    let step = &step.shown(ctx);
     let drawn = situation.instead.or(step.anchor).and_then(|a| {
         drawn(ctx, a).or_else(|| match a {
             Anchor::MenuEntry(_) => drawn(ctx, Anchor::MenuBar),
@@ -826,7 +918,7 @@ fn card(ui: &mut egui::Ui, step: &Step, running: Running) -> Option<Clicked> {
     );
     ui.label(RichText::new(translate(step.title)).strong().size(15.0));
     ui.add_space(2.0);
-    ui.add(Label::new(card_text(step)).wrap());
+    ui.add(Label::new(card_job(ui.style(), &card_text(step))).wrap());
     ui.add_space(10.0);
     let last = n == count;
     // The step before a last card that only closes the tour (not a question): its button
@@ -1148,10 +1240,55 @@ mod tests {
     }
 
     #[test]
+    fn a_card_draws_its_fx_as_the_hovered_fx_button() {
+        let style = egui::Style::default();
+        let fx = crate::ui::variables::hovered_fx_format(&style);
+        let job = card_job(&style, "Click the fx, not fxa or afx. fx");
+        let highlighted: Vec<&str> = (job.sections.iter())
+            .filter(|s| s.format == fx)
+            .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+            .collect();
+        assert_eq!(highlighted, [" fx ", " fx "]);
+        assert_eq!(job.text, "Click the  fx , not fxa or afx.  fx ");
+    }
+
+    #[test]
+    fn a_step_tells_about_another_tab_while_it_is_shown() {
+        let step = ARTWORK
+            .iter()
+            .find(|s| s.anchor == Some(Anchor::AvailableTemplates))
+            .unwrap();
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0));
+        let shown = |anchor| {
+            let mut shown = None;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                mark(ui.ctx(), anchor, rect);
+                shown = Some(step.shown(ui.ctx()));
+            });
+            out.textures_delta.clear();
+            shown.unwrap()
+        };
+        let available = shown(Anchor::AvailableTemplates);
+        assert_eq!(available.anchor, Some(Anchor::AvailableTemplates));
+        assert_eq!(available.text, step.text);
+        let repositories = shown(Anchor::TemplateRepositories);
+        assert_eq!(repositories.anchor, Some(Anchor::TemplateRepositories));
+        assert_eq!(repositories.title, "TOUR_TEMPLATE_REPOSITORIES_TITLE");
+        assert_eq!(repositories.text, "TOUR_TEMPLATE_REPOSITORIES");
+        let installed = shown(Anchor::InstalledTemplates);
+        assert_eq!(installed.anchor, Some(Anchor::InstalledTemplates));
+        assert_eq!(installed.text, "TOUR_INSTALLED_TEMPLATES");
+    }
+
+    #[test]
     fn every_step_has_its_texts() {
         for tour in [Tour::Artwork, Tour::Template] {
             for s in tour.steps() {
                 assert!(s.title.starts_with("TOUR_") && s.text.starts_with("TOUR_"));
+                for a in s.asides {
+                    assert!(a.title.starts_with("TOUR_") && a.text.starts_with("TOUR_"));
+                }
             }
         }
     }

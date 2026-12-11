@@ -659,11 +659,11 @@ impl ArtworkApp {
             tour_revealed: None,
             tour_baseline: None,
             tour_exported_pdf: false,
-            // TEMPORARY, while the tours are tried: taken again at every launch, the
-            // tours taken before not read. Put back reading them before committing.
+            // The tours taken in earlier sessions: each starts by itself only once.
             tours_seen: if tours {
-                let _ = storage;
-                crate::ui::tour::Seen::default()
+                storage
+                    .and_then(|s| eframe::get_value(s, crate::ui::tour::STORAGE_KEY))
+                    .unwrap_or_default()
             } else {
                 crate::ui::tour::Seen::ALL
             },

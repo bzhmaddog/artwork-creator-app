@@ -207,7 +207,8 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   card's fill and border, is in the middle of that edge (moved along it, as far as the
   card's corners let it, when the window's edge pushes the card aside); else inside it at its bottom (the
   canvas), else in the middle of the window, without an arrow: "2 of
-  9" small and weak at its top, the step's title in the strong color, its text, then Next
+  9" small and weak at its top, the step's title in the strong color, its text (an "fx" in it drawn as a field's fx
+  button under the pointer: italic, in its hovered fill and text), then Next
   (Skip on a step that asks for something and goes on by itself once it is done) at the
   right, Back on its left, End tour at the left edge. A last card that only closes the
   tour has OK alone (nothing to go back for); the step before it has Finish in place of
