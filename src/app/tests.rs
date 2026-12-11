@@ -1058,6 +1058,65 @@ fn the_tour_goes_on_once_what_a_step_asks_is_done() {
 }
 
 #[test]
+fn back_shows_a_step_done_already_until_what_it_asks_changes() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    app.doc.template = Some(TEMPLATE_ID.to_owned());
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Variable));
+    // Back to picking the template, picked already: shown, not passed by.
+    testing::click(&ctx, tr!("TOUR_BACK"), |ctx| app.tour_frame(ctx));
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Template), "shown again");
+    // No template, then the tour's again: on.
+    app.doc.template = None;
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Template));
+    app.doc.template = Some(TEMPLATE_ID.to_owned());
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Variable));
+}
+
+#[test]
+fn the_step_picking_the_fits_is_passed_by_when_detect_shapes_asks_for_none() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    // Detect shapes skipped: no trim line, no choices.
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    while running.goal() != Some(Goal::ShapesAdded) {
+        running.advance();
+    }
+    app.tour = Some(running);
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_ne!(app.tour.and_then(|t| t.goal()), Some(Goal::ShapesAdded));
+}
+
+#[test]
+fn a_new_template_during_the_artwork_tour_takes_the_template_tour_the_first_time() {
+    use crate::ui::tour::{Running, Seen, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.tours_seen = Seen {
+        artwork: true,
+        template: false,
+    };
+    app.tour = Some(Running::new(Tour::Artwork));
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewTemplate)
+    });
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.editing.is_some());
+    assert!(app.tour.is_some_and(|t| t.tour() == Tour::Template));
+    assert!(app.tours_seen.template);
+}
+
+#[test]
 fn the_tour_opens_the_file_menu_for_its_save_step_and_steps_aside_for_export() {
     use crate::ui::tour::{Running, Tour};
     let ctx = egui::Context::default();

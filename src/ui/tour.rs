@@ -569,6 +569,9 @@ pub struct Running {
     step: usize,
     /// The step it started at: Back goes no further, and the steps are counted from it.
     first: usize,
+    /// Come back to with Back: the step doesn't go on by itself while its goal is still
+    /// met as before (see [Self::held]).
+    held: bool,
 }
 
 impl Running {
@@ -591,7 +594,20 @@ impl Running {
             tour,
             step,
             first: step,
+            held: false,
         }
+    }
+
+    /// Whether the step was come back to with Back and its goal hasn't changed since: the
+    /// app doesn't go on to the next step by itself meanwhile, so that the step is shown
+    /// again. Its button still goes on.
+    pub fn held(self) -> bool {
+        self.held
+    }
+
+    /// The step's goal isn't met any more: it goes on by itself again once it is.
+    pub fn release(&mut self) {
+        self.held = false;
     }
 
     pub fn tour(self) -> Tour {
@@ -635,6 +651,7 @@ impl Running {
         if let Some(next) = (self.step + 1..len).find(|&i| self.takes(i)) {
             self.step = next;
         }
+        self.held = false;
     }
 
     /// The step Back goes to: the one before, past those shown only when asked or not
@@ -874,6 +891,7 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
         Some(Clicked::Back) => {
             if let Some(to) = running.back_to() {
                 running.step = to;
+                running.held = true;
             }
         }
         Some(Clicked::End) => return Outcome::Over,

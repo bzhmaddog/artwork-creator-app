@@ -960,6 +960,7 @@ impl ArtworkApp {
         let listed = self.listed_templates();
         if let Some(manager) = &mut self.template_manager {
             manager.set_templates(&listed);
+            manager.set_installed(&self.templates);
         }
         // A project whose template could not be found may find it now.
         if self.template.is_none() {

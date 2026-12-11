@@ -315,6 +315,12 @@ impl Manager {
             .filter(|t| t.verified())
             .map(|t| t.folder.clone())
             .collect();
+        self.set_installed(templates);
+    }
+
+    /// The templates installed, for the Available tab to tell which are installed: all of
+    /// them, also while the Installed tab shows only some (as during the guided tour).
+    pub fn set_installed(&mut self, templates: &[TemplateEntry]) {
         let lower = |s: &str| s.trim().to_lowercase();
         self.installed = (templates.iter())
             .filter(|t| matches!(t.origin, Origin::Installed | Origin::Provided))
@@ -1725,6 +1731,19 @@ mod tests {
         m.installed_vendor = "hit box".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Hitbox v2").is_some() && find(&texts, "Snack").is_none());
+    }
+
+    #[test]
+    fn templates_not_shown_still_count_as_installed() {
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::Installed;
+        let mut m = Manager::with(Repositories::read_from(None));
+        // The Installed tab shows none of them (as during the guided tour), but the
+        // Available tab still knows it is installed.
+        m.set_templates(&[]);
+        m.set_installed(std::slice::from_ref(&t16));
+        assert!(m.templates.is_empty());
+        assert_eq!(m.installed.len(), 1);
     }
 
     #[test]

@@ -750,8 +750,9 @@ mod tests {
         // The page Fit picks (A4, or Legal in a region using Letter: see the document's
         // tests), set.
         form.trim_size = Some([280.0, 200.0]);
-        let page = click(&mut form).expect("a new page").page.unwrap();
         let both = crate::document::PagePresets::Both;
+        both.set(&ctx);
+        let page = click(&mut form).expect("a new page").page.unwrap();
         let (fit, _) = PageSize::smallest_fitting([280.0, 200.0], both).unwrap();
         assert!(matches!(fit, PageSize::A4 | PageSize::Legal));
         assert_eq!(page.size, Some(PageSizeConfig::Named(format!("{fit:?}"))));

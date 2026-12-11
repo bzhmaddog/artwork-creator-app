@@ -534,6 +534,8 @@ impl ArtworkApp {
                 self.rescan_templates();
                 let mut manager =
                     crate::ui::template_manager::Manager::new(&self.listed_templates());
+                // Those the tour hides are still installed: not offered to install again.
+                manager.set_installed(&self.templates);
                 // A download started before it was closed is shown again.
                 if let Some(job) = self.template_download.take() {
                     manager.resume_download(job);

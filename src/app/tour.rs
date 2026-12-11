@@ -95,9 +95,11 @@ impl ArtworkApp {
     }
 
     /// A new template was started: the template tour, from naming it, the first time,
-    /// unless a tour is being taken (the template tour's first step made it).
+    /// unless it is being taken (its first step made it). It takes the place of the
+    /// artwork tour, which ends as the template editor opens.
     pub(super) fn tour_after_new_template(&mut self) {
-        if self.tour.is_none() && !self.tours_seen.has(Tour::Template) {
+        let in_template_tour = self.tour.is_some_and(|t| t.tour() == Tour::Template);
+        if !in_template_tour && !self.tours_seen.has(Tour::Template) {
             self.take_tour(Running::in_editor(Tour::Template, Editor::Template));
         }
     }
@@ -105,10 +107,8 @@ impl ArtworkApp {
     /// Whether a new template is made in the template tour: taken, or started with it
     /// (see [Self::tour_after_new_template]).
     pub(super) fn new_template_in_tour(&self) -> bool {
-        match self.tour {
-            Some(running) => running.tour() == Tour::Template,
-            None => !self.tours_seen.has(Tour::Template),
-        }
+        self.tour.is_some_and(|t| t.tour() == Tour::Template)
+            || !self.tours_seen.has(Tour::Template)
     }
 
     /// The templates the lists offer (the Template panel, the template manager, the
@@ -256,7 +256,9 @@ impl ArtworkApp {
                     && !e.confirm_detect
                     && (e.detect_choices.is_some() || has_trim_line)
             }),
-            Goal::ShapesAdded => !self.shapes_busy() && has_trim_line,
+            // Once nothing waits for the user's choices: met at once when Detect shapes
+            // asked for none, or was skipped.
+            Goal::ShapesAdded => !self.shapes_busy(),
             Goal::PageFits => page_fits(doc, self.page_presets),
             Goal::TemplateSaved => editing.is_some_and(|e| e.id.is_some()) && !self.dirty,
             Goal::TemplateManagerOpen => self.template_manager.is_some(),
@@ -278,7 +280,17 @@ impl ArtworkApp {
         let Some(goal) = running.goal() else {
             return;
         };
-        if self.tour_goal_done(ctx, goal) {
+        let done = self.tour_goal_done(ctx, goal);
+        // Come back to with Back, its goal met already: shown until that changes (or its
+        // button is clicked), not passed by at once.
+        if running.held() {
+            if !done && let Some(running) = &mut self.tour {
+                running.release();
+            }
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        }
+        if done {
             // A field the task was typed in (the template's description, met as it is
             // typed) is left: the keys aren't typed in it during the next step.
             ctx.memory_mut(|m| {

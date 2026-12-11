@@ -210,7 +210,9 @@ template).
   closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
   of the window, and ends with one asking "Make your own template now?": **Take the
   template tour** starts it, **Not now** ends the tour. A step whose task is already done
-  (the template already picked) goes on at once.
+  (the template already picked) goes on at once; but one come back to with **Back** is
+  shown until what it asks changes (another template picked, then the tour's again), or
+  its Skip is clicked.
 - The template tour makes a first template with the user, from a sample reference: create
   it (Tools > Templates > **New template**; only when taken from the artwork tour's offer),
   its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later
@@ -223,7 +225,8 @@ template).
   file browser stays in that folder, its parent folder, path and places grayed out, while a
   system dialog can't be kept there; without the sample installed, the dialog opens as
   usual); **Detect shapes** (the magic wand of the Elements toolbar); pick the fits, a
-  step shown only when Detect shapes asks which fits to use (it points at the bar at the
+  step shown only when Detect shapes asks which fits to use (passed by when it asks none,
+  or was skipped; it points at the bar at the
   bottom of the canvas, the canvas left clear of the shade so the shapes asked about show
   as they are, and Back passes it by); the elements found (the Elements panel, which only
   tells: the trim line at the top, the holes in groups by kind and size); the variables
@@ -245,7 +248,8 @@ template).
 - The artwork tour starts by itself the first time the app is used, once nothing else asks
   for attention (a message, a recovery copy offered back, a dialog, a template being read);
   the template tour, when its offer was declined or not reached, the first time a new
-  template is made (not when one is edited). Each, once taken (finished or ended), is not
+  template is made (not when one is edited), in place of the artwork tour when that one is
+  being taken (from the template manager's New template). Each, once taken (finished or ended), is not
   started by itself again. **Help > Guided tour** takes the tour of the editor shown: the
   artwork tour from its start, the template tour from its intro card.
 
@@ -355,8 +359,9 @@ does not fit on the page is flagged.
   landscape page and **Vewlix 8 buttons**, the one the guided tour uses: a 280 x 180 mm
   panel with the Vewlix layout of 8 action buttons of 30 mm and a 24 mm lever hole. That
   one is listed only while the guided tour is taken, and then alone (in the Template
-  panel, the template manager and the question asked before deleting a template); a
-  project using it still opens with it.
+  panel, the template manager and the question asked before deleting a template; the
+  manager's Available tab still knows the others are installed); a project using it still
+  opens with it.
 - **Your** templates: the `templates` folder of the app's data folder
   (`~/.local/share/artwork-creator/templates` on Linux,
   `%APPDATA%\Artwork Creator\data\templates` on Windows). One of yours named like a
