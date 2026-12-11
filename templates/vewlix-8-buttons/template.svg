@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <g id="outline" inkscape:groupmode="layer" inkscape:label="Trim line" fill="none" stroke="#ff00ff" stroke-width="0.3">
+    <path id="outline-1" d="M 8.5 15 L 288.5 15 L 288.5 195 L 8.5 195 Z"/>
+  </g>
+  <g id="lever" inkscape:groupmode="layer" inkscape:label="Lever" fill="none" stroke="#ff8c00" stroke-width="0.3">
+    <circle id="lever-1" cx="61.5" cy="103" r="12"/>
+  </g>
+  <g id="action-buttons" inkscape:groupmode="layer" inkscape:label="Action buttons" fill="none" stroke="#00aaff" stroke-width="0.3">
+    <circle id="action-buttons-1" cx="120.5" cy="131" r="15"/>
+    <circle id="action-buttons-2" cx="127.5" cy="93" r="15"/>
+    <circle id="action-buttons-3" cx="153.5" cy="118" r="15"/>
+    <circle id="action-buttons-4" cx="160.5" cy="79" r="15"/>
+    <circle id="action-buttons-5" cx="189.5" cy="118" r="15"/>
+    <circle id="action-buttons-6" cx="196.5" cy="79" r="15"/>
+    <circle id="action-buttons-7" cx="225.5" cy="118" r="15"/>
+    <circle id="action-buttons-8" cx="232.5" cy="79" r="15"/>
+  </g>
+</svg>

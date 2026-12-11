@@ -7,11 +7,42 @@ const PLUGIN_UPDATES_TOAST: &str = "plugin_updates";
 /// The key of the toast saying a newer version of the app is out.
 const APP_UPDATE_TOAST: &str = "app_update";
 
+use crate::ui::tour::{self, Anchor};
+
+/// Opens the menu of the menu bar's button `button`, if it isn't: for the tour's step about
+/// one of its entries. It shows from the next frame.
+/// The entries of the Tools menu the tour's steps are about: in Templates, but
+/// Manage plugins, in Plugins.
+fn in_tools(command: Command) -> bool {
+    matches!(
+        command,
+        Command::ManageTemplates | Command::NewTemplate | Command::ManagePlugins
+    )
+}
+
+fn keep_menu_open(ctx: &egui::Context, button: &egui::Response) {
+    let id = egui::Popup::default_response_id(button);
+    if !egui::Popup::is_id_open(ctx, id) {
+        egui::Popup::open_id(ctx, id);
+    }
+}
+
+/// Opens the submenu of `button`, an entry of the menu `ui` draws: for the tour's step
+/// about one of its entries. It shows from the next frame.
+fn keep_submenu_open(ui: &egui::Ui, button: &egui::Response) {
+    use egui::containers::menu::{MenuState, SubMenu};
+    let id = SubMenu::id_from_widget_id(button.id);
+    // Marked shown too: egui drops an open item whose submenu looks closed for a frame
+    // (as when another submenu of the menu was open on the step before).
+    MenuState::mark_shown(ui.ctx(), id);
+    MenuState::from_ui(ui, |state, _| state.open_item = Some(id));
+}
+
 impl ArtworkApp {
     /// File, Edit and View menus.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(tr!("MENU_FILE"), |ui| {
+            let file = ui.menu_button(tr!("MENU_FILE"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
                 // While a template is edited, only Save (it) and Quit; Save only when the
@@ -38,6 +69,12 @@ impl ArtworkApp {
                         menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
                     )
                     .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"));
+                tour::mark_on(
+                    &ctx,
+                    Anchor::MenuEntry(Command::Save),
+                    save.rect,
+                    ui.layer_id(),
+                );
                 if save.clicked() {
                     self.run_command(&ctx, Command::Save);
                 }
@@ -55,6 +92,8 @@ impl ArtworkApp {
                 let export = ui
                     .add_enabled(!check_fails, menu_entry(export, keys.get(&Command::Export)))
                     .on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"));
+                let entry = Anchor::MenuEntry(Command::Export);
+                tour::mark_on(&ctx, entry, export.rect, ui.layer_id());
                 if export.clicked() {
                     self.run_command(&ctx, Command::Export);
                 }
@@ -66,6 +105,11 @@ impl ArtworkApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            // The tour's step about one of its entries keeps it open.
+            let tour_entry = self.tour_menu_entry(ui.ctx());
+            if tour_entry.is_some_and(|c| !in_tools(c)) {
+                keep_menu_open(ui.ctx(), &file.response);
+            }
             ui.menu_button(tr!("MENU_EDIT"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
@@ -143,8 +187,8 @@ impl ArtworkApp {
             // Not in the template editor: none of its entries works there (its own panels
             // have Delete and Compare).
             if self.editing.is_none() {
-                ui.menu_button(tr!("MENU_TOOLS"), |ui| {
-                    ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
+                let tools = ui.menu_button(tr!("MENU_TOOLS"), |ui| {
+                    let templates = ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
                         let keys = self.shortcuts.texts(ui.ctx());
                         // Not while an import waits for the user's choice, nor under the
                         // template manager.
@@ -159,27 +203,48 @@ impl ArtworkApp {
                             (Command::DeleteTemplate, self.template_to_delete().is_some()),
                         ] {
                             let entry = menu_entry(command.label(), keys.get(&command));
-                            if ui.add_enabled(can, entry).clicked() {
+                            let entry = ui.add_enabled(can, entry);
+                            let anchor = Anchor::MenuEntry(command);
+                            tour::mark_on(ui.ctx(), anchor, entry.rect, ui.layer_id());
+                            if entry.clicked() {
                                 self.run_command(ui.ctx(), command);
                                 ui.close();
                             }
                         }
                     });
-                    ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
+                    // The tour's steps about an entry of a submenu keep it open.
+                    let plugins_entry = tour_entry == Some(Command::ManagePlugins);
+                    if tour_entry.is_some_and(in_tools) && !plugins_entry {
+                        keep_submenu_open(ui, &templates.response);
+                    }
+                    let plugins = ui.menu_button(tr!("MENU_PLUGINS"), |ui| {
                         let keys = self.shortcuts.texts(ui.ctx());
                         let c = Command::ManagePlugins;
-                        if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
+                        let entry = ui.add(menu_entry(c.label(), keys.get(&c)));
+                        tour::mark_on(ui.ctx(), Anchor::MenuEntry(c), entry.rect, ui.layer_id());
+                        if entry.clicked() {
                             self.run_command(ui.ctx(), c);
                             ui.close();
                         }
                     });
+                    if plugins_entry {
+                        keep_submenu_open(ui, &plugins.response);
+                    }
                 });
+                if tour_entry.is_some_and(in_tools) {
+                    keep_menu_open(ui.ctx(), &tools.response);
+                }
             }
             ui.menu_button(tr!("MENU_HELP"), |ui| {
                 let keys = self.shortcuts.texts(ui.ctx());
                 let entry = menu_entry(tr!("MENU_ABOUT"), keys.get(&Command::About));
                 if ui.add(entry).clicked() {
                     self.about = true;
+                }
+                let entry = menu_entry(tr!("MENU_TOUR"), keys.get(&Command::Tour));
+                if ui.add(entry).clicked() {
+                    self.run_command(ui.ctx(), Command::Tour);
+                    ui.close();
                 }
             });
         });
@@ -453,6 +518,7 @@ impl ArtworkApp {
             Command::DetectShapes => self.detect_template_shapes(ctx),
             Command::ImportShapes => self.pick_template_shapes(ctx),
             Command::About => self.about = true,
+            Command::Tour => self.start_tour(),
             Command::SelectTool => {
                 self.canvas.brushes.tool = None;
                 self.canvas.eyedropper = false;
@@ -466,15 +532,27 @@ impl ArtworkApp {
             Command::ManageTemplates => {
                 // Listed again: templates may have been added or removed outside the app.
                 self.rescan_templates();
-                let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
+                let mut manager =
+                    crate::ui::template_manager::Manager::new(&self.listed_templates());
+                // Those the tour hides are still installed: not offered to install again.
+                manager.set_installed(&self.templates);
                 // A download started before it was closed is shown again.
                 if let Some(job) = self.template_download.take() {
                     manager.resume_download(job);
                 }
+                // The guided tour opens it to present the templates to install.
+                if self.tour_goal() == Some(tour::Goal::TemplateManagerOpen) {
+                    manager.open_available();
+                }
                 self.template_manager = Some(manager);
             }
             Command::ManagePlugins => {
-                self.plugin_manager = Some(crate::ui::plugins::Manager::new(None));
+                let mut manager = crate::ui::plugins::Manager::new(None);
+                // The guided tour opens it to present the plugins to install.
+                if self.tour_goal() == Some(tour::Goal::PluginManagerOpen) {
+                    manager.open_available();
+                }
+                self.plugin_manager = Some(manager);
             }
             // Only while a canvas is selected, to paint in.
             Command::PencilTool | Command::BrushTool | Command::EraserTool => {
@@ -675,7 +753,7 @@ impl ArtworkApp {
 
     /// Closes the template manager. A download going on is finished by the app
     /// (`template_download_done`).
-    fn close_template_manager(&mut self) {
+    pub(super) fn close_template_manager(&mut self) {
         let manager = self.template_manager.take();
         self.template_download = manager.and_then(|mut m| m.take_download());
     }

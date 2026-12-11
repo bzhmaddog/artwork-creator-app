@@ -44,7 +44,7 @@ appdir=$(mktemp -d)
 trap 'rm -rf "$appdir"' EXIT
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/$APP"
 cp "$exe" "$appdir/usr/bin/$APP"
-cp -r templates "$appdir/usr/share/$APP/"
+cp -r templates tour "$appdir/usr/share/$APP/"
 [ -f target/python-linux/bin/python3 ] || sh scripts/python-linux.sh >/dev/null
 mkdir -p "$appdir/usr/lib/$APP"
 cp -r target/python-linux "$appdir/usr/lib/$APP/python"

@@ -93,6 +93,7 @@ pub enum Command {
     ManageTemplates,
     ManagePlugins,
     About,
+    Tour,
 }
 
 /// The menu (or panel) a command is listed under in the window.
@@ -149,7 +150,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 64] = [
+    pub const ALL: [Command; 65] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -214,6 +215,7 @@ impl Command {
         Command::ManageTemplates,
         Command::ManagePlugins,
         Command::About,
+        Command::Tour,
     ];
 
     /// Its name in the window.
@@ -283,6 +285,7 @@ impl Command {
             Command::ManageTemplates => tr_noop!("MANAGE_TEMPLATES"),
             Command::ManagePlugins => tr_noop!("MANAGE_PLUGINS"),
             Command::About => tr_noop!("MENU_ABOUT"),
+            Command::Tour => tr_noop!("MENU_TOUR"),
         })
     }
 
@@ -351,7 +354,7 @@ impl Command {
             | Command::EyedropperTool
             | Command::ClearPaint => Group::Tools,
             Command::ManagePlugins => Group::Plugins,
-            Command::About => Group::Help,
+            Command::About | Command::Tour => Group::Help,
         }
     }
 
@@ -476,6 +479,7 @@ impl Command {
             Command::ManageTemplates => "manage_templates",
             Command::ManagePlugins => "manage_plugins",
             Command::About => "about",
+            Command::Tour => "tour",
         }
     }
 

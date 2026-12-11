@@ -35,10 +35,13 @@ pub fn reference_section(
                     crate::ui::callout::Tone::Info,
                     tr!("NO_TEMPLATE_REFERENCE"),
                     |ui| {
-                        out.choose_reference |= ui
+                        let choose = ui
                             .button(tr!("CHOOSE_TEMPLATE_REFERENCE_BUTTON"))
-                            .on_hover_text(&choose_hint)
-                            .clicked();
+                            .on_hover_text(&choose_hint);
+                        // The template tour's step choosing the reference points here.
+                        let anchor = crate::ui::tour::Anchor::ChooseReference;
+                        crate::ui::tour::mark_scrolled(ui, anchor, choose.rect);
+                        out.choose_reference |= choose.clicked();
                     },
                 );
                 return;

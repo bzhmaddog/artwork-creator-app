@@ -10,8 +10,9 @@
 #   make windows      release build for Windows (.exe)
 #   make run-debug    remove the previous debug executables (the app's and the test
 #                     binaries in target/debug), then build and run the app in debug
-#                     (WAYLAND_DISPLAY unset, so it uses X11, and Mesa's d3d12 driver, for
-#                     WSLg); compiled dependencies and incremental caches stay
+#                     (under WSL only: WAYLAND_DISPLAY unset, so it uses X11, and Mesa's
+#                     d3d12 driver, for WSLg); compiled dependencies and incremental
+#                     caches stay
 #   make debug-linux, debug-windows
 #                     debug build for Linux or for Windows
 #   make run          run the Linux debug build
@@ -112,12 +113,16 @@ windows:
 	$(CARGO) build --quiet --release --target $(WINDOWS)
 
 # WSLg: X11 instead of Wayland, rendered by Mesa's d3d12 driver (the GPU through DirectX).
+# Only under WSL (WSL_DISTRO_NAME set): on native Linux the d3d12 driver doesn't exist and
+# Mesa would fall back to software rendering.
+WSLG_ENV := $(if $(WSL_DISTRO_NAME),WAYLAND_DISPLAY= GALLIUM_DRIVER=d3d12)
+
 # Only executables: deps/ files without an extension (the app and test binaries; libraries
 # end in .rlib, .rmeta, .so or .d). Cargo then just relinks the app from its caches.
 run-debug:
 	rm -f target/debug/$(APP)
 	[ ! -d target/debug/deps ] || find target/debug/deps -maxdepth 1 -type f -executable ! -name '*.*' -delete
-	WAYLAND_DISPLAY= GALLIUM_DRIVER=d3d12 $(CARGO) run -- $(ARGS)
+	$(WSLG_ENV) $(CARGO) run -- $(ARGS)
 
 debug-linux:
 	$(CARGO) build --target $(LINUX)
@@ -217,14 +222,15 @@ $(VERSION_STEPS): version-bump-%:
 version-bump:
 	sh scripts/version.sh bump $(APP) $(if $(SDK),--sdk $(SDK))
 
-# The app looks for templates/ next to the executable, so ship them together.
+# The app looks for templates/ (and tour/, the guided tour's sample) next to the
+# executable, so ship them together.
 dist: dist-linux dist-windows
 
 dist-linux: linux-portable python-linux
 	rm -rf $(DIST)/$(APP)-linux
 	mkdir -p $(DIST)/$(APP)-linux
 	cp $(LINUX_BIN) $(DIST)/$(APP)-linux/
-	cp -r templates $(DIST)/$(APP)-linux/
+	cp -r templates tour $(DIST)/$(APP)-linux/
 	cp -r target/python-linux $(DIST)/$(APP)-linux/python
 	rm $(DIST)/$(APP)-linux/python/.version
 	# For desktop menus: see docs/building.md.
@@ -248,7 +254,7 @@ dist-windows: windows python-embed
 	rm -rf $(DIST)/$(APP)-windows
 	mkdir -p $(DIST)/$(APP)-windows
 	cp $(WINDOWS_BIN) $(DIST)/$(APP)-windows/
-	cp -r templates $(DIST)/$(APP)-windows/
+	cp -r templates tour $(DIST)/$(APP)-windows/
 	cp -r target/python-embed $(DIST)/$(APP)-windows/python
 	rm $(DIST)/$(APP)-windows/python/.version
 	rm -f $(DIST)/$(APP)-windows.zip $(DIST)/$(APP)-*-windows.zip

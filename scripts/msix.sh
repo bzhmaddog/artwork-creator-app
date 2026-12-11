@@ -55,7 +55,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1).0
 rm -rf "$stage" "$pri"
 mkdir -p "$stage" "$pri"
 cp "$exe" "$stage/artwork-creator.exe"
-cp -r templates installer/msix/Assets "$stage/"
+cp -r templates tour installer/msix/Assets "$stage/"
 cp -r "$python" "$stage/python"
 rm "$stage/python/.version"
 sed "s/@VERSION@/$version/" "$manifest" >"$stage/AppxManifest.xml"

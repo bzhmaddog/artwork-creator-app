@@ -120,13 +120,21 @@ fn formula_field<'a>(
         rect.right_bottom(),
     )
     .shrink(2.0);
-    let fx = ui.interact(fx_rect, formula_id.with("fx"), egui::Sense::click());
+    // It takes the drags there too, so the number under it isn't dragged; a hand says it
+    // can be clicked, rather than the number's arrows.
+    let fx = ui.interact(
+        fx_rect,
+        formula_id.with("fx"),
+        egui::Sense::click_and_drag(),
+    );
     let hint = match &link {
         Link::None => tr!("LINK_VARIABLE_HINT").to_owned(),
         Link::Linked(_) => tr!("CHANGE_VARIABLE_LINK_HINT").to_owned(),
         Link::Broken(hint) => hint.clone(),
     };
-    let fx = fx.on_hover_text(hint);
+    let fx = fx
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint);
     if ui.is_rect_visible(fx_rect) {
         let painter = ui.painter();
         // Linked, a filled badge in the link color (the warning color when broken), so
@@ -137,39 +145,26 @@ fn formula_field<'a>(
             Link::Broken(_) => Some(ui.visuals().warn_fg_color),
         };
         let color = match badge {
+            // Hovered, lighter.
             Some(fill) => {
                 let fill = if fx.hovered() {
-                    fill.gamma_multiply(0.8)
+                    fill.lerp_to_gamma(egui::Color32::WHITE, 0.25)
                 } else {
                     fill
                 };
                 painter.rect_filled(fx_rect, crate::ui::tokens::RADIUS, fill);
                 ui.visuals().extreme_bg_color
             }
-            None => {
-                if fx.hovered() {
-                    painter.rect_filled(
-                        fx_rect,
-                        crate::ui::tokens::RADIUS,
-                        ui.visuals().widgets.hovered.weak_bg_fill,
-                    );
-                }
-                ui.visuals().weak_text_color()
+            // Hovered, as a button is: its hovered fill and text.
+            None if fx.hovered() => {
+                let hovered = &ui.visuals().widgets.hovered;
+                painter.rect_filled(fx_rect, crate::ui::tokens::RADIUS, hovered.bg_fill);
+                hovered.fg_stroke.color
             }
+            None => ui.visuals().weak_text_color(),
         };
-        let mut font = egui::TextStyle::Small.resolve(ui.style());
-        font.size *= 1.1;
         let mut job = egui::text::LayoutJob::default();
-        job.append(
-            "fx",
-            0.0,
-            egui::TextFormat {
-                font_id: font,
-                color,
-                italics: true,
-                ..Default::default()
-            },
-        );
+        job.append("fx", 0.0, fx_format(ui.style(), color));
         let galley = painter.layout_job(job);
         painter.galley(fx_rect.center() - galley.size() / 2.0, galley, color);
     }
@@ -181,6 +176,29 @@ fn formula_field<'a>(
         response.mark_changed();
     }
     response
+}
+
+/// The format of a [`field`]'s "fx" in `color`: italic, a little larger than small text.
+pub fn fx_format(style: &egui::Style, color: egui::Color32) -> egui::TextFormat {
+    let mut font = egui::TextStyle::Small.resolve(style);
+    font.size *= 1.1;
+    egui::TextFormat {
+        font_id: font,
+        color,
+        italics: true,
+        ..Default::default()
+    }
+}
+
+/// An "fx" written as a [`field`]'s unlinked fx button looks under the pointer: its
+/// hovered fill and text, for texts telling where to click (the tour's).
+pub fn hovered_fx_format(style: &egui::Style) -> egui::TextFormat {
+    let hovered = &style.visuals.widgets.hovered;
+    egui::TextFormat {
+        background: hovered.bg_fill,
+        expand_bg: 1.0,
+        ..fx_format(style, hovered.fg_stroke.color)
+    }
 }
 
 /// Width of the formula editor's contents, in points.
@@ -335,7 +353,9 @@ fn formula_editor(
                     });
                 ui.data_mut(|d| d.insert_temp(filter_id, filter));
             }
-            ui.add_space(4.0);
+            // The buttons apart from what they act on.
+            ui.add_space(2.0);
+            ui.separator();
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             // As in the app's dialogs: OK at the right edge, Cancel on its left; Unlink,
             // when linked, apart at the left edge.
@@ -667,12 +687,20 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                         }
                         changed |= var.formula != before;
                     } else if let Some(v) = var.value.number_mut() {
-                        changed |= ui
-                            .add_sized(
-                                [value_width, row_height],
-                                DragValue::new(v).speed(0.1).max_decimals(2),
-                            )
-                            .changed();
+                        let r = ui.add_sized(
+                            [value_width, row_height],
+                            DragValue::new(v).speed(0.1).max_decimals(2),
+                        );
+                        value_rect = Some(r.rect);
+                        changed |= r.changed();
+                    }
+                    // The guided tour's step setting the value of the variable just added
+                    // (the last one) points here.
+                    if i + 1 == names.len()
+                        && let Some(rect) = value_rect
+                    {
+                        let anchor = crate::ui::tour::Anchor::VariableValue;
+                        crate::ui::tour::mark_scrolled(ui, anchor, rect);
                     }
                     // The name is edited in a draft, applied when the field is left, so the
                     // formulas and links follow from one valid name to the next.
@@ -791,7 +819,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            ui.menu_button(tr!("ADD_VARIABLE"), |ui| {
+            let add = ui.menu_button(tr!("ADD_VARIABLE"), |ui| {
                 for &kind in kinds {
                     let clicked = ui
                         .horizontal(|ui| {
@@ -810,6 +838,9 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                     }
                 }
             });
+            // The guided tour's step creating a variable points here.
+            let anchor = crate::ui::tour::Anchor::AddVariable;
+            crate::ui::tour::mark_scrolled(ui, anchor, add.response.rect);
         },
     );
     ui.add_space(6.0);
@@ -1112,6 +1143,52 @@ mod tests {
             "the field keeps its link, broken"
         );
         assert!(ctx.data(|d| d.get_temp::<String>(confirm_id)).is_none());
+    }
+
+    #[test]
+    fn the_fx_button_shows_a_hand_and_lights_up_under_the_pointer() {
+        let ctx = egui::Context::default();
+        let doc = Document {
+            variables: vars(),
+            ..Default::default()
+        };
+        let mut bindings = Bindings::new();
+        let mut x = 1.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut field_rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(input, |ui| {
+                publish(ui.ctx(), &doc);
+                field_rect = field(ui, &mut bindings, Field::X, &mut x, |d| d).rect;
+            });
+            out.textures_delta.clear();
+            // The fx text's color, to tell it lit up.
+            let fx_color = (out.shapes.iter()).find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "fx" => {
+                    Some(t.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            (field_rect, out.platform_output.cursor_icon, fx_color)
+        };
+        let (rect, _, idle) = frame(Vec::new());
+        let fx = egui::pos2(rect.right() - rect.height() / 2.0, rect.center().y);
+        frame(vec![egui::Event::PointerMoved(fx)]);
+        let (_, cursor, hovered) = frame(vec![]);
+        assert_eq!(cursor, egui::CursorIcon::PointingHand);
+        assert_ne!(hovered, idle, "lit up");
+        // The number, left of it: the field's own cursor.
+        let number = egui::pos2(rect.left() + 10.0, rect.center().y);
+        frame(vec![egui::Event::PointerMoved(number)]);
+        let (_, cursor, _) = frame(vec![]);
+        assert_ne!(cursor, egui::CursorIcon::PointingHand);
     }
 
     #[test]

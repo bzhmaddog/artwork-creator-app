@@ -85,6 +85,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   line up on their middles. A taller widget makes the row grow down, leaving the others
   higher than it.
 
+- A button inside a field (the fx of a number field that can use a variable:
+  `variables::formula_field`) takes the clicks and drags over its part of the field, shows
+  the pointing hand (not the field's arrows) and, hovered, the hovered button's fill and
+  text color (a filled badge: lighter), so it reads as a button of its own.
+
 - A unit never goes inside a field or a slider's value box (no `.suffix`/`.prefix`): it
   follows the field with `layers::unit`. A pair of fields on one row (x and y, width and
   height) shares one.
@@ -150,6 +155,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 
 - A modal dialog is `app::dialog`: framed like a window with 14 pt of room
   (`DIALOG_MARGIN`); a window's contents get the same with `padded`.
+- A window that isn't modal (Export, Print: `output::output_window`) opens in the middle
+  of the app's window each time, whatever place it was moved to before, and can be moved
+  by its title bar; it is placed by its middle (`pivot` `CENTER_CENTER`). egui's
+  `current_pos` doesn't move a window dragged by its title bar, so its stored place is
+  set instead.
 - egui's modals can't be resized. One whose contents gain from room (the template
   manager's cards) gets a grip in its bottom right corner, in its margin, drawn as egui's
   resizable windows' (`template_manager::resize_grip`); it stays centered, so it grows by
@@ -170,6 +180,8 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
   tabs does. Its settings sit in a two-column grid of labels and controls, its drop-downs
   260 pt wide.
+- A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK) has a
+  separator above their row, apart from what they act on.
 - A popup with text fields has a fixed width: a field with `desired_width(f32::INFINITY)`
   would stretch it across the screen.
 - A button or menu entry that runs a command (`ui::shortcuts::Command`) shows its
@@ -187,6 +199,40 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`CanvasState::reveal`). Several such questions are asked one at a time, "2 of 4" in
   the bar's title; Next (the last one's says what it does) at the right, Back on its
   left, Cancel at the left edge; Enter goes on and Esc cancels.
+- A guided tour step (`ui::tour`) outlines what it is about with a `STROKE_BOLD` line in the
+  selection color, 6 pt out from it (less against the window's edge, the line inside it),
+  above the shade but under the menus and popups opened from it, and puts its card, framed as a window with
+  `DIALOG_MARGIN` of room, beside it on the first side with room (right, left, below,
+  above), centered on its middle so that an arrow out of the card's edge facing it, in the
+  card's fill and border, is in the middle of that edge (moved along it, as far as the
+  card's corners let it, when the window's edge pushes the card aside); else inside it at its bottom (the
+  canvas), else in the middle of the window, without an arrow: "2 of
+  9" small and weak at its top, the step's title in the strong color, its text (an "fx" in it drawn as a field's fx
+  button under the pointer: italic, in its hovered fill and text), then Next
+  (Skip on a step that asks for something and goes on by itself once it is done) at the
+  right, Back on its left, End tour at the left edge. A last card that only closes the
+  tour has OK alone (nothing to go back for); the step before it has Finish in place of
+  Next or Skip, ending the tour, and no End tour (two ways to end it side by side). The rest
+  of the window is shaded, darker than behind a modal dialog (black at alpha 170) and takes the
+  clicks, over the panels and the canvas but under the menus, dialogs and toasts; what the
+  step is about stays clear and usable (a floating panel, or a floating bar such as Detect
+  shapes' choices at the bottom of the canvas, raised above the shade: marked with
+  `mark_on` and its layer), and so does the part of the window the step's task is done in
+  when it is larger (`work_area`: the canvas, for Detect shapes' choices), the outline and
+  the arrow staying on what the step is about. A panel a step is about is opened and unfolded for it, then put
+  back; a menu entry's menu (and submenu) is opened and kept open. The tour steps aside (no
+  card, no shade) while a dialog or a window of the app's is open, but for a progress
+  window it waits for (Detect shapes), pointing at the canvas meanwhile, and for a window
+  a step is about (a manager's Available tab): there the card and the outline are drawn
+  at `Order::Tooltip`, above the modal window, which puts itself on top of the
+  Foreground layers every frame (Tooltip still takes clicks). A part of the
+  window a step can be about says where it is drawn each frame (`tour::mark`, `mark_on`
+  for a floating one, `mark_scrolled` for a control in a panel that scrolls).
+- A tour card with a question (the artwork tour's last, offering the template tour) has
+  its two answers in place of Next/Finish, the one that goes on rightmost ("Take the
+  template tour", then "Not now"), Back on their left. A step doesn't add buttons of its
+  own for its task: it points at the app's own control (Choose..., which then offers the
+  tour's sample).
 - A job that makes the user wait (Export, Print, Detect shapes, opening a template for
   editing, converting a DWG) shows a modal progress
   window: its title, then `ui::progress::show`, what is being done at the left with how

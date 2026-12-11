@@ -241,6 +241,11 @@ pub enum Outcome {
 impl Manager {
     /// The window, downloading the repositories' indexes; `templates` are those
     /// installed.
+    /// Shows its Available tab: opened by the guided tour, to present it.
+    pub fn open_available(&mut self) {
+        self.tab = Tab::Available;
+    }
+
     pub fn new(templates: &[TemplateEntry]) -> Self {
         let mut m = Self::with(Repositories::read());
         m.repos = (m.settings.list().into_iter())
@@ -310,6 +315,12 @@ impl Manager {
             .filter(|t| t.verified())
             .map(|t| t.folder.clone())
             .collect();
+        self.set_installed(templates);
+    }
+
+    /// The templates installed, for the Available tab to tell which are installed: all of
+    /// them, also while the Installed tab shows only some (as during the guided tour).
+    pub fn set_installed(&mut self, templates: &[TemplateEntry]) {
         let lower = |s: &str| s.trim().to_lowercase();
         self.installed = (templates.iter())
             .filter(|t| matches!(t.origin, Origin::Installed | Origin::Provided))
@@ -375,7 +386,7 @@ impl Manager {
                 });
             });
             ui.separator();
-            ui.allocate_ui(egui::vec2(width, body), |ui| {
+            let shown = ui.allocate_ui(egui::vec2(width, body), |ui| {
                 ui.set_min_size(egui::vec2(width, body));
                 match self.tab {
                     Tab::Installed => self.installed_tab(ui),
@@ -383,6 +394,16 @@ impl Manager {
                     Tab::Repositories => self.repositories(ui),
                 }
             });
+            // The guided tour's step about the Available tab points at it, and tells about
+            // the other tabs while they are shown.
+            let anchor = match self.tab {
+                Tab::Available => Some(crate::ui::tour::Anchor::AvailableTemplates),
+                Tab::Repositories => Some(crate::ui::tour::Anchor::TemplateRepositories),
+                Tab::Installed => Some(crate::ui::tour::Anchor::InstalledTemplates),
+            };
+            if let Some(anchor) = anchor {
+                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
+            }
             if let Some(text) = &self.download_error {
                 ui.add_space(4.0);
                 callout(ui, Tone::Warning, text);
@@ -1059,6 +1080,7 @@ impl Manager {
     /// The Repositories tab: the repositories, to add or remove.
     fn repositories(&mut self, ui: &mut Ui) {
         let texts = repositories::Texts {
+            intro: tr!("TEMPLATE_REPOSITORIES_INTRO"),
             hint: tr!("TEMPLATE_REPOSITORY_URL_HINT"),
             empty: tr!("NO_TEMPLATE_REPOSITORIES"),
             name: tr!("REPOSITORY_NAME"),
@@ -1449,6 +1471,15 @@ impl Manager {
     }
 }
 
+// After the code the translation check reads (it stops at the first test attribute).
+#[cfg(test)]
+impl Manager {
+    /// Whether it shows its Available tab.
+    pub fn on_available(&self) -> bool {
+        self.tab == Tab::Available
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1700,6 +1731,19 @@ mod tests {
         m.installed_vendor = "hit box".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Hitbox v2").is_some() && find(&texts, "Snack").is_none());
+    }
+
+    #[test]
+    fn templates_not_shown_still_count_as_installed() {
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::Installed;
+        let mut m = Manager::with(Repositories::read_from(None));
+        // The Installed tab shows none of them (as during the guided tour), but the
+        // Available tab still knows it is installed.
+        m.set_templates(&[]);
+        m.set_installed(std::slice::from_ref(&t16));
+        assert!(m.templates.is_empty());
+        assert_eq!(m.installed.len(), 1);
     }
 
     #[test]

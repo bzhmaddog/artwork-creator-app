@@ -957,8 +957,10 @@ impl ArtworkApp {
     pub(super) fn rescan_templates(&mut self) {
         self.templates = self.scan_templates();
         self.refresh_installed();
+        let listed = self.listed_templates();
         if let Some(manager) = &mut self.template_manager {
-            manager.set_templates(&self.templates);
+            manager.set_templates(&listed);
+            manager.set_installed(&self.templates);
         }
         // A project whose template could not be found may find it now.
         if self.template.is_none() {
@@ -998,14 +1000,19 @@ impl ArtworkApp {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let listed: std::borrow::Cow<[TemplateEntry]> = match &project_only {
                         Some(entry) => {
-                            let mut list = self.templates.clone();
+                            let mut list = self.listed_templates();
                             list.push(entry.clone());
                             template::sort_entries(&mut list);
                             list.into()
                         }
-                        None => self.templates.as_slice().into(),
+                        None => self.listed_templates().into(),
                     };
-                    choice = template_selector(ui, &current, &listed, &self.doc.template).0;
+                    let (picked, field) =
+                        template_selector(ui, &current, &listed, &self.doc.template);
+                    choice = picked;
+                    // The guided tour's step picking a template points here.
+                    let anchor = crate::ui::tour::Anchor::TemplatePicker;
+                    crate::ui::tour::mark_scrolled(ui, anchor, field.rect);
                 });
             },
         );

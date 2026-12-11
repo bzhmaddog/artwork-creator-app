@@ -657,7 +657,8 @@ pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, P
         let polygon = Placed::Polygon { points, handles };
         vec![polygon, rect]
     };
-    // The fits of a shape, the closer first, and a circle after a near-round ellipse.
+    // The fits of a shape, the closer first, and a circle after a near-round ellipse (in
+    // place of a rounded rectangle, when the ellipse is the closer).
     let options = |f: &Found| {
         let mut v = vec![place(f.center, f.fit)];
         v.extend(f.alt.map(|alt| place(f.center, alt)));
@@ -680,6 +681,11 @@ pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, P
             };
             round_sizes(&mut circle);
             v.insert(i + 1, circle);
+            // The closer fit an ellipse this round, a rounded rectangle about as close is
+            // one with fully rounded ends: the ellipse or the circle, not it.
+            if i == 0 {
+                v.retain(|p| !matches!(p, Placed::Rect { .. }));
+            }
         }
         // Fits alike once rounded: one.
         v.dedup();
@@ -2991,8 +2997,10 @@ mod tests {
         layer.transform.scale = [0.1; 2];
         let shapes = detect_layer(&layer).unwrap();
         assert_eq!(shapes.choices.len(), 1, "{shapes:?}");
+        // The ellipse, then the circle: no rounded rectangle about as close, which a hole
+        // this round would also be.
         let kinds: Vec<u8> = shapes.choices[0].options.iter().map(kind).collect();
-        assert!(kinds.contains(&0) && kinds.contains(&1), "{kinds:?}");
+        assert_eq!(kinds, [1, 0]);
         let circle = shapes.choices[0]
             .options
             .iter()

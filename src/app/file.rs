@@ -38,14 +38,27 @@ impl ArtworkApp {
     /// Asks for files with a native dialog, or with the built-in browser where there is
     /// none.
     pub(super) fn request_file(&mut self, ctx: &egui::Context, req: Request) {
+        self.request_file_offering(ctx, req, None);
+    }
+
+    /// [Self::request_file], offering the file `offer` (the guided tour's sample): the
+    /// dialog opens in its folder, and the built-in browser stays there with it selected.
+    pub(super) fn request_file_offering(
+        &mut self,
+        ctx: &egui::Context,
+        req: Request,
+        offer: Option<&Path>,
+    ) {
         if self.browser.is_open() {
             return;
         }
         if self.native_dialogs {
-            let paths = file_dialog::native(&req);
+            let paths = file_dialog::native(&req, offer);
             if !paths.is_empty() {
                 self.on_files(ctx, req.purpose, paths, true);
             }
+        } else if let Some(offer) = offer {
+            self.browser.open_offering(req, offer);
         } else {
             self.browser.open(req);
         }

@@ -9,6 +9,7 @@ mod project_template;
 mod template_edit;
 mod template_import;
 mod template_turn;
+mod tour;
 mod version_check;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
@@ -197,6 +198,9 @@ pub struct ArtworkApp {
     job_prints: bool,
     /// The Print window is open.
     print_open: bool,
+    /// The Export or Print window was just opened: it is put in the middle of the window
+    /// when next drawn (see `output::output_window`).
+    output_opened: bool,
     /// Print was asked for: the system print dialog opens on the next frame, which has
     /// the window to put it over.
     #[cfg(windows)]
@@ -258,6 +262,9 @@ pub struct ArtworkApp {
     update_channel: version_check::Channel,
     /// The mouse wheel down raises values of sliders and angles (Edit > Preferences).
     reverse_wheel: bool,
+    /// The page sizes the lists offer, and Fit to trim line picks from (Edit >
+    /// Preferences).
+    page_presets: crate::document::PagePresets,
     /// Edit > Preferences, while open.
     preferences: Option<preferences::Preferences>,
     /// Looking for a newer version of the app, from the start (or a change of channel)
@@ -290,6 +297,17 @@ pub struct ArtworkApp {
     /// When the project file was last written, for the status bar: by this run, or
     /// before it was opened.
     last_saved: Option<SystemTime>,
+    /// The guided tour being taken (see `ui::tour`).
+    tour: Option<crate::ui::tour::Running>,
+    /// The tours taken already, each taken by itself the first time its editor shows.
+    tours_seen: crate::ui::tour::Seen,
+    /// The panel the tour's step opened or unfolded, and how it was, put back once the
+    /// step is over.
+    tour_revealed: Option<(PanelId, crate::ui::panels::WasShown)>,
+    /// The project as the tour's step found it, to tell when what it asks is done.
+    tour_baseline: Option<tour::Baseline>,
+    /// A PDF was exported since the tour's step began.
+    tour_exported_pdf: bool,
 }
 
 /// Labels of the rows of the Page, Template and Print panels: the first column of
@@ -457,6 +475,8 @@ struct Startup {
     /// The recovery copies left by a session that didn't end.
     orphans: Vec<crate::files::recovery::Orphan>,
     native_dialogs: bool,
+    /// Take each editor's guided tour the first time it shows, unless taken already.
+    tours: bool,
 }
 
 /// A new canvas' width and height, as a fraction of the page's.
@@ -499,6 +519,7 @@ impl ArtworkApp {
                 .unwrap_or_default(),
             recovery,
             native_dialogs: file_dialog::native_available(),
+            tours: true,
         };
         let mut app = Self::with(cc.storage, startup);
         log::info!("native file dialogs: {}", app.native_dialogs);
@@ -522,12 +543,16 @@ impl ArtworkApp {
             recovery,
             orphans,
             native_dialogs,
+            tours,
         } = startup;
         let language = i18n::Preference::load(storage);
         let update_channel = version_check::Channel::load(storage);
         let reverse_wheel = storage
             .and_then(|s| eframe::get_value(s, crate::ui::slider::REVERSED_KEY))
             .unwrap_or(false);
+        let page_presets = storage
+            .and_then(|s| eframe::get_value(s, crate::document::PagePresets::STORAGE_KEY))
+            .unwrap_or_default();
         let mut toasts = crate::ui::toast::Toasts::default();
         if templates.is_empty() {
             toasts.push(Toast::new(
@@ -580,6 +605,7 @@ impl ArtworkApp {
             export_started: Instant::now(),
             job_prints: false,
             print_open: false,
+            output_opened: false,
             #[cfg(windows)]
             print_pending: false,
             #[cfg(not(windows))]
@@ -610,6 +636,7 @@ impl ArtworkApp {
             plugin_generation: crate::render::effects::registry().generation(),
             update_channel,
             reverse_wheel,
+            page_presets,
             preferences: None,
             version_check,
             plugin_check,
@@ -628,6 +655,18 @@ impl ArtworkApp {
             ),
             orphans,
             last_saved: None,
+            tour: None,
+            tour_revealed: None,
+            tour_baseline: None,
+            tour_exported_pdf: false,
+            // The tours taken in earlier sessions: each starts by itself only once.
+            tours_seen: if tours {
+                storage
+                    .and_then(|s| eframe::get_value(s, crate::ui::tour::STORAGE_KEY))
+                    .unwrap_or_default()
+            } else {
+                crate::ui::tour::Seen::ALL
+            },
         };
         app.history.reset(&app.doc);
         app
@@ -861,6 +900,11 @@ impl eframe::App for ArtworkApp {
         );
         eframe::set_value(
             storage,
+            crate::document::PagePresets::STORAGE_KEY,
+            &self.page_presets,
+        );
+        eframe::set_value(
+            storage,
             preferences::DWG_CONVERTER_KEY,
             &crate::template::dwg::chosen(),
         );
@@ -877,6 +921,7 @@ impl eframe::App for ArtworkApp {
             crate::files::recovery::STORAGE_KEY,
             &self.autosave.minutes,
         );
+        eframe::set_value(storage, crate::ui::tour::STORAGE_KEY, &self.tours_seen);
     }
 
     /// Closing normally: nothing to recover, so the autosave copy goes.
@@ -896,6 +941,7 @@ impl eframe::App for ArtworkApp {
         }
         let ctx = ui.ctx().clone();
         crate::ui::slider::set_reversed(&ctx, self.reverse_wheel);
+        self.page_presets.set(&ctx);
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
         // its, not the bars' on the canvas.
         let typing = ctx.egui_wants_keyboard_input();
@@ -955,12 +1001,14 @@ impl eframe::App for ArtworkApp {
         let elements = self.elements();
 
         let locked = self.app_locked();
-        egui::Panel::top("menu_bar").show(ui, |ui| {
+        use crate::ui::tour::{self, Anchor};
+        let menus = egui::Panel::top("menu_bar").show(ui, |ui| {
             if locked {
                 ui.disable();
             }
             self.menu_bar(ui)
         });
+        tour::mark(&ctx, Anchor::MenuBar, menus.response.rect);
         if self.editing.is_some() {
             egui::Panel::top("template_bar")
                 .frame(egui::Frame::NONE)
@@ -975,6 +1023,8 @@ impl eframe::App for ArtworkApp {
             .show(ui, |ui| self.status_bar(ui, &elements))
             .response
             .rect;
+        // The panel the tour is about is opened before the panels are drawn.
+        self.tour_reveal();
         // Taken out while drawn, as it draws the panels with the app's contents.
         let mut panels = std::mem::take(&mut self.panels);
         // Set here, not when editing starts: a panel's button may start it while the
@@ -1045,7 +1095,7 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+        let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app.
             if locked {
                 ui.disable();
@@ -1058,6 +1108,7 @@ impl eframe::App for ArtworkApp {
                 &mut self.canvas,
             );
         });
+        tour::mark(&ctx, Anchor::Canvas, canvas.response.rect);
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
         self.panels.drag_overlay(&ctx);
 
@@ -1122,6 +1173,8 @@ impl eframe::App for ArtworkApp {
         if crate::render::effects::registry().generation() != self.plugin_generation {
             self.update_plugin_versions();
         }
+        // Over the dialogs that may come first (a recovery copy, a message).
+        self.tour_frame(&ctx);
         self.toasts(&ctx, status.right_top());
 
         // Record a step once the edit is over: no button held, no text being typed. A

@@ -592,3 +592,898 @@ fn detect_choice_preview() {
             });
     });
 }
+
+#[test]
+fn the_artwork_tour_is_taken_once_by_itself_and_each_tour_again_from_help() {
+    use crate::ui::tour::Goal;
+    let ctx = egui::Context::default();
+    let startup = Startup {
+        tours: true,
+        ..Default::default()
+    };
+    let mut app = ArtworkApp::with(None, startup);
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(texts.iter().any(|(t, _)| t == tr!("TOUR_WELCOME_TITLE")));
+    testing::click(&ctx, tr!("TOUR_END"), |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none() && app.tours_seen.artwork);
+    // Not again by itself.
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none());
+    // Editing a template ends the artwork tour, and takes no tour by itself.
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    assert!(app.tour.is_some());
+    app.start_template_editing(None, None, None, Document::default());
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none() && !app.tours_seen.template);
+    // Help > Guided tour there: the template tour, from its intro, then naming it.
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    let intro = tr!("TOUR_TEMPLATE_INTRO_TITLE");
+    assert!(texts.iter().any(|(t, _)| t == intro));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    assert_eq!(app.tour.and_then(|t| t.goal()), Some(Goal::Named));
+    assert!(app.tours_seen.template);
+}
+
+/// The artwork tour at its last card, the offer of the template tour.
+fn at_the_offer(app: &mut ArtworkApp) {
+    use crate::ui::tour::{Running, Tour};
+    let mut running = Running::new(Tour::Artwork);
+    loop {
+        let step = running.step();
+        running.advance();
+        if running.step() == step {
+            break;
+        }
+    }
+    app.tour = Some(running);
+}
+
+#[test]
+fn not_now_leaves_the_template_tour_for_the_first_new_template() {
+    use crate::ui::tour::{Goal, Seen};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.tours_seen = Seen {
+        artwork: true,
+        template: false,
+    };
+    at_the_offer(&mut app);
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t == tr!("TOUR_OFFER_TEMPLATE_TITLE"))
+    );
+    testing::click(&ctx, tr!("TOUR_NOT_NOW"), |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none() && !app.tours_seen.template);
+    // Editing a template doesn't start it.
+    app.start_template_editing(None, None, None, Document::default());
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none());
+    app.end_template_editing_now();
+    // A new template does, from its intro, once.
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewTemplate)
+    });
+    assert!(app.tours_seen.template);
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    let intro = tr!("TOUR_TEMPLATE_INTRO_TITLE");
+    assert!(texts.iter().any(|(t, _)| t == intro), "{texts:?}");
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    assert_eq!(app.tour.and_then(|t| t.goal()), Some(Goal::Named));
+}
+
+#[test]
+fn the_template_tour_opens_tools_and_templates_for_new_template() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    at_the_offer(&mut app);
+    let take = tr!("TOUR_TAKE_TEMPLATE_TOUR");
+    testing::click(&ctx, take, |ctx| app.tour_frame(ctx));
+    assert_eq!(app.tour_menu_entry(&ctx), Some(Command::NewTemplate));
+    let mut show = |ctx: &egui::Context| {
+        egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+    };
+    // Tools opens on the frame after the one asking for it, Templates on the next.
+    testing::settle(&ctx, &mut show);
+    let texts = testing::settle(&ctx, &mut show);
+    assert!(
+        texts.iter().any(|(t, _)| t == tr!("NEW_TEMPLATE")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|(t, _)| t == tr!("SAVE")),
+        "not the File menu"
+    );
+}
+
+#[test]
+fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_tabs() {
+    use crate::ui::tour::{Goal, Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    // From the step exporting a PDF, skipped.
+    let mut running = Running::new(Tour::Artwork);
+    while running.menu_entry() != Some(Command::Export) {
+        running.advance();
+    }
+    app.tour = Some(running);
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| app.tour_frame(ctx));
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    let has = |texts: &[(String, egui::Rect)], text: &str| texts.iter().any(|(t, _)| t == text);
+    let menus = |app: &mut ArtworkApp| {
+        let mut show = |ctx: &egui::Context| {
+            egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+            app.tour_frame(ctx);
+        };
+        // Tools opens on the frame after the one asking for it, its submenu on the next.
+        testing::settle(&ctx, &mut show);
+        testing::settle(&ctx, &mut show)
+    };
+    let windows = |app: &mut ArtworkApp| {
+        testing::settle(&ctx, |ctx| {
+            app.templates_window(ctx);
+            app.plugins_window(ctx);
+            app.tour_frame(ctx);
+        })
+    };
+    // The card's outline, above the manager's window.
+    let outlined = |name: &str| {
+        ctx.memory(|m| {
+            let order: Vec<_> = m.layer_ids().collect();
+            // Its last layer (one of another order stays listed after use).
+            let at = |id| order.iter().rposition(|l| l.id == egui::Id::unique(id));
+            at("tour_outline") > at(name)
+        })
+    };
+
+    // Tools > Templates > Manage templates..., to click.
+    assert_eq!(goal(&app), Some(Goal::TemplateManagerOpen));
+    let texts = menus(&mut app);
+    assert!(has(&texts, tr!("MANAGE_TEMPLATES")), "{texts:?}");
+    assert!(has(&texts, tr!("TOUR_MANAGE_TEMPLATES_TITLE")));
+    assert!(!has(&texts, tr!("SAVE")), "not the File menu");
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::ManageTemplates)
+    });
+    // It opens on its Available tab, which the next step is about, over the window.
+    assert!(app.template_manager.as_ref().unwrap().on_available());
+    windows(&mut app);
+    assert_eq!(goal(&app), Some(Goal::TemplateManagerClosed));
+    let texts = windows(&mut app);
+    assert!(
+        has(&texts, tr!("TOUR_AVAILABLE_TEMPLATES_TITLE")),
+        "{texts:?}"
+    );
+    assert!(outlined("templates"));
+    // Skip closes it: on to the plugin manager, opened on its Available tab too.
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
+        app.templates_window(ctx);
+        app.tour_frame(ctx);
+    });
+    assert!(app.template_manager.is_none());
+    windows(&mut app);
+    assert_eq!(goal(&app), Some(Goal::PluginManagerOpen));
+    let texts = menus(&mut app);
+    assert!(has(&texts, tr!("MANAGE_PLUGINS")), "{texts:?}");
+    assert!(has(&texts, tr!("TOUR_MANAGE_PLUGINS_TITLE")));
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::ManagePlugins)
+    });
+    assert!(app.plugin_manager.as_ref().unwrap().on_available());
+    windows(&mut app);
+    assert_eq!(goal(&app), Some(Goal::PluginManagerClosed));
+    let texts = windows(&mut app);
+    assert!(
+        has(&texts, tr!("TOUR_AVAILABLE_PLUGINS_TITLE")),
+        "{texts:?}"
+    );
+    assert!(outlined("plugins"));
+    // The card takes clicks over the window: Skip goes on and closes it.
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
+        app.plugins_window(ctx);
+        app.tour_frame(ctx);
+    });
+    assert!(app.plugin_manager.is_none());
+    assert_ne!(goal(&app), Some(Goal::PluginManagerClosed), "skipped");
+    // Then the offer of the template tour.
+    let texts = windows(&mut app);
+    assert!(has(&texts, tr!("TOUR_TAKE_TEMPLATE_TOUR")), "{texts:?}");
+    // Outside the tour, they open on their Installed tab.
+    app.tour = None;
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::ManageTemplates);
+        app.run_command(ctx, Command::ManagePlugins);
+    });
+    assert!(!app.template_manager.as_ref().unwrap().on_available());
+    assert!(!app.plugin_manager.as_ref().unwrap().on_available());
+}
+
+#[test]
+fn the_sample_reference_is_shipped_at_its_true_size() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    let path = crate::ui::tour::sample_reference().expect("tour/ in the source tree");
+    app.set_template_reference(&ctx, &path);
+    let editing = app.editing.as_ref().unwrap();
+    assert!(editing.reference_to_import.is_none(), "no size warning");
+    let layer = crate::template::edit::reference(&app.doc).unwrap();
+    let width = layer.size_px[0] as f32 * layer.transform.scale[0];
+    assert!((width - 335.8).abs() < 0.5, "{width} mm");
+}
+
+#[test]
+fn the_template_tour_makes_a_template_from_the_sample() {
+    use crate::ui::tour::{Goal, Seen};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let dir = std::env::temp_dir().join(format!("artwork-tour-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    app.user_templates_dir = Some(dir.clone());
+    app.tours_seen = Seen::default();
+    at_the_offer(&mut app);
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    let tour = |app: &mut ArtworkApp| testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    // From the main tour's offer: Create a template, in the artwork editor.
+    let take = tr!("TOUR_TAKE_TEMPLATE_TOUR");
+    testing::click(&ctx, take, |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::NewTemplate));
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewTemplate)
+    });
+    tour(&mut app);
+    assert_eq!(
+        goal(&app),
+        Some(Goal::Named),
+        "on to naming it, in the template editor"
+    );
+    // Its page is A2, larger than needed, for Fit to trim line to change.
+    assert_eq!(app.doc.page, PageSize::A2);
+    assert_eq!(app.doc.orientation, Orientation::Landscape);
+    // Named and described.
+    let mut config = crate::template::edit::config(&app.doc).cloned().unwrap();
+    let (name, description) = crate::ui::tour::asked_name();
+    config.name = Some(name.into());
+    config.description = Some(description.into());
+    crate::template::edit::set_config(&mut app.doc, config);
+    tour(&mut app);
+    assert_eq!(goal(&app), Some(Goal::Reference));
+    // Choose...: the file dialog offers the sample, kept in its folder; opened.
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::ChooseReference)
+    });
+    let sample = crate::ui::tour::sample_reference().unwrap();
+    assert_eq!(app.browser.offered(), Some(sample.as_path()));
+    app.browser.close();
+    app.on_files(&ctx, Purpose::TemplateReference, vec![sample], false);
+    tour(&mut app);
+    assert_eq!(goal(&app), Some(Goal::Detected));
+    // Detect shapes, run to its end: the card points at the canvas meanwhile.
+    app.detect_template_shapes(&ctx);
+    assert!(app.detecting());
+    let started = std::time::Instant::now();
+    while app.detecting() {
+        assert!(
+            started.elapsed().as_secs() < 120,
+            "detection takes too long"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        testing::frame(&ctx, Vec::new(), |ctx| {
+            app.poll_detect(ctx);
+            app.tour_frame(ctx);
+        });
+    }
+    tour(&mut app);
+    // Pick the fits: the trim line first, then the hole stretched a little in the sample
+    // (top right), an ellipse or a circle.
+    let choices = &app.editing.as_ref().unwrap().detect_choices.as_ref();
+    let choices = &choices.expect("asked").found.choices;
+    assert!(choices[0].outline, "the trim line first");
+    use crate::template::detect::Placed;
+    let round = choices[1..].iter().find(|c| {
+        matches!(c.options[..], [ref a, ref b]
+            if matches!(a, Placed::Ellipse { .. }) && !a.is_circle() && b.is_circle())
+    });
+    assert!(round.is_some(), "an ellipse or a circle: {choices:?}");
+    let asked = true;
+    if asked {
+        assert_eq!(goal(&app), Some(Goal::ShapesAdded));
+        // Where the canvas would be drawn: the bar goes at its bottom.
+        app.canvas.rect =
+            egui::Rect::from_min_size(egui::pos2(300.0, 40.0), egui::vec2(600.0, 800.0));
+        let bar = |app: &mut ArtworkApp, events| {
+            testing::frame(&ctx, events, |ctx| {
+                app.template_detect_choice_bar(ctx, false);
+                app.tour_frame(ctx);
+            })
+        };
+        bar(&mut app, Vec::new());
+        let outline = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("tour_outline"));
+        assert!(ctx.memory(|m| m.layer_ids().any(|l| l == outline)));
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        while app
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.detect_choices.is_some())
+        {
+            bar(&mut app, vec![enter.clone()]);
+        }
+    }
+    tour(&mut app);
+    tour(&mut app);
+    // The elements found, in the Elements panel (unfolded for it): the trim line and the
+    // holes' groups.
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(texts.iter().any(|(t, _)| t == tr!("TOUR_ELEMENTS_TITLE")));
+    assert_eq!(goal(&app), None, "it only tells");
+    app.tour_reveal();
+    assert!(app.panels.is_open(PanelId::Layers) && !app.panels.is_folded(PanelId::Layers));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    // The variables made for the groups' sizes, in the Variables panel: the circles'
+    // diameters and the ellipse's width and height.
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t == tr!("TOUR_TEMPLATE_VARIABLES_TITLE"))
+    );
+    assert_eq!(goal(&app), None, "it only tells");
+    app.tour_reveal();
+    assert!(app.panels.is_open(PanelId::Variables));
+    assert!(!app.panels.is_folded(PanelId::Variables));
+    let names: Vec<&str> = app.doc.variables.iter().map(|v| v.name.as_str()).collect();
+    assert!(names.iter().any(|n| n.ends_with("_diameter")), "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with("_width")), "{names:?}");
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::PageFits));
+    // Fit to trim line: A3 landscape, or Tabloid in a region using Letter, as the A4 page
+    // doesn't hold it.
+    let (lo, hi) = crate::template::edit::outline_bounds(&app.doc).unwrap();
+    let trim = [hi[0] - lo[0], hi[1] - lo[1]];
+    use crate::document::PaperFamily;
+    let in_family = |family| PageSize::smallest_fitting_in(trim, family);
+    assert_eq!(
+        in_family(PaperFamily::Iso),
+        Some((PageSize::A3, Orientation::Landscape))
+    );
+    assert_eq!(
+        in_family(PaperFamily::NorthAmerican),
+        Some((PageSize::Tabloid, Orientation::Landscape))
+    );
+    let (page, _) = PageSize::smallest_fitting(trim, app.page_presets).unwrap();
+    let mut config = crate::template::edit::config(&app.doc).cloned().unwrap();
+    config.page = Some(crate::template::PageConfig {
+        size: Some(crate::template::PageSizeConfig::Named(format!("{page:?}"))),
+        orientation: Some("landscape".into()),
+    });
+    crate::template::edit::set_config(&mut app.doc, config);
+    app.dirty = true;
+    tour(&mut app);
+    assert_eq!(goal(&app), None, "Check it only tells");
+    assert!(
+        app.edited_problems().is_empty(),
+        "{:?}",
+        app.edited_problems()
+    );
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::TemplateSaved));
+    app.save_template_edit();
+    assert!(app.messages.is_empty(), "{:?}", app.messages);
+    tour(&mut app);
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t == tr!("TOUR_TEMPLATE_DONE_TITLE"))
+    );
+    testing::click(&ctx, tr!("OK"), |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_tests_app_takes_no_tour_by_itself() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.tour.is_none());
+}
+
+#[test]
+fn the_tour_opens_the_panel_it_is_about_and_puts_it_back_after() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.panels.set_open(PanelId::Variables, false);
+    let step = |app: &mut ArtworkApp, button: &str| {
+        testing::click(&ctx, button, |ctx| {
+            app.tour_reveal();
+            app.tour_frame(ctx);
+        });
+        app.tour_reveal();
+    };
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    step(&mut app, tr!("TOUR_NEXT"));
+    // Picking the template, skipped: then the variable, in the Variables panel.
+    step(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.tour.and_then(|t| t.panel()), Some(PanelId::Variables));
+    assert!(app.panels.is_open(PanelId::Variables));
+    // Its value, in the same panel: still open; then the shape, in Layers: put back.
+    step(&mut app, tr!("TOUR_SKIP"));
+    assert!(app.panels.is_open(PanelId::Variables));
+    step(&mut app, tr!("TOUR_SKIP"));
+    assert!(!app.panels.is_open(PanelId::Variables));
+}
+
+#[test]
+fn the_tour_goes_on_once_what_a_step_asks_is_done() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    assert_eq!(goal(&app), Some(Goal::Template));
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Template), "not done yet");
+    app.doc.template = Some(TEMPLATE_ID.to_owned());
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Variable));
+    // A new variable: done; its value as new: not yet; set: done.
+    let kind = crate::document::variables::Kind::Length;
+    app.doc.variables.push(variables::Variable {
+        name: "button".into(),
+        value: kind.new_value(),
+        formula: None,
+    });
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(
+        goal(&app),
+        Some(Goal::VariableValue),
+        "added: on to its value"
+    );
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::VariableValue), "not set yet");
+    app.doc.variables[0].value = variables::Value::Length(32.0);
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Layer));
+}
+
+#[test]
+fn back_shows_a_step_done_already_until_what_it_asks_changes() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    app.doc.template = Some(TEMPLATE_ID.to_owned());
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Variable));
+    // Back to picking the template, picked already: shown, not passed by.
+    testing::click(&ctx, tr!("TOUR_BACK"), |ctx| app.tour_frame(ctx));
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Template), "shown again");
+    // No template, then the tour's again: on.
+    app.doc.template = None;
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Template));
+    app.doc.template = Some(TEMPLATE_ID.to_owned());
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(goal(&app), Some(Goal::Variable));
+}
+
+#[test]
+fn the_step_picking_the_fits_is_passed_by_when_detect_shapes_asks_for_none() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    // Detect shapes skipped: no trim line, no choices.
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    while running.goal() != Some(Goal::ShapesAdded) {
+        running.advance();
+    }
+    app.tour = Some(running);
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_ne!(app.tour.and_then(|t| t.goal()), Some(Goal::ShapesAdded));
+}
+
+#[test]
+fn a_new_template_during_the_artwork_tour_takes_the_template_tour_the_first_time() {
+    use crate::ui::tour::{Running, Seen, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.tours_seen = Seen {
+        artwork: true,
+        template: false,
+    };
+    app.tour = Some(Running::new(Tour::Artwork));
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewTemplate)
+    });
+    testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    assert!(app.editing.is_some());
+    assert!(app.tour.is_some_and(|t| t.tour() == Tour::Template));
+    assert!(app.tours_seen.template);
+}
+
+#[test]
+fn the_tour_opens_the_file_menu_for_its_save_step_and_steps_aside_for_export() {
+    use crate::ui::tour::{Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let mut running = Running::new(Tour::Artwork);
+    while running.menu_entry() != Some(Command::Save) {
+        running.advance();
+    }
+    app.tour = Some(running);
+    let mut show = |ctx: &egui::Context| {
+        egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+    };
+    // The menu opens on the frame after the one asking for it.
+    testing::settle(&ctx, &mut show);
+    let texts = testing::settle(&ctx, &mut show);
+    assert!(texts.iter().any(|(t, _)| t == tr!("SAVE")), "{texts:?}");
+    // The Export window open, the tour steps aside: the menu isn't kept open.
+    app.export_open = true;
+    assert_eq!(app.tour_menu_entry(&ctx), None);
+}
+
+#[test]
+fn the_tour_template_is_listed_only_during_the_tour_and_then_alone() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&dir);
+    let ids = |app: &ArtworkApp| -> Vec<String> {
+        app.listed_templates().into_iter().map(|t| t.id).collect()
+    };
+    let tour_id = crate::ui::tour::TEMPLATE_ID.to_owned();
+    assert!(app.templates.iter().any(|t| t.id == tour_id), "provided");
+    assert!(!ids(&app).contains(&tour_id) && !ids(&app).is_empty());
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    assert_eq!(ids(&app), vec![tour_id]);
+}
+
+#[test]
+fn the_tour_template_alone_is_offered_everywhere_templates_are_listed_during_the_tour() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&dir);
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    // The Template panel's list: the tour's template alone.
+    let texts = testing::settle(&ctx, |ctx| {
+        egui::Area::new(egui::Id::unique("panel")).show(ctx, |ui| app.template_panel(ui));
+    });
+    assert!(!texts.is_empty());
+    // The manager, opened and listed again: the same.
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::ManageTemplates)
+    });
+    assert!(app.template_manager.is_some());
+    app.rescan_templates();
+    // The question before deleting the template in use offers no other template then.
+    app.ask_delete_template();
+}
+
+#[test]
+fn help_guided_tour_starts_the_tour() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let mut show = |ctx: &egui::Context| {
+        egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+    };
+    testing::click(&ctx, tr!("MENU_HELP"), &mut show);
+    testing::click(&ctx, tr!("MENU_TOUR"), &mut show);
+    assert!(app.tour.is_some());
+}
+
+#[test]
+fn the_tours_taken_are_kept_between_sessions() {
+    #[derive(Default)]
+    struct Memory(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Memory {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+    let mut app = ArtworkApp::for_tests();
+    app.tours_seen = crate::ui::tour::Seen::default();
+    app.tours_seen.set(crate::ui::tour::Tour::Artwork);
+    let mut storage = Memory::default();
+    eframe::App::save(&mut app, &mut storage);
+    let kept: crate::ui::tour::Seen =
+        eframe::get_value(&storage, crate::ui::tour::STORAGE_KEY).unwrap();
+    assert!(kept.has(crate::ui::tour::Tour::Artwork));
+    assert!(!kept.has(crate::ui::tour::Tour::Template));
+}
+
+#[test]
+fn each_goal_of_the_artwork_tour_is_seen_done() {
+    use crate::ui::tour::{Goal, Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let mut running = Running::new(Tour::Artwork);
+    let mut at = |app: &mut ArtworkApp, goal: Goal| {
+        while running.goal() != Some(goal) {
+            running.advance();
+        }
+        app.tour = Some(running);
+        testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+        assert_eq!(app.tour.and_then(|t| t.goal()), Some(goal), "not done yet");
+    };
+    let gone = |app: &ArtworkApp, goal: Goal| app.tour.and_then(|t| t.goal()) != Some(goal);
+    let again = ctx.clone();
+    let step = |app: &mut ArtworkApp| {
+        testing::frame(&again, Vec::new(), |ctx| app.tour_frame(ctx));
+    };
+    // A shape added, in a group: the layer goal.
+    at(&mut app, Goal::Layer);
+    let kind = crate::document::shape::ShapeKind::Ellipse;
+    let mut layer = crate::document::shape::new_layer(1, kind, [0.0, 0.0]);
+    app.doc
+        .layers
+        .push(crate::document::Node::Group(crate::document::Group {
+            id: 2,
+            name: "g".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: vec![],
+            element: None,
+        }));
+    app.doc
+        .layers
+        .push(crate::document::Node::Layer(Box::new(layer.clone())));
+    step(&mut app);
+    assert!(gone(&app, Goal::Layer));
+    // Its position following a hole of the template: linked, then snapped.
+    app.doc.template_points = vec![("b-1".into(), [40.0, 60.0])];
+    layer.bindings.insert(variables::Field::X, "b_1_x".into());
+    layer
+        .bindings
+        .insert(variables::Field::Width, "length1".into());
+    app.doc.variables.push(variables::Variable {
+        name: "length1".into(),
+        value: variables::Value::Length(32.0),
+        formula: None,
+    });
+    at(&mut app, Goal::Linked);
+    app.doc.layers[1] = crate::document::Node::Layer(Box::new(layer.clone()));
+    step(&mut app);
+    assert!(gone(&app, Goal::Linked));
+    // A step a frame: the next one, already done, on the frame after.
+    step(&mut app);
+    assert!(gone(&app, Goal::Snapped), "already on a hole");
+    // An effect added to it.
+    at(&mut app, Goal::Effect);
+    let effect: crate::render::effects::EffectInstance =
+        serde_json::from_str(r#"{"effect": "drop_shadow"}"#).unwrap();
+    if let crate::document::Node::Layer(l) = &mut app.doc.layers[1] {
+        l.effects.push(effect);
+    }
+    step(&mut app);
+    assert!(gone(&app, Goal::Effect));
+    // Saved, then a PDF exported.
+    at(&mut app, Goal::Saved);
+    app.project_path = Some("test.artwork".into());
+    app.dirty = false;
+    step(&mut app);
+    assert!(gone(&app, Goal::Saved));
+    at(&mut app, Goal::ExportedPdf);
+    app.tour_exported_pdf = true;
+    // A new step forgets it: the flag is set after the step began.
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+}
+
+#[test]
+fn the_naming_step_goes_on_once_both_fields_hold_what_it_asks() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    running.advance();
+    app.tour = Some(running);
+    let show = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        testing::frame(&ctx, events, |ctx| {
+            egui::Area::new(egui::Id::unique("properties"))
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_width(400.0);
+                    app.template_settings_panel(ui);
+                });
+            app.tour_frame(ctx);
+        })
+    };
+    let click = |app: &mut ArtworkApp, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        show(app, vec![egui::Event::PointerMoved(at), button(true)]);
+        show(app, vec![button(false)]);
+    };
+    let goal = |app: &ArtworkApp| app.tour.and_then(|t| t.goal());
+    show(&mut app, Vec::new());
+    let texts = show(&mut app, Vec::new());
+    // Each field: the first text drawn after its label (its text, empty, or its hint),
+    // in its middle.
+    let field = |label: &str| {
+        let at = texts.iter().position(|(t, _)| t == label).unwrap();
+        let text = texts[at + 1].1;
+        egui::pos2(text.left() + 60.0, text.center().y)
+    };
+    let (name, description) = (
+        field(tr!("TEMPLATE_NAME")),
+        field(tr!("TEMPLATE_DESCRIPTION")),
+    );
+    // The card says what to type.
+    let (asked_name, asked_description) = (
+        tr!("TOUR_TEMPLATE_NAME_VALUE"),
+        tr!("TOUR_TEMPLATE_DESCRIPTION_VALUE"),
+    );
+    let card = texts
+        .iter()
+        .find(|(t, _)| t.contains(asked_name) && t.contains(asked_description));
+    assert!(card.is_some(), "the card names both");
+    // Something else typed: not on.
+    click(&mut app, name);
+    show(&mut app, vec![egui::Event::Text("My panel".into())]);
+    click(&mut app, description);
+    show(&mut app, vec![egui::Event::Text("Fight stick".into())]);
+    show(&mut app, Vec::new());
+    assert_eq!(goal(&app), Some(Goal::Named), "not what it asks");
+    // What it asks, the description still being typed (no Enter): on.
+    let select_all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    click(&mut app, name);
+    show(&mut app, vec![select_all.clone()]);
+    show(&mut app, vec![egui::Event::Text(asked_name.into())]);
+    show(&mut app, Vec::new());
+    assert_eq!(goal(&app), Some(Goal::Named), "the description is not yet");
+    click(&mut app, description);
+    show(&mut app, vec![select_all]);
+    show(&mut app, vec![egui::Event::Text(asked_description.into())]);
+    show(&mut app, Vec::new());
+    let config = crate::template::edit::config(&app.doc).unwrap();
+    assert_eq!(config.name.as_deref(), Some(asked_name));
+    assert_eq!(config.description.as_deref(), Some(asked_description));
+    assert_eq!(goal(&app), Some(Goal::Reference));
+    // The step gone on, the field left: the keys are no longer typed in it.
+    show(&mut app, Vec::new());
+    assert_eq!(ctx.memory(|m| m.focused()), None, "the field left");
+}
+
+#[test]
+fn the_export_and_print_windows_open_in_the_middle_of_the_window() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+    let rect = |id: &str| ctx.memory(|m| m.area_rect(egui::Id::unique(id))).unwrap();
+    let centered = |r: egui::Rect| (r.center() - screen.center()).length() < 2.0;
+    app.open_export();
+    for _ in 0..3 {
+        testing::frame(&ctx, Vec::new(), |ctx| app.export_window(ctx));
+    }
+    let export = rect("export_window");
+    assert!(centered(export), "{export:?}");
+    // Dragged by its title, then closed and opened again: back in the middle.
+    let texts = testing::frame(&ctx, Vec::new(), |ctx| app.export_window(ctx));
+    let title = (texts.iter().find(|(t, _)| t == tr!("EXPORT_WINDOW_TITLE")))
+        .unwrap()
+        .1
+        .center();
+    let to = title - egui::vec2(150.0, 100.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    for events in [
+        vec![egui::Event::PointerMoved(title), button(title, true)],
+        vec![egui::Event::PointerMoved(title - egui::vec2(10.0, 10.0))],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+        vec![],
+    ] {
+        testing::frame(&ctx, events, |ctx| app.export_window(ctx));
+    }
+    assert!(!centered(rect("export_window")), "moved");
+    app.export_open = false;
+    testing::frame(&ctx, Vec::new(), |ctx| app.export_window(ctx));
+    app.open_export();
+    for _ in 0..2 {
+        testing::frame(&ctx, Vec::new(), |ctx| app.export_window(ctx));
+    }
+    assert!(
+        centered(rect("export_window")),
+        "{:?}",
+        rect("export_window")
+    );
+    app.open_print();
+    for _ in 0..3 {
+        testing::frame(&ctx, Vec::new(), |ctx| app.print_window(ctx));
+    }
+    assert!(centered(rect("print_window")), "{:?}", rect("print_window"));
+}
+
+#[test]
+fn a_new_template_unfolds_template_properties_for_its_name() {
+    let mut app = ArtworkApp::for_tests();
+    app.panels = crate::ui::panels::Layout::default();
+    assert!(
+        app.panels.is_folded(PanelId::TemplateSettings),
+        "folded by default"
+    );
+    app.new_template();
+    assert!(app.panels.is_open(PanelId::TemplateSettings));
+    assert!(!app.panels.is_folded(PanelId::TemplateSettings));
+}
+
+#[test]
+fn the_page_panel_lists_the_page_sizes_preferred() {
+    use crate::document::{PagePresets, PageSize};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.doc.page = PageSize::A4;
+    let listed = |app: &mut ArtworkApp| {
+        let show = |app: &mut ArtworkApp, ctx: &egui::Context| {
+            egui::Area::new(egui::Id::unique("page_panel"))
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_width(300.0);
+                    app.page_panel(ui);
+                });
+        };
+        // The list opened from the size shown.
+        testing::click(&ctx, &PageSize::A4.label([0.0; 2]), |ctx| show(app, ctx));
+        let texts = testing::settle(&ctx, |ctx| show(app, ctx));
+        testing::escape(&ctx, |ctx| show(app, ctx));
+        (PageSize::ALL.into_iter())
+            .filter(|p| {
+                let label = p.label(app.doc.custom_page_mm);
+                texts.iter().filter(|(t, _)| *t == label).count() >= 1
+            })
+            .collect::<Vec<_>>()
+    };
+    // A sizes by default.
+    let a_sizes = [
+        PageSize::A5,
+        PageSize::A4,
+        PageSize::A3,
+        PageSize::A2,
+        PageSize::Custom,
+    ];
+    assert_eq!(listed(&mut app), a_sizes);
+    app.page_presets = PagePresets::Both;
+    assert_eq!(listed(&mut app), PageSize::ALL);
+}

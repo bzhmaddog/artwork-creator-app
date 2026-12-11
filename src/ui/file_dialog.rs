@@ -122,8 +122,14 @@ pub fn native_available() -> bool {
 }
 
 /// Shows a native dialog and returns the result immediately.
-pub fn native(req: &Request) -> Vec<PathBuf> {
+///
+/// With `offer`, a file to pick (the guided tour's sample), it opens in that file's
+/// folder; a native dialog can't be kept there.
+pub fn native(req: &Request, offer: Option<&Path>) -> Vec<PathBuf> {
     let mut d = rfd::FileDialog::new().set_title(req.title);
+    if let Some(folder) = offer.and_then(Path::parent) {
+        d = d.set_directory(folder);
+    }
     for f in req.filters.iter().filter(|f| !f.extensions.is_empty()) {
         d = d.add_filter(translate(f.name), f.extensions);
     }
@@ -157,6 +163,9 @@ pub struct FileBrowser {
     /// Index of the selected file type in the request's filters.
     filter: usize,
     error: Option<String>,
+    /// The folder visited before one the browser was kept in (see [FileBrowser::open_offering]):
+    /// gone back to once it closes. Set while it is kept there.
+    kept_from: Option<PathBuf>,
 }
 
 impl Default for FileBrowser {
@@ -174,6 +183,7 @@ impl Default for FileBrowser {
             file_name: String::new(),
             filter: 0,
             error: None,
+            kept_from: None,
         }
     }
 }
@@ -239,6 +249,33 @@ impl FileBrowser {
         self.request = Some(req);
         let dir = self.dir.clone();
         self.navigate(dir);
+    }
+
+    /// Shows the browser for a request, kept in the folder of `offer` with it selected:
+    /// no other folder can be gone to (the guided tour's sample). The last folder visited
+    /// is the one before, for the next time.
+    pub fn open_offering(&mut self, req: Request, offer: &Path) {
+        let Some(folder) = offer.parent() else {
+            return self.open(req);
+        };
+        let before = self.dir.clone();
+        self.open(req);
+        self.navigate(folder.to_path_buf());
+        if self.dir == folder {
+            self.kept_from = Some(before);
+            self.selected = vec![offer.to_path_buf()];
+            self.file_name = (offer.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+        }
+    }
+
+    /// Closes the browser; one kept in a folder goes back to the one before.
+    pub fn close(&mut self) {
+        self.request = None;
+        if let Some(dir) = self.kept_from.take() {
+            self.dir = dir;
+        }
     }
 
     /// The selected file type, if the request has any.
@@ -355,11 +392,11 @@ impl FileBrowser {
         match action {
             Action::None => None,
             Action::Cancel => {
-                self.request = None;
+                self.close();
                 None
             }
             Action::Confirm(paths) => {
-                self.request = None;
+                self.close();
                 Some((purpose, paths))
             }
         }
@@ -377,17 +414,22 @@ impl FileBrowser {
         let mut confirm = false;
         let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
 
-        ui.horizontal(|ui| {
-            if ui.button(tr!("GO_TO_PARENT_FOLDER")).clicked()
-                && let Some(parent) = self.dir.parent()
-            {
-                go_to = Some(parent.to_path_buf());
-            }
-            let r = ui
-                .add(egui::TextEdit::singleline(&mut self.path_text).desired_width(f32::INFINITY));
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                go_to = Some(PathBuf::from(self.path_text.trim()));
-            }
+        // Kept in a folder: no way to another.
+        let kept = self.kept_from.is_some();
+        ui.add_enabled_ui(!kept, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(tr!("GO_TO_PARENT_FOLDER")).clicked()
+                    && let Some(parent) = self.dir.parent()
+                {
+                    go_to = Some(parent.to_path_buf());
+                }
+                let path =
+                    egui::TextEdit::singleline(&mut self.path_text).desired_width(f32::INFINITY);
+                let r = ui.add(path);
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    go_to = Some(PathBuf::from(self.path_text.trim()));
+                }
+            });
         });
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -458,11 +500,13 @@ impl FileBrowser {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(140.0);
-                for (label, path) in places() {
-                    if ui.selectable_label(self.dir == path, label).clicked() {
-                        go_to = Some(path);
+                ui.add_enabled_ui(!kept, |ui| {
+                    for (label, path) in places() {
+                        if ui.selectable_label(self.dir == path, label).clicked() {
+                            go_to = Some(path);
+                        }
                     }
-                }
+                });
             });
             ui.separator();
             egui::ScrollArea::vertical()
@@ -514,7 +558,7 @@ impl FileBrowser {
         if let Some(i) = pick_filter {
             self.set_filter(i);
         }
-        if let Some(dir) = go_to {
+        if let Some(dir) = go_to.filter(|_| !kept) {
             self.navigate(dir);
         }
         if cancel {
@@ -554,6 +598,17 @@ pub fn open_folder(folder: &Path) -> Result<(), String> {
     // Reaped once the file manager is started (or Explorer exits).
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+// After the code the translation check reads (it stops at the first test attribute).
+#[cfg(test)]
+impl FileBrowser {
+    /// The file offered while the browser is kept in its folder (see
+    /// [Self::open_offering]), still selected.
+    pub fn offered(&self) -> Option<&Path> {
+        self.kept_from.as_ref()?;
+        self.selected.first().map(PathBuf::as_path)
+    }
 }
 
 #[cfg(test)]
@@ -621,6 +676,88 @@ mod tests {
         });
         let names: Vec<&str> = fb.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["sub", "a.JPG", "b.png"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_file_offered_is_selected_in_its_folder_and_no_other_folder_can_be_reached() {
+        let dir = std::env::temp_dir().join(format!("artwork-fd-offer-{}", std::process::id()));
+        let folder = dir.join("tour");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        let offer = folder.join("sample.png");
+        std::fs::write(&offer, b"x").unwrap();
+        let mut fb = FileBrowser {
+            dir: dir.clone(),
+            ..Default::default()
+        };
+        let request = || Request {
+            purpose: Purpose::TemplateReference,
+            title: "t",
+            save: false,
+            multiple: false,
+            filters: IMAGES,
+            default_name: String::new(),
+        };
+        fb.open_offering(request(), &offer);
+        assert_eq!(fb.dir, folder);
+        assert_eq!(fb.offered(), Some(offer.as_path()));
+        // Double-clicking a folder, or Parent folder: still there.
+        let ctx = egui::Context::default();
+        let frame = |fb: &mut FileBrowser, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 500.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut action = Action::None;
+            let mut out = ctx.run_ui(input, |ui| action = fb.contents(ui));
+            out.textures_delta.clear();
+            let texts: Vec<(String, egui::Pos2)> = (out.shapes.into_iter())
+                .filter_map(|c| match c.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (action, texts)
+        };
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let (_, texts) = frame(&mut fb, vec![]);
+        let at = |text: &str| texts.iter().find(|(t, _)| t == text).unwrap().1;
+        for target in [at("sub/"), at(tr!("GO_TO_PARENT_FOLDER"))] {
+            for _ in 0..2 {
+                frame(
+                    &mut fb,
+                    vec![egui::Event::PointerMoved(target), press(target, true)],
+                );
+                frame(&mut fb, vec![press(target, false)]);
+            }
+            assert_eq!(fb.dir, folder);
+        }
+        // Opened: the file offered; the browser back in the folder visited before.
+        let (_, texts) = frame(&mut fb, vec![]);
+        let open = texts.iter().find(|(t, _)| t == tr!("OPEN_FILE")).unwrap().1;
+        frame(
+            &mut fb,
+            vec![egui::Event::PointerMoved(open), press(open, true)],
+        );
+        let (action, _) = frame(&mut fb, vec![press(open, false)]);
+        let Action::Confirm(paths) = action else {
+            panic!("not opened");
+        };
+        assert_eq!(paths, [offer]);
+        fb.close();
+        assert_eq!(fb.dir, dir);
+        assert!(fb.kept_from.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

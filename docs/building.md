@@ -15,7 +15,7 @@ make windows    # Windows .exe only
 make test       # run the tests
 make evaluate-detection  # measure shape detection on its test sheets (see testing.md)
 make linux-portable  # Linux build that also runs on older distributions (see below)
-make dist       # package each build with the templates folder into dist/
+make dist       # package each build with the templates and tour folders into dist/
 make deb        # Linux .deb package into dist/ (needs cargo-deb)
 make appimage   # Linux AppImage into dist/
 make windows-setup   # Windows installer into dist/ (Inno Setup in a Docker/Podman container)
@@ -50,8 +50,8 @@ pip's wheel, in a `python` folder next to the app
 CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone),
 in a `python` folder next to the app (`.tar.gz`) or in `../lib/artwork-creator/python/`
 (`.deb`, AppImage) ([`scripts/python-linux.sh`](../scripts/python-linux.sh)). Installed, the
-app finds its templates in `../share/artwork-creator/` from the executable when there are
-none next to it.
+app finds its templates, and the guided tour's sample (`tour/`), in
+`../share/artwork-creator/` from the executable when there are none next to it.
 
 ## Icon and desktop menus
 

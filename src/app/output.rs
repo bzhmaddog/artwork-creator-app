@@ -3,6 +3,36 @@
 
 use super::*;
 
+/// The Export or Print window, titled `title`: neither collapsed nor resized, put in the
+/// middle of the app's window each time it opens (`opened`, then cleared), and movable
+/// from there.
+fn output_window<'a>(
+    ctx: &egui::Context,
+    title: &'a str,
+    id: &str,
+    opened: &mut bool,
+) -> egui::Window<'a> {
+    let middle = ctx.content_rect().center();
+    let id = egui::Id::unique(id);
+    // Where it was left last time, put back in the middle. Not with `current_pos`, which
+    // a window moved by its title bar undoes.
+    if std::mem::take(opened)
+        && let Some(mut state) = egui::AreaState::load(ctx, id)
+    {
+        state.pivot_pos = Some(middle);
+        state.pivot = egui::Align2::CENTER_CENTER;
+        let layer = egui::LayerId::new(egui::Order::Middle, id);
+        ctx.memory_mut(|m| m.areas_mut().set_state(layer, state));
+    }
+    egui::Window::new(title)
+        .id(id)
+        .collapsible(false)
+        .resizable(false)
+        // Placed by its middle: egui keeps that point where the window was put or moved.
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(middle)
+}
+
 impl ArtworkApp {
     /// What the export cuts, with its bleed: the print settings'.
     pub(super) fn cuts(&self) -> render::Cuts {
@@ -110,7 +140,12 @@ impl ArtworkApp {
         let result = self.export_job.take().map(|j| j.join());
         match result {
             // Success is silent: the progress window closing is enough.
-            Some(Ok(Ok(paths))) => log::info!("exported {paths:?}"),
+            Some(Ok(Ok(paths))) => {
+                log::info!("exported {paths:?}");
+                // The guided tour's last task.
+                let pdf = |p: &PathBuf| p.extension().is_some_and(|e| e == "pdf");
+                self.tour_exported_pdf |= !self.job_prints && paths.iter().any(pdf);
+            }
             Some(Ok(Err(e))) if e == render::CANCELED => {
                 let title = match self.job_prints {
                     true => tr!("PRINT_CANCELED"),
@@ -435,7 +470,7 @@ impl ArtworkApp {
                     egui::ComboBox::from_id_salt("sheet")
                         .selected_text(s.sheet.label([0.0; 2]))
                         .show_ui(ui, |ui| {
-                            for p in PageSize::ALL
+                            for p in PageSize::offered(self.page_presets, s.sheet)
                                 .into_iter()
                                 .filter(|p| p.portrait_mm().is_some())
                             {
@@ -513,51 +548,54 @@ impl ArtworkApp {
         let mut open = self.export_open;
         let mut go = false;
         let mut close = false;
-        egui::Window::new(tr!("EXPORT_WINDOW_TITLE"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                padded(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        self.output_preview(ui);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            // At least wide enough that the checkbox labels don't wrap; rows
-                            // that need more widen the column.
-                            ui.set_min_width(250.0);
-                            self.output_settings(ui, false);
-                            let s = &self.export_settings;
-                            let dpi = s.dpi as f32;
-                            if let Some(t) = s.tiling() {
-                                let [cols, rows] = t.grid(page_mm);
-                                let [w, h] = render::pixel_size(t.sheet_mm, dpi);
-                                ui.weak(tr_n!(
-                                    "EXPORT_SHEET_COUNT",
-                                    cols * rows,
-                                    cols = cols,
-                                    rows = rows,
-                                    w = w,
-                                    h = h
-                                ));
-                            } else {
-                                let [w, h] = render::pixel_size(page_mm, dpi);
-                                ui.weak(tr!(
-                                    "EXPORT_PIXEL_SIZE",
-                                    page = self.doc.page.label(self.doc.custom_page_mm),
-                                    w = w,
-                                    h = h
-                                ));
-                            }
-                            ui.add_space(10.0);
-                            let can = s.any_format() && self.export_job.is_none();
-                            let (ok, cancel) = dialog_buttons(ui, tr!("START_EXPORT"), can);
-                            go = ok;
-                            close = cancel;
-                        });
-                    })
-                });
+        output_window(
+            ctx,
+            tr!("EXPORT_WINDOW_TITLE"),
+            "export_window",
+            &mut self.output_opened,
+        )
+        .open(&mut open)
+        .show(ctx, |ui| {
+            padded(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    self.output_preview(ui);
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        // At least wide enough that the checkbox labels don't wrap; rows
+                        // that need more widen the column.
+                        ui.set_min_width(250.0);
+                        self.output_settings(ui, false);
+                        let s = &self.export_settings;
+                        let dpi = s.dpi as f32;
+                        if let Some(t) = s.tiling() {
+                            let [cols, rows] = t.grid(page_mm);
+                            let [w, h] = render::pixel_size(t.sheet_mm, dpi);
+                            ui.weak(tr_n!(
+                                "EXPORT_SHEET_COUNT",
+                                cols * rows,
+                                cols = cols,
+                                rows = rows,
+                                w = w,
+                                h = h
+                            ));
+                        } else {
+                            let [w, h] = render::pixel_size(page_mm, dpi);
+                            ui.weak(tr!(
+                                "EXPORT_PIXEL_SIZE",
+                                page = self.doc.page.label(self.doc.custom_page_mm),
+                                w = w,
+                                h = h
+                            ));
+                        }
+                        ui.add_space(10.0);
+                        let can = s.any_format() && self.export_job.is_none();
+                        let (ok, cancel) = dialog_buttons(ui, tr!("START_EXPORT"), can);
+                        go = ok;
+                        close = cancel;
+                    });
+                })
             });
+        });
         self.export_open = open && !close;
         if go {
             let name = self.project_name();
@@ -579,6 +617,7 @@ impl ArtworkApp {
     pub(super) fn open_export(&mut self) {
         self.export_open = true;
         self.print_open = false;
+        self.output_opened = true;
     }
 
     /// Opens the Print window, in place of the Export window; on Linux, asks CUPS for its
@@ -586,6 +625,7 @@ impl ArtworkApp {
     pub(super) fn open_print(&mut self) {
         self.print_open = true;
         self.export_open = false;
+        self.output_opened = true;
         #[cfg(not(windows))]
         {
             let printers = crate::export::printing::printers();
@@ -685,33 +725,36 @@ impl ArtworkApp {
         let mut open = true;
         let mut go = false;
         let mut close = false;
-        egui::Window::new(tr!("PRINT_WINDOW_TITLE"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                padded(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        self.output_preview(ui);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            ui.set_min_width(250.0);
-                            self.output_settings(ui, true);
-                            crate::ui::callout::callout(
-                                ui,
-                                crate::ui::callout::Tone::Info,
-                                tr!("PRINT_SETTINGS_SHARED"),
-                            );
-                            ui.add_space(6.0);
-                            let can = self.print_controls(ui);
-                            ui.add_space(10.0);
-                            let (ok, cancel) = dialog_buttons(ui, tr!("START_PRINT"), can);
-                            go = ok;
-                            close = cancel;
-                        });
-                    })
-                });
+        output_window(
+            ctx,
+            tr!("PRINT_WINDOW_TITLE"),
+            "print_window",
+            &mut self.output_opened,
+        )
+        .open(&mut open)
+        .show(ctx, |ui| {
+            padded(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    self.output_preview(ui);
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.set_min_width(250.0);
+                        self.output_settings(ui, true);
+                        crate::ui::callout::callout(
+                            ui,
+                            crate::ui::callout::Tone::Info,
+                            tr!("PRINT_SETTINGS_SHARED"),
+                        );
+                        ui.add_space(6.0);
+                        let can = self.print_controls(ui);
+                        ui.add_space(10.0);
+                        let (ok, cancel) = dialog_buttons(ui, tr!("START_PRINT"), can);
+                        go = ok;
+                        close = cancel;
+                    });
+                })
             });
+        });
         self.print_open = open && !close;
         if go {
             #[cfg(windows)]

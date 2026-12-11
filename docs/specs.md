@@ -76,7 +76,8 @@ In short:
   submenu: Manage templates… (see [Template repositories](#template-repositories)), New
   template, Edit template…, Delete template…; **Plugins** submenu: Manage plugins… (see
   [Plugins](#plugins)).
-- **Help**: About Artwork Creator (version and build date).
+- **Help**: About Artwork Creator (version and build date), Guided tour (see [Guided
+  tour](#guided-tour)).
 
 Menu entries show their current keyboard shortcut.
 
@@ -98,6 +99,10 @@ panel (the template editor adds Template properties and Checklist).
   share the rest and scroll. Drag the edge of a side to widen it (up to 40% of the
   window), or the line between two docked panels to give the one above more or less height
   (double-click the line to give it the height it needs again).
+- The default layout: on the left, Template, Page, View, Print, Colors in use and Variables
+  (the template editor: Checklist, Template properties and Variables); on the right,
+  Layers (Elements) and Properties, in both editors. Template properties, View, Print and
+  Colors in use start folded.
 - **View > Panels** shows hidden panels again and resets the layout. The layout is kept
   between sessions.
 - **Sliders**: the mouse wheel over one steps its value by 5% of its range a notch,
@@ -148,12 +153,105 @@ that can't be opened or saved, a failed export) and questions stay in a dialog.
 Native file dialogs are used where the system provides them. On Linux systems without an
 xdg-desktop-portal or zenity (such as WSLg), a built-in file browser is shown instead:
 places (Home, Desktop, Documents, Downloads, Pictures, current folder), Up, a file-type
-filter, Ctrl+click to select several files. Saving over an existing file asks first.
+filter, Ctrl+click to select several files. Saving over an existing file asks first. A dialog offering
+one file (the guided tour's sample) opens in its folder with it selected; the built-in
+browser then stays in that folder.
 
 ### Dialogs and messages
 
 A dialog's buttons sit at the right of its bottom row, the main one rightmost and Cancel on
 its left. Explanations, tips and warnings are shown as callouts (Info, Tip, Warning).
+
+### Guided tour
+
+A first piece of work made with the user, one step at a time: each step outlines a part
+of the window (a panel, a control, a menu entry, the canvas) in the selection color and says
+what it does in a card beside it, an arrow pointing from the card to it, "3 of 14" at its top, **Next** at the right, **Back** on its left, and **End tour** at
+the left edge. A last card that only closes the tour has **OK** alone; the step before it
+has **Finish** in place of Next or Skip (it ends the tour) and no End tour. The rest of the
+window is shaded, darker than behind a dialog, and can't be clicked; what the step is about stays
+clear and usable, so it can be tried at once, and so do the menus and dialogs it opens. A
+step about a panel opens it when hidden and unfolds it when folded, and puts it back as it
+was when the step is over. The card and the shade hide while a dialog or one of the app's
+windows (Export, Print, Preferences, a manager, the built-in file browser) is open, and come
+back once it is closed; not for the progress window of Detect shapes, which the tour waits
+for, pointing at the canvas. A step about a panel in a window of its own shows its card in
+the middle of the window. A tour ends when the editor shown isn't its step's (Back to
+project during the template tour), except when its step's task opens the other editor (New
+template).
+
+- A step asking for a click points at what to click (the template field, Add a variable,
+  the Shape button, the Size row, the Effects section, a menu entry, a template's Name and
+  Description fields, Choose..., Detect shapes, Fit to trim line), its panel opened and
+  scrolled to it, rather than at the whole panel; at the panel while it isn't drawn. A step
+  about a menu entry opens its menu and keeps it open while the step waits (File, or Tools
+  and its Templates submenu for New template and Manage templates, its Plugins submenu
+  for Manage plugins).
+- The artwork editor's tour makes a first artwork with the user, each step asking for
+  something and going on by itself once it's done (its **Skip** button, in place of
+  Next, goes on without it): pick the **Vewlix 8 buttons** template in the Template panel;
+  add a variable in the Variables panel (Add a variable), then set its value (a step of its
+  own, pointing at the new variable's value field, going on once it changed and the field
+  is left); add a layer (a shape, or a
+  text); link one of its fields to a project variable in Properties (the step points at the
+  Size row, scrolled into view, and its fx); drop it
+  snapped on a hole's center and link its position to it (**Link**); add an effect to it
+  in Properties (the step points at the Effects section, scrolled into view, and its +); save the project
+  and export a PDF, each step opening the File menu and pointing at its entry (Save,
+  Export...), the menu kept open while the step waits; then the template manager and the
+  plugin manager, each in two steps: open it (Tools > Templates > **Manage templates...**,
+  Tools > Plugins > **Manage plugins...**, the menu and its submenu kept open), and,
+  over its window, which the tour opens on its **Available** tab (outside the tour they
+  open on Installed), what that tab offers to install (the official repository's
+  templates or plugins, Install, the Repositories tab), and while another tab is shown,
+  what that tab is for instead: **Installed**, what is installed and what can be done with
+  it; **Repositories**, what a repository is and adding one by the address of its list
+  (for plugins, to add only those you trust). It goes on once the window is
+  closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
+  of the window, and ends with one asking "Make your own template now?": **Take the
+  template tour** starts it, **Not now** ends the tour. A step whose task is already done
+  (the template already picked) goes on at once; but one come back to with **Back** is
+  shown until what it asks changes (another template picked, then the tour's again), or
+  its Skip is clicked.
+- The template tour makes a first template with the user, from a sample reference: create
+  it (Tools > Templates > **New template**; only when taken from the artwork tour's offer),
+  its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later
+  changes it visibly (outside the tour a new template gets no page);
+  name it (the card says what to type in Name and Description, "My stick panel" and
+  "12-button fight stick" in English; on as soon as both fields hold them, case and
+  surrounding spaces aside, no Enter needed, the field being typed in left as the tour goes
+  on); choose a reference (**Choose...** in the Reference
+  section: the file dialog opens in the sample's folder, the sample selected; the built-in
+  file browser stays in that folder, its parent folder, path and places grayed out, while a
+  system dialog can't be kept there; without the sample installed, the dialog opens as
+  usual); **Detect shapes** (the magic wand of the Elements toolbar); pick the fits, a
+  step shown only when Detect shapes asks which fits to use (passed by when it asks none,
+  or was skipped; it points at the bar at the
+  bottom of the canvas, the canvas left clear of the shade so the shapes asked about show
+  as they are, and Back passes it by); the elements found (the Elements panel, which only
+  tells: the trim line at the top, the holes in groups by kind and size); the variables
+  Detect shapes made for the groups' sizes (the Variables panel, which only tells; it
+  says a project using the template gets them read-only);
+  **Fit to trim
+  line** (on once the page is the one Fit to trim line picks: A3 landscape for the sample
+  with A sizes, Tabloid landscape with US sizes); check it (the Checklist, which only tells); save it (File > **Save**); and a
+  last card. Started in the template editor (New template, Help > Guided tour), it starts
+  with a card of its own in the middle of the window, saying what a template is and what
+  the tour does, then names the template; it counts its steps from there and has no Back
+  to the step in the artwork editor. Taken from the artwork tour's offer, it has no such
+  card: "Create a template" says it.
+- The sample reference is `tour/detect_panel_generic.png`, shipped next to `templates/`
+  and found as the provided templates are: a scan of a fight stick panel (a gray plate on
+  white paper, 12 round holes), 336 x 234 mm, its PNG saying its resolution (10 px per
+  mm), so it is taken at its true size without the size warning. Like any reference, it is
+  copied into the template's folder when the template is saved.
+- The artwork tour starts by itself the first time the app is used, once nothing else asks
+  for attention (a message, a recovery copy offered back, a dialog, a template being read);
+  the template tour, when its offer was declined or not reached, the first time a new
+  template is made (not when one is edited), in place of the artwork tour when that one is
+  being taken (from the template manager's New template). Each, once taken (finished or ended), is not
+  started by itself again. **Help > Guided tour** takes the tour of the editor shown: the
+  artwork tour from its start, the template tour from its intro card.
 
 ## Preferences
 
@@ -168,6 +266,11 @@ title closes the window.
 - **Mouse wheel**: **Reverse on sliders and angles** makes the wheel turned down raise
   the value of a slider or an angle and up lower it (see **Sliders** in
   [Panels](#panels)); off by default.
+- **Page sizes**: **A sizes (mm)** (A5 to A2, by default), **US sizes (inches)**
+  (Letter, Legal, Tabloid) or **Both**: the page sizes the Page panel, the template's
+  properties and the export's sheets list (Custom always; a size already in use stays
+  listed), and the ones **Fit to trim line** picks from (with Both, the system's paper
+  first: see [Template properties](#template-properties)).
 - **Update channel**: which new versions of the app to tell about at startup, Stable or
   Development (pre-releases too); see "At startup" in [Plugins](#plugins). Not in the
   Microsoft Store package, which the Store updates.
@@ -250,7 +353,15 @@ does not fit on the page is flagged.
 
 - The **provided** templates: a `templates` folder next to the executable, then in the
   current directory; installed, `../share/artwork-creator/templates` from the executable.
-  The app never changes them, so an update can replace them.
+  The guided tour's sample reference is found the same way, in a `tour` folder (see
+  [Guided tour](#guided-tour)).
+  The app never changes them, so an update can replace them. They are a blank A4
+  landscape page and **Vewlix 8 buttons**, the one the guided tour uses: a 280 x 180 mm
+  panel with the Vewlix layout of 8 action buttons of 30 mm and a 24 mm lever hole. That
+  one is listed only while the guided tour is taken, and then alone (in the Template
+  panel, the template manager and the question asked before deleting a template; the
+  manager's Available tab still knows the others are installed); a project using it still
+  opens with it.
 - **Your** templates: the `templates` folder of the app's data folder
   (`~/.local/share/artwork-creator/templates` on Linux,
   `%APPDATA%\Artwork Creator\data\templates` on Windows). One of yours named like a
@@ -392,7 +503,9 @@ template** does.
   no `source.json` (it is yours) but an `imported.json` with the fingerprint of its files
   as installed, which tells later whether you edited it (see Replace above); it is neither
   exported nor kept in projects.
-- **Repositories** lists the repositories (name, address, number of templates); type a
+- **Repositories** says what a repository is (a list of templates on the web, added by
+  the address of its `templates.json`), then lists the repositories (name, address,
+  number of templates); type a
   template list's address and **Add repository** (it must be readable), or **Remove** one,
   the official one too; its templates stay installed. The list is kept in
   `template-repositories.json` in the app's data folder. Thumbnails and zips downloaded
@@ -499,9 +612,14 @@ Shown only while a template is edited:
   page, kept in its middle (Undo goes back).
 - **Fit to trim line**, an icon button (a small square in the corner of a large one, an arrow pointing out of it) right of the
   page size and orientation, centered on both rows, picks the smallest of the
-  page sizes offered (A5, A4, A3, A2, Letter, Legal, Tabloid, by area: Letter before A4)
-  that the trim line's box fits on, and the orientation it fits in (the trim line's own
-  when it fits in both). It is grayed out while the template has no trim line, or has
+  page sizes listed (**Page sizes** in [Preferences](#preferences)) that the trim line's box
+  fits on, by area; with both kinds listed, those of the system's paper first (A5, A4, A3, A2; Letter, Legal and Tabloid in the regions using Letter: the United
+  States, Canada, Mexico, the Philippines and some of Latin America), the others only when
+  none of those is large enough. The system's paper is the paper size of Windows' region
+  settings; on Linux, the paper locale (`LC_PAPER`, after `LC_ALL` and before `LANG`), set
+  apart from the language (U.S. English texts on A4); else the system's locale (an English
+  one without a region takes Letter),
+  and the orientation it fits in (the trim line's own when it fits in both). It is grayed out while the template has no trim line, or has
   one larger than every page offered (its tooltip says why: a custom size is left).
 - **Verified**: a checkbox, "Printed and checked on the controller", ticked once this
   version was printed and fits. Changing the version clears it, as a new version isn't
@@ -781,7 +899,8 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   less how far its straight edges lie inside its box (blur, a slight tilt). When two of
   them fit a shape about as well (a hole between an ellipse and a rectangle with fully
   rounded ends), or an ellipse is near round (width and height within 10 %: a circle
-  scanned a little out of round, a circle of their average diameter then offered too),
+  scanned a little out of round, a circle of their average diameter then offered too, in
+  place of a rectangle with fully rounded ends when the ellipse fits closer),
   the user chooses, one shape at a time (the trim line first, then the holes top to bottom
   and left to right), in a bar at the bottom of the canvas: "Which shape? 2 of 4", "A
   hole" or "The trim line", and its fits ("Ellipse 7.2 × 7.8 mm", "Circle Ø7.5 mm",
@@ -805,7 +924,7 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   field is left (10 typed on the way to 10.5 doesn't make it a circle), then becomes a
   circle with its Ø field.
   **Next** (Enter) goes to the next
-  choice, **Back** to the one before, and on the last **Add the shapes** adds them all.
+  choice, **Back** to the one before, and on the last **Finish** adds them all.
   **Skip** (Delete) leaves the shape out (a speck, a mark that is no hole) and goes on
   to the next in one step, or on the last adds the others: nothing is drawn for it and
   it isn't added, nor counted in its group's sizes. Coming back to it, the bar says it
@@ -1609,7 +1728,8 @@ look there, so `make run` finds the `plugins` folder of the repository.
 - **Installing plugins from a repository**: the manager's **Available** tab lists the
   plugins of one repository at a time, picked in its drop-down (the official one by
   default, else the first; its address in the tooltip) among those listed on its
-  **Repositories** tab (name, address, number of
+  **Repositories** tab (which says what a repository is, the address of its
+  `plugins.json` to add one, and to add only those you trust; name, address, number of
   plugins or why its list could not be read), a list of plugins on the web (a `plugins.json` file, format
   described in `src/render/effects/repository.rs`). The official one,
   [artwork-creator-plugins](https://github.com/bzhmaddog/artwork-creator-plugins), is
@@ -1981,7 +2101,7 @@ default:
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
 - Save As, Quit, Real size, the View panel's options, the template commands (Manage, New, Import,
-  Edit, Export, Delete, Open folder, Check) and the window itself have no key by default; you can give
+  Edit, Export, Delete, Open folder, Check), About, Guided tour and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
 - While you type in a text field, only the File commands work, and only with Ctrl or Alt
@@ -2008,7 +2128,7 @@ The default keys:
 | End comparing the edited template with its source | Esc, or End comparison |
 | Stop setting the reference's scale | Esc, or Select |
 | Scale the reference by the length typed in the scale label | Enter |
-| Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Add the shapes |
+| Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Finish |
 | Detect shapes: skip the shape asked about | Delete, or Skip |
 | Detect shapes: add nothing | Esc, or Cancel |
 | Detect shapes: move the shape asked about | Arrow keys (1 mm; 10 mm with Shift, 0.1 mm with Ctrl) |
