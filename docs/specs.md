@@ -1154,7 +1154,9 @@ group's `id` (the app always writes its fields in the order shown below):
   used as the trim line.
 - An older template draws each element in its own DXF file, named by `"dxf":
   "outline.dxf"` instead of `id`; it is still read, and saving it from the template editor
-  turns it into a `template.svg`. Its DXF files must share the same coordinates, as when
+  turns it into a `template.svg`. A DXF file must be in the template's folder: a `"dxf"`
+  name (an element's, or the top-level one) that is absolute, goes up with `..` or names a
+  drive or a network share is an error, and the file is never opened. Its DXF files must share the same coordinates, as when
   they are exported from one drawing. A trim line drawn as separate lines and arcs is joined
   automatically. `units` (`mm`, `cm` or `inch`) is used when DXF files don't declare their
   units (the SVG says its own).

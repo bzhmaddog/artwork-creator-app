@@ -727,6 +727,16 @@ impl TemplateFiles {
     }
 }
 
+/// The error of a `template.json` naming a DXF file outside its folder (an absolute path,
+/// `..` or, on Windows, a drive or network share), which is never opened.
+fn dxf_outside(folder: &Path, name: &str) -> String {
+    tr!(
+        "TEMPLATE_DXF_OUTSIDE_FOLDER",
+        path = folder.join(CONFIG_FILE).display(),
+        name = name
+    )
+}
+
 /// `name` as a relative path that stays in its folder (no `..`, no root), or `None`.
 pub fn normal_path(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
@@ -778,7 +788,13 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
                 folder.join(crate::template::svg::SVG_FILE),
                 Some(id.clone()),
             ),
-            (None, Some(dxf)) => (folder.join(dxf), None),
+            (None, Some(dxf)) => match normal_path(dxf) {
+                Some(rel) => (folder.join(rel), None),
+                None => {
+                    config_error.get_or_insert(dxf_outside(folder, dxf));
+                    continue;
+                }
+            },
             (None, None) => {
                 config_error.get_or_insert(tr!(
                     "TEMPLATE_ELEMENT_WITHOUT_DRAWING",
@@ -807,7 +823,13 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
     }
     if sources.is_empty() {
         let path = match &config.dxf {
-            Some(name) => folder.join(name),
+            Some(name) => match normal_path(name) {
+                Some(rel) => Some(folder.join(rel)),
+                None => {
+                    config_error.get_or_insert(dxf_outside(folder, name));
+                    None
+                }
+            },
             None => {
                 let mut dxfs: Vec<PathBuf> = std::fs::read_dir(folder)
                     .ok()?
@@ -818,16 +840,18 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
                     })
                     .collect();
                 dxfs.sort();
-                dxfs.into_iter().next()?
+                Some(dxfs.into_iter().next()?)
             }
         };
-        sources.push(ElementSource {
-            kind: ElementKind::Outline,
-            name: ElementKind::Outline.label().to_owned(),
-            path,
-            group: None,
-            color: None,
-        });
+        if let Some(path) = path {
+            sources.push(ElementSource {
+                kind: ElementKind::Outline,
+                name: ElementKind::Outline.label().to_owned(),
+                path,
+                group: None,
+                color: None,
+            });
+        }
     }
     let page = match config.page.as_ref().map(PageConfig::setup) {
         Some(Ok(setup)) => setup,
