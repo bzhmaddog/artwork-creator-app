@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod document;
 mod export;
 mod files;
@@ -73,6 +75,9 @@ fn main() -> eframe::Result {
     .init();
     // A project file can be passed on the command line (or by double-clicking an associated file).
     let project = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    // Before the window opens, for the desktop to find its icon.
+    #[cfg(target_os = "linux")]
+    desktop::integrate_appimage();
     // Plugins are loaded once, before any effect is used; Python ones not allowed yet
     // wait for the user's answer (asked in the window).
     render::effects::init(
