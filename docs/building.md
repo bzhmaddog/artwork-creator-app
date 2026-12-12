@@ -62,3 +62,12 @@ executable (with MinGW's `windres`; `WINDRES` names another one), and the app se
 `artwork-creator.desktop`: to list the app in the desktop's menus, copy the PNG to
 `~/.local/share/icons/` and the `.desktop` file to `~/.local/share/applications/`, with
 its `Exec` line set to where the executable is.
+
+On Wayland the window icon is not used: the desktop shows the icon of the `.desktop` file
+named after the window's app id (`artwork-creator`). The `.deb` installs one; the AppImage
+installs its own each time it starts (`src/desktop.rs`): `artwork-creator.desktop` in
+`~/.local/share/applications/`, its `Exec` line set to the AppImage, and the 256 px icon
+in `~/.local/share/icons/hicolor/256x256/apps/`. It doesn't when a package installed the
+app's `.desktop` file, nor over one it didn't write (one without its
+`X-ArtworkCreator-AppImage=true` line). To take the AppImage out of the menus, delete both
+files.
