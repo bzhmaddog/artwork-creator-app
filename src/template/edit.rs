@@ -4,7 +4,7 @@
 //! centered on the page its `template.json` asks for, as a project shows it; its settings
 //! are kept in the document (`Document::edited_template`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -304,16 +304,23 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         }
     }
     // The reference, at the bottom of the list. A file that can't be read leaves a
-    // crossed-out frame of its size.
+    // crossed-out frame of its size, and so does a name outside the template's folder,
+    // which is never opened.
     let mut reference = None;
     if let Some(r) = &config.reference {
         let id = doc.alloc_id();
-        let path = entry.folder.join(&r.file);
-        let mut l = crate::template::reference::layer(id, &path).unwrap_or_else(|_| {
+        let broken = |path: PathBuf| {
             let mut l = Layer::new(id, tr!("REFERENCE_LAYER_NAME", file = r.file), path);
             l.broken = true;
             l
-        });
+        };
+        let mut l = match template::normal_path(&r.file) {
+            Some(rel) => {
+                let path = entry.folder.join(rel);
+                crate::template::reference::layer(id, &path).unwrap_or_else(|_| broken(path))
+            }
+            None => broken(PathBuf::from(&r.file)),
+        };
         if l.broken {
             l.size_px = [1, 1];
         }
@@ -608,8 +615,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
         .chain(config.dxf.clone())
         .chain(old_reference);
     for f in old {
-        let p = Path::new(&f);
-        if p.components().count() == 1 {
+        if let Some(p) = template::normal_path(&f).filter(|p| p.components().count() == 1) {
             let _ = std::fs::remove_file(folder.join(p));
         }
     }
@@ -899,10 +905,11 @@ fn save_reference(
 /// file it was chosen from.
 pub fn use_saved_reference(doc: &mut Document, folder: &Path, config: &TemplateConfig) {
     if let Some(r) = &config.reference
+        && let Some(rel) = template::normal_path(&r.file)
         && let Some(l) = reference_mut(doc)
         && !l.broken
     {
-        l.source = folder.join(&r.file);
+        l.source = folder.join(rel);
     }
 }
 
@@ -2387,6 +2394,43 @@ pub(crate) mod tests {
         let saved = save(&again, &folder).unwrap().config;
         assert!(saved.reference.is_none());
         assert!(!folder.join("reference.svg").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_reference_outside_the_template_is_never_opened() {
+        let source = crate::template::tests::fixture();
+        let mut doc = open(&source, source.config.clone()).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "artwork-edit-reference-outside-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A real image beside the template, which it must not reach: on Windows, a
+        // network share named so would be connected to.
+        let file = dir.join("plan.svg");
+        std::fs::write(
+            &file,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm"><rect width="10" height="10"/></svg>"#,
+        )
+        .unwrap();
+        let folder = dir.join("template");
+        let layer = crate::template::reference::layer(doc.alloc_id(), &file).unwrap();
+        set_reference(&mut doc, layer);
+        let saved = save(&doc, &folder).unwrap().config;
+        let entry = crate::template::read_entry(&folder).unwrap();
+        for name in [file.display().to_string(), "../plan.svg".to_owned()] {
+            let mut config = entry.config.clone();
+            config.reference.as_mut().unwrap().file = name.clone();
+            let opened = open(&entry, config.clone()).unwrap();
+            let l = reference(&opened).expect("its frame");
+            assert!(l.broken && l.data.is_none(), "{name} was opened");
+            // Nor pointed at once saved.
+            let mut kept = doc.clone();
+            use_saved_reference(&mut kept, &folder, &config);
+            assert_eq!(reference(&kept).unwrap().source, file);
+        }
+        assert_eq!(saved.reference.unwrap().file, "reference.svg");
         std::fs::remove_dir_all(&dir).ok();
     }
 
