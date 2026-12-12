@@ -1039,7 +1039,9 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   the guess for one without), so the frame is the same whatever units it is read at; the frame has a margin of 0.1 % of its larger side.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
-  never do.
+  never do. A reference that `template.json` names outside the template's folder (as a
+  DXF name can't be, see [Template file format](#template-file-format)) is never opened: it shows
+  crossed out, as a file that can't be read does.
 
 
 ### DWG files
@@ -1154,7 +1156,10 @@ group's `id` (the app always writes its fields in the order shown below):
   used as the trim line.
 - An older template draws each element in its own DXF file, named by `"dxf":
   "outline.dxf"` instead of `id`; it is still read, and saving it from the template editor
-  turns it into a `template.svg`. Its DXF files must share the same coordinates, as when
+  turns it into a `template.svg`. A DXF file must be in the template's folder: a `"dxf"`
+  name (an element's, or the top-level one) that is absolute, goes up with `..`, names a
+  drive or a network share, holds a `:` or names a Windows device (`CON`, `NUL`, `COM1.dxf`
+  and the like, on every system) is an error, and the file is never opened. Its DXF files must share the same coordinates, as when
   they are exported from one drawing. A trim line drawn as separate lines and arcs is joined
   automatically. `units` (`mm`, `cm` or `inch`) is used when DXF files don't declare their
   units (the SVG says its own).

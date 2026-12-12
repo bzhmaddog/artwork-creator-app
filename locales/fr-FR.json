@@ -989,6 +989,7 @@
   "TEMPLATE_DIFFERS_TEXT": "Le gabarit installé {name} diffère de la copie avec laquelle ce projet a été fait, et qu'il garde.",
   "TEMPLATE_DIFFERS_TITLE": "Le gabarit installé a changé",
   "TEMPLATE_DOES_NOT_FIT": "Le gabarit ne tient pas sur cette page",
+  "TEMPLATE_DXF_OUTSIDE_FOLDER": "{path} : le fichier DXF \"{name}\" est hors du dossier du gabarit ; il n'est pas ouvert",
   "TEMPLATE_ELEMENT_WITHOUT_DRAWING": "{path} : un élément ne nomme ni son groupe dans template.svg (\"id\") ni un fichier DXF (\"dxf\") ; il est ignoré",
   "TEMPLATE_EXPORTED_TEXT": "{name} a été exporté dans {path}.",
   "TEMPLATE_EXPORTED_TITLE": "Gabarit exporté",

@@ -727,13 +727,52 @@ impl TemplateFiles {
     }
 }
 
-/// `name` as a relative path that stays in its folder (no `..`, no root), or `None`.
+/// The error of a `template.json` naming a DXF file outside its folder (an absolute path,
+/// `..` or, on Windows, a drive or network share), which is never opened.
+fn dxf_outside(folder: &Path, name: &str) -> String {
+    tr!(
+        "TEMPLATE_DXF_OUTSIDE_FOLDER",
+        path = folder.join(CONFIG_FILE).display(),
+        name = name
+    )
+}
+
+/// `name` as a relative path that stays in its folder (no `..`, no root), or `None`. On
+/// every system, names that Windows would not open as a file in the folder are refused
+/// too: a device (`CON`, `NUL`, `COM1.dxf`...) and a `:` (a drive, or a file's stream),
+/// so that a template behaves the same wherever it is opened.
 pub fn normal_path(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     (!name.is_empty()
-        && p.components()
-            .all(|c| matches!(c, std::path::Component::Normal(_))))
+        && p.components().all(|c| match c {
+            std::path::Component::Normal(part) => part
+                .to_str()
+                .is_some_and(|s| !s.contains(':') && !is_device(s)),
+            _ => false,
+        }))
     .then(|| p.to_path_buf())
+}
+
+/// Whether Windows takes the file name `part` for a device: `CON`, `PRN`, `AUX`, `NUL`,
+/// `COM0`–`COM9` and `LPT0`–`LPT9` (also with ¹, ² or ³), any case, with or without an
+/// extension and trailing spaces.
+fn is_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let Some(n) = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut chars = n.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('0'..='9' | '¹' | '²' | '³'), None)
+    )
 }
 
 /// Parses "#rrggbb" (the # is optional).
@@ -778,7 +817,13 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
                 folder.join(crate::template::svg::SVG_FILE),
                 Some(id.clone()),
             ),
-            (None, Some(dxf)) => (folder.join(dxf), None),
+            (None, Some(dxf)) => match normal_path(dxf) {
+                Some(rel) => (folder.join(rel), None),
+                None => {
+                    config_error.get_or_insert(dxf_outside(folder, dxf));
+                    continue;
+                }
+            },
             (None, None) => {
                 config_error.get_or_insert(tr!(
                     "TEMPLATE_ELEMENT_WITHOUT_DRAWING",
@@ -807,7 +852,13 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
     }
     if sources.is_empty() {
         let path = match &config.dxf {
-            Some(name) => folder.join(name),
+            Some(name) => match normal_path(name) {
+                Some(rel) => Some(folder.join(rel)),
+                None => {
+                    config_error.get_or_insert(dxf_outside(folder, name));
+                    None
+                }
+            },
             None => {
                 let mut dxfs: Vec<PathBuf> = std::fs::read_dir(folder)
                     .ok()?
@@ -818,16 +869,18 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
                     })
                     .collect();
                 dxfs.sort();
-                dxfs.into_iter().next()?
+                Some(dxfs.into_iter().next()?)
             }
         };
-        sources.push(ElementSource {
-            kind: ElementKind::Outline,
-            name: ElementKind::Outline.label().to_owned(),
-            path,
-            group: None,
-            color: None,
-        });
+        if let Some(path) = path {
+            sources.push(ElementSource {
+                kind: ElementKind::Outline,
+                name: ElementKind::Outline.label().to_owned(),
+                path,
+                group: None,
+                color: None,
+            });
+        }
     }
     let page = match config.page.as_ref().map(PageConfig::setup) {
         Some(Ok(setup)) => setup,
@@ -1398,6 +1451,22 @@ pub(crate) mod tests {
         let bad = TemplateFiles(vec![("../x".into(), std::sync::Arc::new(vec![]))]);
         assert!(bad.write_into(&folder).is_err());
         assert!(normal_path("a/../b").is_none() && normal_path("T16").is_some());
+        // Names Windows would open as a device or a stream, on every system.
+        for name in [
+            "CON",
+            "nul.dxf",
+            "a/COM1.dxf",
+            "Lpt9",
+            "AUX .dxf",
+            "COM¹.dxf",
+            "C:x.dxf",
+            "a.dxf:s",
+        ] {
+            assert!(normal_path(name).is_none(), "{name}");
+        }
+        for name in ["CONSOLE.dxf", "COM10.dxf", "a/com.dxf", "nullable.dxf"] {
+            assert!(normal_path(name).is_some(), "{name}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

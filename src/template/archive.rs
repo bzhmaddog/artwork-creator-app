@@ -529,6 +529,54 @@ mod tests {
     }
 
     #[test]
+    fn a_dxf_file_outside_the_template_is_never_opened() {
+        let dir = temp("template-import-dxf-outside");
+        // A real drawing beside the archive, which a template must not reach: on
+        // Windows, a network share named so would be connected to.
+        let outside = dir.join("outside.dxf");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/drawings/C16.dxf"
+            ),
+            &outside,
+        )
+        .unwrap();
+        let names = [
+            outside.display().to_string(),
+            "../../outside.dxf".to_owned(),
+        ];
+        let mut results = Vec::new();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><g id="o"><rect x="10" y="10" width="80" height="80"/></g></svg>"#;
+        for (i, name) in names.iter().enumerate() {
+            let element = serde_json::json!({
+                "name": "T", "version": "1.0",
+                "elements": [{"kind": "outline", "id": "o"}, {"kind": "holes", "dxf": name}]
+            });
+            let top = serde_json::json!({"name": "T", "version": "1.0", "dxf": name});
+            for (j, config) in [element, top].iter().enumerate() {
+                let zip = dir.join(format!("t{i}{j}.zip"));
+                let config = config.to_string();
+                zip_of(
+                    &zip,
+                    &[
+                        ("t/template.json", config.as_bytes()),
+                        ("t/template.svg", svg),
+                    ],
+                );
+                results.push((name.clone(), import(&zip)));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, r) in &results {
+            let Err(e) = r else {
+                panic!("{name} was imported")
+            };
+            assert!(e.contains(name.as_str()), "{e}");
+        }
+    }
+
+    #[test]
     fn what_macos_adds_and_folders_are_skipped_and_too_many_files_refused() {
         let dir = temp("template-import-skipped");
         let entry = provided();

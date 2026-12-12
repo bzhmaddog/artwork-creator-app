@@ -989,6 +989,7 @@
   "TEMPLATE_DIFFERS_TEXT": "The installed template {name} differs from the copy this project was made with, and keeps.",
   "TEMPLATE_DIFFERS_TITLE": "The installed template has changed",
   "TEMPLATE_DOES_NOT_FIT": "Template does not fit on this page",
+  "TEMPLATE_DXF_OUTSIDE_FOLDER": "{path}: the DXF file \"{name}\" is outside the template's folder; it is not opened",
   "TEMPLATE_ELEMENT_WITHOUT_DRAWING": "{path}: an element names neither its group in template.svg (\"id\") nor a DXF file (\"dxf\"); it is left out",
   "TEMPLATE_EXPORTED_TEXT": "{name} was exported to {path}.",
   "TEMPLATE_EXPORTED_TITLE": "Template exported",
