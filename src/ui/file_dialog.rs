@@ -618,7 +618,7 @@ mod tests {
     const IMAGES: &[Filter] = &[Filter::new("Images", &["png", "jpg"])];
     const FORMATS: &[Filter] = &[
         Filter::new("Archive", &["artwork"]),
-        Filter::new("Linked", &["json"]),
+        Filter::new("Zip", &["zip"]),
     ];
 
     fn save_request(default_name: &str) -> Request {
@@ -643,15 +643,15 @@ mod tests {
         assert_eq!(fb.filter, 0);
         // Switching type swaps the extension of the name.
         fb.set_filter(1);
-        assert_eq!(fb.file_name, "stick.json");
-        assert_eq!(fb.save_path(), dir.join("stick.json"));
+        assert_eq!(fb.file_name, "stick.zip");
+        assert_eq!(fb.save_path(), dir.join("stick.zip"));
         // A name typed without extension gets the selected type's.
         fb.file_name = "new one".into();
-        assert_eq!(fb.save_path(), dir.join("new one.json"));
+        assert_eq!(fb.save_path(), dir.join("new one.zip"));
         fb.set_filter(0);
         assert_eq!(fb.save_path(), dir.join("new one.artwork"));
         // The suggested name's extension picks the starting type.
-        fb.open(save_request("old.json"));
+        fb.open(save_request("old.zip"));
         assert_eq!(fb.filter, 1);
     }
 

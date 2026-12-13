@@ -189,11 +189,8 @@ pub fn import(path: &Path) -> Result<Imported, String> {
     });
     // Read and checked from a folder of its own, as installed templates are.
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let staging = std::env::temp_dir().join(format!(
-        "artwork-creator-import-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let staging = crate::files::scratch::dir()?
+        .join(format!("import-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     let folder = staging.join("template");
     let checked = (|| {
         files.write_into(&folder)?;

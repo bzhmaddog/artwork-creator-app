@@ -55,15 +55,13 @@ impl RecentFiles {
     }
 }
 
-/// Menu label of a project: its file name without the project extensions.
+/// Menu label of a project: its file name without the project extension.
 pub fn label(path: &Path) -> String {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    name.trim_end_matches(".json")
-        .trim_end_matches(".artwork")
-        .to_owned()
+    name.trim_end_matches(".artwork").to_owned()
 }
 
 #[cfg(test)]
@@ -94,34 +92,34 @@ mod tests {
     #[test]
     fn newest_first_without_duplicates_and_capped() {
         let mut r = RecentFiles::default();
-        r.add(Path::new("a.artwork.json"));
-        r.add(Path::new("b.artwork.json"));
-        r.add(Path::new("a.artwork.json"));
-        assert_eq!(r.paths(), [abs("a.artwork.json"), abs("b.artwork.json")]);
+        r.add(Path::new("a.artwork"));
+        r.add(Path::new("b.artwork"));
+        r.add(Path::new("a.artwork"));
+        assert_eq!(r.paths(), [abs("a.artwork"), abs("b.artwork")]);
         for i in 0..20 {
-            r.add(Path::new(&format!("p{i}.json")));
+            r.add(Path::new(&format!("p{i}.artwork")));
         }
         assert_eq!(r.paths().len(), MAX_RECENT);
-        assert_eq!(r.paths()[0], abs("p19.json"));
-        r.remove(Path::new("p19.json"));
-        assert_eq!(r.paths()[0], abs("p18.json"));
+        assert_eq!(r.paths()[0], abs("p19.artwork"));
+        r.remove(Path::new("p19.artwork"));
+        assert_eq!(r.paths()[0], abs("p18.artwork"));
     }
 
     #[test]
     fn kept_between_sessions() {
         let mut storage = MemoryStorage::default();
         let mut r = RecentFiles::default();
-        r.add(Path::new("old.json"));
-        r.add(Path::new("new.json"));
+        r.add(Path::new("old.artwork"));
+        r.add(Path::new("new.artwork"));
         r.save(&mut storage);
         let back = RecentFiles::load(Some(&storage));
-        assert_eq!(back.paths(), [abs("new.json"), abs("old.json")]);
+        assert_eq!(back.paths(), [abs("new.artwork"), abs("old.artwork")]);
         assert!(RecentFiles::load(None).paths().is_empty());
     }
 
     #[test]
-    fn labels_drop_project_extensions() {
-        assert_eq!(label(Path::new("/x/My stick.artwork.json")), "My stick");
-        assert_eq!(label(Path::new("test.json")), "test");
+    fn labels_drop_the_project_extension() {
+        assert_eq!(label(Path::new("/x/My stick.artwork")), "My stick");
+        assert_eq!(label(Path::new("test.artwork")), "test");
     }
 }

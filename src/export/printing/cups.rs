@@ -82,7 +82,9 @@ pub fn print(
     title: &str,
     progress: &Progress,
 ) -> Result<(), String> {
-    let dir = std::env::temp_dir().join(format!("artwork-print-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = crate::files::scratch::dir()?.join(format!("print-{n}"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let settings = ExportSettings {
         png: false,

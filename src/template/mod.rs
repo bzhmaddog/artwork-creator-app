@@ -663,6 +663,23 @@ impl TemplateFiles {
 
     /// The hash of the files' names and contents, the guides left out of `template.json`
     /// or not.
+    /// The SHA-256 of the files, their names and content, in hex: the folder [`Self::unpack`]
+    /// writes them into. Unlike [`Self::hash`]'s 64 bits, no two contents can be made to
+    /// share one, and so open the other's files.
+    fn content_key(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        let mut files: Vec<_> = self.0.iter().collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, data) in files {
+            h.update((name.len() as u64).to_le_bytes());
+            h.update(name.as_bytes());
+            h.update((data.len() as u64).to_le_bytes());
+            h.update(data.as_slice());
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     fn hash(&self, without_guides_too: bool) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
@@ -686,17 +703,17 @@ impl TemplateFiles {
         format!("{h:016x}")
     }
 
-    /// Writes the files into a folder named `id` of their own (under the system's
-    /// temporary folder, once for each content, guides included: copies that differ only
-    /// in their guides each open with their own) and returns it, to be read as an
-    /// installed template is.
+    /// Writes the files into a folder named `id` of their own (in the app's scratch
+    /// folder, see [`crate::files::scratch`], once for each content, guides included:
+    /// copies that differ only in their guides each open with their own) and returns it,
+    /// to be read as an installed template is.
     pub fn unpack(&self, id: &str) -> Result<PathBuf, String> {
         let id = normal_path(id)
             .filter(|p| p.components().count() == 1)
             .unwrap_or_else(|| PathBuf::from("template"));
-        let dir = std::env::temp_dir()
-            .join("artwork-creator-templates")
-            .join(self.hash(false))
+        let dir = crate::files::scratch::dir()?
+            .join("templates")
+            .join(self.content_key())
             .join(id);
         let done = dir.join(".complete");
         if done.is_file() {

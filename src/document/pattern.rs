@@ -42,12 +42,16 @@ impl Pattern {
     /// A pattern of the image file at `source`, its tile as wide as the image printed at
     /// `DEFAULT_DPI` with `units_per_mm` frame units per mm.
     pub fn open(source: PathBuf, units_per_mm: f32) -> Result<Self, String> {
+        // Read once, here: the pattern keeps the bytes (and projects and pastes with it),
+        // never reading its file again.
+        let data = std::fs::read(&source)
+            .map_err(|e| tr!("CANNOT_OPEN_FILE", path = source.display(), e = e))?;
         let mut p = Pattern {
             source,
             size: 1.0,
             angle_deg: 0.0,
             offset: [0.0; 2],
-            data: None,
+            data: Some(Arc::new(data)),
             tile: None,
         };
         p.load()?;
@@ -56,19 +60,11 @@ impl Pattern {
         Ok(p)
     }
 
-    /// Reads the tile from `data`, or else from the file at `source` (keeping its bytes
-    /// in `data`).
+    /// Reads the tile from `data`, the file's bytes read when it was picked and kept with
+    /// it (in projects, in pastes): never from the file at `source`.
     pub fn load(&mut self) -> Result<(), String> {
-        let data = match &self.data {
-            Some(d) => d.clone(),
-            None => {
-                let bytes = std::fs::read(&self.source)
-                    .map_err(|e| tr!("CANNOT_OPEN_FILE", path = self.source.display(), e = e))?;
-                let d = Arc::new(bytes);
-                self.data = Some(d.clone());
-                d
-            }
-        };
+        let data = (self.data.clone())
+            .ok_or_else(|| tr!("IMAGE_NOT_IN_PROJECT", path = self.source.display()))?;
         let img = image::load_from_memory(&data)
             .map_err(|e| tr!("CANNOT_OPEN_FILE", path = self.source.display(), e = e))?
             .to_rgba8();
@@ -147,4 +143,38 @@ pub fn tiles(bounds: Rect, w: u32, h: u32, transform: Transform) -> Option<[i64;
 /// Every pixel of the tile is opaque.
 pub fn opaque(tile: &Pixmap) -> bool {
     tile.data().as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_the_user_picks_is_read_from_wherever_it_is_a_linked_one_only_if_local() {
+        let dir = std::env::temp_dir().join(format!("artwork-pattern-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tile.png");
+        image::RgbaImage::from_pixel(30, 20, image::Rgba([10, 20, 30, 255]))
+            .save(&file)
+            .unwrap();
+        let opened = Pattern::open(file.clone(), 1.0);
+        let missing = Pattern::open(dir.join("missing.png"), 1.0);
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = opened.unwrap();
+        assert!(p.data.is_some());
+        assert_eq!(
+            p.tile.as_ref().map(|t| (t.width(), t.height())),
+            Some((30, 20))
+        );
+        assert!(missing.unwrap_err().contains("missing.png"));
+        // From a document, a network path is never opened.
+        let mut linked = Pattern {
+            source: PathBuf::from(r"\\attacker.example\share\tile.png"),
+            data: None,
+            tile: None,
+            ..p
+        };
+        assert!(linked.load().is_err());
+        assert!(linked.data.is_none() && linked.tile.is_none());
+    }
 }

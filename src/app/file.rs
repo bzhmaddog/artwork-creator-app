@@ -482,16 +482,7 @@ impl ArtworkApp {
     /// Writes the project to `path` and marks it as saved.
     pub(super) fn save_to(&mut self, path: PathBuf) {
         match project::save(&self.doc, &self.export_settings, &path) {
-            Ok(missing) => {
-                if !missing.is_empty() {
-                    let text = tr!("SAVED_WITH_MISSING_IMAGES", layers = missing.join("\n"));
-                    self.toasts.push(Toast::new(
-                        "saved_with_missing_images",
-                        Intent::Warning,
-                        tr!("IMAGES_MISSING_TITLE"),
-                        &text,
-                    ));
-                }
+            Ok(()) => {
                 self.recent.add(&path);
                 self.project_path = Some(path);
                 self.history.mark_saved(&self.doc);
@@ -509,12 +500,7 @@ impl ArtworkApp {
         self.project_path
             .as_deref()
             .and_then(Path::file_name)
-            .map(|n| {
-                n.to_string_lossy()
-                    .trim_end_matches(".json")
-                    .trim_end_matches(".artwork")
-                    .to_owned()
-            })
+            .map(|n| n.to_string_lossy().trim_end_matches(".artwork").to_owned())
             .unwrap_or_else(|| tr!("UNTITLED_PROJECT").into())
     }
 

@@ -84,17 +84,10 @@ impl ArtworkApp {
 
     /// [Self::decode_image], the texture's image at most `side` pixels on its longer side.
     fn decode_image_at(layer: &mut Layer, side: u32) -> Result<ColorImage, String> {
-        // The original bytes are kept, to be saved into project archives as they are.
-        let data = match &layer.data {
-            Some(data) => data.clone(),
-            None => {
-                let bytes = std::fs::read(&layer.source)
-                    .map_err(|e| tr!("CANNOT_OPEN_FILE", path = layer.source.display(), e = e))?;
-                let data = Arc::new(bytes);
-                layer.data = Some(data.clone());
-                data
-            }
-        };
+        // Its bytes, read when it was added and kept with it (in projects, in pastes):
+        // never read again from the file it came from, nor from a path a project names.
+        let data = (layer.data.clone())
+            .ok_or_else(|| tr!("IMAGE_NOT_IN_PROJECT", path = layer.source.display()))?;
         let img = image::load_from_memory(&data)
             .map_err(|e| tr!("CANNOT_OPEN_FILE", path = layer.source.display(), e = e))?
             .to_rgba8();
@@ -312,7 +305,18 @@ impl ArtworkApp {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| tr!("DEFAULT_IMAGE_LAYER_NAME").into());
+            // Read once, here: the layer keeps the bytes (and projects and pastes with
+            // it), never reading its file again.
+            let data = match std::fs::read(&path) {
+                Ok(data) => data,
+                Err(e) => {
+                    self.messages
+                        .push(tr!("CANNOT_OPEN_FILE", path = path.display(), e = e));
+                    continue;
+                }
+            };
             let mut layer = Layer::new(id, name, path);
+            layer.data = Some(Arc::new(data));
             match Self::load_image(ctx, &mut layer) {
                 Ok(()) => {
                     layer.fit_to(self.doc.page_center(), self.doc.page_mm(), false);

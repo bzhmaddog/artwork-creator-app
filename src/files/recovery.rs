@@ -103,7 +103,7 @@ impl Session {
     /// Writes `doc` as the copy of the project `info` describes: the archive, then its
     /// info, each replacing the last one whole.
     fn write(&self, doc: &Document, export: &ExportSettings, info: &Info) -> Result<(), String> {
-        project::save(doc, export, &self.copy_path())?;
+        project::save_copy(doc, export, &self.copy_path())?;
         let json = serde_json::to_string_pretty(info).map_err(|e| e.to_string())?;
         let tmp = self.dir.join(format!("{INFO}.tmp"));
         fs::write(&tmp, json)

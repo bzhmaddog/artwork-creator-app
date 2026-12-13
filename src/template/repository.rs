@@ -328,11 +328,7 @@ pub fn download(
 ) -> Result<super::archive::Imported, String> {
     let (data, path) = cached(&version.file)?;
     // Without a cache, read from a file of its own.
-    let temp = std::env::temp_dir().join(format!(
-        "artwork-creator-download-{}-{}",
-        std::process::id(),
-        version.file.sha256
-    ));
+    let temp = crate::files::scratch::dir()?.join(format!("download-{}", version.file.sha256));
     let path = match path {
         Some(path) => path,
         None => {

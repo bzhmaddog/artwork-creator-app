@@ -5,13 +5,103 @@
 //! turns Ctrl+V into a paste event carrying the clipboard's text, and sends none when it
 //! is empty. It also lets another window of the app paste the layers. Whatever is copied
 //! last, here or in another program, is what Ctrl+V pastes.
+//!
+//! As a project does, the clipboard's text holds the files its layers show (their images,
+//! pattern tiles and fonts, which the node's JSON leaves out): a paste never reads a file
+//! a layer names, which the text, written by any program, could make any path.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 
 use crate::document::{Document, Layer, Node};
 use crate::render::effects::{EffectInstance, scale_sizes};
 use crate::ui::layers;
 
-/// First line of the clipboard text, before the node's JSON.
-const HEADER: &str = "Artwork Creator layers 1\n";
+/// First line of the clipboard text, before its JSON ([`Copied`]).
+const HEADER: &str = "Artwork Creator layers 2\n";
+/// The first line of older apps' clipboard text, before the node's JSON alone: its
+/// layers are pasted without their files (shown missing).
+const HEADER_1: &str = "Artwork Creator layers 1\n";
+
+/// The clipboard text's JSON: the node and the files its layers show.
+#[derive(Serialize, Deserialize)]
+struct Copied {
+    node: Node,
+    /// For each place a file goes in the node (see [`for_each_file`]), in order: the
+    /// index of its file in `files`, or none.
+    #[serde(default)]
+    uses: Vec<Option<usize>>,
+    /// Each file once, in base64.
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+/// Where a layer keeps a file's bytes, if it has them.
+type File = Option<Arc<Vec<u8>>>;
+
+/// Calls `f` on each place a file the layers of `node` show is kept: a layer's image or
+/// font, its pattern tiles, its text's fallback fonts; always in the same order.
+fn for_each_file(node: &mut Node, f: &mut dyn FnMut(&mut File)) {
+    node.for_each_layer_mut(&mut |l| {
+        f(&mut l.data);
+        for p in l.patterns_mut() {
+            f(&mut p.data);
+        }
+        if let Some(t) = &mut l.text {
+            for fallback in &mut t.fallbacks {
+                f(&mut fallback.data);
+            }
+        }
+    });
+}
+
+/// The clipboard text for `node`, its files with it.
+fn to_text(node: &Node) -> Option<String> {
+    let mut node = node.clone();
+    let (mut uses, mut files) = (Vec::new(), Vec::new());
+    let mut seen: HashMap<*const Vec<u8>, usize> = HashMap::new();
+    for_each_file(&mut node, &mut |data| {
+        uses.push(data.as_ref().map(|d| {
+            *seen.entry(Arc::as_ptr(d)).or_insert_with(|| {
+                files.push(base64::engine::general_purpose::STANDARD.encode(d.as_slice()));
+                files.len() - 1
+            })
+        }));
+    });
+    let copied = Copied { node, uses, files };
+    Some(format!("{HEADER}{}", serde_json::to_string(&copied).ok()?))
+}
+
+/// The node a clipboard text holds, its files back in their places; `None` if the text
+/// holds none.
+fn from_text(text: &str) -> Option<Node> {
+    if let Some(json) = text.strip_prefix(HEADER_1) {
+        return serde_json::from_str(json).ok();
+    }
+    let Copied {
+        mut node,
+        uses,
+        files,
+    } = serde_json::from_str(text.strip_prefix(HEADER)?).ok()?;
+    let files: Vec<File> = (files.iter())
+        .map(|f| {
+            (base64::engine::general_purpose::STANDARD.decode(f))
+                .ok()
+                .map(Arc::new)
+        })
+        .collect();
+    let mut uses = uses.into_iter();
+    for_each_file(&mut node, &mut |data| {
+        *data = uses
+            .next()
+            .flatten()
+            .and_then(|i| files.get(i).cloned().flatten());
+    });
+    Some(node)
+}
 
 /// How far each copy is moved from the one before, in mm, as for Duplicate.
 const STEP_MM: f32 = 5.0;
@@ -46,7 +136,7 @@ struct CopiedEffects {
 pub struct Pasted {
     /// The pasted node, now selected.
     pub id: u64,
-    /// It came from another window of the app: its images still have to be loaded.
+    /// It came from another window of the app: its images still have to be decoded.
     pub foreign: bool,
 }
 
@@ -59,7 +149,7 @@ impl Clipboard {
     /// Copies the selected node. Returns the text to put on the system clipboard.
     pub fn copy(&mut self, doc: &Document, selected: Option<u64>) -> Option<String> {
         let node = doc.node(selected?)?.clone();
-        let text = format!("{HEADER}{}", serde_json::to_string(&node).ok()?);
+        let text = to_text(&node)?;
         *self = Self {
             node: Some(node),
             text: text.clone(),
@@ -94,7 +184,7 @@ impl Clipboard {
     ) -> Option<Pasted> {
         let foreign = text != self.text || self.node.is_none();
         let mut node = if foreign {
-            let node: Node = serde_json::from_str(text.strip_prefix(HEADER)?).ok()?;
+            let node = from_text(text)?;
             // Copied in another window: pasted where it was there, then a step further.
             if text != self.text {
                 *self = Self {
@@ -233,6 +323,88 @@ mod tests {
             layers: nodes,
             ..Document::default()
         }
+    }
+
+    #[test]
+    fn a_paste_in_another_window_brings_the_files_and_reads_none() {
+        let image = Arc::new(b"image bytes".to_vec());
+        let tile = Arc::new(b"tile bytes".to_vec());
+        let mut a = Layer::new(1, "a".into(), "/elsewhere/a.png".into());
+        a.data = Some(image.clone());
+        let mut b = Layer::new(2, "b".into(), "/elsewhere/a.png".into());
+        b.data = Some(image.clone());
+        b.shape = Some(Box::default());
+        b.shape.as_mut().unwrap().fill_pattern = Some(crate::document::pattern::Pattern {
+            source: "/elsewhere/tile.png".into(),
+            size: 1.0,
+            angle_deg: 0.0,
+            offset: [0.0; 2],
+            data: Some(tile.clone()),
+            tile: None,
+        });
+        let c = Layer::new(3, "c".into(), "/elsewhere/missing.png".into());
+        let group = Node::Group(Group {
+            id: 4,
+            name: "g".into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            clip: false,
+            blend: crate::document::BlendMode::Normal,
+            expanded: true,
+            children: vec![
+                Node::Layer(Box::new(a)),
+                Node::Layer(Box::new(b)),
+                Node::Layer(Box::new(c)),
+            ],
+            element: None,
+        });
+        let d = doc_with(vec![group]);
+        let text = Clipboard::default().copy(&d, Some(4)).unwrap();
+        assert!(text.starts_with(HEADER));
+        assert_eq!(
+            text.matches(&base64::engine::general_purpose::STANDARD.encode(&*image))
+                .count(),
+            1,
+            "a file used twice is copied once"
+        );
+        // Another window: its own clipboard, so the text is foreign.
+        let mut other = doc_with(vec![]);
+        let mut sel = None;
+        let pasted = Clipboard::default()
+            .paste(&mut other, &mut sel, &text)
+            .unwrap();
+        assert!(pasted.foreign);
+        let leaves = other.leaves();
+        let data = |i: usize| leaves[i].layer.data.as_deref().cloned();
+        assert_eq!(data(0).as_deref(), Some(&image[..]));
+        assert_eq!(data(1).as_deref(), Some(&image[..]));
+        let pattern = leaves[1]
+            .layer
+            .shape
+            .as_ref()
+            .unwrap()
+            .fill_pattern
+            .as_ref();
+        assert_eq!(pattern.unwrap().data.as_deref(), Some(&*tile));
+        assert!(data(2).is_none(), "none copied, none read");
+    }
+
+    #[test]
+    fn an_older_apps_paste_comes_without_files_and_broken_ones_are_left_out() {
+        let node = layer(1, 0.0);
+        let mut d = doc_with(vec![]);
+        let mut sel = None;
+        let old = format!("{HEADER_1}{}", serde_json::to_string(&node).unwrap());
+        Clipboard::default().paste(&mut d, &mut sel, &old).unwrap();
+        assert!(d.leaves()[0].layer.data.is_none());
+        // Uses pointing past the files, or files that aren't base64: no file.
+        let bad = format!(
+            "{HEADER}{}",
+            serde_json::json!({"node": node, "uses": [5], "files": ["not base64!"]})
+        );
+        Clipboard::default().paste(&mut d, &mut sel, &bad).unwrap();
+        assert!(d.leaves().iter().all(|l| l.layer.data.is_none()));
     }
 
     fn ids(nodes: &[Node]) -> Vec<u64> {

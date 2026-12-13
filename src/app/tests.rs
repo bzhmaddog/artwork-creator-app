@@ -113,6 +113,52 @@ fn dwg_files_are_offered_only_when_a_converter_is_installed() {
 }
 
 #[test]
+fn an_image_the_user_picks_is_added_and_one_that_cant_be_read_is_reported() {
+    let dir = std::env::temp_dir().join(format!("artwork-add-images-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("picked.png");
+    image::RgbaImage::from_pixel(20, 10, image::Rgba([0, 128, 255, 255]))
+        .save(&file)
+        .unwrap();
+    let mut app = ArtworkApp::for_tests();
+    let ctx = egui::Context::default();
+    app.add_images(&ctx, vec![file.clone(), dir.join("missing.png")]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let added: Vec<_> = app
+        .doc
+        .leaves()
+        .into_iter()
+        .map(|l| l.layer.name.clone())
+        .collect();
+    assert_eq!(added, ["picked"]);
+    let layer = app.doc.leaves()[0].layer;
+    assert!(layer.data.is_some() && layer.texture.is_some());
+    assert_eq!(app.messages.len(), 1);
+    assert!(
+        app.messages[0].contains("missing.png"),
+        "{:?}",
+        app.messages
+    );
+}
+
+#[test]
+fn an_image_is_never_read_from_the_path_a_layer_names() {
+    // As a project or a paste may name any file: only the bytes the layer holds count.
+    let dir = std::env::temp_dir().join(format!("artwork-named-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("image.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]))
+        .save(&file)
+        .unwrap();
+    let mut layer = Layer::new(1, "Image".to_owned(), file);
+    let ctx = egui::Context::default();
+    let loaded = ArtworkApp::load_image(&ctx, &mut layer);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(loaded.unwrap_err().contains("image.png"));
+    assert!(layer.data.is_none() && layer.texture.is_none());
+}
+
+#[test]
 fn an_image_layer_is_decoded_into_its_pixmaps_and_texture() {
     let dir = std::env::temp_dir().join(format!("artwork-load-image-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -120,7 +166,8 @@ fn an_image_layer_is_decoded_into_its_pixmaps_and_texture() {
     image::RgbaImage::from_pixel(40, 10, image::Rgba([0, 128, 255, 255]))
         .save(&file)
         .unwrap();
-    let mut layer = Layer::new(1, "Image".to_owned(), file);
+    let mut layer = Layer::new(1, "Image".to_owned(), file.clone());
+    layer.data = Some(Arc::new(std::fs::read(&file).unwrap()));
     layer.broken = true;
     let ctx = egui::Context::default();
     let loaded = ArtworkApp::load_image(&ctx, &mut layer);
@@ -141,7 +188,8 @@ fn a_reference_is_shown_with_all_its_pixels_and_sharp_zoomed_in() {
     image::RgbaImage::from_pixel(5000, 10, image::Rgba([0, 0, 0, 255]))
         .save(&file)
         .unwrap();
-    let mut layer = Layer::new(1, "Reference".to_owned(), file);
+    let mut layer = Layer::new(1, "Reference".to_owned(), file.clone());
+    layer.data = Some(Arc::new(std::fs::read(&file).unwrap()));
     let ctx = egui::Context::default();
     let input = egui::RawInput {
         max_texture_side: Some(8192),

@@ -299,7 +299,14 @@ title closes the window.
 - **File > Open Recent** lists the last 10 projects; a missing one says so.
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
   whether to save them (Save, Don't save or Cancel).
-- Saving a project whose image files are missing warns which layers can't be shown.
+- A project is self-contained: an image or pattern tile is read once, when it is added,
+  and the project holds it from then on. Nothing a project (or a paste) names is read from
+  disk, so a shared project can't make the app open a file of the computer it opens on, or
+  a network share. An image a project doesn't hold (one saved by an older app that linked
+  to it) is reported missing and drawn crossed out.
+- Saving fails, writing nothing, while a layer's image or pattern tile is missing: the
+  error names those layers, to add their images again or delete them. The autosave copy
+  is still written, with what the project has.
 - **Undo / redo** for every change to the project. Opening or closing a group in the layer
   list is no change: neither an undo step nor an unsaved change (Undo leaves groups as
   they are).
@@ -1220,7 +1227,9 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
   two windows of the app. A paste goes where a new layer would (below). Copies land 5 mm from the
   original, each one a step further. The first paste of a cut, or of a copy from another
   window, lands in place. Layers pasted into another project bring their color variables
-  along, unless that project gives the name to another variable.
+  along, unless that project gives the name to another variable. A copy carries the
+  images, pattern tiles and fonts of its layers, so a paste in another window reads no
+  file.
 - **Duplicate**: a copy whose name is taken is named "name copy", then "name copy (2)",
   and so on (the same for pastes).
 - **Group** puts the selection in a new group ("Group n"), or adds an empty group;
@@ -1281,9 +1290,10 @@ Shows the selected layer or group (or says to select one):
   fallback fonts, or the built-in emoji font; Properties list the fonts used ("Also
   from"). Characters no installed font has are named.
 - Fonts, fallback ones included, are saved inside `.artwork` projects (except those whose
-  license forbids embedding them), so a shared project looks the same elsewhere. A font
-  that is not installed and not in the project is shown with the built-in font, with a
-  warning.
+  license forbids embedding them), so a shared project looks the same elsewhere. Those
+  are saved by their family only, never by a path, and looked up where the project opens.
+  A font that is not installed and not in the project is shown with the built-in font,
+  with a warning.
 - A text can be linked to a text variable (see [Variables](#variables)).
 
 ### Typing on the canvas
