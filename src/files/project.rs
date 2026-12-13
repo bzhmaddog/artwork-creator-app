@@ -150,49 +150,96 @@ fn read_entry(zip: &mut ZipArchive<Cursor<Vec<u8>>>, name: &str) -> Result<Vec<u
     Ok(out)
 }
 
-/// Saves the project as an archive with all its images and fonts. Returns the names of
-/// layers whose image could not be included because it never loaded (missing file),
-/// and the files of pattern fills that never loaded; they keep their link to the file
-/// on disk. Text layers whose font isn't loaded, or
-/// whose license forbids embedding it, keep their link to the font file and will look
-/// for their font family where the project is opened. Writes to a temporary file first, so a failed save
-/// leaves an existing project untouched.
-pub fn save(doc: &Document, export: &ExportSettings, path: &Path) -> Result<Vec<String>, String> {
+/// Saves the project as an archive holding everything it shows: its images, pattern
+/// tiles and fonts, and its template's files. A project is self-contained: nothing in it
+/// is read from elsewhere. So saving fails, writing nothing, while a layer's image or a
+/// pattern's tile is missing (from a project saved by an older app that linked to it):
+/// the error names those layers. Fonts whose license forbids embedding them, and fonts
+/// not found here, are saved by their family only, looked up where the project opens.
+/// Writes to a temporary file first, so a failed save leaves an existing project
+/// untouched.
+pub fn save(doc: &Document, export: &ExportSettings, path: &Path) -> Result<(), String> {
+    let contents = contents(doc, export)?;
+    if !contents.missing.is_empty() {
+        return Err(tr!(
+            "PROJECT_NOT_SAVED_MISSING_IMAGES",
+            path = path.display(),
+            layers = contents.missing.join("\n")
+        ));
+    }
+    contents.write(path)
+}
+
+/// [`save`] for the autosave copy (see `files::recovery`): saved even with images
+/// missing, which it shows missing as the project did; the user's work comes first.
+pub fn save_copy(doc: &Document, export: &ExportSettings, path: &Path) -> Result<(), String> {
+    contents(doc, export)?.write(path)
+}
+
+/// What a project archive holds.
+struct Contents {
+    json: String,
+    images: Vec<(String, Arc<Vec<u8>>)>,
+    template: Vec<(String, Arc<Vec<u8>>)>,
+    /// The layers whose image or pattern tile is missing, by name.
+    missing: Vec<String>,
+}
+
+impl Contents {
+    fn write(&self, path: &Path) -> Result<(), String> {
+        write_safely(path, |tmp| {
+            write_archive(tmp, &self.json, &self.images, &self.template)
+        })
+    }
+}
+
+fn contents(doc: &Document, export: &ExportSettings) -> Result<Contents, String> {
     let mut doc = doc.clone();
     let mut images: Vec<(String, Arc<Vec<u8>>)> = Vec::new();
     let mut missing = Vec::new();
+    let add = |images: &mut Vec<(String, Arc<Vec<u8>>)>, data: &Arc<Vec<u8>>, name: String| {
+        if !images.iter().any(|(n, _)| *n == name) {
+            images.push((name.clone(), data.clone()));
+        }
+        PathBuf::from(name)
+    };
+    let pattern = |images: &mut Vec<_>, p: &mut crate::document::pattern::Pattern| {
+        let data = p.data.clone()?;
+        p.source = add(images, &data, entry_name(&data, &p.source, false));
+        Some(())
+    };
+    if let Some(p) = &mut doc.background_pattern
+        && pattern(&mut images, p).is_none()
+    {
+        missing.push(tr!("BACKGROUND_LAYER_NAME").to_owned());
+    }
     doc.for_each_layer_mut(|layer| {
         for f in fallbacks_to_save(layer) {
-            let Some(data) = &f.data else { continue };
-            let name = entry_name(data, &f.source, true);
-            if !images.iter().any(|(n, _)| *n == name) {
-                images.push((name.clone(), data.clone()));
-            }
-            f.source = PathBuf::from(name);
+            let Some(data) = f.data.clone() else { continue };
+            f.source = add(&mut images, &data, entry_name(&data, &f.source, true));
+        }
+        // Every tile saved, even after a missing one (the autosave copy saves the rest).
+        let tiles: Vec<_> = layer
+            .patterns_mut()
+            .map(|p| pattern(&mut images, p))
+            .collect();
+        if tiles.contains(&None) {
+            missing.push(layer.name.clone());
         }
         if !font_to_save(layer) {
             return;
         }
-        match &layer.data {
+        match layer.data.clone() {
             Some(data) => {
-                let name = entry_name(data, &layer.source, layer.text.is_some());
-                if !images.iter().any(|(n, _)| *n == name) {
-                    images.push((name.clone(), data.clone()));
+                let name = entry_name(&data, &layer.source, layer.text.is_some());
+                layer.source = add(&mut images, &data, name);
+            }
+            None => {
+                if !missing.contains(&layer.name) {
+                    missing.push(layer.name.clone());
                 }
-                layer.source = PathBuf::from(name);
             }
-            None => missing.push(layer.name.clone()),
         }
-    });
-    doc.for_each_pattern_mut(|p| match &p.data {
-        Some(data) => {
-            let name = entry_name(data, &p.source, false);
-            if !images.iter().any(|(n, _)| *n == name) {
-                images.push((name.clone(), data.clone()));
-            }
-            p.source = PathBuf::from(name);
-        }
-        None => missing.push(p.source.display().to_string()),
     });
     let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
     let json = with_export(&json, export)?;
@@ -202,8 +249,12 @@ pub fn save(doc: &Document, export: &ExportSettings, path: &Path) -> Result<Vec<
         .flat_map(|c| &c.files.0)
         .map(|(name, data)| (format!("{TEMPLATE_DIR}{name}"), data.clone()))
         .collect();
-    write_safely(path, |tmp| write_archive(tmp, &json, &images, &template))?;
-    Ok(missing)
+    Ok(Contents {
+        json,
+        images,
+        template,
+        missing,
+    })
 }
 
 /// Writes through a temporary file renamed over `path`, so a failed save leaves an
@@ -257,7 +308,7 @@ fn write_archive(
 
 /// False for a shape layer, which has no file, and for a text layer whose font file is
 /// not saved with the project: not loaded, the built-in font, or one whose license
-/// forbids embedding it. Its `source` is cleared unless it is a file on disk; the font
+/// forbids embedding it. Its `source` is cleared (no path to read in the project); the font
 /// is looked up by family where the project opens.
 fn font_to_save(layer: &mut Layer) -> bool {
     if layer.shape.is_some() {
@@ -270,15 +321,15 @@ fn font_to_save(layer: &mut Layer) -> bool {
         text.family != crate::document::text::BUILTIN_FAMILY
             && crate::document::text::embeddable(d, text.font_index)
     });
-    if !save && !layer.source.is_absolute() {
+    if !save {
         layer.source = PathBuf::new();
     }
     save
 }
 
 /// A text layer's fallback fonts whose file is saved with the project: loaded, not built
-/// in, and embeddable. The others have their `source` cleared unless it is a file on
-/// disk; they are looked up by family where the project opens.
+/// in, and embeddable. The others have their `source` cleared (no path to read in the
+/// project); they are looked up by family where the project opens.
 fn fallbacks_to_save(layer: &mut Layer) -> Vec<&mut crate::document::text::FallbackFont> {
     let Some(text) = &mut layer.text else {
         return Vec::new();
@@ -291,7 +342,7 @@ fn fallbacks_to_save(layer: &mut Layer) -> Vec<&mut crate::document::text::Fallb
                 .is_some_and(|d| crate::document::text::embeddable(d, f.index));
         if save {
             out.push(f);
-        } else if !f.source.is_absolute() {
+        } else {
             f.source = PathBuf::new();
         }
     }
@@ -353,8 +404,7 @@ mod tests {
         let want = l.shape.clone();
         doc.layers.push(Node::Layer(Box::new(l)));
         let path = dir.join("s.artwork");
-        let missing = save(&doc, &ExportSettings::default(), &path).unwrap();
-        assert!(missing.is_empty(), "nothing reported missing");
+        save(&doc, &ExportSettings::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let l = back.layer(1).unwrap();
         assert_eq!(l.shape, want);
@@ -384,8 +434,7 @@ mod tests {
         l.shape.as_mut().unwrap().fill_pattern = Some(pattern(30.0));
         doc.layers.push(Node::Layer(Box::new(l)));
         let path = dir.join("p.artwork");
-        let missing = save(&doc, &ExportSettings::default(), &path).unwrap();
-        assert!(missing.is_empty());
+        save(&doc, &ExportSettings::default(), &path).unwrap();
         let mut back = load(&path).unwrap().0;
         let mut found = Vec::new();
         back.for_each_pattern_mut(|p| {
@@ -428,12 +477,7 @@ mod tests {
         doc.layers.push(Node::Layer(Box::new(b)));
 
         let path = dir.join("t.artwork");
-        assert!(
-            save(&doc, &ExportSettings::default(), &path)
-                .unwrap()
-                .is_empty(),
-            "nothing reported missing"
-        );
+        save(&doc, &ExportSettings::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let a = back.layer(1).unwrap();
         assert_eq!(a.data.as_deref(), Some(hack.as_ref()), "font read back");
@@ -459,25 +503,77 @@ mod tests {
     }
 
     #[test]
+    fn a_project_missing_an_image_is_not_saved_but_its_autosave_copy_is() {
+        let dir = std::env::temp_dir().join(format!("artwork-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let red = Arc::new(png([255, 0, 0]));
+        let tile = |data: Option<&Arc<Vec<u8>>>| crate::document::pattern::Pattern {
+            source: "images/tile.png".into(),
+            size: 10.0,
+            angle_deg: 0.0,
+            offset: [0.0; 2],
+            data: data.cloned(),
+            tile: None,
+        };
+        let mut patterned = crate::document::shape::new_layer(
+            3,
+            crate::document::shape::ShapeKind::Rectangle,
+            [50.0, 50.0],
+        );
+        patterned.name = "patterned".into();
+        patterned.shape.as_mut().unwrap().fill_pattern = Some(tile(None));
+        let doc = Document {
+            layers: vec![
+                layer(1, "red", Some(&red)),
+                layer(2, "lost", None),
+                Node::Layer(Box::new(patterned)),
+            ],
+            background_pattern: Some(tile(None)),
+            next_id: 4,
+            ..Default::default()
+        };
+        let path = dir.join("p.artwork");
+        std::fs::write(&path, b"the project before").unwrap();
+        let error = save(&doc, &ExportSettings::default(), &path).unwrap_err();
+        for name in ["lost", "patterned", tr!("BACKGROUND_LAYER_NAME").as_ref()] {
+            assert!(error.contains(name), "{name} in {error}");
+        }
+        assert!(!error.contains("red"), "{error}");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"the project before",
+            "untouched"
+        );
+        assert!(!dir.join("p.artwork.tmp").exists());
+
+        // The autosave copy keeps the user's work: the rest saved, the missing named.
+        save_copy(&doc, &ExportSettings::default(), &path).unwrap();
+        let back = load(&path).unwrap().0;
+        assert_eq!(back.layer(1).unwrap().data.as_deref(), Some(&*red));
+        let lost = back.layer(2).unwrap();
+        assert!(lost.data.is_none());
+        assert_eq!(lost.source, Path::new("/elsewhere/lost.png"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn archive_holds_the_images_and_opens_on_its_own() {
         let dir = std::env::temp_dir().join(format!("artwork-archive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let red = Arc::new(png([255, 0, 0]));
         let blue = Arc::new(png([0, 0, 255]));
         let doc = Document {
-            // Two layers share the red image; one image is missing.
+            // Two layers share the red image.
             layers: vec![
                 layer(1, "red", Some(&red)),
                 layer(2, "red copy", Some(&red)),
                 layer(3, "blue", Some(&blue)),
-                layer(4, "lost", None),
             ],
-            next_id: 5,
+            next_id: 4,
             ..Default::default()
         };
         let path = dir.join("p.artwork");
-        let missing = save(&doc, &ExportSettings::default(), &path).unwrap();
-        assert_eq!(missing, ["lost"]);
+        save(&doc, &ExportSettings::default(), &path).unwrap();
         assert!(!dir.join("p.artwork.tmp").exists());
 
         let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
@@ -499,12 +595,7 @@ mod tests {
             "read once"
         );
         assert_eq!(data(3).as_deref(), Some(&*blue));
-        assert!(data(4).is_none());
-        assert_eq!(
-            back.layer(4).unwrap().source,
-            Path::new("/elsewhere/lost.png")
-        );
-        assert_eq!(back.next_id, 5);
+        assert_eq!(back.next_id, 4);
 
         // Saving again over the same file works too.
         save(&back, &ExportSettings::default(), &path).unwrap();

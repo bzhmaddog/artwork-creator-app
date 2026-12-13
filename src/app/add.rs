@@ -84,17 +84,10 @@ impl ArtworkApp {
 
     /// [Self::decode_image], the texture's image at most `side` pixels on its longer side.
     fn decode_image_at(layer: &mut Layer, side: u32) -> Result<ColorImage, String> {
-        // The original bytes are kept, to be saved into project archives as they are.
-        let data = match &layer.data {
-            Some(data) => data.clone(),
-            None => {
-                let bytes = std::fs::read(&layer.source)
-                    .map_err(|e| tr!("CANNOT_OPEN_FILE", path = layer.source.display(), e = e))?;
-                let data = Arc::new(bytes);
-                layer.data = Some(data.clone());
-                data
-            }
-        };
+        // Its bytes, read when it was added and kept with it (in projects, in pastes):
+        // never read again from the file it came from, nor from a path a project names.
+        let data = (layer.data.clone())
+            .ok_or_else(|| tr!("IMAGE_NOT_IN_PROJECT", path = layer.source.display()))?;
         let img = image::load_from_memory(&data)
             .map_err(|e| tr!("CANNOT_OPEN_FILE", path = layer.source.display(), e = e))?
             .to_rgba8();
@@ -312,7 +305,18 @@ impl ArtworkApp {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| tr!("DEFAULT_IMAGE_LAYER_NAME").into());
+            // Read once, here: the layer keeps the bytes (and projects and pastes with
+            // it), never reading its file again.
+            let data = match std::fs::read(&path) {
+                Ok(data) => data,
+                Err(e) => {
+                    self.messages
+                        .push(tr!("CANNOT_OPEN_FILE", path = path.display(), e = e));
+                    continue;
+                }
+            };
             let mut layer = Layer::new(id, name, path);
+            layer.data = Some(Arc::new(data));
             match Self::load_image(ctx, &mut layer) {
                 Ok(()) => {
                     layer.fit_to(self.doc.page_center(), self.doc.page_mm(), false);
@@ -591,9 +595,9 @@ impl ArtworkApp {
                 .is_some_and(|id| crate::document::clipboard::takes_effects(&self.doc, id))
     }
 
-    /// Pastes the layers the system clipboard's `text` holds, if it holds any. Layers
-    /// copied in another window come without their images, which are loaded here.
-    pub(super) fn paste(&mut self, ctx: &egui::Context, text: &str) {
+    /// Pastes the layers copied in this window, if the system clipboard's `text` is still
+    /// their marker.
+    pub(super) fn paste(&mut self, text: &str) {
         let before = self.selected;
         let Some(pasted) = self
             .clipboard
@@ -617,26 +621,5 @@ impl ArtworkApp {
             crate::template::edit::settle(&mut self.doc, pasted.id);
         }
         self.dirty = true;
-        if !pasted.foreign {
-            return;
-        }
-        let mut missing = Vec::new();
-        if let Some(node) = self.doc.node_mut(pasted.id) {
-            node.for_each_layer_mut(&mut |layer| {
-                if !layer.is_drawn() && Self::load_image(ctx, layer).is_err() {
-                    layer.broken = true;
-                    missing.push(layer.source.display().to_string());
-                }
-                for p in layer.patterns_mut() {
-                    if p.tile.is_none() && p.load().is_err() {
-                        missing.push(p.source.display().to_string());
-                    }
-                }
-            });
-        }
-        if !missing.is_empty() {
-            self.messages
-                .push(tr!("IMAGES_NOT_LOADED", files = missing.join("\n")));
-        }
     }
 }

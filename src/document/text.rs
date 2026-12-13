@@ -756,15 +756,9 @@ fn ensure_font(layer: &mut Layer, fonts: &FontLibrary) {
     let Some(text) = &layer.text else { return };
     let pending = std::mem::take(&mut layer.text_state.font_pending);
     if !pending {
+        // A font not saved with the project is looked up by its family, never read
+        // from a path the project names.
         if layer.data.is_some() || layer.broken {
-            return;
-        }
-        // A linked project points to the font file it was made with.
-        if layer.source.is_absolute()
-            && let Ok(bytes) = std::fs::read(&layer.source)
-            && FontRef::from_index(&bytes, text.font_index).is_ok()
-        {
-            layer.data = Some(Arc::new(bytes));
             return;
         }
     }
@@ -803,15 +797,10 @@ fn ensure_fallbacks(layer: &mut Layer, fonts: &FontLibrary) {
     };
     let (bold, italic) = (text.bold, text.italic);
     let mut list = text.fallbacks.clone();
-    // Load the ones not loaded: from their file on disk, or else the family installed
-    // here.
+    // Load the ones not loaded: the family installed here (never from a path the
+    // project names).
     for f in list.iter_mut().filter(|f| f.data.is_none()) {
-        if f.source.is_absolute()
-            && let Ok(bytes) = std::fs::read(&f.source)
-            && FontRef::from_index(&bytes, f.index).is_ok()
-        {
-            f.data = Some(Arc::new(bytes));
-        } else if let Some(found) = fonts.find(&f.family, bold, italic) {
+        if let Some(found) = fonts.find(&f.family, bold, italic) {
             f.data = Some(found.data);
             f.index = found.index;
             f.source = found.path.unwrap_or_default();
@@ -2076,6 +2065,31 @@ mod tests {
         set_size_pt(&mut layer, 48.0);
         assert!((size_pt(&layer) - 48.0).abs() < 1e-3);
         assert!((em_to_mm(&layer, 1.0) - pt_to_mm(48.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_font_file_a_project_names_is_never_read_its_family_is_looked_up() {
+        let dir = std::env::temp_dir().join(format!("artwork-named-font-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("font.ttf");
+        std::fs::write(&file, epaint_default_fonts::UBUNTU_LIGHT).unwrap();
+        let fonts = FontLibrary::builtin_only();
+        let mut named = new_layer(1, "Hi", "No Such Family".into(), [0.0, 0.0]);
+        named.source = file.clone();
+        named.text.as_mut().unwrap().fallbacks = vec![FallbackFont {
+            family: "No Such Fallback".into(),
+            source: file.clone(),
+            ..Default::default()
+        }];
+        ensure_font(&mut named, &fonts);
+        ensure_fallbacks(&mut named, &fonts);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(named.broken && named.data.is_none(), "not read: missing");
+        // Its family installed: that font.
+        let mut installed = new_layer(2, "Hi", BUILTIN_FAMILY.into(), [0.0, 0.0]);
+        installed.source = PathBuf::from("/elsewhere/font.ttf");
+        ensure_font(&mut installed, &fonts);
+        assert!(!installed.broken && installed.data.is_some());
     }
 
     #[test]

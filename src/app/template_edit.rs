@@ -17,9 +17,10 @@ pub(super) enum AfterSave {
 pub(super) fn saved_fingerprint(entry: &TemplateEntry, doc: &Document) -> Option<String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir()
-        .join("artwork-creator-version-check")
-        .join(format!("{}-{n}", std::process::id()))
+    let dir = crate::files::scratch::dir()
+        .ok()?
+        .join("version-check")
+        .join(n.to_string())
         .join(&entry.id);
     let fingerprint = (|| {
         template::TemplateFiles::read(entry)

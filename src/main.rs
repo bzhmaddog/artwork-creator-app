@@ -114,6 +114,7 @@ fn main() -> eframe::Result {
             log::error!("cannot restart: {e}");
         }
     }
+    files::scratch::remove();
     result
 }
 
