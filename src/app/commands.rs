@@ -298,7 +298,7 @@ impl ArtworkApp {
         });
         for (edit, text) in edits {
             match text {
-                Some(text) => self.paste(ctx, &text),
+                Some(text) => self.paste(&text),
                 None => self.edit(ctx, edit),
             }
         }

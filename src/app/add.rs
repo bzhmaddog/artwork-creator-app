@@ -595,9 +595,9 @@ impl ArtworkApp {
                 .is_some_and(|id| crate::document::clipboard::takes_effects(&self.doc, id))
     }
 
-    /// Pastes the layers the system clipboard's `text` holds, if it holds any. Layers
-    /// copied in another window come without their images, which are loaded here.
-    pub(super) fn paste(&mut self, ctx: &egui::Context, text: &str) {
+    /// Pastes the layers copied in this window, if the system clipboard's `text` is still
+    /// their marker.
+    pub(super) fn paste(&mut self, text: &str) {
         let before = self.selected;
         let Some(pasted) = self
             .clipboard
@@ -621,26 +621,5 @@ impl ArtworkApp {
             crate::template::edit::settle(&mut self.doc, pasted.id);
         }
         self.dirty = true;
-        if !pasted.foreign {
-            return;
-        }
-        let mut missing = Vec::new();
-        if let Some(node) = self.doc.node_mut(pasted.id) {
-            node.for_each_layer_mut(&mut |layer| {
-                if !layer.is_drawn() && Self::load_image(ctx, layer).is_err() {
-                    layer.broken = true;
-                    missing.push(layer.source.display().to_string());
-                }
-                for p in layer.patterns_mut() {
-                    if p.tile.is_none() && p.load().is_err() {
-                        missing.push(p.source.display().to_string());
-                    }
-                }
-            });
-        }
-        if !missing.is_empty() {
-            self.messages
-                .push(tr!("IMAGES_NOT_LOADED", files = missing.join("\n")));
-        }
     }
 }

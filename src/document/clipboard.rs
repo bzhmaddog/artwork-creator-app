@@ -1,106 +1,29 @@
 //! Cut, copy and paste of layers and groups, and of effects from one layer to others.
 //!
-//! The copied node is kept here, and also put on the system clipboard as JSON after a
-//! first line that says what it is. The system clipboard has to hold something: egui
-//! turns Ctrl+V into a paste event carrying the clipboard's text, and sends none when it
-//! is empty. It also lets another window of the app paste the layers. Whatever is copied
-//! last, here or in another program, is what Ctrl+V pastes.
+//! The copied node, its loaded images, pattern tiles and fonts with it, is kept here; the
+//! system clipboard gets only a short marker for it. The system clipboard has to hold
+//! something: egui turns Ctrl+V into a paste event carrying the clipboard's text, and
+//! sends none when it is empty. Whatever is copied last, here or in another program, is
+//! what Ctrl+V pastes: a paste adds the node only when the clipboard still holds this
+//! window's marker.
 //!
-//! As a project does, the clipboard's text holds the files its layers show (their images,
-//! pattern tiles and fonts, which the node's JSON leaves out): a paste never reads a file
-//! a layer names, which the text, written by any program, could make any path.
+//! Layers don't go from one window of the app to another: the marker holds nothing to
+//! paste, so a paste never reads a file a layer names, nor a text another program wrote.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
-use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::document::{Document, Layer, Node};
 use crate::render::effects::{EffectInstance, scale_sizes};
 use crate::ui::layers;
 
-/// First line of the clipboard text, before its JSON ([`Copied`]).
-const HEADER: &str = "Artwork Creator layers 2\n";
-/// The first line of older apps' clipboard text, before the node's JSON alone: its
-/// layers are pasted without their files (shown missing).
-const HEADER_1: &str = "Artwork Creator layers 1\n";
+/// First line of the clipboard text, before what tells this copy from others.
+const HEADER: &str = "Artwork Creator layers 3\n";
 
-/// The clipboard text's JSON: the node and the files its layers show.
-#[derive(Serialize, Deserialize)]
-struct Copied {
-    node: Node,
-    /// For each place a file goes in the node (see [`for_each_file`]), in order: the
-    /// index of its file in `files`, or none.
-    #[serde(default)]
-    uses: Vec<Option<usize>>,
-    /// Each file once, in base64.
-    #[serde(default)]
-    files: Vec<String>,
-}
-
-/// Where a layer keeps a file's bytes, if it has them.
-type File = Option<Arc<Vec<u8>>>;
-
-/// Calls `f` on each place a file the layers of `node` show is kept: a layer's image or
-/// font, its pattern tiles, its text's fallback fonts; always in the same order.
-fn for_each_file(node: &mut Node, f: &mut dyn FnMut(&mut File)) {
-    node.for_each_layer_mut(&mut |l| {
-        f(&mut l.data);
-        for p in l.patterns_mut() {
-            f(&mut p.data);
-        }
-        if let Some(t) = &mut l.text {
-            for fallback in &mut t.fallbacks {
-                f(&mut fallback.data);
-            }
-        }
-    });
-}
-
-/// The clipboard text for `node`, its files with it.
-fn to_text(node: &Node) -> Option<String> {
-    let mut node = node.clone();
-    let (mut uses, mut files) = (Vec::new(), Vec::new());
-    let mut seen: HashMap<*const Vec<u8>, usize> = HashMap::new();
-    for_each_file(&mut node, &mut |data| {
-        uses.push(data.as_ref().map(|d| {
-            *seen.entry(Arc::as_ptr(d)).or_insert_with(|| {
-                files.push(base64::engine::general_purpose::STANDARD.encode(d.as_slice()));
-                files.len() - 1
-            })
-        }));
-    });
-    let copied = Copied { node, uses, files };
-    Some(format!("{HEADER}{}", serde_json::to_string(&copied).ok()?))
-}
-
-/// The node a clipboard text holds, its files back in their places; `None` if the text
-/// holds none.
-fn from_text(text: &str) -> Option<Node> {
-    if let Some(json) = text.strip_prefix(HEADER_1) {
-        return serde_json::from_str(json).ok();
-    }
-    let Copied {
-        mut node,
-        uses,
-        files,
-    } = serde_json::from_str(text.strip_prefix(HEADER)?).ok()?;
-    let files: Vec<File> = (files.iter())
-        .map(|f| {
-            (base64::engine::general_purpose::STANDARD.decode(f))
-                .ok()
-                .map(Arc::new)
-        })
-        .collect();
-    let mut uses = uses.into_iter();
-    for_each_file(&mut node, &mut |data| {
-        *data = uses
-            .next()
-            .flatten()
-            .and_then(|i| files.get(i).cloned().flatten());
-    });
-    Some(node)
+/// A new clipboard text, unlike any other copy's, in this window or another one.
+fn marker() -> String {
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let n = COPIES.fetch_add(1, Ordering::Relaxed);
+    format!("{HEADER}{}-{n}", std::process::id())
 }
 
 /// How far each copy is moved from the one before, in mm, as for Duplicate.
@@ -109,15 +32,15 @@ const STEP_MM: f32 = 5.0;
 /// The layer or group last cut or copied.
 #[derive(Default)]
 pub struct Clipboard {
-    /// The node as copied, with its loaded images, while `text` is on the clipboard.
+    /// The node as copied, with its loaded images.
     node: Option<Node>,
-    /// What was put on the system clipboard, or the last pasted text from elsewhere.
+    /// The marker put on the system clipboard for `node`.
     text: String,
     /// The id the node had where it was copied from.
     source: Option<u64>,
     /// Pastes of `text` so far; each one lands a step further away.
     pastes: u32,
-    /// The first paste goes where the node was: it was cut, or comes from elsewhere.
+    /// The first paste goes where the node was: it was cut.
     in_place: bool,
     /// The effects last copied, apart from the layers: copying a layer keeps them.
     effects: Option<CopiedEffects>,
@@ -136,8 +59,6 @@ struct CopiedEffects {
 pub struct Pasted {
     /// The pasted node, now selected.
     pub id: u64,
-    /// It came from another window of the app: its images still have to be decoded.
-    pub foreign: bool,
 }
 
 impl Clipboard {
@@ -149,7 +70,7 @@ impl Clipboard {
     /// Copies the selected node. Returns the text to put on the system clipboard.
     pub fn copy(&mut self, doc: &Document, selected: Option<u64>) -> Option<String> {
         let node = doc.node(selected?)?.clone();
-        let text = to_text(&node)?;
+        let text = marker();
         *self = Self {
             node: Some(node),
             text: text.clone(),
@@ -174,32 +95,19 @@ impl Clipboard {
         Some(text)
     }
 
-    /// Pastes the layers `text` (the system clipboard's) holds: above the selection, or
-    /// at the top of a selected group, then selects them. `None` if the text holds none.
+    /// Pastes the layers copied here, if `text` (the system clipboard's) is still their
+    /// marker: above the selection, or at the top of a selected group, then selects them.
+    /// `None` for any other text, layers copied in another window included.
     pub fn paste(
         &mut self,
         doc: &mut Document,
         selected: &mut Option<u64>,
         text: &str,
     ) -> Option<Pasted> {
-        let foreign = text != self.text || self.node.is_none();
-        let mut node = if foreign {
-            let node = from_text(text)?;
-            // Copied in another window: pasted where it was there, then a step further.
-            if text != self.text {
-                *self = Self {
-                    node: None,
-                    text: text.to_owned(),
-                    source: None,
-                    pastes: 0,
-                    in_place: true,
-                    effects: self.effects.take(),
-                };
-            }
-            node
-        } else {
-            self.node.clone()?
-        };
+        if text != self.text {
+            return None;
+        }
+        let mut node = self.node.clone()?;
         let steps = self.pastes + u32::from(!self.in_place);
         self.pastes += 1;
         let d = STEP_MM * steps as f32;
@@ -222,8 +130,6 @@ impl Clipboard {
         // not have.
         crate::document::colors::adopt_links(&mut doc.variables, &mut node);
         crate::document::text_links::adopt_links(&mut doc.variables, &mut node);
-        // From an older app: in the current form of its effects and generators.
-        node.for_each_layer_mut(&mut crate::document::migrate_layer);
         // Over the copied group itself, the copy goes next to it rather than inside.
         let path = match selected.filter(|&s| Some(s) == self.source) {
             Some(s) => doc.path_of(s).map(|mut p| {
@@ -236,7 +142,7 @@ impl Clipboard {
         let id = node.id();
         doc.insert(&path, node);
         *selected = Some(id);
-        Some(Pasted { id, foreign })
+        Some(Pasted { id })
     }
 
     /// Effects were copied, so Paste effects can be enabled.
@@ -326,85 +232,24 @@ mod tests {
     }
 
     #[test]
-    fn a_paste_in_another_window_brings_the_files_and_reads_none() {
-        let image = Arc::new(b"image bytes".to_vec());
-        let tile = Arc::new(b"tile bytes".to_vec());
-        let mut a = Layer::new(1, "a".into(), "/elsewhere/a.png".into());
-        a.data = Some(image.clone());
-        let mut b = Layer::new(2, "b".into(), "/elsewhere/a.png".into());
-        b.data = Some(image.clone());
-        b.shape = Some(Box::default());
-        b.shape.as_mut().unwrap().fill_pattern = Some(crate::document::pattern::Pattern {
-            source: "/elsewhere/tile.png".into(),
-            size: 1.0,
-            angle_deg: 0.0,
-            offset: [0.0; 2],
-            data: Some(tile.clone()),
-            tile: None,
-        });
-        let c = Layer::new(3, "c".into(), "/elsewhere/missing.png".into());
-        let group = Node::Group(Group {
-            id: 4,
-            name: "g".into(),
-            visible: true,
-            locked: false,
-            opacity: 1.0,
-            clip: false,
-            blend: crate::document::BlendMode::Normal,
-            expanded: true,
-            children: vec![
-                Node::Layer(Box::new(a)),
-                Node::Layer(Box::new(b)),
-                Node::Layer(Box::new(c)),
-            ],
-            element: None,
-        });
-        let d = doc_with(vec![group]);
-        let text = Clipboard::default().copy(&d, Some(4)).unwrap();
+    fn a_copy_keeps_its_images_and_puts_only_a_marker_on_the_clipboard() {
+        let image = std::sync::Arc::new(vec![7u8; 100_000]);
+        let mut l = Layer::new(1, "a".into(), "a.png".into());
+        l.data = Some(image.clone());
+        let mut d = doc_with(vec![Node::Layer(Box::new(l))]);
+        let mut clip = Clipboard::default();
+        let text = clip.copy(&d, Some(1)).unwrap();
         assert!(text.starts_with(HEADER));
-        assert_eq!(
-            text.matches(&base64::engine::general_purpose::STANDARD.encode(&*image))
-                .count(),
-            1,
-            "a file used twice is copied once"
-        );
-        // Another window: its own clipboard, so the text is foreign.
-        let mut other = doc_with(vec![]);
+        assert!(text.len() < 100, "{}", text.len());
         let mut sel = None;
-        let pasted = Clipboard::default()
-            .paste(&mut other, &mut sel, &text)
-            .unwrap();
-        assert!(pasted.foreign);
-        let leaves = other.leaves();
-        let data = |i: usize| leaves[i].layer.data.as_deref().cloned();
-        assert_eq!(data(0).as_deref(), Some(&image[..]));
-        assert_eq!(data(1).as_deref(), Some(&image[..]));
-        let pattern = leaves[1]
-            .layer
-            .shape
-            .as_ref()
-            .unwrap()
-            .fill_pattern
-            .as_ref();
-        assert_eq!(pattern.unwrap().data.as_deref(), Some(&*tile));
-        assert!(data(2).is_none(), "none copied, none read");
-    }
-
-    #[test]
-    fn an_older_apps_paste_comes_without_files_and_broken_ones_are_left_out() {
-        let node = layer(1, 0.0);
-        let mut d = doc_with(vec![]);
-        let mut sel = None;
-        let old = format!("{HEADER_1}{}", serde_json::to_string(&node).unwrap());
-        Clipboard::default().paste(&mut d, &mut sel, &old).unwrap();
-        assert!(d.leaves()[0].layer.data.is_none());
-        // Uses pointing past the files, or files that aren't base64: no file.
-        let bad = format!(
-            "{HEADER}{}",
-            serde_json::json!({"node": node, "uses": [5], "files": ["not base64!"]})
+        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
+        let data = d.layer(p.id).unwrap().data.as_ref().unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(data, &image),
+            "the same bytes, not a copy"
         );
-        Clipboard::default().paste(&mut d, &mut sel, &bad).unwrap();
-        assert!(d.leaves().iter().all(|l| l.layer.data.is_none()));
+        // Each copy has its own marker.
+        assert_ne!(clip.copy(&d, Some(1)).unwrap(), text);
     }
 
     fn ids(nodes: &[Node]) -> Vec<u64> {
@@ -423,7 +268,6 @@ mod tests {
         assert!(text.starts_with(HEADER));
         let mut sel = Some(1);
         let p = clip.paste(&mut d, &mut sel, &text).unwrap();
-        assert!(!p.foreign);
         assert_eq!((p.id, sel), (100, Some(100)));
         assert_eq!(ids(&d.layers), [1, 100, 2], "just above the selection");
         assert_eq!(x(&d, 100), 15.0);
@@ -601,53 +445,30 @@ mod tests {
         let mut sel = Some(1);
         assert!(clip.paste(&mut d, &mut sel, "some text").is_none());
         assert!(
-            clip.paste(&mut d, &mut sel, &format!("{HEADER}not json"))
+            clip.paste(&mut d, &mut sel, &format!("{HEADER}not ours"))
                 .is_none()
         );
+        // An older app's layers, with their JSON.
+        let old = format!(
+            "Artwork Creator layers 1\n{}",
+            serde_json::to_string(&layer(5, 0.0)).unwrap()
+        );
+        assert!(clip.paste(&mut d, &mut sel, &old).is_none());
         assert_eq!(ids(&d.layers), [1]);
     }
 
     #[test]
-    fn pastes_layers_copied_in_another_window() {
+    fn layers_copied_in_another_window_paste_nothing() {
         let other = doc_with(vec![layer(7, 30.0)]);
         let text = Clipboard::default().copy(&other, Some(7)).unwrap();
         let mut d = doc_with(vec![layer(1, 0.0)]);
         let mut clip = Clipboard::default();
         let mut sel = None;
-        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
-        assert!(p.foreign);
-        assert_eq!(ids(&d.layers), [1, 100], "on top without a selection");
-        assert_eq!(x(&d, 100), 30.0, "in place first");
-        clip.paste(&mut d, &mut sel, &text).unwrap();
-        assert_eq!(x(&d, 101), 35.0);
-    }
-
-    #[test]
-    fn former_built_in_generators_pasted_from_an_older_app_name_their_plugin() {
-        let mut shape = Layer::new(7, "shape".into(), "".into());
-        let s = crate::document::Shape {
-            fill_generator: Some(crate::render::effects::EffectInstance {
-                effect: "builtin.noise".into(),
-                enabled: true,
-                params: Default::default(),
-                links: Default::default(),
-                plugin: None,
-                name: None,
-                with_stroke: false,
-            }),
-            ..Default::default()
-        };
-        shape.shape = Some(Box::new(s));
-        let other = doc_with(vec![Node::Layer(Box::new(shape))]);
-        let text = Clipboard::default().copy(&other, Some(7)).unwrap();
-        let mut d = doc_with(vec![]);
-        let mut sel = None;
-        Clipboard::default().paste(&mut d, &mut sel, &text).unwrap();
-        let g = (d.layer(100).unwrap().shape.as_ref())
-            .and_then(|s| s.fill_generator.as_ref())
-            .unwrap();
-        assert_eq!(g.plugin.as_ref().unwrap().id, "noise");
-        assert!(g.effect.ends_with("/noise.noise"), "{}", g.effect);
+        assert!(clip.paste(&mut d, &mut sel, &text).is_none());
+        // Nor the layers copied here before, once another window has copied.
+        clip.copy(&d, Some(1)).unwrap();
+        assert!(clip.paste(&mut d, &mut sel, &text).is_none());
+        assert_eq!(ids(&d.layers), [1]);
     }
 
     #[test]
@@ -683,15 +504,14 @@ mod tests {
         let followed = |d: &Document, id| d.layer(id).unwrap().text.as_ref().unwrap().path.shape;
         assert_eq!(followed(&d, 102), 101, "follows the pasted shape");
 
-        // Alone, a text keeps following its shape here, and drops one missing elsewhere.
+        // Alone, a text keeps following its shape here, and drops one missing in another
+        // project.
         let text = clip.copy(&d, Some(3)).unwrap();
         let mut sel = Some(3);
         let p = clip.paste(&mut d, &mut sel, &text).unwrap();
         assert_eq!(followed(&d, p.id), 2);
         let mut elsewhere = doc_with(Vec::new());
-        let p = Clipboard::default()
-            .paste(&mut elsewhere, &mut None, &text)
-            .unwrap();
+        let p = clip.paste(&mut elsewhere, &mut None, &text).unwrap();
         assert_eq!(followed(&elsewhere, p.id), 0);
     }
 }

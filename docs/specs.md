@@ -1223,13 +1223,14 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 
 ### Operations
 
-- **Cut, Copy, Paste** layers and groups, within a project, into another one, or between
-  two windows of the app. A paste goes where a new layer would (below). Copies land 5 mm from the
-  original, each one a step further. The first paste of a cut, or of a copy from another
-  window, lands in place. Layers pasted into another project bring their color variables
-  along, unless that project gives the name to another variable. A copy carries the
-  images, pattern tiles and fonts of its layers, so a paste in another window reads no
-  file.
+- **Cut, Copy, Paste** layers and groups, within a project or into another one opened in
+  the same window; not between two windows of the app. A paste goes where a new layer
+  would (below). Copies land 5 mm from the original, each one a step further. The first
+  paste of a cut lands in place. Layers pasted into another project bring their color
+  variables along, unless that project gives the name to another variable. The copied
+  layers stay in the window, their images, pattern tiles and fonts with them: the system
+  clipboard gets only a short marker, so a paste reads no file and no text, and pastes
+  nothing once something else has been copied.
 - **Duplicate**: a copy whose name is taken is named "name copy", then "name copy (2)",
   and so on (the same for pastes).
 - **Group** puts the selection in a new group ("Group n"), or adds an empty group;
