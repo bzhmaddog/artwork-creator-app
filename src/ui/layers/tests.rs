@@ -27,6 +27,18 @@ fn doc_with(nodes: Vec<Node>) -> Document {
     }
 }
 
+/// Puts node `id` in a new group in its place, as group `doc.next_id`, and selects it.
+fn wrap(d: &mut Document, sel: &mut Option<u64>) {
+    let (path, node) = d.remove(sel.unwrap()).unwrap();
+    let id = d.alloc_id();
+    let Node::Group(mut g) = group_of(id, "Group 1", vec![node]) else {
+        unreachable!()
+    };
+    g.clip = std::mem::take(g.children[0].clip_mut());
+    d.insert(&path, Node::Group(g));
+    *sel = Some(id);
+}
+
 /// Drives the real panel with synthetic pointer input.
 struct Harness {
     ctx: egui::Context,
@@ -1024,7 +1036,7 @@ fn selected_row_is_highlighted_across_its_width() {
 #[test]
 fn panel_click_selects_and_drag_drops_into_group() {
     let mut d = doc_with(vec![named(1, "alpha"), named(2, "beta")]);
-    group(&mut d, &mut Some(2)); // alpha 100[beta]
+    wrap(&mut d, &mut Some(2)); // alpha 100[beta]
     let mut h = Harness::new(d);
 
     let g = h.label("Group 1");
@@ -1185,12 +1197,39 @@ fn panel_eye_toggles_visibility() {
 }
 
 #[test]
+fn new_group_goes_at_the_root_unless_a_group_is_selected() {
+    let mut d = doc_with(vec![layer(1), group_of(50, "g", vec![layer(2)])]);
+    // A selected layer, even one in a group, stays where it is.
+    for start in [None, Some(1), Some(2)] {
+        let mut sel = start;
+        assert!(group(&mut d, &mut sel));
+        let id = sel.unwrap();
+        assert_eq!(
+            d.layers.last().map(Node::id),
+            Some(id),
+            "at the top of the list"
+        );
+        assert!(d.node(id).unwrap().as_group().unwrap().children.is_empty());
+    }
+    assert_eq!(shape(&d.layers), "1 50[2] 100[] 101[] 102[]");
+    // A collapsed group is opened, so that the new group shows.
+    if let Some(Node::Group(g)) = d.node_mut(50) {
+        g.expanded = false;
+    }
+    let mut sel = Some(50);
+    assert!(group(&mut d, &mut sel));
+    assert_eq!(shape(&d.layers), "1 50[2 103[]] 100[] 101[] 102[]");
+    assert!(d.node(50).unwrap().as_group().unwrap().expanded);
+    assert_eq!(sel, Some(103));
+    assert_eq!(d.node(103).unwrap().as_group().unwrap().name, "Group 5");
+}
+
+#[test]
 fn group_and_ungroup() {
     let mut d = doc_with(vec![layer(1), layer(2)]);
     let mut sel = Some(1);
-    assert!(group(&mut d, &mut sel));
+    wrap(&mut d, &mut sel);
     assert_eq!(shape(&d.layers), "100[1] 2");
-    assert_eq!(sel, Some(100));
     if let Some(Node::Group(g)) = d.node_mut(100) {
         g.opacity = 0.5;
         g.visible = false;
@@ -1363,7 +1402,7 @@ fn group_panel_preview() {
     });
     {
         let mut sel = Some(2);
-        group(&mut doc.borrow_mut(), &mut sel);
+        wrap(&mut doc.borrow_mut(), &mut sel);
     }
     crate::ui::preview::render(&path, vec2(320.0, 300.0), |ui| {
         let (mut doc, mut state) = (doc.borrow_mut(), state.borrow_mut());
@@ -1395,11 +1434,11 @@ fn clip_toggles_only_with_a_layer_below() {
 }
 
 #[test]
-fn grouping_keeps_clipping_to_the_layer_below() {
+fn ungrouping_keeps_clipping_to_the_layer_below() {
     let mut d = doc_with(vec![layer(1), layer(2)]);
     *d.node_mut(2).unwrap().clip_mut() = true;
     let mut sel = Some(2);
-    assert!(group(&mut d, &mut sel));
+    wrap(&mut d, &mut sel);
     assert_eq!(shape(&d.layers), "1 100[2]");
     assert!(d.node(100).unwrap().clip(), "the group is clipped");
     assert!(!d.node(2).unwrap().clip(), "its layer no longer is");
@@ -1410,7 +1449,7 @@ fn grouping_keeps_clipping_to_the_layer_below() {
 #[test]
 fn steps_enter_and_leave_groups() {
     let mut d = doc_with(vec![layer(1), layer(2)]);
-    group(&mut d, &mut Some(2)); // 1 100[2]
+    wrap(&mut d, &mut Some(2)); // 1 100[2]
     assert!(move_step(&mut d, 1, true));
     assert_eq!(shape(&d.layers), "100[1 2]");
     assert!(move_step(&mut d, 1, true));
@@ -1425,7 +1464,7 @@ fn steps_enter_and_leave_groups() {
 #[test]
 fn drag_and_drop_moves() {
     let mut d = doc_with(vec![layer(1), layer(2), layer(3)]);
-    group(&mut d, &mut Some(3)); // 1 2 100[3]
+    wrap(&mut d, &mut Some(3)); // 1 2 100[3]
     assert!(drop_node(&mut d, 1, DropTarget::Into(100)));
     assert_eq!(shape(&d.layers), "2 100[3 1]");
     assert!(drop_node(&mut d, 2, DropTarget::Above(3)));
@@ -1434,7 +1473,7 @@ fn drag_and_drop_moves() {
     assert_eq!(shape(&d.layers), "1 100[3 2]");
     // A group cannot go inside itself.
     let mut sel = Some(100);
-    group(&mut d, &mut sel); // 1 101[100[3 2]]
+    wrap(&mut d, &mut sel); // 1 101[100[3 2]]
     assert!(!drop_node(&mut d, 101, DropTarget::Into(100)));
     assert_eq!(shape(&d.layers), "1 101[100[3 2]]");
 }
@@ -1468,7 +1507,7 @@ fn copies_are_numbered_after_the_original() {
 fn duplicate_group_gets_fresh_ids_and_delete_selects_neighbor() {
     let mut d = doc_with(vec![layer(1), layer(2)]);
     let mut sel = Some(2);
-    group(&mut d, &mut sel); // 1 100[2]
+    wrap(&mut d, &mut sel); // 1 100[2]
     assert!(duplicate(&mut d, &mut sel));
     assert_eq!(shape(&d.layers), "1 100[2] 101[102]");
     assert_eq!(sel, Some(101));
@@ -1508,7 +1547,7 @@ fn align_uses_drawn_bounds_and_moves_groups_as_a_block() {
 
     // A group keeps its members' spacing.
     let mut d = doc_with(vec![sized(1, [50.0, 50.0]), sized(2, [100.0, 80.0])]);
-    group(&mut d, &mut Some(1));
+    wrap(&mut d, &mut Some(1));
     let g = d.layers.iter().find_map(|n| n.as_group()).unwrap().id;
     // Group holds layer 1 only; put 2 in as well.
     drop_node(&mut d, 2, DropTarget::Into(g));
@@ -1527,7 +1566,7 @@ fn align_uses_drawn_bounds_and_moves_groups_as_a_block() {
 #[test]
 fn nudge_moves_unlocked_group_members() {
     let mut d = doc_with(vec![layer(1), layer(2)]);
-    group(&mut d, &mut Some(1));
+    wrap(&mut d, &mut Some(1));
     drop_node(&mut d, 2, DropTarget::Into(100));
     d.layer_mut(2).unwrap().locked = true;
     assert!(nudge(&mut d, Some(100), [1.0, 0.0]));
@@ -1542,7 +1581,7 @@ fn nudge_moves_unlocked_group_members() {
 #[test]
 fn step_selection_follows_the_rows() {
     let mut d = doc_with(vec![layer(1), layer(2), layer(3)]);
-    group(&mut d, &mut Some(2));
+    wrap(&mut d, &mut Some(2));
     drop_node(&mut d, 1, DropTarget::Into(100));
     // Rows, top first: 3, the group, 2, 1.
     let mut sel = None;
@@ -1567,7 +1606,7 @@ fn step_selection_follows_the_rows() {
 fn linked_axes_of_layer_and_group() {
     use crate::document::variables::Field;
     let mut d = doc_with(vec![layer(1), layer(2)]);
-    group(&mut d, &mut Some(1));
+    wrap(&mut d, &mut Some(1));
     drop_node(&mut d, 2, DropTarget::Into(100));
     assert_eq!(linked_axes(&d, Some(100)), [false, false]);
     d.layer_mut(2)

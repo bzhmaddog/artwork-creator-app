@@ -1233,8 +1233,8 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
   nothing once something else has been copied.
 - **Duplicate**: a copy whose name is taken is named "name copy", then "name copy (2)",
   and so on (the same for pastes).
-- **Group** puts the selection in a new group ("Group n"), or adds an empty group;
-  **Ungroup** takes its layers out.
+- **New group** adds an empty group ("Group n") at the top of the selected group, or at
+  the top of the list when no group is selected; **Ungroup** takes its layers out.
 - **Delete** removes the selection.
 - **Hide**: a hidden layer is neither shown nor printed.
 - **Lock**: a locked layer does not move or change on the canvas, but a click selects it
@@ -1608,8 +1608,7 @@ opacity and effects included.
   group; a bent arrow before their thumbnail marks them.
 - Hiding the base hides them too; at the bottom of a list, with nothing below, the setting
   does nothing.
-- Grouping a clipped layer clips the new group instead, and ungrouping a clipped group
-  clips its layers.
+- Ungrouping a clipped group clips its layers.
 - In PDF and SVG exports, layers clipped to a text or shape layer are clipped by its
   outline as vectors when that is what its pixels show (no effects, opaque); otherwise the
   base and its clipped layers are exported as one image.
@@ -2164,7 +2163,7 @@ The default keys:
 | Copy / Paste effects | Ctrl+Alt+C / Ctrl+Alt+V |
 | Duplicate | Ctrl+D |
 | Rename the selected layer or group in the list | F2, or double-click its name |
-| Group / Ungroup | Ctrl+G / Ctrl+Shift+G |
+| New group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
