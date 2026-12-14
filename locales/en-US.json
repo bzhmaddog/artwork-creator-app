@@ -922,6 +922,8 @@
   "SNAP_TO_EDGES_HINT": "While a layer or shape is moved or resized, its edges and center snap to the page's edges and center, and to the template's trim line: its edges, center, straight sides and bleed line. Hold Alt to drag freely.",
   "SNAP_TO_GUIDES": "Snap to guides",
   "SNAP_TO_GUIDES_HINT": "While a layer or shape is moved or resized, its edges and center snap to the guides; a dragged guide snaps to the edges and centers of layers and shapes, the page and the trim line. Hold Alt to drag freely.",
+  "SNAP_TO_ITEMS": "Snap to other items",
+  "SNAP_TO_ITEMS_HINT": "While a layer or group is moved or resized, its edges and center snap to the edges and centers of the other visible layers and groups. A dashed line shows the item it lined up with. Hold Alt to drag freely.",
   "SPRAY_DENSITY_HINT": "How thick the spray is",
   "START_EXPORT": "Export…",
   "START_PRINT": "Print…",

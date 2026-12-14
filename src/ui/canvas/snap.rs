@@ -26,6 +26,74 @@ pub(super) fn snap_points(layer: &Layer) -> Vec<P2> {
     points
 }
 
+/// A box in page mm: its top-left and bottom-right corners.
+pub(super) type Bounds = (P2, P2);
+
+/// The boxes that a drag of the `dragged` layers snaps to: each other visible layer's,
+/// and each visible group's as a whole, except a group holding a dragged layer. A text
+/// following a dragged layer moves with it, so it counts as dragged. Never the
+/// template's reference, nor a background, which stays on the trim line (snapped to
+/// with its own switch).
+pub(super) fn item_boxes(doc: &Document, dragged: &[u64]) -> Vec<Bounds> {
+    let leaves: Vec<_> = doc
+        .leaves()
+        .into_iter()
+        .filter(|l| l.visible && !crate::template::edit::is_reference(doc, l.layer.id))
+        .filter(|l| !crate::document::background::is_fixed(l.layer))
+        .collect();
+    let moves = |layer: &Layer| {
+        dragged.contains(&layer.id)
+            || crate::document::text::followed_shape(layer).is_some_and(|s| dragged.contains(&s))
+    };
+    let union = |a: Option<Bounds>, b: Bounds| match a {
+        None => b,
+        Some((lo, hi)) => (
+            [lo[0].min(b.0[0]), lo[1].min(b.0[1])],
+            [hi[0].max(b.1[0]), hi[1].max(b.1[1])],
+        ),
+    };
+    let mut boxes = Vec::new();
+    // Each group, by its path, with its box so far.
+    let mut groups: Vec<(&[usize], Option<Bounds>)> = Vec::new();
+    for leaf in &leaves {
+        let Some(b) = layers::layers_bounds(doc, &[leaf.layer.id]) else {
+            continue;
+        };
+        if !moves(leaf.layer) {
+            boxes.push(b);
+        }
+        for n in 1..leaf.path.len() {
+            let path = &leaf.path[..n];
+            match groups.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, g)) => *g = Some(union(*g, b)),
+                None => groups.push((path, Some(b))),
+            }
+        }
+    }
+    let holds_dragged = |path: &[usize]| {
+        leaves
+            .iter()
+            .any(|l| moves(l.layer) && l.path.starts_with(path))
+    };
+    boxes.extend(
+        groups
+            .into_iter()
+            .filter(|(path, _)| !holds_dragged(path))
+            .filter_map(|(_, b)| b),
+    );
+    boxes
+}
+
+/// The line shown when a drag snaps to another item: at `at` on axis `a` (0: a vertical
+/// line at x, 1: a horizontal one at y), spanning the `dragged` box and the `item` along
+/// the other axis. Its ends, in page mm.
+pub(super) fn item_line(a: usize, at: f32, dragged: Bounds, item: Bounds) -> [P2; 2] {
+    let o = 1 - a;
+    let (from, to) = (dragged.0[o].min(item.0[o]), dragged.1[o].max(item.1[o]));
+    let point = |along: f32| if a == 0 { [at, along] } else { [along, at] };
+    [point(from), point(to)]
+}
+
 /// The anchor nearest to any of `points`, if within `reach` (mm): the offset that moves
 /// that point onto it, and the anchor.
 pub(crate) fn nearest_snap(anchors: &[P2], points: &[P2], reach: f32) -> Option<(P2, P2)> {

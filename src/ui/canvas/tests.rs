@@ -2083,6 +2083,239 @@ fn moving_and_resizing_snap_edges_to_the_outline() {
     assert!(close(hi[0], 180.0), "{hi:?}");
 }
 
+/// A 40 x 40 mm image layer centered at `c`.
+fn square_at(id: u64, c: P2) -> Node {
+    let mut l = Layer::new(id, format!("l{id}"), "x.png".into());
+    l.size_px = [40, 40];
+    l.transform.center = c;
+    Node::Layer(Box::new(l))
+}
+
+/// A group of `children`, shown or hidden.
+fn group_of(id: u64, visible: bool, children: Vec<Node>) -> Node {
+    Node::Group(crate::document::Group {
+        id,
+        name: format!("g{id}"),
+        visible,
+        locked: false,
+        opacity: 1.0,
+        clip: false,
+        blend: crate::document::BlendMode::Normal,
+        expanded: true,
+        children,
+        element: None,
+    })
+}
+
+/// `snap_doc()`'s layer 1 (x 50..150, y 75..125) and 40 x 40 layers 2, 3... centered at
+/// `centers`. The page's lines, x 0, 148.5, 297 and y 0, 105, 210, stay out of reach.
+fn items_doc(centers: &[P2]) -> Document {
+    let mut doc = snap_doc();
+    for (i, &c) in centers.iter().enumerate() {
+        doc.layers.push(square_at(i as u64 + 2, c));
+    }
+    doc
+}
+
+fn center_of(doc: &Document, id: u64) -> P2 {
+    doc.layer(id).unwrap().transform.center
+}
+
+fn near(a: P2, b: P2) -> bool {
+    (a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05
+}
+
+#[test]
+fn moving_snaps_edges_and_centers_to_other_items() {
+    let none = egui::Modifiers::NONE;
+    // The item: x 210..250, y 5..45.
+    for (to, expected) in [
+        // The right edge (208.5) onto the item's left (210).
+        ([158.5, 100.0], [160.0, 100.0]),
+        // The center (231.5) onto the item's center (230).
+        ([231.5, 100.0], [230.0, 100.0]),
+        // The top (46.5) onto the item's bottom (45).
+        ([110.0, 71.5], [110.0, 70.0]),
+    ] {
+        let mut doc = items_doc(&[[230.0, 25.0]]);
+        canvas_drag_in(&mut doc, [100.0, 100.0], to, none, &[]);
+        let c = center_of(&doc, 1);
+        assert!(near(c, expected), "to {to:?}: {c:?}");
+    }
+}
+
+#[test]
+fn a_group_is_snapped_to_as_a_whole() {
+    // Layers 2 (x 170..210) and 3 (x 250..290) in a group: its middle, 230, is no
+    // member's line.
+    let mut doc = snap_doc();
+    doc.layers.push(group_of(
+        10,
+        true,
+        vec![square_at(2, [190.0, 25.0]), square_at(3, [270.0, 185.0])],
+    ));
+    canvas_drag_in(
+        &mut doc,
+        [100.0, 100.0],
+        [231.5, 100.0],
+        egui::Modifiers::NONE,
+        &[],
+    );
+    let c = center_of(&doc, 1);
+    assert!(near(c, [230.0, 100.0]), "{c:?}");
+}
+
+#[test]
+fn dragged_layers_and_their_groups_are_not_items() {
+    // Layers 1 and 2 in one group, whose box is y 5..125. Layer 1 dragged alone ends
+    // with its bottom 1.5 from the group's: no snap. Nor to where it started (x 60..160
+    // is 10 from its starting edges, but its y 73.5..123.5 is 1.5 from them).
+    let mut doc = snap_doc();
+    let one = doc.layers.remove(0);
+    doc.layers
+        .push(group_of(10, true, vec![one, square_at(2, [230.0, 25.0])]));
+    canvas_drag_in(
+        &mut doc,
+        [100.0, 100.0],
+        [110.0, 98.5],
+        egui::Modifiers::NONE,
+        &[],
+    );
+    let c = center_of(&doc, 1);
+    assert!(near(c, [110.0, 98.5]), "{c:?}");
+}
+
+#[test]
+fn hidden_items_are_not_snapped_to() {
+    let mut hidden = items_doc(&[[230.0, 25.0]]);
+    if let Node::Layer(l) = &mut hidden.layers[1] {
+        l.visible = false;
+    }
+    let mut in_hidden_group = snap_doc();
+    in_hidden_group
+        .layers
+        .push(group_of(10, false, vec![square_at(2, [230.0, 25.0])]));
+    for mut doc in [hidden, in_hidden_group] {
+        canvas_drag_in(
+            &mut doc,
+            [100.0, 100.0],
+            [158.5, 100.0],
+            egui::Modifiers::NONE,
+            &[],
+        );
+        let c = center_of(&doc, 1);
+        assert!(near(c, [158.5, 100.0]), "{c:?}");
+    }
+}
+
+#[test]
+fn item_snapping_is_off_with_its_switch_or_alt() {
+    let mut doc = items_doc(&[[230.0, 25.0]]);
+    let mut c = Canvas::new(&mut doc);
+    c.state.snap_to_items = false;
+    let (from, to) = (c.screen([100.0, 100.0]), c.screen([158.5, 100.0]));
+    c.drag(&mut doc, from, to);
+    let at = center_of(&doc, 1);
+    assert!((at[0] - 158.5).abs() < 0.05, "switch off: {at:?}");
+
+    let mut doc = items_doc(&[[230.0, 25.0]]);
+    canvas_drag_in(
+        &mut doc,
+        [100.0, 100.0],
+        [158.5, 100.0],
+        egui::Modifiers::ALT,
+        &[],
+    );
+    let at = center_of(&doc, 1);
+    assert!((at[0] - 158.5).abs() < 0.05, "alt: {at:?}");
+}
+
+#[test]
+fn resizing_and_stretching_snap_to_other_items() {
+    let close = |a: f32, b: f32| (a - b).abs() < 0.05;
+    let none = egui::Modifiers::NONE;
+    // The item's left is at 210. The bottom-right corner (150, 125), scaled about the
+    // center (100, 100), ends at x 208.5 and lands on it.
+    let mut doc = items_doc(&[[230.0, 25.0]]);
+    canvas_drag_in(&mut doc, [150.0, 125.0], [208.5, 154.25], none, &[]);
+    let (_, hi) = layers::layers_bounds(&doc, &[1]).unwrap();
+    assert!(close(hi[0], 210.0), "scaled: {hi:?}");
+    // The right edge stretched to 208.5 lands on it, the left edge staying.
+    let mut doc = items_doc(&[[230.0, 25.0]]);
+    canvas_drag_in(&mut doc, [150.0, 100.0], [208.5, 100.0], none, &[]);
+    let (lo, hi) = layers::layers_bounds(&doc, &[1]).unwrap();
+    assert!(
+        close(lo[0], 50.0) && close(hi[0], 210.0),
+        "stretched: {lo:?} {hi:?}"
+    );
+}
+
+#[test]
+fn texts_following_a_dragged_layer_and_backgrounds_are_not_items() {
+    use crate::document::{shape, text};
+    let mut doc = snap_doc();
+    // A text following layer 1 moves with it.
+    let mut t = text::new_layer(2, "Hi", text::BUILTIN_FAMILY.into(), [230.0, 25.0]);
+    let path = &mut t.text.as_mut().unwrap().path;
+    path.kind = text::PathKind::Shape;
+    path.shape = 1;
+    doc.layers.push(Node::Layer(Box::new(t)));
+    // A background stays on the trim line, which has its own switch.
+    let mut bg = shape::new_layer(3, shape::ShapeKind::Rectangle, [100.0, 100.0]);
+    bg.shape.as_mut().unwrap().follows_outline = true;
+    doc.layers.push(Node::Layer(Box::new(bg)));
+    assert_eq!(super::snap::item_boxes(&doc, &[1]), Vec::new());
+}
+
+/// Presses on layer 1's middle and moves to `to` (page mm), without letting go.
+fn drag_held(c: &mut Canvas, doc: &mut Document, to: P2) {
+    let (from, to) = (c.screen([100.0, 100.0]), c.screen(to));
+    c.frame(doc, vec![Event::PointerMoved(from)]);
+    c.frame(doc, vec![Canvas::button(from, true)]);
+    for k in 1..=4 {
+        let p = from + (to - from) * (k as f32 / 4.0);
+        c.frame(doc, vec![Event::PointerMoved(p)]);
+    }
+}
+
+#[test]
+fn the_nearer_of_a_guide_and_an_item_wins_and_the_guide_on_a_tie() {
+    // The right edge, dragged to 208.5: the item's left is 1.5 away.
+    for (guide, on_item) in [(206.5, true), (210.0, false)] {
+        let mut doc = items_doc(&[[230.0, 25.0]]);
+        doc.guides.push(Guide {
+            vertical: true,
+            at: guide,
+        });
+        let mut c = Canvas::new(&mut doc);
+        drag_held(&mut c, &mut doc, [158.5, 100.0]);
+        assert_eq!(
+            c.state.snapped_guides[0],
+            Some(if on_item { 210.0 } else { guide })
+        );
+        assert_eq!(
+            c.state.snapped_items[0].is_some(),
+            on_item,
+            "guide at {guide}"
+        );
+    }
+}
+
+#[test]
+fn an_item_snap_line_spans_both_boxes() {
+    use super::snap::item_line;
+    let dragged = ([50.0, 75.0], [150.0, 125.0]);
+    let item = ([210.0, 5.0], [250.0, 45.0]);
+    assert_eq!(
+        item_line(0, 210.0, dragged, item),
+        [[210.0, 5.0], [210.0, 125.0]]
+    );
+    assert_eq!(
+        item_line(1, 45.0, dragged, item),
+        [[50.0, 45.0], [250.0, 45.0]]
+    );
+}
+
 #[test]
 fn moving_snaps_center_or_corner_to_anchors() {
     let close = |a: P2, b: P2| (a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05;

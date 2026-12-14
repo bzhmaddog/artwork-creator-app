@@ -67,6 +67,7 @@ pub enum Command {
     SnapToCenters,
     SnapToEdges,
     SnapToGuides,
+    SnapToItems,
     ShowRulers,
     ShowGuides,
     LockGuides,
@@ -150,7 +151,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 65] = [
+    pub const ALL: [Command; 66] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -190,6 +191,7 @@ impl Command {
         Command::SnapToCenters,
         Command::SnapToEdges,
         Command::SnapToGuides,
+        Command::SnapToItems,
         Command::ShowRulers,
         Command::ShowGuides,
         Command::LockGuides,
@@ -259,6 +261,7 @@ impl Command {
             Command::SnapToCenters => tr_noop!("SNAP_TO_CENTERS"),
             Command::SnapToEdges => tr_noop!("SNAP_TO_EDGES"),
             Command::SnapToGuides => tr_noop!("SNAP_TO_GUIDES"),
+            Command::SnapToItems => tr_noop!("SNAP_TO_ITEMS"),
             Command::ShowRulers => tr_noop!("SHOW_RULERS"),
             Command::ShowGuides => tr_noop!("SHOW_GUIDES"),
             Command::LockGuides => tr_noop!("LOCK_GUIDES"),
@@ -330,6 +333,7 @@ impl Command {
             | Command::SnapToCenters
             | Command::SnapToEdges
             | Command::SnapToGuides
+            | Command::SnapToItems
             | Command::ShowRulers
             | Command::ShowGuides
             | Command::LockGuides
@@ -453,6 +457,7 @@ impl Command {
             Command::SnapToCenters => "snap_to_anchors",
             Command::SnapToEdges => "snap_to_edges",
             Command::SnapToGuides => "snap_to_guides",
+            Command::SnapToItems => "snap_to_items",
             Command::ShowRulers => "show_rulers",
             Command::ShowGuides => "show_guides",
             Command::LockGuides => "lock_guides",

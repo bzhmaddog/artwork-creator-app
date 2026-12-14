@@ -1535,3 +1535,15 @@ fn the_page_panel_lists_the_page_sizes_preferred() {
     app.page_presets = PagePresets::Both;
     assert_eq!(listed(&mut app), PageSize::ALL);
 }
+
+#[test]
+fn snap_to_other_items_is_a_command_that_toggles_it() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    assert!(app.canvas.snap_to_items);
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::SnapToItems)
+    });
+    assert!(!app.canvas.snap_to_items);
+    assert_eq!(Command::SnapToItems.label(), tr!("SNAP_TO_ITEMS"));
+}

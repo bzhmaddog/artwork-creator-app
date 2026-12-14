@@ -925,16 +925,28 @@ pub(super) fn paint(
     canvas_frames(doc, &painter, state, rect);
     paint_brush(ui, &painter, doc, selected, state, rect);
 
-    // The guides the dragged layer snapped to, across the whole canvas.
+    // The guides the dragged layer snapped to, across the whole canvas; another item's
+    // line, between the two.
     let guide = Stroke::new(1.0, ACCENT);
-    if let Some(x) = state.snapped_guides[0] {
-        let x = cam.to_screen(rect, [x, 0.0]).x;
-        let line = [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())];
-        painter.extend(Shape::dashed_line(&line, guide, 6.0, 4.0));
-    }
-    if let Some(y) = state.snapped_guides[1] {
-        let y = cam.to_screen(rect, [0.0, y]).y;
-        let line = [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)];
+    let dragged = state.drag.as_ref().and_then(|d| {
+        let ids: Vec<u64> = d.layers.iter().map(|(id, _)| *id).collect();
+        layers::layers_bounds(doc, &ids)
+    });
+    for (a, at) in state.snapped_guides.into_iter().enumerate() {
+        let Some(at) = at else { continue };
+        let line = match (state.snapped_items[a], dragged) {
+            (Some(item), Some(dragged)) => {
+                item_line(a, at, dragged, item).map(|p| cam.to_screen(rect, p))
+            }
+            _ if a == 0 => {
+                let x = cam.to_screen(rect, [at, 0.0]).x;
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())]
+            }
+            _ => {
+                let y = cam.to_screen(rect, [0.0, at]).y;
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)]
+            }
+        };
         painter.extend(Shape::dashed_line(&line, guide, 6.0, 4.0));
     }
 

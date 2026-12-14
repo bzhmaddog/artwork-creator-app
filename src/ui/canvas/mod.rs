@@ -23,8 +23,8 @@ pub use rulers::clear_guides;
 use rulers::{
     guide_at, guide_cursor, guide_dialog, guide_line, guide_targets, paint_rulers, ruler_input,
 };
+use snap::{Bounds, item_boxes, item_line, snap_axis, snap_points};
 pub(crate) use snap::{Guides, guides, nearest_snap};
-use snap::{snap_axis, snap_points};
 pub use tools::{TOOLS, active_tool, can_paint, clear_paint, has_paint};
 use tools::{
     canvas_frames, eyedropper_input, paint_brush, paint_dropper_sample, paint_input, template_bar,
@@ -270,6 +270,9 @@ struct Drag {
     linked: bool,
     /// The linked layer is within `LINK_HOLD_RADIUS` of where it started.
     held: bool,
+    /// The other items' boxes that moving, resizing or stretching snaps to, when
+    /// snapping to them is on.
+    items: Vec<Bounds>,
 }
 
 /// How far a layer whose position is linked can be dragged and released without
@@ -348,6 +351,9 @@ pub struct CanvasState {
     /// The guides the dragged layer snapped to this frame: a vertical line's x and a
     /// horizontal line's y, in page mm, to show them.
     snapped_guides: [Option<f32>; 2],
+    /// For each of those lines, the other item it belongs to, if any: the line is then
+    /// drawn between the two.
+    snapped_items: [Option<Bounds>; 2],
     /// Show rulers along the canvas' top and left edges; guides are dragged out of them.
     pub show_rulers: bool,
     /// Show the project's guides. Hidden guides are neither snapped to nor moved.
@@ -356,6 +362,9 @@ pub struct CanvasState {
     /// dragged guide snaps to the layers, the page and the outline. Holding Alt turns it
     /// off for the drag.
     pub snap_to_guides: bool,
+    /// Edges and centers of layers snap to those of the other visible layers and
+    /// groups while moved or resized. Holding Alt turns it off for the drag.
+    pub snap_to_items: bool,
     /// The guides can't be moved, deleted or edited on the canvas.
     pub lock_guides: bool,
     /// The guide being dragged: its index in `Document::guides`.
@@ -450,9 +459,11 @@ impl Default for CanvasState {
             link_offer: None,
             snap_to_edges: true,
             snapped_guides: [None; 2],
+            snapped_items: [None; 2],
             show_rulers: true,
             show_guides: true,
             snap_to_guides: true,
+            snap_to_items: true,
             lock_guides: false,
             guide_drag: None,
             guide_hover: None,
@@ -810,6 +821,7 @@ pub fn show(
 
     state.snapped = snapped.anchor;
     state.snapped_guides = snapped.guides;
+    state.snapped_items = snapped.items;
     paint(ui, doc, elements, *selected, state, rect, f.distorting);
     // The template editor has nothing to paint or pick colors for: its own tools instead.
     let paintable = can_paint(doc, *selected);

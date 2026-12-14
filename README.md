@@ -49,6 +49,22 @@ check alone (`MIN=...` sets another threshold). The Windows check is skipped if 
 `x86_64-pc-windows-gnu` target is not installed. Run them by hand with `make pre-commit`,
 or for one target with `make pre-commit ARGS=--linux` or `ARGS=--windows`.
 
+### Drawing tablets on Linux
+
+On a Wayland session, a drawing tablet's pen moves the cursor but its taps and presses may
+not register. The app's window library, winit 0.30 (through egui), doesn't support
+Wayland's tablet protocol, so the app gets only the compositor's mouse fallback for the
+pen, which can lose the tip presses. Until egui moves to a winit with tablet support, start
+the app under X11 (XWayland), where the pen works as a mouse, by emptying `WAYLAND_DISPLAY`:
+
+```sh
+WAYLAND_DISPLAY= cargo run --release
+WAYLAND_DISPLAY= ./artwork-creator-*-linux-x86_64.AppImage   # the AppImage, likewise
+```
+
+This needs XWayland, which most desktops run. Under X11 the app loses Wayland's own
+scaling and window icon.
+
 ## Documentation
 
 - [docs/specs.md](docs/specs.md): what the app does, feature by feature.

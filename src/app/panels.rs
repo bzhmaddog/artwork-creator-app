@@ -176,6 +176,8 @@ impl ArtworkApp {
                     .on_hover_text(tip(tr!("SNAP_TO_EDGES_HINT"), Command::SnapToEdges));
                 ui.checkbox(&mut canvas.snap_to_guides, tr!("SNAP_TO_GUIDES"))
                     .on_hover_text(tip(tr!("SNAP_TO_GUIDES_HINT"), Command::SnapToGuides));
+                ui.checkbox(&mut canvas.snap_to_items, tr!("SNAP_TO_ITEMS"))
+                    .on_hover_text(tip(tr!("SNAP_TO_ITEMS_HINT"), Command::SnapToItems));
             },
         );
 

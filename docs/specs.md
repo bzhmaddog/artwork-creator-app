@@ -53,7 +53,7 @@ In short:
   (noise, clouds, checkerboard, stripes...); a stack of effects per layer, extended by
   plugins too.
 - Move, scale, rotate, distort and tilt in 3D on the canvas, with snapping to the
-  template's holes, the page, the trim line and guides.
+  template's holes, the page, the trim line, guides and the other items.
 - Variables and formulas to link sizes, positions, colors and texts.
 - A template editor, with checks, versions and a reference drawing to trace.
 - Export to PNG, PDF and SVG (vectors kept), and printing, with bleed, marks, mirroring
@@ -1997,6 +1997,17 @@ the bleed line when there is a bleed. An edge being stretched and a corner being
 snap too. A dashed line shows the guide it snapped to. Hold Alt to drag freely, or turn it
 off with **Snap to page and trim line** in the View panel.
 
+### Snap to other items
+
+While a layer or group is moved, its left, center and right, and its top, middle and
+bottom, snap to those of the other visible layers, and of each group as a whole. What is
+dragged (with the texts following it), the groups holding it, backgrounds (they stay on
+the trim line, which has its own switch) and the template's reference are left out, and
+so are hidden layers and groups. An edge being stretched and a corner being resized snap too. A
+dashed line between the two shows the item it lined up with. When a guide, the page or the
+trim line is as close, it wins. Hold Alt to drag freely, or turn it off with **Snap to
+other items** in the View panel.
+
 ### Rulers and guides
 
 - Rulers along the canvas' top and left edges measure in mm from the page's top-left
@@ -2030,7 +2041,8 @@ change, and back at the next start.
 - **Preview safe area** shows the safe area as a dashed guide on the canvas, that far
   inside the trim line and around the holes (its width set next to it), to keep text and
   details clear of the cuts. Never printed.
-- **Snapping**: Snap to centers, Snap to page and trim line, Snap to guides.
+- **Snapping**: Snap to centers, Snap to page and trim line, Snap to guides, Snap to other
+  items.
 - **Rulers and guides**: Show rulers, Show guides, Lock guides, Clear guides.
 
 ## Print settings

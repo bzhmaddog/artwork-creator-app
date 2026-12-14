@@ -25,6 +25,9 @@ pub(super) struct Frame {
     /// is on; and their reach in mm.
     pub guides: Guides,
     pub guide_reach: Option<f32>,
+    /// How close (mm) an edge or center must come to another item's to snap to it,
+    /// unless Alt is held.
+    pub item_reach: Option<f32>,
     /// The shape whose points are being edited: it shows those instead of its handles.
     editing_points: Option<u64>,
     /// The guides can be grabbed.
@@ -79,6 +82,7 @@ impl Frame {
             edges,
             guides,
             guide_reach,
+            item_reach: (!alt).then_some(SNAP_RADIUS / cam.zoom),
             editing_points: state.points.as_ref().map(|e| e.layer),
             grab_guides: state.show_guides && !state.lock_guides,
         }
@@ -86,6 +90,43 @@ impl Frame {
 
     fn to_mm(&self, p: Pos2) -> P2 {
         self.cam.to_mm(self.rect, p)
+    }
+
+    /// The nearest line on axis `a` (0: x, 1: y), among the guides and the left, middle
+    /// and right (or top, middle and bottom) of the `items`, that one of `values` comes
+    /// within reach of; a guide on a tie.
+    pub(super) fn snap_line(&self, items: &[Bounds], a: usize, values: &[f32]) -> Option<LineSnap> {
+        let guides = if a == 0 {
+            &self.guides.x
+        } else {
+            &self.guides.y
+        };
+        let guide = self
+            .guide_reach
+            .and_then(|r| snap_axis(guides, values, r))
+            .map(|(shift, line)| LineSnap {
+                shift,
+                line,
+                item: None,
+            });
+        let item = self.item_reach.and_then(|r| {
+            items
+                .iter()
+                .filter_map(|&b| {
+                    let lines = [b.0[a], (b.0[a] + b.1[a]) / 2.0, b.1[a]];
+                    snap_axis(&lines, values, r).map(|(shift, line)| LineSnap {
+                        shift,
+                        line,
+                        item: Some(b),
+                    })
+                })
+                .min_by(|x, y| x.shift.abs().total_cmp(&y.shift.abs()))
+        });
+        match (guide, item) {
+            (Some(g), Some(i)) if i.shift.abs() < g.shift.abs() => Some(i),
+            (Some(g), _) => Some(g),
+            (None, i) => i,
+        }
     }
 
     /// The guide under a screen point, when guides can be grabbed.
@@ -204,6 +245,16 @@ pub(super) fn rotate_cursor(ui: &egui::Ui, at: Pos2) {
 pub(super) struct Snapped {
     pub anchor: Option<P2>,
     pub guides: [Option<f32>; 2],
+    /// The item each of those lines belongs to, when it is another item's.
+    pub items: [Option<Bounds>; 2],
+}
+
+/// A line snapped to on one axis: the shift that brings the value onto it, the line,
+/// and the item it belongs to, if it is another item's rather than a guide.
+pub(super) struct LineSnap {
+    pub shift: f32,
+    pub line: f32,
+    pub item: Option<Bounds>,
 }
 
 /// Left presses, clicks and double clicks when no tool takes them: grabbing a guide or
@@ -358,12 +409,24 @@ fn start(
                         .contains_key(&crate::document::variables::Field::Y)
             })
         });
+    // The other items, which moving and resizing snap to.
+    let items = if state.snap_to_items
+        && matches!(
+            kind,
+            DragKind::Move | DragKind::Scale | DragKind::Stretch(_)
+        ) {
+        let ids: Vec<u64> = layers.iter().map(|(id, _)| *id).collect();
+        item_boxes(doc, &ids)
+    } else {
+        Vec::new()
+    };
     state.drag = (!layers.is_empty()).then_some(Drag {
         kind,
         layers,
         start_mouse: m,
         linked,
         held: linked,
+        items,
     });
     // Nothing grabbed: this drag pans the view.
     state.panning = state.drag.is_none();
@@ -492,8 +555,11 @@ pub(super) fn update(
                     tilt(layer, s, drag.start_mouse, m, f);
                     ui.ctx().set_cursor_icon(CursorIcon::AllScroll);
                 }
-                DragKind::Stretch(edge) => stretch(layer, s, edge, drag.start_mouse, m, f, snapped),
-                DragKind::Scale => scale(layer, s, drag.start_mouse, m, f, snapped),
+                DragKind::Stretch(edge) => {
+                    let from = drag.start_mouse;
+                    stretch(layer, s, edge, from, m, f, &drag.items, snapped);
+                }
+                DragKind::Scale => scale(layer, s, drag.start_mouse, m, f, &drag.items, snapped),
                 DragKind::Distort(i) => distort(layer, s, i, drag.start_mouse, m, f, snapped),
                 DragKind::Rotate => {
                     let c = s.center;
@@ -542,18 +608,19 @@ fn move_layers(doc: &mut Document, drag: &Drag, m: P2, f: &Frame, snapped: &mut 
             snapped.anchor = Some(a);
         }
     }
-    // Otherwise an edge or the middle of what is moved lands on a guide, on each axis.
+    // Otherwise an edge or the middle of what is moved lands on a guide or on another
+    // item's edge or middle, on each axis.
     let ids: Vec<u64> = drag.layers.iter().map(|(id, _)| *id).collect();
     if snapped.anchor.is_none()
-        && let Some(reach) = f.guide_reach
         && let Some((lo, hi)) = layers::layers_bounds(doc, &ids)
     {
         let mut off = [0.0; 2];
-        for (a, axis) in [&f.guides.x, &f.guides.y].into_iter().enumerate() {
+        for a in 0..2 {
             let values = [lo[a], (lo[a] + hi[a]) / 2.0, hi[a]];
-            if let Some((d, g)) = snap_axis(axis, &values, reach) {
-                off[a] = d;
-                snapped.guides[a] = Some(g);
+            if let Some(s) = f.snap_line(&drag.items, a, &values) {
+                off[a] = s.shift;
+                snapped.guides[a] = Some(s.line);
+                snapped.items[a] = s.item;
             }
         }
         shift_all(doc, off);
@@ -586,7 +653,8 @@ fn tilt(layer: &mut Layer, s: Transform, from: P2, m: P2, f: &Frame) {
 }
 
 /// Stretches the layer from the middle of `edge`. The opposite edge stays put; with
-/// Alt, both move (center fixed).
+/// Alt, both move (center fixed). The edge snaps to the guides and the `items`.
+#[allow(clippy::too_many_arguments)]
 fn stretch(
     layer: &mut Layer,
     s: Transform,
@@ -594,6 +662,7 @@ fn stretch(
     from: P2,
     m: P2,
     f: &Frame,
+    items: &[Bounds],
     snapped: &mut Snapped,
 ) {
     let (dir, extent) = edge_axis(s, layer.size_px, edge);
@@ -607,21 +676,19 @@ fn stretch(
     let pull = d[0] * dir[0] + d[1] * dir[1];
     let both = if f.alt { 2.0 } else { 1.0 };
     let mut new = (extent + pull * both).max(MIN_STRETCH_MM);
-    // An edge parallel to a guide lands on it. The edge stands `new / 2` from the center
+    // An edge parallel to a guide or to another item's edge or middle lands on it. The edge stands `new / 2` from the center
     // with Alt, `new - extent / 2` from the starting center without.
     let a = (0..2).find(|&a| dir[a].abs() > 0.999);
-    if let Some(a) = a.filter(|_| !s.is_distorted())
-        && let Some(reach) = f.guide_reach
-    {
-        let lines = if a == 0 { &f.guides.x } else { &f.guides.y };
+    if let Some(a) = a.filter(|_| !s.is_distorted()) {
         let from_center = |new: f32| if f.alt { new / 2.0 } else { new - extent / 2.0 };
         let edge = c[a] + dir[a] * from_center(new);
-        if let Some((_, g)) = snap_axis(lines, &[edge], reach) {
-            let e = dir[a] * (g - c[a]);
+        if let Some(line) = f.snap_line(items, a, &[edge]) {
+            let e = dir[a] * (line.line - c[a]);
             let snapped_new = if f.alt { 2.0 * e } else { e + extent / 2.0 };
             if snapped_new >= MIN_STRETCH_MM {
                 new = snapped_new;
-                snapped.guides[a] = Some(g);
+                snapped.guides[a] = Some(line.line);
+                snapped.items[a] = line.item;
             }
         }
     }
@@ -635,8 +702,16 @@ fn stretch(
 }
 
 /// Resizes the layer from a corner, the center staying put; with Shift, freely along
-/// its own axes.
-fn scale(layer: &mut Layer, s: Transform, from: P2, m: P2, f: &Frame, snapped: &mut Snapped) {
+/// its own axes. The corner snaps to the anchors, the guides and the `items`.
+fn scale(
+    layer: &mut Layer,
+    s: Transform,
+    from: P2,
+    m: P2,
+    f: &Frame,
+    items: &[Bounds],
+    snapped: &mut Snapped,
+) {
     let c = s.center;
     let v0 = [from[0] - c[0], from[1] - c[1]];
     let v = [m[0] - c[0], m[1] - c[1]];
@@ -687,26 +762,27 @@ fn scale(layer: &mut Layer, s: Transform, from: P2, m: P2, f: &Frame, snapped: &
             }
         }
     }
-    // Otherwise the corner's x or y lands on a guide, whichever is nearer, the center
-    // staying put.
-    if snapped.anchor.is_none()
-        && let Some(reach) = f.guide_reach
-    {
+    // Otherwise the corner's x or y lands on a guide or another item's line, whichever
+    // is nearer, the center staying put.
+    if snapped.anchor.is_none() {
         let p = corners_of(*t, size)[i];
-        let mut best: Option<(f32, usize, f32)> = None;
-        for (a, axis) in [&f.guides.x, &f.guides.y].into_iter().enumerate() {
+        let mut best: Option<(usize, LineSnap)> = None;
+        for a in 0..2 {
             if (p[a] - c[a]).abs() > 1e-3
-                && let Some((d, g)) = snap_axis(axis, &[p[a]], reach)
-                && best.is_none_or(|(b, _, _)| d.abs() < b.abs())
+                && let Some(line) = f.snap_line(items, a, &[p[a]])
+                && best
+                    .as_ref()
+                    .is_none_or(|(_, b)| line.shift.abs() < b.shift.abs())
             {
-                best = Some((d, a, g));
+                best = Some((a, line));
             }
         }
-        if let Some((_, a, g)) = best {
-            let k = (g - c[a]) / (p[a] - c[a]);
+        if let Some((a, line)) = best {
+            let k = (line.line - c[a]) / (p[a] - c[a]);
             if k > 1e-3 {
                 t.scale = [t.scale[0] * k, t.scale[1] * k];
-                snapped.guides[a] = Some(g);
+                snapped.guides[a] = Some(line.line);
+                snapped.items[a] = line.item;
             }
         }
     }
