@@ -408,7 +408,8 @@ pub fn movable_layers(doc: &Document, id: u64) -> Vec<u64> {
         .collect()
 }
 
-/// Wraps the selected node in a new group, or adds an empty group at the top.
+/// Adds an empty group at the top of the selected group, or of the root list when no
+/// group is selected, and selects it.
 pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
     let id = doc.alloc_id();
     fn count(nodes: &[Node]) -> usize {
@@ -419,7 +420,7 @@ pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
             .sum()
     }
     let count = count(&doc.layers);
-    let mut group = Group {
+    let group = Group {
         id,
         name: tr!("DEFAULT_GROUP_NAME", n = count + 1),
         visible: true,
@@ -431,11 +432,10 @@ pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         children: Vec::new(),
         element: None,
     };
-    let path = match selected.and_then(|s| doc.remove(s)) {
-        Some((path, mut node)) => {
-            // The group takes the node's place over the layer below, clipped or not.
-            group.clip = std::mem::take(node.clip_mut());
-            group.children.push(node);
+    let parent = selected.and_then(|s| Some((doc.node(s)?.as_group()?.children.len(), s)));
+    let path = match parent.and_then(|(len, s)| Some((len, doc.path_of(s)?))) {
+        Some((len, mut path)) => {
+            path.push(len);
             path
         }
         None => vec![doc.layers.len()],

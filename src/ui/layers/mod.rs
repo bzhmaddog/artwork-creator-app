@@ -561,7 +561,7 @@ pub fn show(
                 }
             });
             ui.add_space(6.0);
-            let hint = state.hint(tr!("GROUP_LAYERS"), Command::Group);
+            let hint = state.hint(tr!("ADD_GROUP"), Command::Group);
             if tool_button(ui, Tool::Group, true, &hint) {
                 out.changed |= group(doc, selected);
             }
