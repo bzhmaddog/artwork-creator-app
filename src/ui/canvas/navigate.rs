@@ -97,7 +97,7 @@ pub(super) fn wheel(ui: &egui::Ui, cam: &mut Camera, rect: Rect, pos: Pos2) {
     }
 }
 
-/// Panning: left drag on empty canvas, middle or right drag, or Space (`space`) + left
+/// Panning: left drag off the page, middle or right drag, or Space (`space`) + left
 /// drag. Returns true while the view is panned.
 pub(super) fn pan(
     ui: &egui::Ui,

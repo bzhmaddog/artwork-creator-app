@@ -118,13 +118,13 @@ pub(crate) fn aspect_lock(ui: &mut Ui, free_aspect: &mut bool) -> Response {
 
 /// Square thumbnail of a layer: the middle of the image, cropped to fill the square.
 /// `image_uv` is the part of the texture holding the image, without margins drawn by
-/// effects.
+/// effects. Returns where it is.
 pub(super) fn thumbnail(
     ui: &mut Ui,
     tex: Option<egui::TextureId>,
     size_px: [u32; 2],
     image_uv: [f32; 4],
-) {
+) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
     let radius = 3.0;
     if let Some(tex) = tex {
@@ -144,10 +144,11 @@ pub(super) fn thumbnail(
     let border = ui.visuals().widgets.noninteractive.bg_stroke;
     ui.painter()
         .rect_stroke(rect, radius, border, StrokeKind::Inside);
+    rect
 }
 
-/// Folder icon shown in place of a group's thumbnail, filled.
-pub(crate) fn folder_icon(ui: &mut Ui) {
+/// Folder icon shown in place of a group's thumbnail, filled. Returns where it is.
+pub(crate) fn folder_icon(ui: &mut Ui) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
     let c = ui
         .visuals()
@@ -159,6 +160,7 @@ pub(crate) fn folder_icon(ui: &mut Ui) {
     let g = Grid::mark(ui.painter(), rect, c);
     g.rect_fill((2.0, 4.0), (10.5, 9.0), 1.5, c);
     g.rect_fill((2.0, 6.5), (22.0, 20.0), 2.0, c);
+    rect
 }
 
 /// Bent arrow before a clipped node's thumbnail, pointing down to the layer it is

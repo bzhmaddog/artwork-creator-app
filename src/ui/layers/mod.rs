@@ -675,13 +675,13 @@ pub fn show(
                     if orphan {
                         error_mark(ui, tr!("TEMPLATE_ORPHAN_SHAPE"));
                     }
-                    match &*node {
+                    let thumb = match &*node {
                         Node::Group(_) => folder_icon(ui),
                         Node::Layer(l) => {
                             let tex = l.shown_texture().map(|t| t.id());
-                            thumbnail(ui, tex, l.size_px, l.image_uv());
+                            thumbnail(ui, tex, l.size_px, l.image_uv())
                         }
-                    }
+                    };
                     // Visible image layers that will print below the chosen resolution.
                     let low_dpi = node
                         .as_layer()
@@ -723,6 +723,9 @@ pub fn show(
                         };
                         let size = vec2(ui.available_width() - badge, ui.spacing().interact_size.y);
                         let (name_rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                        // The thumbnail is clicked and dragged as the name is.
+                        let thumb_id = ui.scope_id().with(("layer_thumb", row.id));
+                        let r = r.union(ui.interact(thumb, thumb_id, Sense::click_and_drag()));
                         if let Some(gone) = gone {
                             variables_ui::broken_links_badge(ui, gone);
                         }

@@ -1317,6 +1317,15 @@ impl Canvas {
         self.frame(doc, Vec::new());
     }
 
+    /// One click at `at`, long after any earlier one.
+    fn click(&mut self, doc: &mut Document, at: Pos2) {
+        self.time += 1.0;
+        self.frame(doc, vec![Event::PointerMoved(at)]);
+        self.frame(doc, vec![Self::button(at, true)]);
+        self.frame(doc, vec![Self::button(at, false)]);
+        self.frame(doc, Vec::new());
+    }
+
     fn double_click(&mut self, doc: &mut Document, at: Pos2) {
         // Long after any earlier click, so it isn't taken for a triple click.
         self.time += 1.0;
@@ -2645,12 +2654,13 @@ fn canvas_cursors_stay_on_the_canvas() {
         pressed,
         modifiers: Default::default(),
     };
-    let canvas = pos2(600.0, 400.0);
+    // Below the page, where a drag pans.
+    let canvas = pos2(600.0, 770.0);
     let field = pos2(60.0, 25.0);
     for k in 0..3 {
         frame(&mut state, k as f64 * 0.02, moved(canvas));
     }
-    // A drag on the empty canvas pans: a closed hand, while on the canvas.
+    // A drag off the page pans: a closed hand, while on the canvas.
     frame(&mut state, 0.1, vec![button(canvas, true)]);
     frame(&mut state, 0.15, moved(canvas + vec2(15.0, 0.0)));
     let pan = frame(&mut state, 0.2, moved(canvas + vec2(30.0, 0.0)));
@@ -3366,12 +3376,230 @@ fn show_trace() {
     std::fs::write(std::env::var("CANVAS_TRACE").unwrap(), out).unwrap();
 }
 
+/// Group 10 of two 40 x 40 squares, 3 at [60, 60] and 4 at [140, 60] (its box: x 40..160,
+/// y 40..80), selected; locked or not.
+fn group_canvas(locked: bool) -> (Document, Canvas) {
+    let mut g = group_of(
+        10,
+        true,
+        vec![square_at(3, [60.0, 60.0]), square_at(4, [140.0, 60.0])],
+    );
+    if let Node::Group(g) = &mut g {
+        g.locked = locked;
+    }
+    let mut doc = Document {
+        layers: vec![g],
+        ..Default::default()
+    };
+    let mut c = Canvas::new(&mut doc);
+    c.selected = Some(10);
+    (doc, c)
+}
+
+#[test]
+fn a_selected_group_moves_when_dragged_from_an_empty_spot_in_its_box() {
+    let (mut doc, mut c) = group_canvas(false);
+    let pan = c.state.camera.pan;
+    // Between the two squares: nothing there but the group's box.
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.state.camera.pan, pan, "the view stays");
+    assert!(
+        near(center_of(&doc, 3), [70.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 3)
+    );
+    assert!(
+        near(center_of(&doc, 4), [150.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 4)
+    );
+    assert_eq!(c.selected, Some(10));
+}
+
+#[test]
+fn a_layer_on_top_inside_a_selected_group_s_box_is_still_grabbed() {
+    let (mut doc, mut c) = group_canvas(false);
+    // Layer 5, outside the group, on top between its squares.
+    doc.layers.push(square_at(5, [100.0, 60.0]));
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(5));
+    assert!(
+        near(center_of(&doc, 5), [110.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 5)
+    );
+    assert_eq!(center_of(&doc, 3), [60.0, 60.0], "the group stays");
+}
+
+#[test]
+fn a_selected_group_over_a_background_moves_from_the_gap() {
+    use crate::document::shape;
+    let (mut doc, mut c) = group_canvas(false);
+    let mut bg = shape::new_layer(6, shape::ShapeKind::Rectangle, [100.0, 60.0]);
+    bg.shape.as_mut().unwrap().follows_outline = true;
+    doc.layers.insert(0, Node::Layer(Box::new(bg)));
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(10));
+    assert!(
+        near(center_of(&doc, 3), [70.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 3)
+    );
+}
+
+#[test]
+fn the_cursor_says_what_a_drag_would_do() {
+    let (mut doc, mut c) = group_canvas(false);
+    let mut at = |c: &mut Canvas, p: P2| {
+        let p = c.screen(p);
+        c.frame(&mut doc, vec![Event::PointerMoved(p)])
+    };
+    assert_eq!(
+        at(&mut c, [100.0, 60.0]),
+        CursorIcon::Move,
+        "the selected group's box"
+    );
+    c.selected = None;
+    assert_eq!(
+        at(&mut c, [100.0, 60.0]),
+        CursorIcon::Move,
+        "an unselected group's box"
+    );
+    assert_eq!(
+        at(&mut c, [100.0, 150.0]),
+        CursorIcon::Default,
+        "the empty page"
+    );
+    assert_eq!(at(&mut c, [100.0, 220.0]), CursorIcon::Grab, "off the page");
+}
+
+#[test]
+fn a_click_in_a_group_s_box_selects_it_and_outside_selects_nothing() {
+    let (mut doc, mut c) = group_canvas(false);
+    c.selected = None;
+    let gap = c.screen([100.0, 60.0]);
+    c.click(&mut doc, gap);
+    assert_eq!(c.selected, Some(10), "the gap between its squares");
+    let away = c.screen([100.0, 150.0]);
+    c.click(&mut doc, away);
+    assert_eq!(c.selected, None, "the empty page");
+    // On a member: the member, as before.
+    let member = c.screen([60.0, 60.0]);
+    c.click(&mut doc, member);
+    assert_eq!(c.selected, Some(3));
+}
+
+#[test]
+fn a_click_picks_the_innermost_group_and_skips_locked_ones() {
+    // Group 11 (squares 5 and 6: box x 50..150, y 130..170) inside group 10, below its
+    // squares: group 10's box grows to y 40..170.
+    let (mut doc, mut c) = group_canvas(false);
+    let inner = group_of(
+        11,
+        true,
+        vec![square_at(5, [70.0, 150.0]), square_at(6, [130.0, 150.0])],
+    );
+    if let Some(Node::Group(g)) = doc.layers.first_mut() {
+        g.children.push(inner);
+    }
+    c.selected = None;
+    let p = c.screen([100.0, 150.0]);
+    c.click(&mut doc, p);
+    assert_eq!(c.selected, Some(11), "the inner group");
+    let p = c.screen([100.0, 100.0]);
+    c.click(&mut doc, p);
+    assert_eq!(c.selected, Some(10), "between the two: the outer group");
+    // Locked, the outer group (and so the inner one) isn't picked.
+    if let Some(Node::Group(g)) = doc.layers.first_mut() {
+        g.locked = true;
+    }
+    c.click(&mut doc, p);
+    assert_eq!(c.selected, None);
+}
+
+#[test]
+fn a_click_on_a_background_in_a_group_s_box_selects_the_group() {
+    use crate::document::shape;
+    let (mut doc, mut c) = group_canvas(false);
+    let mut bg = shape::new_layer(6, shape::ShapeKind::Rectangle, [100.0, 60.0]);
+    bg.shape.as_mut().unwrap().follows_outline = true;
+    doc.layers.insert(0, Node::Layer(Box::new(bg)));
+    c.selected = None;
+    let gap = c.screen([100.0, 60.0]);
+    c.click(&mut doc, gap);
+    assert_eq!(c.selected, Some(10));
+}
+
+#[test]
+fn a_drag_in_an_unselected_group_s_box_selects_and_moves_it() {
+    let (mut doc, mut c) = group_canvas(false);
+    c.selected = None;
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(10));
+    assert!(
+        near(center_of(&doc, 3), [70.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 3)
+    );
+    assert!(
+        near(center_of(&doc, 4), [150.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 4)
+    );
+}
+
+#[test]
+fn a_locked_group_is_neither_moved_nor_panned() {
+    let (mut doc, mut c) = group_canvas(true);
+    let pan = c.state.camera.pan;
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.state.camera.pan, pan);
+    assert_eq!(center_of(&doc, 3), [60.0, 60.0]);
+}
+
+#[test]
+fn a_drag_on_the_empty_page_or_a_background_does_not_pan() {
+    use crate::document::shape;
+    let mut empty = snap_doc();
+    let mut with_background = snap_doc();
+    let mut bg = shape::new_layer(2, shape::ShapeKind::Rectangle, [40.0, 170.0]);
+    bg.shape.as_mut().unwrap().follows_outline = true;
+    with_background.layers.insert(0, Node::Layer(Box::new(bg)));
+    // On the empty page the selection stays; a press on the background selects it, as a
+    // click does. Neither moves anything.
+    for (doc, selected) in [(&mut empty, 1), (&mut with_background, 2)] {
+        let before: Vec<P2> = doc
+            .leaves()
+            .iter()
+            .map(|l| l.layer.transform.center)
+            .collect();
+        let mut c = Canvas::new(doc);
+        let pan = c.state.camera.pan;
+        let (from, to) = (c.screen([20.0, 160.0]), c.screen([60.0, 180.0]));
+        c.drag(doc, from, to);
+        assert_eq!(c.state.camera.pan, pan, "the view stays");
+        assert_eq!(c.selected, Some(selected));
+        let after: Vec<P2> = doc
+            .leaves()
+            .iter()
+            .map(|l| l.layer.transform.center)
+            .collect();
+        assert_eq!(after, before, "nothing moved");
+    }
+}
+
 #[test]
 fn panning_from_empty_canvas_keeps_the_selection() {
     let mut doc = snap_doc();
     let mut c = Canvas::new(&mut doc);
     let pan = c.state.camera.pan;
-    let (from, to) = (c.screen([20.0, 160.0]), c.screen([60.0, 180.0]));
+    // Below the page (210 mm high): off the art.
+    let (from, to) = (c.screen([100.0, 220.0]), c.screen([140.0, 215.0]));
     c.drag(&mut doc, from, to);
     assert_ne!(c.state.camera.pan, pan, "the view moved");
     assert_eq!(c.selected, Some(1));

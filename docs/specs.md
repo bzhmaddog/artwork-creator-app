@@ -116,9 +116,11 @@ panel (the template editor adds Template properties and Checklist).
 ### Canvas navigation
 
 - **Pan**: mouse wheel (up and down), Alt+wheel or Shift+wheel (left and right), Space+drag, middle
-  or right drag, or drag on empty canvas (or outside the page); a trackpad scroll pans
-  both ways. Panning never changes the selection. A plain click on empty canvas, without
-  dragging, selects nothing.
+  or right drag, or drag outside the page; a trackpad scroll pans both ways. On the page,
+  a drag on nothing that can move (empty page, a background, a locked layer, outside
+  every group's box) moves nothing; a press on a layer still selects it, as a click does.
+  Panning never changes the selection. A plain click on empty canvas outside every
+  group's box, without dragging, selects nothing.
 - **Zoom**: Ctrl+wheel (Cmd on macOS), pinch on a trackpad, or Ctrl++ / Ctrl+-, from 30% to about 21000%.
   The zoom bar has **-** / **+**, the zoom in percent (100% is real size on a 96 DPI screen), **Fit** (fit the page in the view, F)
   and **Real size**.
@@ -1212,8 +1214,9 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
   selected row, or choose Rename in its right-click menu or the Edit menu. The name
   becomes a field, its text selected; Enter or a click elsewhere keeps the name typed
   (an empty one is ignored), Esc keeps the old one.
-- Rows are dragged to reorder or to move into or out of a group; the buttons move the
-  selection up, down, to the top or the bottom of its group.
+- Rows are dragged, by their name or their thumbnail (a group's folder icon), to reorder
+  or to move into or out of a group; the buttons move the selection up, down, to the top
+  or the bottom of its group.
 - Marks on a row: a bent arrow for a layer clipped to the one below; ⚠ for an image that
   prints at a low resolution; a broken chain, in the warning color, for links to
   variables that no longer exist (naming them in its tooltip; also on a folded group
@@ -1526,7 +1529,12 @@ that folds them away.
 With a layer selected:
 
 - **Drag** it to move it; the **arrow keys** nudge it by 1 mm (10 mm with Shift, 0.1 mm
-  with Ctrl). The arrow keys don't move a layer along a linked X or Y.
+  with Ctrl). The arrow keys don't move a layer along a linked X or Y. A selected group
+  moves when dragged from anywhere in its dashed box, between its members too, unless
+  another layer lies there on top: that layer is grabbed instead.
+- A click on an empty spot (or a background) inside a group's box selects the group: the
+  innermost one, skipping hidden and locked groups. A drag from there selects the group
+  and moves it in one go. A click on a member still selects that layer.
 - **Corner handles** scale; **Shift** scales width and height freely.
 - **Edge handles** stretch one side; **Alt** stretches both sides from the center.
 - **Rotation handle** rotates; **Shift** snaps to 15° steps. A selected group has one too,
@@ -2195,7 +2203,7 @@ The default keys:
 | Type a guide's position | Double-click it |
 | Pan up / down | Mouse wheel |
 | Pan left / right | Alt+wheel or Shift+wheel |
-| Pan | Space+drag, middle or right drag, or drag on empty canvas |
+| Pan | Space+drag, middle or right drag, or drag outside the page |
 | Zoom | Ctrl+wheel, or pinch on a trackpad |
 
 Modifier keys while dragging on the canvas: **Shift** (free scaling, 15° steps), **Alt**
