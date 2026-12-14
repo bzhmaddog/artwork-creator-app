@@ -922,6 +922,8 @@
   "SNAP_TO_EDGES_HINT": "Pendant le déplacement ou le redimensionnement d'un calque ou d'une forme, ses bords et son centre s'aimantent aux bords et au centre de la page, et à la ligne de coupe du gabarit : ses bords, son centre, ses côtés droits et sa ligne de fond perdu. Maintenir Alt pour déplacer librement.",
   "SNAP_TO_GUIDES": "Aimanter aux repères",
   "SNAP_TO_GUIDES_HINT": "Pendant le déplacement ou le redimensionnement d'un calque ou d'une forme, ses bords et son centre s'aimantent aux repères ; un repère déplacé s'aimante aux bords et au centre des calques et des formes, à la page et à la ligne de coupe. Maintenir Alt pour déplacer librement.",
+  "SNAP_TO_ITEMS": "Aimanter aux autres éléments",
+  "SNAP_TO_ITEMS_HINT": "Pendant le déplacement ou le redimensionnement d'un calque ou d'un groupe, ses bords et son centre s'aimantent aux bords et au centre des autres calques et groupes visibles. Une ligne en pointillés montre l'élément avec lequel il est aligné. Maintenir Alt pour déplacer librement.",
   "SPRAY_DENSITY_HINT": "Densité de l'aérosol",
   "START_EXPORT": "Exporter…",
   "START_PRINT": "Imprimer…",

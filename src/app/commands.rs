@@ -499,6 +499,7 @@ impl ArtworkApp {
             }
             Command::SnapToEdges => self.canvas.snap_to_edges ^= true,
             Command::SnapToGuides => self.canvas.snap_to_guides ^= true,
+            Command::SnapToItems => self.canvas.snap_to_items ^= true,
             Command::ShowRulers => self.canvas.show_rulers ^= true,
             Command::ShowGuides => self.canvas.show_guides ^= true,
             Command::LockGuides => self.canvas.lock_guides ^= true,

@@ -61,6 +61,7 @@
   "SNAP_TO_CENTERS_HINT": "Image centres, corners and edge middles snap to the centres of the template's shapes (its buttons, cutouts and trim line), shown as small crosses, while dragged. Hold Alt to drag freely.",
   "SNAP_TO_EDGES_HINT": "While a layer or shape is moved or resized, its edges and centre snap to the page's edges and centre, and to the template's trim line: its edges, centre, straight sides and bleed line. Hold Alt to drag freely.",
   "SNAP_TO_GUIDES_HINT": "While a layer or shape is moved or resized, its edges and centre snap to the guides; a dragged guide snaps to the edges and centres of layers and shapes, the page and the trim line. Hold Alt to drag freely.",
+  "SNAP_TO_ITEMS_HINT": "While a layer or group is moved or resized, its edges and centre snap to the edges and centres of the other visible layers and groups. A dashed line shows the item it lined up with. Hold Alt to drag freely.",
   "STROKE_JOIN_BEVEL": "Bevelled",
   "TEMPLATE_INVALID_COLOR": "{path}: invalid colour \"{c}\" (expected #rrggbb)",
   "TEXT_ALIGN_CENTER": "Centre lines",
