@@ -3553,6 +3553,72 @@ fn a_drag_in_an_unselected_group_s_box_selects_and_moves_it() {
 }
 
 #[test]
+fn a_background_in_a_group_does_not_widen_its_box() {
+    use crate::document::shape;
+    // Group 10: a background over the whole art and a logo in a corner.
+    let mut bg = shape::new_layer(6, shape::ShapeKind::Rectangle, [150.0, 100.0]);
+    bg.shape.as_mut().unwrap().follows_outline = true;
+    // Its drawn size, as the shapes' sync sets it: 280 x 190 mm.
+    bg.size_px = [
+        280 * shape::UNITS_PER_MM as u32,
+        190 * shape::UNITS_PER_MM as u32,
+    ];
+    let logo = square_at(3, [40.0, 40.0]);
+    let mut doc = Document {
+        layers: vec![group_of(10, true, vec![Node::Layer(Box::new(bg)), logo])],
+        ..Default::default()
+    };
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    // Far from the logo: not the group's.
+    let (from, to) = (c.screen([220.0, 150.0]), c.screen([230.0, 160.0]));
+    c.drag(&mut doc, from, to);
+    assert_ne!(c.selected, Some(10));
+    assert_eq!(center_of(&doc, 3), [40.0, 40.0], "the logo stays");
+}
+
+#[test]
+fn a_click_picks_the_group_drawn_on_top() {
+    // Group 20 holds group 21 (squares 3 and 4: box x 40..160); group 30, above it in
+    // the stack, has squares 5 and 6 (box x 70..190) at the same height.
+    let inner = group_of(
+        21,
+        true,
+        vec![square_at(3, [60.0, 60.0]), square_at(4, [140.0, 60.0])],
+    );
+    let lower = group_of(20, true, vec![inner]);
+    let upper = group_of(
+        30,
+        true,
+        vec![square_at(5, [90.0, 60.0]), square_at(6, [170.0, 60.0])],
+    );
+    let mut doc = Document {
+        layers: vec![lower, upper],
+        ..Default::default()
+    };
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    // Between 5 (x 70..110) and 4 (x 120..160): in both boxes, on no layer.
+    let p = c.screen([115.0, 60.0]);
+    c.click(&mut doc, p);
+    assert_eq!(c.selected, Some(30));
+}
+
+#[test]
+fn a_locked_layer_in_a_selected_group_s_box_is_selected_not_the_group_moved() {
+    let (mut doc, mut c) = group_canvas(false);
+    let mut locked = Layer::new(5, "l5".into(), "x.png".into());
+    locked.size_px = [20, 20];
+    locked.transform.center = [100.0, 60.0];
+    locked.locked = true;
+    doc.layers.push(Node::Layer(Box::new(locked)));
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(5));
+    assert_eq!(center_of(&doc, 3), [60.0, 60.0], "the group stays");
+}
+
+#[test]
 fn a_locked_group_is_neither_moved_nor_panned() {
     let (mut doc, mut c) = group_canvas(true);
     let pan = c.state.camera.pan;

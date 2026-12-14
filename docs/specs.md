@@ -1533,7 +1533,8 @@ With a layer selected:
   moves when dragged from anywhere in its dashed box, between its members too, unless
   another layer lies there on top: that layer is grabbed instead.
 - A click on an empty spot (or a background) inside a group's box selects the group: the
-  innermost one, skipping hidden and locked groups. A drag from there selects the group
+  one drawn on top (the innermost of nested ones), skipping hidden and locked groups. A
+  group's box leaves out its backgrounds, which stay on the trim line when it moves. A drag from there selects the group
   and moves it in one go. A click on a member still selects that layer.
 - **Corner handles** scale; **Shift** scales width and height freely.
 - **Edge handles** stretch one side; **Alt** stretches both sides from the center.

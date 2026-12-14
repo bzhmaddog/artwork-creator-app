@@ -332,7 +332,7 @@ pub(super) fn press_input(
 fn group_in_box(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Option<u64> {
     let id = selected.filter(|&id| matches!(doc.node(id), Some(Node::Group(_))))?;
     let in_box = group_box(doc, &f.cam, f.rect, id).is_some_and(|b| b.contains(p));
-    let free = topmost_hit(doc, f.to_mm(p)).is_none_or(|hit| {
+    let free = layer_to_select(doc, f.to_mm(p)).is_none_or(|hit| {
         doc.is_within(hit, id)
             || doc
                 .layer(hit)
@@ -341,8 +341,8 @@ fn group_in_box(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Op
     (in_box && free).then_some(id)
 }
 
-/// The innermost visible, unlocked group whose box holds `p` (screen), the topmost of
-/// overlapping siblings.
+/// The visible, unlocked group whose box holds `p` (screen) that is drawn on top: of
+/// groups in separate stacks, the higher one; of nested ones, the innermost.
 fn group_at(doc: &Document, f: &Frame, p: Pos2) -> Option<u64> {
     let mut paths: Vec<&[usize]> = Vec::new();
     let leaves = doc.leaves();
@@ -361,7 +361,9 @@ fn group_at(doc: &Document, f: &Frame, p: Pos2) -> Option<u64> {
         })
         .filter(|&(_, id)| !doc.effectively_locked(id))
         .filter(|&(_, id)| group_box(doc, &f.cam, f.rect, id).is_some_and(|b| b.contains(p)))
-        .max_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then(a.cmp(b)))
+        // Paths in order are the drawing order: a later one is above, and a group's
+        // own groups come after it.
+        .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, id)| id)
 }
 
