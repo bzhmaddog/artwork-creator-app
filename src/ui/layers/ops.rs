@@ -432,13 +432,18 @@ pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         children: Vec::new(),
         element: None,
     };
-    let parent = selected.and_then(|s| Some((doc.node(s)?.as_group()?.children.len(), s)));
-    let path = match parent.and_then(|(len, s)| Some((len, doc.path_of(s)?))) {
-        Some((len, mut path)) => {
-            path.push(len);
-            path
-        }
-        None => vec![doc.layers.len()],
+    let root = vec![doc.layers.len()];
+    let path = match selected.and_then(|s| doc.path_of(s)) {
+        Some(mut path) => match doc.node_at_mut(&path) {
+            // Opened, so that the new group shows.
+            Some(Node::Group(g)) => {
+                g.expanded = true;
+                path.push(g.children.len());
+                path
+            }
+            _ => root,
+        },
+        None => root,
     };
     doc.insert(&path, Node::Group(group));
     *selected = Some(id);

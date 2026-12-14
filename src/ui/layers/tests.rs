@@ -1212,9 +1212,14 @@ fn new_group_goes_at_the_root_unless_a_group_is_selected() {
         assert!(d.node(id).unwrap().as_group().unwrap().children.is_empty());
     }
     assert_eq!(shape(&d.layers), "1 50[2] 100[] 101[] 102[]");
+    // A collapsed group is opened, so that the new group shows.
+    if let Some(Node::Group(g)) = d.node_mut(50) {
+        g.expanded = false;
+    }
     let mut sel = Some(50);
     assert!(group(&mut d, &mut sel));
     assert_eq!(shape(&d.layers), "1 50[2 103[]] 100[] 101[] 102[]");
+    assert!(d.node(50).unwrap().as_group().unwrap().expanded);
     assert_eq!(sel, Some(103));
     assert_eq!(d.node(103).unwrap().as_group().unwrap().name, "Group 5");
 }
