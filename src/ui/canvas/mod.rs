@@ -391,7 +391,7 @@ pub struct CanvasState {
     /// shown over the canvas (the scale's label) keeps out of it.
     bar_rect: Rect,
     drag: Option<Drag>,
-    /// A left drag that started on empty canvas pans the view.
+    /// A left drag that started off the page, on nothing it grabs, pans the view.
     panning: bool,
     /// Typing in a text layer on the canvas, after a double click on it.
     pub typing: Option<text::Typing>,

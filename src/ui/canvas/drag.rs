@@ -287,7 +287,7 @@ pub(super) fn press_input(
         && f.handle_at(doc, *selected, p).is_none()
         && f.guide_under(doc, p).is_none()
     {
-        *selected = layer_to_select(doc, f.to_mm(p));
+        *selected = group_to_drag(doc, f, None, p).or_else(|| layer_to_select(doc, f.to_mm(p)));
     }
     // A double click on a guide asks for its position.
     let guide_clicked = response
@@ -326,8 +326,68 @@ pub(super) fn press_input(
     }
 }
 
-/// A left drag starting at `origin` (screen), not on a guide: what it grabs, or else
-/// it pans the view.
+/// The selected group, when `p` (screen) is in its box and on nothing else that a drag
+/// would grab: one of its members, a gap between them or a background under it, not
+/// another layer. A drag there moves the group.
+fn group_in_box(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Option<u64> {
+    let id = selected.filter(|&id| matches!(doc.node(id), Some(Node::Group(_))))?;
+    let in_box = group_box(doc, &f.cam, f.rect, id).is_some_and(|b| b.contains(p));
+    let free = layer_to_select(doc, f.to_mm(p)).is_none_or(|hit| {
+        doc.is_within(hit, id)
+            || doc
+                .layer(hit)
+                .is_some_and(crate::document::background::is_fixed)
+    });
+    (in_box && free).then_some(id)
+}
+
+/// The visible, unlocked group whose box holds `p` (screen) that is drawn on top: of
+/// groups in separate stacks, the higher one; of nested ones, the innermost.
+fn group_at(doc: &Document, f: &Frame, p: Pos2) -> Option<u64> {
+    let mut paths: Vec<&[usize]> = Vec::new();
+    let leaves = doc.leaves();
+    for leaf in leaves.iter().filter(|l| l.visible) {
+        for n in 1..leaf.path.len() {
+            if !paths.contains(&&leaf.path[..n]) {
+                paths.push(&leaf.path[..n]);
+            }
+        }
+    }
+    paths
+        .into_iter()
+        .filter_map(|path| match doc.node_at(path)? {
+            Node::Group(g) => Some((path, g.id)),
+            Node::Layer(_) => None,
+        })
+        .filter(|&(_, id)| !doc.effectively_locked(id))
+        .filter(|&(_, id)| group_box(doc, &f.cam, f.rect, id).is_some_and(|b| b.contains(p)))
+        // Paths in order are the drawing order: a later one is above, and a group's
+        // own groups come after it.
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, id)| id)
+}
+
+/// The group that a press at `p` (screen) takes: the `selected` group in its box (see
+/// `group_in_box`), or else, on an empty spot or a background, the group whose box holds
+/// it (see `group_at`).
+fn group_to_drag(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Option<u64> {
+    group_in_box(doc, f, selected, p).or_else(|| {
+        let empty = layer_to_select(doc, f.to_mm(p)).is_none_or(|id| {
+            doc.layer(id)
+                .is_some_and(crate::document::background::is_fixed)
+        });
+        empty.then(|| group_at(doc, f, p)).flatten()
+    })
+}
+
+/// True if `p` (page mm) is on the page: a drag there that grabs nothing doesn't pan.
+fn on_page(doc: &Document, p: P2) -> bool {
+    let page = doc.page_mm();
+    (0.0..=page[0]).contains(&p[0]) && (0.0..=page[1]).contains(&p[1])
+}
+
+/// A left drag starting at `origin` (screen), not on a guide: what it grabs, or else,
+/// off the page, it pans the view. On the page, a drag that grabs nothing does nothing.
 fn start(
     ui: &egui::Ui,
     doc: &mut Document,
@@ -349,6 +409,10 @@ fn start(
     let (mut ids, kind) = match f.handle_at(doc, *selected, origin) {
         Some((id, kind @ DragKind::RotateGroup(_))) => (layers::movable_layers(doc, id), kind),
         Some((id, kind)) => (vec![id], kind),
+        None if let Some(g) = group_to_drag(doc, f, *selected, origin) => {
+            *selected = Some(g);
+            (layers::movable_layers(doc, g), DragKind::Move)
+        }
         None => match (topmost_hit(doc, m), *selected) {
             (Some(hit), Some(sel)) if tilt && hit == sel && tiltable(sel) => {
                 (vec![sel], DragKind::Tilt)
@@ -357,9 +421,8 @@ fn start(
             (Some(hit), Some(sel)) if hit != sel && doc.is_within(hit, sel) => {
                 (layers::movable_layers(doc, sel), DragKind::Move)
             }
-            // A locked layer is selected but stays put: the drag pans.
-            // A background stays on the outline: the drag pans.
-            // On empty canvas, the drag pans and the selection stays.
+            // A locked layer is selected but stays put, and a background stays on the
+            // outline: nothing moves. On empty canvas, the selection stays.
             (hit, _) => {
                 if let Some(id) = layer_to_select(doc, m) {
                     *selected = Some(id);
@@ -428,8 +491,8 @@ fn start(
         held: linked,
         items,
     });
-    // Nothing grabbed: this drag pans the view.
-    state.panning = state.drag.is_none();
+    // Nothing grabbed: off the page, this drag pans the view; on it, nothing happens.
+    state.panning = state.drag.is_none() && !on_page(doc, m);
 }
 
 /// A guide being dragged follows the pointer; let go off the canvas, it is deleted.
@@ -894,7 +957,21 @@ pub(super) fn hover_cursor(
         {
             CursorIcon::AllScroll
         }
-        None if topmost_hit(doc, f.to_mm(p)).is_some() => CursorIcon::Move,
+        // A group moves from anywhere in its box, unless locked.
+        None if group_to_drag(doc, f, selected, p)
+            .is_some_and(|g| !layers::movable_layers(doc, g).is_empty()) =>
+        {
+            CursorIcon::Move
+        }
+        // A layer that a drag moves; not a background, which stays on the outline.
+        None if topmost_hit(doc, f.to_mm(p))
+            .and_then(|id| doc.layer(id))
+            .is_some_and(|l| !crate::document::background::is_fixed(l)) =>
+        {
+            CursorIcon::Move
+        }
+        // Off the page a drag pans; on it, it does nothing.
+        None if on_page(doc, f.to_mm(p)) => CursorIcon::Default,
         None => CursorIcon::Grab,
     };
     ui.ctx().set_cursor_icon(icon);

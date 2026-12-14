@@ -616,7 +616,9 @@ fn icon_gallery() {
             icon_cell(ui, "expander closed", |ui| {
                 layers::icons::expander(ui, &mut false)
             });
-            icon_cell(ui, "folder", layers::icons::folder_icon);
+            icon_cell(ui, "folder", |ui| {
+                layers::icons::folder_icon(ui);
+            });
             icon_cell(ui, "clip mark", layers::icons::clip_mark);
             icon_cell(ui, "error mark", |ui| {
                 let _ = layers::icons::error_mark(ui, "");

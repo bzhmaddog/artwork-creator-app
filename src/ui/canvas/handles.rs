@@ -31,13 +31,14 @@ pub(super) fn edge_axis(t: Transform, size_px: [u32; 2], edge: usize) -> (P2, f3
 }
 
 /// The box around the visible layers of group `id` on screen, as drawn around it when
-/// selected.
+/// selected. Not its backgrounds: they stay on the outline when the group moves.
 pub(super) fn group_box(doc: &Document, cam: &Camera, rect: Rect, id: u64) -> Option<Rect> {
     let path = doc.path_of(id)?;
     let pts: Vec<Pos2> = doc
         .leaves()
         .into_iter()
         .filter(|l| l.visible && l.path.starts_with(&path))
+        .filter(|l| !crate::document::background::is_fixed(l.layer))
         .flat_map(|l| l.layer.corners().map(|p| cam.to_screen(rect, p)))
         .collect();
     (!pts.is_empty()).then(|| Rect::from_points(&pts).expand(4.0))

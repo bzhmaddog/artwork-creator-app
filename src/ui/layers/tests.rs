@@ -1057,6 +1057,37 @@ fn panel_click_selects_and_drag_drops_into_group() {
 }
 
 #[test]
+fn a_row_is_clicked_and_dragged_by_its_thumbnail_too() {
+    // The middle of the thumbnail (or a group's folder icon) left of a row's name.
+    let thumb = |h: &mut Harness, name: &str| {
+        let text_left = h.label(name) - vec2(4.0, 0.0);
+        text_left - vec2(3.0 + THUMB / 2.0, 0.0)
+    };
+    let mut d = doc_with(vec![named(1, "alpha"), named(2, "beta")]);
+    wrap(&mut d, &mut Some(2)); // alpha 100[beta]
+    let mut h = Harness::new(d);
+    let p = thumb(&mut h, "alpha");
+    h.click(p);
+    assert_eq!(
+        h.selected,
+        Some(1),
+        "a click on the thumbnail selects the row"
+    );
+    // Alpha dropped onto the middle of the group row, from its thumbnail.
+    let (from, to) = (thumb(&mut h, "alpha"), h.label("Group 1"));
+    h.drag(from, to);
+    assert_eq!(shape(&h.doc.layers), "100[2 1]");
+    // The group dragged by its folder icon below alpha (the lower half of its row).
+    let mut d = doc_with(vec![named(1, "alpha"), named(2, "beta")]);
+    wrap(&mut d, &mut Some(2)); // alpha 100[beta]
+    let mut h = Harness::new(d);
+    assert_eq!(shape(&h.doc.layers), "1 100[2]");
+    let (from, to) = (thumb(&mut h, "Group 1"), h.label("alpha") + vec2(0.0, 7.0));
+    h.drag(from, to);
+    assert_eq!(shape(&h.doc.layers), "100[2] 1");
+}
+
+#[test]
 fn panel_adds_and_removes_effects() {
     let mut h = Harness::new(doc_with(vec![named(1, "alpha")]));
     h.selected = Some(1);
