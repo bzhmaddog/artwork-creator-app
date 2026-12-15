@@ -593,6 +593,7 @@
   "FILTER_MODEL_HINT": "Show only the templates of this model",
   "NO_AVAILABLE_TEMPLATES": "No templates match.",
   "ALL_TEMPLATES": "All templates",
+  "REFRESH_TEMPLATES_HINT": "Download the list of templates again",
   "TEMPLATE_INSTALLED_MARK": "Installed",
   "TEMPLATE_VERSION_LABEL": "Version",
   "TEMPLATE_VERSIONS": "Versions",

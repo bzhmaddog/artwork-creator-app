@@ -479,7 +479,8 @@ template** does.
   The previews are read in the background, a spinner in their place meanwhile, and again
   when the templates are listed again.
 - **Available** shows the templates of one repository at a time, picked in its drop-down
-  (the official one by default), as cards (see below), the latest released first:
+  (the official one by default; the refresh button beside it downloads its list again,
+  to see templates released since the window opened), as cards (see below), the latest released first:
   thumbnail, name, vendor and model, description (cut short, as on an installed one),
   latest version (with **Verified** when the index marks it
   so, `"verified": true`), and "Installed" when a template of the same
@@ -1229,7 +1230,9 @@ The **Layers** panel lists the project's layers and groups, top of the list draw
 - **Cut, Copy, Paste** layers and groups, within a project or into another one opened in
   the same window; not between two windows of the app. A paste goes where a new layer
   would (below). Copies land 5 mm from the original, each one a step further. The first
-  paste of a cut lands in place. Layers pasted into another project bring their color
+  paste of a cut lands in place. A copy that lands away from the original (a paste or a
+  Duplicate) loses the links of its position (x and y, to a template shape or to
+  variables), so that it stays where it lands; its other links stay. Layers pasted into another project bring their color
   variables along, unless that project gives the name to another variable. The copied
   layers stay in the window, their images, pattern tiles and fonts with them: the system
   clipboard gets only a short marker, so a paste reads no file and no text, and pastes
@@ -1530,12 +1533,14 @@ With a layer selected:
 
 - **Drag** it to move it; the **arrow keys** nudge it by 1 mm (10 mm with Shift, 0.1 mm
   with Ctrl). The arrow keys don't move a layer along a linked X or Y. A selected group
-  moves when dragged from anywhere in its dashed box, between its members too, unless
-  another layer lies there on top: that layer is grabbed instead.
-- A click on an empty spot (or a background) inside a group's box selects the group: the
-  one drawn on top (the innermost of nested ones), skipping hidden and locked groups. A
-  group's box leaves out its backgrounds, which stay on the trim line when it moves. A drag from there selects the group
-  and moves it in one go. A click on a member still selects that layer.
+  moves when dragged from anywhere in its dashed box, between its members too, over a
+  locked layer under it too, unless another layer lies there on top: that layer is
+  grabbed instead (a locked one is selected and nothing moves).
+- A click on an empty spot (or a background, or a locked layer under the group) inside a
+  group's box selects the group: the one drawn on top (the innermost of nested ones),
+  skipping hidden and locked groups. A group's box leaves out its backgrounds, which stay
+  on the trim line when it moves. A drag from there selects the group and moves it in
+  one go. A click on a member still selects that layer.
 - **Corner handles** scale; **Shift** scales width and height freely.
 - **Edge handles** stretch one side; **Alt** stretches both sides from the center.
 - **Rotation handle** rotates; **Shift** snaps to 15° steps. A selected group has one too,

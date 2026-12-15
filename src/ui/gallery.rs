@@ -583,6 +583,7 @@ fn icon_gallery() {
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
                 (Paste, "Paste"),
+                (Refresh, "Refresh"),
             ] {
                 tool(ui, t, name);
             }

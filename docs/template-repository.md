@@ -115,7 +115,8 @@ three tabs:
   come: an update icon when the repository has a later version that works here.
 - **Available**: the template explorer. The templates of one repository as a grid of
   cards (thumbnail, vendor and name, description, version, and **Verified** when the index
-  marks that version `"verified": true`: printed and checked on the controller), the latest released first, with a search
+  marks that version `"verified": true`: printed and checked on the controller), the latest released first, a refresh
+  button beside the repository's drop-down that downloads its index again, with a search
   box and Vendor and Model fields, like the repository's web page. Thumbnails are downloaded
   with the index (a few KB each), checked against their SHA-256, cached by hash in the
   app's cache folder, and decoded with `image`, which the app already has. Selecting a card
