@@ -169,6 +169,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - Its buttons sit at the right of the bottom row, the main one rightmost and Cancel on
   its left (`dialog_buttons` / `dialog_button_row`); a secondary one ("Close without
   saving", Unlink) goes apart at the left edge (`at_left_edge`).
+- A confirmation asked from a small button in a panel (removing an effect) opens under the
+  click, its main button below the pointer, within the window
+  (`modal.area.anchor`), not in the middle of the window: the answer is a short move away.
 - A dialog that warns before going on (a reference of unknown size) has a warning
   triangle (`callout::warning_icon`, warning color) before its bold question, and its
   explanation in a `Warning` callout under it.

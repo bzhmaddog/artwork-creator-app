@@ -1631,7 +1631,8 @@ opacity and effects included.
 
 Each image, text and shape layer has a stack of effects, in the **Effects** section of its
 Properties: **Add effect** adds one; each can be toggled, reset to its defaults, removed
-(after confirming), and dragged to reorder. As layers are, they are applied from the bottom of the list
+(after confirming, in a dialog that opens under the click, its Remove button below the
+pointer), and dragged to reorder. As layers are, they are applied from the bottom of the list
 up, a new one added at the top. They are applied to the export at full
 resolution and never change the image file. Sizes of a text's or shape's effects are on the
 page (a text's follow the font size).
