@@ -414,20 +414,23 @@ fn stack_ui(
 
     // A removal waits for confirmation (a misclick on the trash is quick): the effect's
     // index and id are kept here meanwhile, per layer.
+    // Where the click was is kept too: the dialog opens there.
     let confirm_id = egui::Id::unique(("confirm_remove_effect", layer_id));
     if let Some(i) = remove {
-        let pending = (i, stack[i].effect.clone());
+        let at = ui.ctx().input(|i| i.pointer.interact_pos());
+        let pending = (i, stack[i].effect.clone(), at);
         ui.data_mut(|d| d.insert_temp(confirm_id, pending));
     }
-    if let Some((i, effect_id)) = ui.data(|d| d.get_temp::<(usize, String)>(confirm_id)) {
+    type Pending = (usize, String, Option<egui::Pos2>);
+    if let Some((i, effect_id, at)) = ui.data(|d| d.get_temp::<Pending>(confirm_id)) {
         match stack.get(i).filter(|inst| inst.effect == effect_id) {
             Some(inst) => {
                 let name = registry()
                     .get(&inst.effect)
                     .map_or_else(|| missing_name(ui.ctx(), inst), |e| e.name().to_owned());
-                let (ok, cancel, close) = confirm_remove_dialog(ui.ctx(), &name);
+                let (ok, cancel, close) = confirm_remove_dialog(ui.ctx(), &name, at);
                 if ok || cancel || close {
-                    ui.data_mut(|d| d.remove::<(usize, String)>(confirm_id));
+                    ui.data_mut(|d| d.remove::<Pending>(confirm_id));
                 }
                 if ok {
                     stack.remove(i);
@@ -435,7 +438,7 @@ fn stack_ui(
                 }
             }
             // The stack changed meanwhile (undo, another layer shown): nothing to ask.
-            None => ui.data_mut(|d| d.remove::<(usize, String)>(confirm_id)),
+            None => ui.data_mut(|d| d.remove::<Pending>(confirm_id)),
         }
     }
     if let Some((from, to)) = drop {
@@ -448,10 +451,31 @@ fn stack_ui(
     }
 }
 
-/// Asks whether to remove the effect `name`. Returns (remove, cancel, closed otherwise).
-fn confirm_remove_dialog(ctx: &egui::Context, name: &str) -> (bool, bool, bool) {
+/// How far below the click the removal dialog's top is, clear of the trash button.
+const CONFIRM_BELOW: f32 = 12.0;
+/// How far right of the click the removal dialog's right edge is: its margin and about
+/// half its Remove button, so that the button is right under the click.
+const CONFIRM_RIGHT: f32 = crate::ui::tokens::DIALOG_MARGIN as f32 + 30.0;
+
+/// Asks whether to remove the effect `name`, the dialog just under `at` (where the trash
+/// or the menu entry was clicked), its Remove button below the pointer, within the window;
+/// in the middle without one. Returns (remove, cancel, closed otherwise).
+fn confirm_remove_dialog(
+    ctx: &egui::Context,
+    name: &str,
+    at: Option<egui::Pos2>,
+) -> (bool, bool, bool) {
     let mut answer = (false, false);
-    let response = crate::app::dialog(ctx, "confirm_remove_effect").show(ctx, |ui| {
+    let mut modal = crate::app::dialog(ctx, "confirm_remove_effect");
+    if let Some(p) = at {
+        // An anchor is placed in the window's content rect, then kept inside it.
+        let screen = ctx.content_rect();
+        let corner = egui::pos2(p.x + CONFIRM_RIGHT, p.y + CONFIRM_BELOW);
+        modal.area = modal
+            .area
+            .anchor(egui::Align2::RIGHT_TOP, corner - screen.right_top());
+    }
+    let response = modal.show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("CONFIRM_REMOVE_EFFECT", name = name));
         ui.add_space(8.0);
@@ -1092,6 +1116,45 @@ mod tests {
 
     fn ids(s: &[EffectInstance]) -> Vec<&str> {
         s.iter().map(|e| e.effect.as_str()).collect()
+    }
+
+    /// Where the removal dialog is drawn when asked from `at`, in a 1000 × 800 window.
+    fn confirm_rect(at: Option<egui::Pos2>) -> egui::Rect {
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                confirm_remove_dialog(ui.ctx(), "Relief", at);
+            });
+            out.textures_delta.clear();
+        }
+        let id = egui::Id::unique("confirm_remove_effect");
+        ctx.memory(|m| m.area_rect(id))
+            .expect("the dialog is shown")
+    }
+
+    #[test]
+    fn the_removal_dialog_opens_under_the_click() {
+        let at = egui::pos2(600.0, 300.0);
+        let r = confirm_rect(Some(at));
+        // To the pixel, rounded.
+        assert!((r.top() - (at.y + CONFIRM_BELOW)).abs() < 1.0, "{r:?}");
+        assert!((r.right() - (at.x + CONFIRM_RIGHT)).abs() < 1.0, "{r:?}");
+        // Near the window's right and bottom edges, it stays inside.
+        let r = confirm_rect(Some(egui::pos2(995.0, 795.0)));
+        assert!(r.right() <= 1000.0 && r.bottom() <= 800.0, "{r:?}");
+        // Without a pointer, in the middle.
+        let r = confirm_rect(None);
+        assert!(
+            (r.center() - egui::pos2(500.0, 400.0)).length() < 1.0,
+            "{r:?}"
+        );
     }
 
     #[test]

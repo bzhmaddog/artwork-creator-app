@@ -593,6 +593,7 @@
   "FILTER_MODEL_HINT": "N'afficher que les gabarits de ce modèle",
   "NO_AVAILABLE_TEMPLATES": "Aucun gabarit ne correspond.",
   "ALL_TEMPLATES": "Tous les gabarits",
+  "REFRESH_TEMPLATES_HINT": "Télécharger à nouveau la liste des gabarits",
   "TEMPLATE_INSTALLED_MARK": "Installé",
   "TEMPLATE_VERSION_LABEL": "Version",
   "TEMPLATE_VERSIONS": "Versions",

@@ -178,6 +178,8 @@ pub fn duplicate(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         l.transform.center[1] += 5.0;
         // A copy of the template's outline is a plain shape: a template has one outline.
         l.element = None;
+        // It stays beside the original rather than going back on it.
+        crate::document::variables::unlink_position(&mut l.bindings);
     });
     // Nor is a copy of an older template's outline group an outline.
     if let Node::Group(g) = &mut copy

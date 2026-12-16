@@ -3619,6 +3619,57 @@ fn a_locked_layer_in_a_selected_group_s_box_is_selected_not_the_group_moved() {
 }
 
 #[test]
+fn a_selected_group_over_a_locked_layer_moves_from_the_gap() {
+    // A locked image under the whole group, as a locked background picture.
+    let (mut doc, mut c) = group_canvas(false);
+    let mut locked = Layer::new(5, "l5".into(), "x.png".into());
+    locked.size_px = [200, 200];
+    locked.transform.center = [100.0, 60.0];
+    locked.locked = true;
+    doc.layers.insert(0, Node::Layer(Box::new(locked)));
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(10));
+    assert!(
+        near(center_of(&doc, 3), [70.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 3)
+    );
+    assert_eq!(center_of(&doc, 5), [100.0, 60.0], "the locked layer stays");
+}
+
+#[test]
+fn a_press_in_a_group_s_box_over_a_locked_layer_under_it_takes_the_group() {
+    let setup = || {
+        let (mut doc, mut c) = group_canvas(false);
+        let mut locked = Layer::new(5, "l5".into(), "x.png".into());
+        locked.size_px = [200, 200];
+        locked.transform.center = [100.0, 60.0];
+        locked.locked = true;
+        doc.layers.insert(0, Node::Layer(Box::new(locked)));
+        c.selected = None;
+        (doc, c)
+    };
+    let (mut doc, mut c) = setup();
+    let gap = c.screen([100.0, 60.0]);
+    c.click(&mut doc, gap);
+    assert_eq!(c.selected, Some(10), "a click");
+    let (mut doc, mut c) = setup();
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert_eq!(c.selected, Some(10), "a drag");
+    assert!(
+        near(center_of(&doc, 3), [70.0, 70.0]),
+        "{:?}",
+        center_of(&doc, 3)
+    );
+    // Outside the group's box, the locked layer is still selected.
+    let away = c.screen([100.0, 95.0]);
+    c.click(&mut doc, away);
+    assert_eq!(c.selected, Some(5));
+}
+
+#[test]
 fn a_locked_group_is_neither_moved_nor_panned() {
     let (mut doc, mut c) = group_canvas(true);
     let pan = c.state.camera.pan;

@@ -116,6 +116,10 @@ impl Clipboard {
             l.transform.center[1] += d;
             // A copy of the template's outline is a plain shape: a template has one.
             l.element = None;
+            // Stepped away, it stays where it lands; a cut pasted in place keeps its links.
+            if steps > 0 {
+                crate::document::variables::unlink_position(&mut l.bindings);
+            }
         });
         // Nor is a copy of an older template's outline group an outline.
         if let Node::Group(g) = &mut node
@@ -258,6 +262,46 @@ mod tests {
 
     fn x(doc: &Document, id: u64) -> f32 {
         doc.layer(id).unwrap().transform.center[0]
+    }
+
+    #[test]
+    fn a_copy_stepped_away_loses_its_position_links_and_a_cut_keeps_them() {
+        use crate::document::variables::Field;
+        let mut l = Layer::new(1, "l1".into(), "x.png".into());
+        l.bindings.insert(Field::X, "action_buttons_3_x".into());
+        l.bindings.insert(Field::Y, "action_buttons_3_y + 2".into());
+        l.bindings.insert(Field::Width, "button".into());
+        let mut d = doc_with(vec![Node::Layer(Box::new(l))]);
+        let mut clip = Clipboard::default();
+        let text = clip.copy(&d, Some(1)).unwrap();
+        let mut sel = Some(1);
+        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
+        let fields = |d: &Document, id| -> Vec<Field> {
+            d.layer(id).unwrap().bindings.keys().copied().collect()
+        };
+        assert_eq!(
+            fields(&d, p.id),
+            [Field::Width],
+            "where it lands, not on the hole"
+        );
+        assert_eq!(fields(&d, 1).len(), 3, "the original keeps them");
+        let text = clip.cut(&mut d, &mut sel).unwrap();
+        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
+        assert_eq!(fields(&d, p.id), [Field::Width], "a copy's, cut");
+        let mut sel = Some(1);
+        let text = clip.cut(&mut d, &mut sel).unwrap();
+        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
+        assert_eq!(
+            fields(&d, p.id).len(),
+            3,
+            "a cut pasted in place keeps them"
+        );
+        let p = clip.paste(&mut d, &mut sel, &text).unwrap();
+        assert_eq!(
+            fields(&d, p.id),
+            [Field::Width],
+            "its next pastes step away"
+        );
     }
 
     #[test]

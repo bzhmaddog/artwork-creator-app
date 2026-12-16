@@ -327,8 +327,9 @@ pub(super) fn press_input(
 }
 
 /// The selected group, when `p` (screen) is in its box and on nothing else that a drag
-/// would grab: one of its members, a gap between them or a background under it, not
-/// another layer. A drag there moves the group.
+/// would grab: one of its members, a gap between them, or a background or a locked layer
+/// under it, not another layer (a locked one on top of it is selected instead). A drag
+/// there moves the group.
 fn group_in_box(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Option<u64> {
     let id = selected.filter(|&id| matches!(doc.node(id), Some(Node::Group(_))))?;
     let in_box = group_box(doc, &f.cam, f.rect, id).is_some_and(|b| b.contains(p));
@@ -337,6 +338,7 @@ fn group_in_box(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Op
             || doc
                 .layer(hit)
                 .is_some_and(crate::document::background::is_fixed)
+            || (doc.effectively_locked(hit) && below(doc, hit, id))
     });
     (in_box && free).then_some(id)
 }
@@ -368,16 +370,24 @@ fn group_at(doc: &Document, f: &Frame, p: Pos2) -> Option<u64> {
 }
 
 /// The group that a press at `p` (screen) takes: the `selected` group in its box (see
-/// `group_in_box`), or else, on an empty spot or a background, the group whose box holds
-/// it (see `group_at`).
+/// `group_in_box`), or else, on an empty spot, a background or a locked layer under it,
+/// the group whose box holds it (see `group_at`).
 fn group_to_drag(doc: &Document, f: &Frame, selected: Option<u64>, p: Pos2) -> Option<u64> {
     group_in_box(doc, f, selected, p).or_else(|| {
-        let empty = layer_to_select(doc, f.to_mm(p)).is_none_or(|id| {
+        let group = group_at(doc, f, p)?;
+        let free = layer_to_select(doc, f.to_mm(p)).is_none_or(|id| {
             doc.layer(id)
                 .is_some_and(crate::document::background::is_fixed)
+                || (doc.effectively_locked(id) && below(doc, id, group))
         });
-        empty.then(|| group_at(doc, f, p)).flatten()
+        free.then_some(group)
     })
+}
+
+/// True if `id` is drawn below `group`, outside it: paths in order are the drawing
+/// order, an earlier one is below.
+fn below(doc: &Document, id: u64, group: u64) -> bool {
+    !doc.is_within(id, group) && doc.path_of(id) < doc.path_of(group)
 }
 
 /// True if `p` (page mm) is on the page: a drag there that grabs nothing doesn't pan.

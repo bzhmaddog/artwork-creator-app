@@ -246,6 +246,9 @@ pub enum Tool {
     Export,
     /// Pasting: a clipboard, its clip at the top.
     Paste,
+    /// Downloading a list again: two arrows chasing each other round a circle (Lucide's
+    /// refresh-cw).
+    Refresh,
 }
 
 pub(super) const TOOL: f32 = crate::ui::tokens::ICON_TOOL;
@@ -696,6 +699,19 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
                 2.0,
             );
             g.rect((8.0, 2.0), (16.0, 6.0), 1.0, s);
+        }
+        Tool::Refresh => {
+            // Lucide's refresh-cw: from the left over the top to the top right, an arrow
+            // there pointing down; from the right under the bottom to the bottom left, an
+            // arrow there pointing up.
+            let mut top = g.arc_points((12.0, 12.0), 9.0, 180.0, 315.0);
+            top.push((21.0, 8.0));
+            g.line(&top);
+            g.line(&[(21.0, 3.0), (21.0, 8.0), (16.0, 8.0)]);
+            let mut bottom = g.arc_points((12.0, 12.0), 9.0, 0.0, 135.0);
+            bottom.push((3.0, 16.0));
+            g.line(&bottom);
+            g.line(&[(8.0, 16.0), (3.0, 16.0), (3.0, 21.0)]);
         }
         Tool::ImportShapes => {
             // Lucide's file-input: an arrow going into a sheet from the left, through the

@@ -201,6 +201,9 @@ pub struct Manager {
     /// Where the resize grip was drawn last, for the tests.
     #[cfg_attr(not(test), allow(dead_code))]
     grip: egui::Rect,
+    /// Where the Available tab's refresh button was drawn last, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    refresh_button: egui::Rect,
 }
 
 /// A button of an installed template's card.
@@ -290,6 +293,7 @@ impl Manager {
             in_use: None,
             card_buttons: Vec::new(),
             grip: egui::Rect::NOTHING,
+            refresh_button: egui::Rect::NOTHING,
         }
     }
 
@@ -797,6 +801,17 @@ impl Manager {
             if let Some(url) = repositories::source_picker(ui, "template_source", repos, &current) {
                 self.source = url;
                 self.selected = None;
+            }
+            // Downloads the list shown again (not while it is being downloaded).
+            let loading = (self.source()).is_some_and(|r| matches!(r.index, Fetch::Loading(_)));
+            let tip = tr!("REFRESH_TEMPLATES_HINT");
+            let refresh = crate::ui::layers::field_icon(ui, Tool::Refresh, !loading, tip);
+            self.refresh_button = refresh.rect;
+            if refresh.clicked()
+                && !loading
+                && let Some(r) = self.repos.iter_mut().find(|r| r.url == current)
+            {
+                r.index = Fetch::start(&current);
             }
             if self.selected.is_none() {
                 beside = ui.available_width() >= filters_width(ui);
@@ -2042,6 +2057,45 @@ mod tests {
         assert_eq!(source.repository, url);
         assert!(source.verified);
     }
+    #[test]
+    fn the_refresh_button_downloads_the_repository_s_list_again() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-template-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let index = serde_json::json!({
+            "format": 1, "name": "Local",
+            "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox",
+                "description": "", "versions": [{"version": "1.0",
+                    "file": {"url": "t16.zip", "sha256": "0".repeat(64), "size": 1}}]}]
+        });
+        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let url = format!("{base}templates.json");
+        let mut settings = Repositories::read_from(Some(dir.join("repos.json")));
+        settings.remove(repository::OFFICIAL);
+        let mut m = Manager::with(settings);
+        m.tab = Tab::Available;
+        // The list as it was read before the template was added to it.
+        let old = r#"{"format": 1, "name": "Local", "templates": []}"#;
+        m.repos.push(Repo {
+            index: Fetch::Ready(repository::parse(old, &url).unwrap()),
+            url: url.clone(),
+        });
+        let ctx = egui::Context::default();
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, "T16").is_none());
+        // The window is placed once its size is known: the button too.
+        frame(&ctx, &mut m, Vec::new());
+        let refresh = m.refresh_button.center();
+        click(&ctx, &mut m, refresh);
+        assert!(matches!(m.repos[0].index, Fetch::Loading(_)));
+        wait(&ctx, &mut m, |_, m| {
+            matches!(m.repos[0].index, Fetch::Ready(_))
+        });
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(find(&texts, "T16").is_some());
+    }
+
     #[test]
     fn the_repositories_tab_lines_up_its_remove_buttons() {
         let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});

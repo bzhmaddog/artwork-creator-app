@@ -1550,6 +1550,24 @@ fn duplicate_group_gets_fresh_ids_and_delete_selects_neighbor() {
 }
 
 #[test]
+fn a_duplicate_loses_its_position_links_even_in_a_group() {
+    use crate::document::variables::Field;
+    let mut l = Layer::new(2, "l2".into(), "x.png".into());
+    l.bindings.insert(Field::X, "menu_buttons_1_x".into());
+    l.bindings.insert(Field::Y, "menu_buttons_1_y".into());
+    l.bindings.insert(Field::Height, "button".into());
+    let mut d = doc_with(vec![Node::Layer(Box::new(l))]);
+    let mut sel = Some(2);
+    wrap(&mut d, &mut sel); // 100[2]
+    assert!(duplicate(&mut d, &mut sel)); // 100[2] 101[102]
+    let fields = |d: &Document, id| -> Vec<Field> {
+        d.layer(id).unwrap().bindings.keys().copied().collect()
+    };
+    assert_eq!(fields(&d, 102), [Field::Height]);
+    assert_eq!(fields(&d, 2).len(), 3, "the original keeps them");
+}
+
+#[test]
 fn align_uses_drawn_bounds_and_moves_groups_as_a_block() {
     let sized = |id: u64, center: P2| {
         let mut l = crate::document::Layer::new(id, format!("l{id}"), "x.png".into());

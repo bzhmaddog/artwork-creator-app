@@ -293,6 +293,14 @@ impl Field {
 /// Formulas of a layer's linked fields.
 pub type Bindings = BTreeMap<Field, String>;
 
+/// Unlinks the position (x and y) of a copy placed away from its original: linked, it
+/// would go back on the original, on the template shape or the variables they follow.
+/// Its other links stay.
+pub fn unlink_position(bindings: &mut Bindings) {
+    bindings.remove(&Field::X);
+    bindings.remove(&Field::Y);
+}
+
 /// The value each linked field was last given by [`apply`], by layer id: a field found
 /// with another value was changed by hand. Cleared whenever the document is replaced
 /// (undo, redo, opening a project).
