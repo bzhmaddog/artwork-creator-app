@@ -2,6 +2,7 @@
 //! the check of the edited template.
 
 use super::*;
+use crate::template::detect::ProblemText;
 
 /// What follows a save held by the question about the template's version.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -62,9 +62,10 @@ tour does), shown only then, not counted before it and with no Back past it.
 
 ## The sample reference
 
-`tests/fixtures/detect/detect_panel_generic.png` is a test fixture, not shipped: a scan of
-a fight stick panel (a gray plate on white paper, 12 round holes), 3358 x 2345 px at
-10 px per mm, so about 336 x 234 mm. Its file says no resolution.
+`tests/fixtures/detect/detect_panel_generic.png`, in the shapes-detect repository, is a
+test fixture, not shipped: a scan of a fight stick panel (a gray plate on white paper,
+12 round holes), 3358 x 2345 px at 10 px per mm, so about 336 x 234 mm. Its file says no
+resolution.
 
 - Shipped as `tour/detect_panel_generic.png`, next to `templates/`, with a `pHYs` chunk
   of 10 px per mm (254 DPI) so it opens at its true size without the size warning. The
