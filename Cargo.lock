@@ -357,6 +357,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "shapes-detect",
  "skrifa 0.44.0",
  "sys-locale",
  "tiny-skia 0.12.0",
@@ -4027,6 +4028,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapes-detect"
+version = "0.2.0"
+source = "git+https://github.com/bzhmaddog/shapes-detect?tag=v0.2.0#ecc35518cf97f014d4b3bc2aff08c379ad4d7d1d"
+dependencies = [
+ "dxf",
+ "image",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4295,7 +4305,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

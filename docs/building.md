@@ -13,7 +13,6 @@ make            # release builds for Linux and Windows
 make linux      # Linux only
 make windows    # Windows .exe only
 make test       # run the tests
-make evaluate-detection  # measure shape detection on its test sheets (see testing.md)
 make linux-portable  # Linux build that also runs on older distributions (see below)
 make dist       # package each build with the templates and tour folders into dist/
 make deb        # Linux .deb package into dist/ (needs cargo-deb)
