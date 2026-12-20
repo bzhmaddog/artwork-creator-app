@@ -349,13 +349,13 @@ impl ArtworkApp {
         }
     }
 
-    /// While a shape's points are edited, Delete and the arrow keys act on the point
-    /// picked last.
+    /// While a shape's points are edited, Delete and the arrow keys act on the point or
+    /// the segment picked last (Delete leaves a segment as it is).
     pub(super) fn point_picked(&self) -> bool {
         self.canvas
             .points
             .as_ref()
-            .is_some_and(|e| e.selected.is_some())
+            .is_some_and(|e| e.selected.is_some() || e.segment.is_some())
     }
 
     /// The template has shapes with a center to snap to: closed ones.

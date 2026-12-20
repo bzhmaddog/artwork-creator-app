@@ -810,7 +810,21 @@ pub fn apply(doc: &mut Document, applied: &mut Applied, held: &[u64]) -> bool {
         let fields: Vec<Field> = (layer.bindings.keys().copied())
             .filter(|f| !matches!(f, Field::CornerAt(_)))
             .collect();
-        changed |= apply_corners(layer, &vars);
+        // A corner rounded or made sharp changes the shape's size, which isn't a change
+        // by hand: the fields it moved are taken as they now are.
+        let before: Vec<Option<f32>> = fields.iter().map(|&f| raw(layer, f)).collect();
+        if apply_corners(layer, &vars) {
+            changed = true;
+            for (&field, before) in fields.iter().zip(before) {
+                if let (Some(before), Some(now)) = (before, raw(layer, field))
+                    && applied
+                        .get(&(id, field))
+                        .is_some_and(|&last| same(last, before))
+                {
+                    applied.insert((id, field), now);
+                }
+            }
+        }
         for field in fields {
             let Some(now) = raw(layer, field) else {
                 continue;
@@ -1495,6 +1509,23 @@ mod tests {
         assert!(apply(&mut doc, &mut Applied::new(), &[]));
         let got = radii(&doc);
         assert!(close(got.clone(), &[(1, 1.0), (4, 0.0)]), "{got:?}");
+    }
+
+    #[test]
+    fn a_linked_corner_leaves_the_size_linked() {
+        let mut l = shape::new_layer(1, ShapeKind::Polygon, [100.0, 100.0]);
+        l.shape.as_mut().unwrap().points = vec![[0.0, 0.0], [60.0, 0.0], [30.0, 40.0]];
+        l.bindings.insert(Field::CornerAt(2), "button / 6".into());
+        l.bindings.insert(Field::Height, "40".into());
+        let mut doc = doc_with(l);
+        let mut applied = Applied::new();
+        apply(&mut doc, &mut applied, &[]);
+        // A larger apex radius pulls the top in: the height still follows its formula.
+        doc.variables[0].value = Value::Length(60.0);
+        assert!(apply(&mut doc, &mut applied, &[]));
+        let l = doc.layer(1).unwrap();
+        assert!(l.bindings.contains_key(&Field::Height), "{:?}", l.bindings);
+        assert!(same(l.shape.as_ref().unwrap().geometry_size()[1], 40.0));
     }
 
     #[test]
