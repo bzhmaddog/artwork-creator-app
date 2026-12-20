@@ -129,7 +129,7 @@ fn element_group(doc: &mut Document, kind: ElementKind, name: String, color: [u8
         blend: crate::document::BlendMode::Normal,
         expanded: true,
         children: Vec::new(),
-        element: Some(ElementTag { kind, color }),
+        element: Some(ElementTag::new(kind, color)),
     }
 }
 
@@ -259,6 +259,10 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         // The holes at the top of the list: their group's shapes, each a hole of its own.
         let root = src.kind == ElementKind::Holes && src.group.as_deref() == Some(ROOT_HOLES_ID);
         let mut g = element_group(&mut doc, src.kind, translate(&src.name).to_owned(), color);
+        if let Some(tag) = &mut g.element {
+            tag.optional = src.optional && !root;
+            tag.off_by_default = src.off_by_default;
+        }
         for (id, item) in &items {
             if let Some(made) = geom::make(item, frame) {
                 let mut layer = made_layer(&mut doc, made);
@@ -530,6 +534,8 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             dxf: None,
             name: Some(name.to_owned()),
             color: Some(format!("#{r:02x}{gr:02x}{b:02x}")),
+            optional: tag.optional && tag.kind == ElementKind::Holes,
+            off_by_default: tag.optional && tag.off_by_default,
         });
         let mut items = Vec::new();
         let mut item_ids = Vec::new();
@@ -798,10 +804,7 @@ pub fn settle(doc: &mut Document, id: u64) {
     if path.len() > 1 {
         l.element = None;
     } else if l.element.is_none() && l.shape.is_some() {
-        l.element = Some(ElementTag {
-            kind: ElementKind::Holes,
-            color,
-        });
+        l.element = Some(ElementTag::new(ElementKind::Holes, color));
     }
 }
 
@@ -1204,6 +1207,7 @@ pub fn reshape(doc: &mut Document, id: u64, placed: &template::detect::Placed) -
         return false;
     };
     layer.shape = Some(shape);
+    crate::document::variables::drop_corner_links(&mut layer.bindings);
     layer.transform = new.transform;
     layer.size_px = new.size_px;
     layer.shape_state = std::mem::take(&mut new.shape_state);
@@ -1439,10 +1443,7 @@ pub fn layer_centers(layer: &Layer) -> Vec<P2> {
 /// top of the list. Returns its id.
 pub fn make_outline(doc: &mut Document, mut layer: Layer) -> u64 {
     let kind = ElementKind::Outline;
-    layer.element = Some(ElementTag {
-        kind,
-        color: kind.default_color(),
-    });
+    layer.element = Some(ElementTag::new(kind, kind.default_color()));
     layer.name = translate(kind.label()).to_owned();
     let id = layer.id;
     doc.layers.push(Node::Layer(Box::new(layer)));
@@ -1699,10 +1700,10 @@ pub(crate) mod tests {
             radius: 0.0,
         };
         let mut outline = placed_layer(&mut doc, &rect);
-        outline.element = Some(ElementTag {
-            kind: ElementKind::Outline,
-            color: ElementKind::Outline.default_color(),
-        });
+        outline.element = Some(ElementTag::new(
+            ElementKind::Outline,
+            ElementKind::Outline.default_color(),
+        ));
         outline.name = translate(ElementKind::Outline.label()).to_owned();
         let outline_id = outline.id;
         let holes = add_element(&mut doc, ElementKind::Holes);
@@ -1817,6 +1818,128 @@ pub(crate) mod tests {
         let again = open(&written, written.config.clone()).unwrap();
         let id = outline_layer(&again).unwrap();
         assert_eq!(again.layer(id).unwrap().bindings[&Field::Width], "padWidth");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn optional_holes_survive_save_and_open_and_projects_leave_them_out() {
+        let dir = std::env::temp_dir().join(format!("artwork-optional-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(CONFIG_FILE),
+            r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
+                 "elements": [ { "kind": "outline", "id": "outline" },
+                               { "kind": "holes", "id": "buttons" },
+                               { "kind": "holes", "id": "mod", "optional": true,
+                                 "off_by_default": true } ] }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(SVG_FILE),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+                 <g id="outline"><rect width="100" height="60"/></g>
+                 <g id="buttons"><circle id="buttons-1" cx="20" cy="30" r="5"/></g>
+                 <g id="mod"><circle id="mod-1" cx="80" cy="30" r="5"/></g></svg>"#,
+        )
+        .unwrap();
+        let entry = crate::template::read_entry(&dir).unwrap();
+        let doc = open(&entry, entry.config.clone()).unwrap();
+        let tags: Vec<ElementTag> = doc.layers.iter().filter_map(Node::element).collect();
+        assert!(
+            tags.iter().any(|t| t.optional && t.off_by_default),
+            "{tags:?}"
+        );
+        let out = dir.join("saved");
+        save(&doc, &out).unwrap();
+        let written = crate::template::read_entry(&out).unwrap();
+        let flags: Vec<(bool, bool)> = (written.config.elements.iter())
+            .map(|e| (e.optional, e.off_by_default))
+            .collect();
+        assert_eq!(flags, [(false, false), (false, false), (true, true)]);
+        // A project: the mod's holes out until turned on.
+        let t = crate::template::load(&written).unwrap();
+        let mut project = Document::default();
+        let holes = |p: &Document| -> Vec<usize> {
+            (crate::render::placed_elements(p, &t).iter())
+                .map(|e| e.polylines.len() + e.centers.len())
+                .collect()
+        };
+        assert_eq!(holes(&project), [2, 2, 0]);
+        let id = t.elements[2].id.clone().unwrap();
+        project.template_options.insert(id, true);
+        assert_eq!(holes(&project), [2, 2, 2]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn corner_links_survive_save_and_open() {
+        use crate::document::variables::{self, Applied};
+        let dir = std::env::temp_dir().join(format!("artwork-corner-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(CONFIG_FILE),
+            r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
+                 "elements": [ { "kind": "outline", "id": "outline" } ],
+                 "variables": [ { "name": "r", "kind": "length", "value": 5.0 } ],
+                 "bindings": { "outline-1": { "glow": "r" } },
+                 "corner_bindings": { "outline-1": { "2": "r", "4": "r / 5" } },
+                 "bindings_origin": [0.0, 0.0] }"#,
+        )
+        .unwrap();
+        // An L: no rectangle.
+        std::fs::write(
+            dir.join(SVG_FILE),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+                 <g id="outline"><path id="outline-1" d="M0 0 H100 V60 H50 V30 H0 Z"/></g></svg>"#,
+        )
+        .unwrap();
+        // The vertex and radius of each linked corner, in order.
+        let corners = |doc: &Document| -> Vec<(P2, f32)> {
+            let l = doc.layer(outline_layer(doc).unwrap()).unwrap();
+            (l.bindings.keys())
+                .filter_map(|f| match *f {
+                    Field::CornerAt(i) => {
+                        let c = shape::corner(l, i as usize)?;
+                        let v = shape::to_page(l, c.vertex)?;
+                        Some((v.map(|x| (x * 100.0).round() / 100.0), c.radius))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let entry = crate::template::read_entry(&dir).unwrap();
+        let mut doc = open(&entry, entry.config.clone()).unwrap();
+        variables::apply(&mut doc, &mut Applied::new(), &[]);
+        let before = corners(&doc);
+        assert_eq!(before.len(), 2, "{before:?}");
+        assert!((before[0].1 - 5.0).abs() < 1e-3 && (before[1].1 - 1.0).abs() < 1e-3);
+        let out = dir.join("saved");
+        save(&doc, &out).unwrap();
+        // Saved apart from `bindings`, which keeps only names that every version knows,
+        // and once: not kept again with the fields this version doesn't know.
+        let text = std::fs::read_to_string(out.join(CONFIG_FILE)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(json.get("bindings").is_none(), "{text}");
+        assert_eq!(
+            json["corner_bindings"]["outline-1"]
+                .as_object()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(text.matches("corner_bindings").count(), 1, "{text}");
+        let written = crate::template::read_entry(&out).unwrap();
+        let mut again = open(&written, written.config.clone()).unwrap();
+        variables::apply(&mut again, &mut Applied::new(), &[]);
+        let after = corners(&again);
+        assert_eq!(after.len(), 2, "{after:?}");
+        for (a, b) in before.iter().zip(&after) {
+            assert!(
+                (a.0[0] - b.0[0]).abs() < 0.02 && (a.0[1] - b.0[1]).abs() < 0.02,
+                "{before:?} {after:?}"
+            );
+            assert!((a.1 - b.1).abs() < 1e-3, "{before:?} {after:?}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

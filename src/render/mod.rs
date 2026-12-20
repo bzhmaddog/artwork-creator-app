@@ -615,20 +615,24 @@ pub fn trim_box<'a>(elements: impl Iterator<Item = &'a PlacedElement>) -> Option
 /// Template elements mapped onto the page, in mm.
 pub fn placed_elements(doc: &Document, template: &Template) -> Vec<PlacedElement> {
     let m = doc.template_affine(template.size_mm);
+    // An element left out of the project keeps its place, without shapes: the elements'
+    // shown lines and colors go by place.
     template
         .elements
         .iter()
         .map(|e| PlacedElement {
             kind: e.kind,
-            polylines: e
-                .polylines
-                .iter()
+            polylines: (e.polylines.iter())
+                .filter(|_| doc.element_on(e))
                 .map(|p| Polyline {
                     points: p.points.iter().map(|&q| m.apply(q)).collect(),
                     closed: p.closed,
                 })
                 .collect(),
-            centers: e.centers.iter().map(|&q| m.apply(q)).collect(),
+            centers: (e.centers.iter())
+                .filter(|_| doc.element_on(e))
+                .map(|&q| m.apply(q))
+                .collect(),
         })
         .collect()
 }

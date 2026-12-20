@@ -74,6 +74,11 @@ pub struct LayersPanel {
     pub canvas_kind: ShapeKind,
     /// The shape layer whose points are being edited on the canvas.
     pub edit_points: Option<u64>,
+    /// The point picked on the canvas while they are; set by the app.
+    pub picked_point: Option<usize>,
+    /// The point the canvas should pick, once Properties changed its corner (and with it
+    /// the points' numbers); taken by the app.
+    pub repick_point: Option<usize>,
     /// Image layers printed below this resolution (DPI) are flagged; set by the app from
     /// the export settings.
     pub min_dpi: f32,

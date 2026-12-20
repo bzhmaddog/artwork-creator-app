@@ -24,6 +24,7 @@ use tiny_skia::{
 
 use crate::document::gradient::Ink;
 use crate::document::text;
+use crate::document::variables::{self, PointChange};
 use crate::document::{Affine, Document, DrawnParts, Layer, P2};
 use crate::i18n::{tr_noop, translate};
 use crate::render::Outlines;
@@ -1229,6 +1230,536 @@ pub fn move_point(layer: &mut Layer, i: usize, page: P2) -> bool {
     }
 }
 
+/// True if segment `k` is a straight line: neither end has a handle on its side.
+pub fn is_straight(shape: &Shape, k: usize) -> bool {
+    shape
+        .segment_ends(k)
+        .is_some_and(|(a, b)| shape.straight_between(a, b))
+}
+
+impl Shape {
+    /// True if the segment from point `e` to its neighbor `c` on `side` (0 before, 1
+    /// after) is curved.
+    fn curved_toward(&self, e: usize, c: usize, side: usize) -> bool {
+        let (from, to) = if side == 1 { (e, c) } else { (c, e) };
+        self.handle(from)[1] != [0.0; 2] || self.handle(to)[0] != [0.0; 2]
+    }
+
+    /// What moves with end `e` of a moved segment, whose other end is `other`, on
+    /// `side` (0 before `e`, 1 after): `e` and, past a curve (a rounded corner), the
+    /// curve's other end, which then moves with it unchanged. With them, the straight
+    /// segment beyond, along which they slide: its direction from them and its length.
+    fn corner_of(&self, e: usize, other: usize, side: usize) -> (Vec<usize>, Option<(P2, f32)>) {
+        let Some(c) = self.neighbors(e)[side].filter(|&c| c != other) else {
+            return (vec![e], None);
+        };
+        let (group, near, far) = if self.curved_toward(e, c, side) {
+            match self.neighbors(c)[side] {
+                Some(f) if f != other && f != e && !self.curved_toward(c, f, side) => {
+                    (vec![e, c], c, f)
+                }
+                _ => return (vec![e, c], None),
+            }
+        } else {
+            (vec![e], e, c)
+        };
+        let (p, q) = (self.points[near], self.points[far]);
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let l = len(d);
+        if l < 1e-6 {
+            return (group, None);
+        }
+        (group, Some(([d[0] / l, d[1] / l], l)))
+    }
+
+    /// The points with straight segment `k` moved across itself by `d` (mm, in the
+    /// shape's frame; only the part of `d` square to the segment counts), as when
+    /// stretching an edge in CAD: it stays parallel to where it was, a rounded corner
+    /// at each end moves with it unchanged, and the straight segments beyond grow or
+    /// shrink along their own direction. The move stops where one of those would shrink
+    /// past nothing. `None` for a curved segment.
+    pub fn moved_segment(&self, k: usize, d: P2) -> Option<Vec<P2>> {
+        if !is_straight(self, k) {
+            return None;
+        }
+        let (a, b) = self.segment_ends(k)?;
+        let (pa, pb) = (self.points[a], self.points[b]);
+        let u = [pb[0] - pa[0], pb[1] - pa[1]];
+        let l = len(u);
+        if l < 1e-6 {
+            return None;
+        }
+        let n = [-u[1] / l, u[0] / l];
+        let mut dn = d[0] * n[0] + d[1] * n[1];
+        let ends = [self.corner_of(a, b, 0), self.corner_of(b, a, 1)];
+        // How far each end slides along its next segment for the segment to move by
+        // one across itself: none when that segment is along this one.
+        let slant = |w: P2| {
+            let c = w[0] * n[0] + w[1] * n[1];
+            (c.abs() > 1e-3).then_some(c)
+        };
+        for (_, slide) in &ends {
+            if let Some((w, room)) = *slide
+                && let Some(c) = slant(w)
+            {
+                dn = if c > 0.0 {
+                    dn.min(room * c)
+                } else {
+                    dn.max(room * c)
+                };
+            }
+        }
+        let mut points = self.points.clone();
+        let mut moved = vec![false; points.len()];
+        for (group, slide) in ends {
+            let v = match slide.and_then(|(w, _)| slant(w).map(|c| (w, c))) {
+                Some((w, c)) => [w[0] * dn / c, w[1] * dn / c],
+                None => [n[0] * dn, n[1] * dn],
+            };
+            for i in group {
+                // The same point at both ends: too few points to tell how they move.
+                if std::mem::replace(&mut moved[i], true) {
+                    return None;
+                }
+                points[i] = [points[i][0] + v[0], points[i][1] + v[1]];
+            }
+        }
+        Some(points)
+    }
+}
+
+/// Moves straight segment `k` of a line, polyline, polygon or path across itself (see
+/// [Shape::moved_segment]), from `base`, its points (in the shape's frame) before the
+/// move, by the pointer going from `from` to `to` on the page. Returns true if a
+/// point moved.
+pub fn move_segment(layer: &mut Layer, base: &[P2], k: usize, from: P2, to: P2) -> bool {
+    let (Some(f), Some(t)) = (from_page(layer, from), from_page(layer, to)) else {
+        return false;
+    };
+    let Some(shape) = layer
+        .shape
+        .as_deref_mut()
+        .filter(|s| s.kind.has_points() && s.points.len() == base.len())
+    else {
+        return false;
+    };
+    let mut start = shape.clone();
+    start.points = base.to_vec();
+    let Some(new) = start.moved_segment(k, [t[0] - f[0], t[1] - f[1]]) else {
+        return false;
+    };
+    let changed = new
+        .iter()
+        .zip(&shape.points)
+        .any(|(p, q)| (p[0] - q[0]).abs() + (p[1] - q[1]).abs() > 1e-4);
+    if changed {
+        shape.points = new;
+    }
+    changed
+}
+
+/// A corner of a shape's outline, where two straight sides meet: sharp, or rounded by a
+/// curve between them (see [Shape::corner_at]). In the shape's frame, in mm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    /// Its point, or the first of a rounded one's two (where the curve starts, along the
+    /// outline).
+    pub first: usize,
+    /// A rounded one's second point, where the curve ends.
+    pub second: Option<usize>,
+    /// Where its sides meet: the point of the sharp corner.
+    pub vertex: P2,
+    /// Unit directions from the vertex along its sides: toward the point before, then
+    /// the one after.
+    pub sides: [P2; 2],
+    /// Room along the sides from the vertex, up to the nearer of their other ends.
+    pub room: f32,
+    /// Radius of the circle's arc rounding it; 0 when sharp. For a curve that isn't a
+    /// circle's arc, that of one about as large.
+    pub radius: f32,
+    /// Sharp, or rounded by a circle's arc; false for another curve, which setting its
+    /// radius makes one.
+    pub circular: bool,
+}
+
+impl Corner {
+    /// Half the angle between its sides, in radians.
+    pub fn half_angle(&self) -> f32 {
+        let [a, b] = self.sides;
+        (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).acos() / 2.0
+    }
+
+    /// The largest radius its sides have room for.
+    pub fn max_radius(&self) -> f32 {
+        self.room * self.half_angle().tan()
+    }
+
+    /// Unit direction from the vertex into the corner, halfway between its sides.
+    pub fn bisector(&self) -> P2 {
+        let [a, b] = self.sides;
+        let m = [a[0] + b[0], a[1] + b[1]];
+        let l = len(m).max(1e-6);
+        [m[0] / l, m[1] / l]
+    }
+
+    /// How far from the vertex the middle of its arc is, at `radius`.
+    pub fn arc_middle(&self, radius: f32) -> f32 {
+        radius * (1.0 / self.half_angle().sin().max(1e-6) - 1.0)
+    }
+}
+
+/// How much farther from its vertex one end of a curve rounding a corner may be than
+/// the other: a circle's arc has them as far.
+const ROUND_CORNER_SKEW: f32 = 3.0;
+/// How far a curve's handles rounding a corner may turn from its sides, in degrees.
+const ROUND_CORNER_TURN: f32 = 30.0;
+/// Within these, it is a circle's arc ([Corner::circular]).
+const CIRCULAR_SKEW: f32 = 1.02;
+const CIRCULAR_TURN: f32 = 2.6;
+
+/// Unit vector from `a` to `b`, and their distance; none for the same point.
+fn toward(a: P2, b: P2) -> Option<(P2, f32)> {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = len(d);
+    (l > 1e-6).then(|| ([d[0] / l, d[1] / l], l))
+}
+
+impl Shape {
+    /// True if the segment from point `a` to point `b` (its next) is straight.
+    fn straight_between(&self, a: usize, b: usize) -> bool {
+        self.handle(a)[1] == [0.0; 2] && self.handle(b)[0] == [0.0; 2]
+    }
+
+    /// The corner at point `i`: `i` itself where two straight sides meet at an angle,
+    /// or the rounded corner `i` starts or ends, a curve between two straight sides
+    /// whose handles point about where the sides meet (within [ROUND_CORNER_TURN]), its
+    /// ends about as far from there (within [ROUND_CORNER_SKEW]; a circle's arc has them
+    /// as far): its radius is then that of their average, and it isn't [Corner::circular].
+    pub fn corner_at(&self, i: usize) -> Option<Corner> {
+        let [prev, next] = self.neighbors(i);
+        let (prev, next) = (prev?, next?);
+        if prev == next {
+            return None;
+        }
+        if !self.straight_between(i, next) {
+            return self.rounded_corner(i, next);
+        }
+        if !self.straight_between(prev, i) {
+            return self.rounded_corner(prev, i);
+        }
+        let v = self.points[i];
+        let (a, la) = toward(v, self.points[prev])?;
+        let (b, lb) = toward(v, self.points[next])?;
+        // Sides along one line: no corner.
+        if a[0] * b[0] + a[1] * b[1] < -0.9995 {
+            return None;
+        }
+        Some(Corner {
+            first: i,
+            second: None,
+            vertex: v,
+            sides: [a, b],
+            room: la.min(lb),
+            radius: 0.0,
+            circular: true,
+        })
+    }
+
+    /// The rounded corner made by the curve from point `a` to point `b`, if it is one.
+    fn rounded_corner(&self, a: usize, b: usize) -> Option<Corner> {
+        let p = self.neighbors(a)[0].filter(|&p| p != b)?;
+        let n = self.neighbors(b)[1].filter(|&n| n != a)?;
+        if !self.straight_between(p, a) || !self.straight_between(b, n) {
+            return None;
+        }
+        let (pa, pb) = (self.points[a], self.points[b]);
+        // The sides, toward the corner.
+        let (d0, _) = toward(self.points[p], pa)?;
+        let (d1, _) = toward(self.points[n], pb)?;
+        let cross = d0[0] * d1[1] - d0[1] * d1[0];
+        if cross.abs() < 1e-4 {
+            return None;
+        }
+        // pa + d0 s = pb + d1 u
+        let w = [pb[0] - pa[0], pb[1] - pa[1]];
+        let s = (w[0] * d1[1] - w[1] * d1[0]) / cross;
+        let u = (w[0] * d0[1] - w[1] * d0[0]) / cross;
+        // Not quite a circle's arc (a point of it moved on its own) still rounds a
+        // corner: a radius set makes it one.
+        if s <= 1e-6 || u <= 1e-6 || s.max(u) > ROUND_CORNER_SKEW * s.min(u) + 1e-3 {
+            return None;
+        }
+        // The handles point at the vertex, near enough.
+        let along = |h: P2, d: P2, turn: f32| {
+            let l = len(h);
+            l > 1e-6 && (h[0] * d[0] + h[1] * d[1]) / l > turn.to_radians().cos()
+        };
+        let (ha, hb) = (self.handle(a)[1], self.handle(b)[0]);
+        if !along(ha, d0, ROUND_CORNER_TURN) || !along(hb, d1, ROUND_CORNER_TURN) {
+            return None;
+        }
+        let circular = s.max(u) <= CIRCULAR_SKEW * s.min(u) + 1e-3
+            && along(ha, d0, CIRCULAR_TURN)
+            && along(hb, d1, CIRCULAR_TURN);
+        let vertex = [pa[0] + d0[0] * s, pa[1] + d0[1] * s];
+        let mut c = Corner {
+            first: a,
+            second: Some(b),
+            vertex,
+            sides: [[-d0[0], -d0[1]], [-d1[0], -d1[1]]],
+            room: 0.0,
+            radius: 0.0,
+            circular,
+        };
+        let (_, lp) = toward(vertex, self.points[p])?;
+        let (_, ln) = toward(vertex, self.points[n])?;
+        c.room = lp.min(ln);
+        c.radius = (s + u) / 2.0 * c.half_angle().tan();
+        Some(c)
+    }
+
+    /// Rounds the corner at point `i` (see [Shape::corner_at]) to `radius`, as large as
+    /// its sides have room for; 0 makes it sharp. Returns its first point after and the
+    /// points added and removed, or `None` when there is no corner there.
+    pub fn set_corner_radius(
+        &mut self,
+        i: usize,
+        radius: f32,
+    ) -> Option<(usize, Vec<PointChange>)> {
+        let mut changes = Vec::new();
+        let c = self.corner_at(i)?;
+        let half = c.half_angle();
+        let r = radius.clamp(0.0, c.max_radius());
+        let mut first = c.first;
+        // Sharp first: the vertex alone.
+        self.handles_mut();
+        if let Some(b) = c.second {
+            if let Some(k) = self.contour_index(b) {
+                self.contours[k].len -= 1;
+            }
+            self.points.remove(b);
+            self.handles.remove(b);
+            changes.push(PointChange::Removed(b));
+            if b < first {
+                first -= 1;
+            }
+        }
+        self.points[first] = c.vertex;
+        self.handles[first] = [[0.0; 2]; 2];
+        let t = r / half.tan();
+        if t > 1e-4 {
+            let [s0, s1] = c.sides;
+            let v = c.vertex;
+            // Handles of a circle's arc turning by the angle the sides turn.
+            let sweep = std::f32::consts::PI - 2.0 * half;
+            let h = 4.0 / 3.0 * (sweep / 4.0).tan() * r;
+            self.points[first] = [v[0] + s0[0] * t, v[1] + s0[1] * t];
+            self.handles[first] = [[0.0; 2], [-s0[0] * h, -s0[1] * h]];
+            if let Some(k) = self.contour_index(first) {
+                self.contours[k].len += 1;
+            }
+            self.points
+                .insert(first + 1, [v[0] + s1[0] * t, v[1] + s1[1] * t]);
+            self.handles
+                .insert(first + 1, [[-s1[0] * h, -s1[1] * h], [0.0; 2]]);
+            changes.push(PointChange::Added(first + 1));
+        }
+        self.tidy_handles();
+        Some((first, changes))
+    }
+}
+
+/// Rounds the corner at point `i` of a line, polyline, polygon or path to `radius` mm
+/// (see [Shape::set_corner_radius]), its corners' links renumbered. Returns its first
+/// point after, or `None` when there is no corner there.
+pub fn set_corner_radius(layer: &mut Layer, i: usize, radius: f32) -> Option<usize> {
+    let (first, changes) = layer
+        .shape
+        .as_deref_mut()
+        .filter(|s| s.kind.has_points() && i < s.points.len())?
+        .set_corner_radius(i, radius)?;
+    variables::renumber_corner_links(&mut layer.bindings, &changes);
+    Some(first)
+}
+
+/// The corner at point `i` of a line, polyline, polygon or path (see [Shape::corner_at]).
+pub fn corner(layer: &Layer, i: usize) -> Option<Corner> {
+    layer
+        .shape
+        .as_deref()
+        .filter(|s| s.kind.has_points() && i < s.points.len())?
+        .corner_at(i)
+}
+
+/// How far a straight segment may lean from horizontal or vertical and still be offered
+/// to be made so, in degrees.
+pub const STRAIGHTEN_MAX_DEG: f32 = 10.0;
+
+/// Which way a straight segment runs, near enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// The axis straight segment `k` runs along, within [STRAIGHTEN_MAX_DEG], and whether
+/// exactly (within a thousandth of a mm over its length).
+pub fn segment_axis(shape: &Shape, k: usize) -> Option<(Axis, bool)> {
+    let (a, b) = shape.segment_ends(k)?;
+    if !shape.nearly_straight(a, b) {
+        return None;
+    }
+    let (axis, exact) = axis_of(shape.points[a], shape.points[b])?;
+    Some((axis, exact && shape.straight_between(a, b)))
+}
+
+/// How far a curve may bow from the line between its ends, as a part of that line's
+/// length, and still be taken for a straight segment to straighten: a side traced as an
+/// arc of a very large circle. A rounded corner bows far more.
+const NEARLY_STRAIGHT: f32 = 0.02;
+
+fn axis_of(pa: P2, pb: P2) -> Option<(Axis, bool)> {
+    let (dx, dy) = ((pb[0] - pa[0]).abs(), (pb[1] - pa[1]).abs());
+    let (axis, major, minor) = if dx >= dy {
+        (Axis::Horizontal, dx, dy)
+    } else {
+        (Axis::Vertical, dy, dx)
+    };
+    if major < 1e-6 || minor > major * STRAIGHTEN_MAX_DEG.to_radians().tan() {
+        return None;
+    }
+    Some((axis, minor <= 1e-3))
+}
+
+impl Shape {
+    /// True if the segment from point `a` to point `b` (its next) is straight, or a
+    /// curve bowing less than [NEARLY_STRAIGHT] from the line between them, its handles
+    /// pointing along it.
+    fn nearly_straight(&self, a: usize, b: usize) -> bool {
+        if self.straight_between(a, b) {
+            return true;
+        }
+        let [p0, p1, p2, p3] = self.curve(a, b);
+        let Some((u, l)) = toward(p0, p3) else {
+            return false;
+        };
+        // How far a point is from the line, and where along it.
+        let off = |p: P2| {
+            let d = [p[0] - p0[0], p[1] - p0[1]];
+            ((d[0] * u[1] - d[1] * u[0]).abs(), d[0] * u[0] + d[1] * u[1])
+        };
+        let ((d1, t1), (d2, t2)) = (off(p1), off(p2));
+        // A cubic bows at most three quarters as far as its control points are.
+        let bow = 0.75 * d1.max(d2);
+        bow <= NEARLY_STRAIGHT * l
+            && (-1e-3..=l + 1e-3).contains(&t1)
+            && (-1e-3..=l + 1e-3).contains(&t2)
+    }
+
+    /// Makes straight segment `k` exactly horizontal or vertical (see [segment_axis]),
+    /// with the straight segments before and after it that run along the same axis the
+    /// same way: they become one segment, along the line their points are on average. A
+    /// rounded corner at either end moves with it unchanged. Returns the segment's
+    /// number after and the points removed, or `None` when it changes nothing.
+    pub fn straighten(&mut self, k: usize) -> Option<(usize, Vec<PointChange>)> {
+        let (axis, _) = segment_axis(self, k)?;
+        let (a, b) = self.segment_ends(k)?;
+        let (major, minor) = match axis {
+            Axis::Horizontal => (0, 1),
+            Axis::Vertical => (1, 0),
+        };
+        let sign = (self.points[b][major] - self.points[a][major]).signum();
+        let fits = |s: &Self, p: usize, q: usize| {
+            s.nearly_straight(p, q)
+                && axis_of(s.points[p], s.points[q]).is_some_and(|(x, _)| x == axis)
+                && (s.points[q][major] - s.points[p][major]).signum() == sign
+        };
+        let len = self
+            .contours()
+            .into_iter()
+            .find(|(r, _)| r.contains(&a))?
+            .0
+            .len();
+        // The run: from `start` to `end`, `count` segments.
+        let (mut start, mut end, mut count) = (a, b, 1);
+        while count < len - 1 {
+            match self.neighbors(start)[0] {
+                Some(p) if p != end && fits(self, p, start) => {
+                    start = p;
+                    count += 1;
+                }
+                _ => break,
+            }
+        }
+        while count < len - 1 {
+            match self.neighbors(end)[1] {
+                Some(n) if n != start && fits(self, end, n) => {
+                    end = n;
+                    count += 1;
+                }
+                _ => break,
+            }
+        }
+        let mut run = vec![start];
+        while let Some(&last) = run.last()
+            && last != end
+        {
+            run.push(self.neighbors(last)[1]?);
+        }
+        let line = run.iter().map(|&i| self.points[i][minor]).sum::<f32>() / run.len() as f32;
+        let moves = [start, end].map(|i| line - self.points[i][minor]);
+        let curved = !self.straight_between(start, run[1])
+            || !self.straight_between(run[run.len() - 2], end);
+        if run.len() == 2 && !curved && moves.iter().all(|m| m.abs() <= 1e-5) {
+            return None;
+        }
+        // Straight: no handles toward the run.
+        self.handles_mut();
+        self.handles[start][1] = [0.0; 2];
+        self.handles[end][0] = [0.0; 2];
+        // The ends, and the rounded corners beyond them.
+        let partner = |i: usize, side: usize| {
+            self.neighbors(i)[side].filter(|&c| !run.contains(&c) && self.curved_toward(i, c, side))
+        };
+        let moved = [
+            (start, partner(start, 0), moves[0]),
+            (end, partner(end, 1), moves[1]),
+        ];
+        for (i, c, m) in moved {
+            for j in std::iter::once(i).chain(c) {
+                self.points[j][minor] += m;
+            }
+        }
+        let mut gone: Vec<usize> = run[1..run.len() - 1].to_vec();
+        gone.sort_unstable_by(|x, y| y.cmp(x));
+        self.handles_mut();
+        for &i in &gone {
+            if let Some(c) = self.contour_index(i) {
+                self.contours[c].len -= 1;
+            }
+            self.points.remove(i);
+            self.handles.remove(i);
+        }
+        self.tidy_handles();
+        let start = start - gone.iter().filter(|&&i| i < start).count();
+        let k = (0..self.segment_count())
+            .find(|&s| self.segment_ends(s).is_some_and(|(p, _)| p == start))?;
+        Some((k, gone.into_iter().map(PointChange::Removed).collect()))
+    }
+}
+
+/// Straightens segment `k` of a line, polyline, polygon or path (see
+/// [Shape::straighten]). Returns its number after, or `None` when nothing changed.
+pub fn straighten(layer: &mut Layer, k: usize) -> Option<usize> {
+    let (k, changes) = layer
+        .shape
+        .as_deref_mut()
+        .filter(|s| s.kind.has_points())?
+        .straighten(k)?;
+    variables::renumber_corner_links(&mut layer.bindings, &changes);
+    Some(k)
+}
+
 /// Adds a point on segment `k` at `t` (0 to 1 along it), after its first end. The curve
 /// is split there, so the shape stays the same. Returns true if it was added; a line
 /// keeps its two points.
@@ -1259,6 +1790,7 @@ pub fn split_segment(layer: &mut Layer, k: usize, t: f32) -> bool {
         if !shape.handles.is_empty() {
             shape.handles.insert(a + 1, [[0.0; 2]; 2]);
         }
+        variables::renumber_corner_links(&mut layer.bindings, &[PointChange::Added(a + 1)]);
         return true;
     }
     let off = |p: P2, from: P2| [p[0] - from[0], p[1] - from[1]];
@@ -1267,6 +1799,7 @@ pub fn split_segment(layer: &mut Layer, k: usize, t: f32) -> bool {
     hs[a][1] = off(q0, p0);
     hs[b][0] = off(q2, p3);
     hs.insert(a + 1, [off(r0, m), off(r1, m)]);
+    variables::renumber_corner_links(&mut layer.bindings, &[PointChange::Added(a + 1)]);
     true
 }
 
@@ -1291,6 +1824,7 @@ pub fn remove_point(layer: &mut Layer, i: usize) -> bool {
         shape.handles.remove(i);
     }
     shape.tidy_handles();
+    variables::renumber_corner_links(&mut layer.bindings, &[PointChange::Removed(i)]);
     true
 }
 
@@ -1531,7 +2065,12 @@ pub fn set_kind(layer: &mut Layer, kind: ShapeKind) {
     if !shape.kind.can_fill() && kind.can_fill() && kind.closed() {
         new.fill = true;
     }
+    // Other points: the corners' links would land on other corners.
+    let renumbered = new.points != shape.points;
     pin_center(layer, shift);
+    if renumbered {
+        variables::drop_corner_links(&mut layer.bindings);
+    }
     layer.shape = Some(Box::new(new));
 }
 
@@ -1856,6 +2395,268 @@ mod tests {
 
     fn layer(kind: ShapeKind) -> Layer {
         new_layer(1, kind, [100.0, 80.0])
+    }
+
+    /// A 50 × 40 polygon whose top-left corner is rounded to 5 mm: point 0 down the left
+    /// side, 1 along the top, then clockwise (y down).
+    fn rounded_corner() -> Shape {
+        let k = KAPPA * 5.0;
+        let mut s = Shape::new(ShapeKind::Polygon);
+        s.points = vec![
+            [0.0, 5.0],
+            [5.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [0.0, 40.0],
+        ];
+        s.handles = vec![[[0.0; 2], [0.0, -k]], [[-k, 0.0], [0.0; 2]]];
+        s.handles.resize(5, [[0.0; 2]; 2]);
+        s
+    }
+
+    fn all_close(a: &[P2], b: &[P2]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(&p, &q)| close(p, q))
+    }
+
+    #[test]
+    fn straightening_merges_a_side_traced_in_pieces() {
+        // The left side traced in three pieces, leaning a little; the top-left corner
+        // rounded.
+        let mut s = rounded_corner();
+        s.points = vec![
+            [0.0, 5.0],
+            [5.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [0.6, 40.0],
+            [0.2, 30.0],
+            [-0.2, 15.0],
+        ];
+        s.handles.resize(7, [[0.0; 2]; 2]);
+        assert_eq!(segment_axis(&s, 5), Some((Axis::Vertical, false)));
+        assert_eq!(segment_axis(&s, 1), Some((Axis::Horizontal, true)));
+        assert_eq!(segment_axis(&s, 0), None, "a curve");
+        let k = s.straighten(5).unwrap().0;
+        // Points 4 to 6 and 0 are on the run: x on average 0.15; the middle ones go.
+        assert_eq!(s.points.len(), 5);
+        assert_eq!(s.segment_ends(k), Some((4, 0)));
+        let want = [
+            [0.15, 5.0],
+            [5.15, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [0.15, 40.0],
+        ];
+        assert!(all_close(&s.points, &want), "{:?}", s.points);
+        assert_eq!(segment_axis(&s, k), Some((Axis::Vertical, true)));
+        assert!(
+            (s.corner_at(0).unwrap().radius - 5.0).abs() < 1e-3,
+            "still round"
+        );
+        assert_eq!(s.straighten(k), None, "already straight");
+        // A side traced as a slightly bowed curve: nearly vertical, made a straight line.
+        let mut c = Shape::new(ShapeKind::Polygon);
+        c.points = vec![[0.0, 0.0], [50.0, 0.0], [50.0, 100.0], [0.0, 100.0]];
+        c.handles = vec![
+            [[0.0; 2]; 2],
+            [[0.0; 2], [1.0, 33.0]],
+            [[1.0, -33.0], [0.0; 2]],
+            [[0.0; 2]; 2],
+        ];
+        assert_eq!(segment_axis(&c, 1), Some((Axis::Vertical, false)));
+        let k = c.straighten(1).unwrap().0;
+        assert_eq!(segment_axis(&c, k), Some((Axis::Vertical, true)));
+        assert!(c.handles.is_empty(), "{:?}", c.handles);
+        // A rounded corner bows too much.
+        assert_eq!(segment_axis(&rounded_corner(), 0), None);
+        // Too slanted to be offered.
+        let mut t = Shape::new(ShapeKind::Polygon);
+        t.points = vec![[0.0, 0.0], [10.0, 3.0], [0.0, 10.0]];
+        assert_eq!(segment_axis(&t, 0), None);
+        assert_eq!(t.straighten(0), None);
+    }
+
+    #[test]
+    fn corners_are_rounded_to_a_radius_and_back() {
+        let s = rounded_corner();
+        // Its rounded corner, from either of its points.
+        let c = s.corner_at(1).unwrap();
+        assert_eq!((c.first, c.second), (0, Some(1)));
+        assert!(
+            close(c.vertex, [0.0, 0.0]) && (c.radius - 5.0).abs() < 1e-3,
+            "{c:?}"
+        );
+        assert_eq!(s.corner_at(0), Some(c));
+        assert!(
+            (c.max_radius() - 40.0).abs() < 1e-3,
+            "room: the left side, 40 mm"
+        );
+
+        // Larger.
+        let mut t = s.clone();
+        assert_eq!(t.set_corner_radius(0, 10.0).map(|r| r.0), Some(0));
+        let want = [
+            [0.0, 10.0],
+            [10.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [0.0, 40.0],
+        ];
+        assert!(all_close(&t.points, &want), "{:?}", t.points);
+        let k = KAPPA * 10.0;
+        assert!(close(t.handle(0)[1], [0.0, -k]) && close(t.handle(1)[0], [-k, 0.0]));
+        assert!((t.corner_at(1).unwrap().radius - 10.0).abs() < 1e-3);
+        // Sharp: one point less.
+        assert_eq!(t.set_corner_radius(1, 0.0).map(|r| r.0), Some(0));
+        let want = [[0.0, 0.0], [50.0, 0.0], [50.0, 40.0], [0.0, 40.0]];
+        assert!(all_close(&t.points, &want), "{:?}", t.points);
+        assert!(t.handles.is_empty());
+        let c = t.corner_at(0).unwrap();
+        assert_eq!((c.first, c.second, c.radius), (0, None, 0.0));
+        // Another sharp corner rounded, as far as its sides allow: the right side, 40 mm.
+        assert_eq!(t.set_corner_radius(2, 100.0).map(|r| r.0), Some(2));
+        assert_eq!(t.points.len(), 5);
+        assert!(close(t.points[2], [50.0, 0.0]) && close(t.points[3], [10.0, 40.0]));
+
+        // The rounded corner around the start: the last point to the first.
+        let mut q = s.clone();
+        q.points.rotate_left(1);
+        q.handles.rotate_left(1);
+        let c = q.corner_at(0).unwrap();
+        assert_eq!((c.first, c.second), (4, Some(0)));
+        assert_eq!(q.set_corner_radius(0, 0.0).map(|r| r.0), Some(3));
+        let want = [[50.0, 0.0], [50.0, 40.0], [0.0, 40.0], [0.0, 0.0]];
+        assert!(all_close(&q.points, &want), "{:?}", q.points);
+        assert_eq!(q.set_corner_radius(3, 5.0).map(|r| r.0), Some(3));
+        assert!((q.corner_at(4).unwrap().radius - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_corner_rounded_unevenly_is_still_a_corner() {
+        // As in a saved outline: 3.07 mm up the side, 3.32 mm along the bottom.
+        let mut s = Shape::new(ShapeKind::Polygon);
+        s.points = vec![
+            [0.0, 0.0],
+            [325.6401, 0.0],
+            [325.6401, 221.344],
+            [322.3168, 224.4164],
+            [0.0, 224.4164],
+        ];
+        s.handles = vec![[[0.0; 2]; 2]; 5];
+        s.handles[2][1] = [-0.0232, 1.5137];
+        s.handles[3][0] = [1.7836, 0.0005];
+        let c = s.corner_at(3).unwrap();
+        assert_eq!((c.first, c.second), (2, Some(3)));
+        assert!((c.radius - 3.198).abs() < 0.01 && !c.circular, "{c:?}");
+        // A radius set makes it a circle's arc.
+        s.set_corner_radius(2, 3.1);
+        let c = s.corner_at(2).unwrap();
+        assert!((c.radius - 3.1).abs() < 1e-3 && c.circular, "{c:?}");
+        assert!(
+            close(s.points[2], [325.6401, 221.3164]) && close(s.points[3], [322.5401, 224.4164])
+        );
+        // Much more uneven: some other curve.
+        s.points[2][1] = 200.0;
+        assert!(s.corner_at(3).is_none());
+    }
+
+    #[test]
+    fn a_slanted_corner_gets_a_true_arc() {
+        let mut s = Shape::new(ShapeKind::Polygon);
+        // 60 degrees at the origin.
+        let a = 60f32.to_radians();
+        s.points = vec![[0.0, 0.0], [40.0, 0.0], [40.0 * a.cos(), 40.0 * a.sin()]];
+        assert_eq!(s.set_corner_radius(0, 4.0).map(|r| r.0), Some(0));
+        let c = s.corner_at(0).unwrap();
+        assert!((c.radius - 4.0).abs() < 1e-3, "{c:?}");
+        // The arc's middle is the radius from its center.
+        let middle = cubic_at(
+            s.segment(0).map_or([[0.0; 2]; 4], |_| {
+                let (p, q) = (s.points[0], s.points[1]);
+                let (h0, h1) = (s.handle(0)[1], s.handle(1)[0]);
+                [
+                    p,
+                    [p[0] + h0[0], p[1] + h0[1]],
+                    [q[0] + h1[0], q[1] + h1[1]],
+                    q,
+                ]
+            }),
+            0.5,
+        );
+        let center_at = c.arc_middle(4.0) + 4.0;
+        let b = c.bisector();
+        let center = [b[0] * center_at, b[1] * center_at];
+        assert!((len([middle[0] - center[0], middle[1] - center[1]]) - 4.0).abs() < 0.01);
+        // A straight point (sides along one line) is no corner; nor an open end.
+        let mut line = Shape::new(ShapeKind::Polyline);
+        line.points = vec![[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]];
+        assert!(line.corner_at(1).is_none() && line.corner_at(0).is_none());
+    }
+
+    #[test]
+    fn moving_a_side_moves_its_rounded_corner_and_stretches_the_sides_next_to_it() {
+        let s = rounded_corner();
+        // The left side (4, back to 0) to the right: only across it counts. The rounded
+        // corner follows, the top gets shorter and the bottom longer.
+        let p = s.moved_segment(4, [10.0, 3.0]).unwrap();
+        let want = [
+            [10.0, 5.0],
+            [15.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [10.0, 40.0],
+        ];
+        assert!(all_close(&p, &want), "{p:?}");
+        // The top up: the left side gets longer.
+        let p = s.moved_segment(1, [2.0, -4.0]).unwrap();
+        let want = [
+            [0.0, 1.0],
+            [5.0, -4.0],
+            [50.0, -4.0],
+            [50.0, 40.0],
+            [0.0, 40.0],
+        ];
+        assert!(all_close(&p, &want), "{p:?}");
+        // Stops where the top would shrink past nothing (45 mm).
+        let p = s.moved_segment(4, [100.0, 0.0]).unwrap();
+        let want = [
+            [45.0, 5.0],
+            [50.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [45.0, 40.0],
+        ];
+        assert!(all_close(&p, &want), "{p:?}");
+        // A curve doesn't move this way.
+        assert!(s.moved_segment(0, [1.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn moving_a_side_slides_its_ends_along_slanted_neighbors() {
+        let mut s = Shape::new(ShapeKind::Polygon);
+        s.points = vec![[0.0, 0.0], [20.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        // The top down by 5: its right end slides down the slanted side.
+        let p = s.moved_segment(0, [0.0, 5.0]).unwrap();
+        let want = [[0.0, 5.0], [15.0, 5.0], [10.0, 10.0], [0.0, 10.0]];
+        assert!(all_close(&p, &want), "{p:?}");
+        // On a layer, from the pointer's move on the page.
+        let mut l = layer(ShapeKind::Polygon);
+        l.shape.as_mut().unwrap().points = s.points.clone();
+        layout(&mut l, true);
+        let base = s.points.clone();
+        let from = page_points(&l)[0];
+        assert!(move_segment(
+            &mut l,
+            &base,
+            0,
+            from,
+            [from[0] + 3.0, from[1] + 5.0]
+        ));
+        assert!(all_close(&l.shape.as_ref().unwrap().points, &want));
+        assert!(
+            !move_segment(&mut l, &base, 0, from, [from[0] + 3.0, from[1] + 5.0]),
+            "no change"
+        );
     }
 
     #[test]

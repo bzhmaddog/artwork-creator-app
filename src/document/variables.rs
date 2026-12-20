@@ -248,9 +248,9 @@ pub fn new_name(vars: &[Variable], kind: Kind) -> String {
         .expect("an unused name")
 }
 
-/// A layer field that can be linked to a formula.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// A layer field that can be linked to a formula. Saved by its name in snake case
+/// ("stroke_width"); a corner's as "corner_radius_" and its point's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Field {
     /// Width in mm: of a shape's geometry, or of an image or text layer.
     Width,
@@ -272,6 +272,99 @@ pub enum Field {
     TiltX,
     /// 3D tilt around the vertical axis, in degrees.
     TiltY,
+    /// The radius of a line's, polyline's, polygon's or path's corner, in mm: the corner
+    /// at that point, the first of a rounded one's two (see `Shape::corner_at`). Points
+    /// added or removed renumber it ([renumber_corner_links]).
+    CornerAt(u32),
+}
+
+/// The names of the fields without a number, as saved.
+const FIELD_NAMES: [(Field, &str); 10] = [
+    (Field::Width, "width"),
+    (Field::Height, "height"),
+    (Field::X, "x"),
+    (Field::Y, "y"),
+    (Field::StrokeWidth, "stroke_width"),
+    (Field::CornerRadius, "corner_radius"),
+    (Field::TextSize, "text_size"),
+    (Field::Rotation, "rotation"),
+    (Field::TiltX, "tilt_x"),
+    (Field::TiltY, "tilt_y"),
+];
+/// What a corner's field is saved as, before its point's number.
+const CORNER_AT: &str = "corner_radius_";
+
+impl Field {
+    /// Its name as saved.
+    pub fn key(self) -> String {
+        match self {
+            Field::CornerAt(i) => format!("{CORNER_AT}{i}"),
+            f => FIELD_NAMES
+                .iter()
+                .find(|(g, _)| *g == f)
+                .map_or_else(String::new, |(_, n)| (*n).to_owned()),
+        }
+    }
+
+    /// The field saved as `key`.
+    pub fn from_key(key: &str) -> Option<Field> {
+        if let Some(n) = key.strip_prefix(CORNER_AT) {
+            return n.parse().ok().map(Field::CornerAt);
+        }
+        FIELD_NAMES.iter().find(|(_, n)| *n == key).map(|(f, _)| *f)
+    }
+}
+
+impl Serialize for Field {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for Field {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(d)?;
+        Field::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown field `{key}`")))
+    }
+}
+
+/// A point added to a shape or removed from it, at that number: the corner fields after
+/// it are renumbered (see [renumber_corner_links]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointChange {
+    Added(usize),
+    Removed(usize),
+}
+
+/// Renumbers the corner fields of `bindings` after these changes to the shape's points,
+/// in order: those after a point added or removed move with their point; that of a point
+/// removed goes.
+pub fn renumber_corner_links(bindings: &mut Bindings, changes: &[PointChange]) {
+    if changes.is_empty() || !bindings.keys().any(|f| matches!(f, Field::CornerAt(_))) {
+        return;
+    }
+    for &change in changes {
+        let old = std::mem::take(bindings);
+        for (field, formula) in old {
+            let field = match (field, change) {
+                (Field::CornerAt(i), PointChange::Added(at)) if i as usize >= at => {
+                    Field::CornerAt(i + 1)
+                }
+                (Field::CornerAt(i), PointChange::Removed(at)) if i as usize == at => continue,
+                (Field::CornerAt(i), PointChange::Removed(at)) if i as usize > at => {
+                    Field::CornerAt(i - 1)
+                }
+                (f, _) => f,
+            };
+            bindings.insert(field, formula);
+        }
+    }
+}
+
+/// Unlinks every corner of a shape whose points were replaced.
+pub fn drop_corner_links(bindings: &mut Bindings) {
+    bindings.retain(|f, _| !matches!(f, Field::CornerAt(_)));
 }
 
 impl Field {
@@ -283,7 +376,8 @@ impl Field {
             | Field::X
             | Field::Y
             | Field::StrokeWidth
-            | Field::CornerRadius => Kind::Length,
+            | Field::CornerRadius
+            | Field::CornerAt(_) => Kind::Length,
             Field::TextSize => Kind::Size,
             Field::Rotation | Field::TiltX | Field::TiltY => Kind::Angle,
         }
@@ -292,6 +386,124 @@ impl Field {
 
 /// Formulas of a layer's linked fields.
 pub type Bindings = BTreeMap<Field, String>;
+
+/// Linked fields as saved, by name or point number, as read before they are checked.
+type SavedFields = BTreeMap<String, String>;
+
+/// Splits `bindings` as they are saved: the fields without a point by name, the
+/// corners by their point's number.
+fn to_saved(bindings: &Bindings) -> (BTreeMap<String, &str>, BTreeMap<u32, &str>) {
+    let mut fields = BTreeMap::new();
+    let mut corners = BTreeMap::new();
+    for (field, formula) in bindings {
+        match *field {
+            Field::CornerAt(i) => corners.insert(i, formula.as_str()),
+            f => fields.insert(f.key(), formula.as_str()),
+        };
+    }
+    (fields, corners)
+}
+
+/// The bindings saved as `fields` and `corners` (see [to_saved]); a name or a point
+/// number this version doesn't know is skipped.
+fn from_saved(fields: SavedFields, corners: SavedFields) -> Bindings {
+    let fields = (fields.into_iter()).filter_map(|(k, v)| Some((Field::from_key(&k)?, v)));
+    let corners =
+        (corners.into_iter()).filter_map(|(k, v)| Some((Field::CornerAt(k.parse().ok()?), v)));
+    fields.chain(corners).collect()
+}
+
+/// How a layer's links are saved, flattened into it: the fields without a point as
+/// `bindings` (`{"width": "w"}`), the corners apart as `corner_bindings`, by their
+/// point's number (`{"2": "r"}`). Versions without corner links fail on a name they
+/// don't know in `bindings` but skip a field they don't know, `corner_bindings`: they
+/// read the shape, its corners as rounded when saved. A name or number this version
+/// doesn't know is skipped, so that later ones can add fields to `bindings`.
+pub mod saved_bindings {
+    use super::*;
+    use serde::ser::SerializeMap;
+
+    pub fn serialize<S: serde::Serializer>(b: &Bindings, s: S) -> Result<S::Ok, S::Error> {
+        let (fields, corners) = to_saved(b);
+        let mut map = s.serialize_map(None)?;
+        if !fields.is_empty() {
+            map.serialize_entry("bindings", &fields)?;
+        }
+        if !corners.is_empty() {
+            map.serialize_entry("corner_bindings", &corners)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Bindings, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default)]
+            bindings: SavedFields,
+            #[serde(default)]
+            corner_bindings: SavedFields,
+        }
+        let saved = Saved::deserialize(d)?;
+        Ok(from_saved(saved.bindings, saved.corner_bindings))
+    }
+}
+
+/// How a template's links are saved, flattened into `template.json`: as a layer's (see
+/// [saved_bindings]), by the `id` of each shape, `bindings` and `corner_bindings`
+/// each a map of them.
+pub mod saved_shape_bindings {
+    use super::*;
+    use serde::ser::SerializeMap;
+
+    pub fn serialize<S: serde::Serializer>(
+        shapes: &BTreeMap<String, Bindings>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut fields = BTreeMap::new();
+        let mut corners = BTreeMap::new();
+        for (id, b) in shapes {
+            let (f, c) = to_saved(b);
+            if !f.is_empty() {
+                fields.insert(id.as_str(), f);
+            }
+            if !c.is_empty() {
+                corners.insert(id.as_str(), c);
+            }
+        }
+        let mut map = s.serialize_map(None)?;
+        if !fields.is_empty() {
+            map.serialize_entry("bindings", &fields)?;
+        }
+        if !corners.is_empty() {
+            map.serialize_entry("corner_bindings", &corners)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<String, Bindings>, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default)]
+            bindings: BTreeMap<String, SavedFields>,
+            #[serde(default)]
+            corner_bindings: BTreeMap<String, SavedFields>,
+        }
+        let mut saved = Saved::deserialize(d)?;
+        let mut ids: Vec<String> = saved.bindings.keys().cloned().collect();
+        ids.extend(saved.corner_bindings.keys().cloned());
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| {
+                let fields = saved.bindings.remove(&id).unwrap_or_default();
+                let corners = saved.corner_bindings.remove(&id).unwrap_or_default();
+                let b = from_saved(fields, corners);
+                (!b.is_empty()).then_some((id, b))
+            })
+            .collect())
+    }
+}
 
 /// Unlinks the position (x and y) of a copy placed away from its original: linked, it
 /// would go back on the original, on the template shape or the variables they follow.
@@ -614,6 +826,9 @@ fn raw(layer: &Layer, field: Field) -> Option<f32> {
         Field::Rotation => Some(layer.transform.rotation_deg),
         Field::TiltX => Some(layer.transform.tilt_x_deg),
         Field::TiltY => Some(layer.transform.tilt_y_deg),
+        Field::CornerAt(i) => shape::corner(layer, i as usize)
+            .filter(|c| c.first == i as usize)
+            .map(|c| c.radius),
     }
 }
 
@@ -656,6 +871,11 @@ pub fn set(layer: &mut Layer, field: Field, v: f32) -> Option<f32> {
         Field::Rotation => layer.transform.rotation_deg = wrap_degrees(v),
         Field::TiltX => layer.transform.tilt_x_deg = clamp_tilt(v),
         Field::TiltY => layer.transform.tilt_y_deg = clamp_tilt(v),
+        Field::CornerAt(i) => {
+            // Its first point after: one before, when its curve ended on the first point.
+            let first = shape::set_corner_radius(layer, i as usize, v.max(0.0))?;
+            return raw(layer, Field::CornerAt(first as u32));
+        }
     }
     raw(layer, field)
 }
@@ -705,7 +925,24 @@ pub fn apply(doc: &mut Document, applied: &mut Applied, held: &[u64]) -> bool {
             return;
         }
         let id = layer.id;
-        let fields: Vec<Field> = layer.bindings.keys().copied().collect();
+        let fields: Vec<Field> = (layer.bindings.keys().copied())
+            .filter(|f| !matches!(f, Field::CornerAt(_)))
+            .collect();
+        // A corner rounded or made sharp changes the shape's size, which isn't a change
+        // by hand: the fields it moved are taken as they now are.
+        let before: Vec<Option<f32>> = fields.iter().map(|&f| raw(layer, f)).collect();
+        if apply_corners(layer, &vars) {
+            changed = true;
+            for (&field, before) in fields.iter().zip(before) {
+                if let (Some(before), Some(now)) = (before, raw(layer, field))
+                    && applied
+                        .get(&(id, field))
+                        .is_some_and(|&last| same(last, before))
+                {
+                    applied.insert((id, field), now);
+                }
+            }
+        }
         for field in fields {
             let Some(now) = raw(layer, field) else {
                 continue;
@@ -734,6 +971,43 @@ pub fn apply(doc: &mut Document, applied: &mut Applied, held: &[u64]) -> bool {
         }
     });
     changed
+}
+
+/// Sets each linked corner of `layer` to its formula's radius, the last point's first:
+/// rounding one adds a point after it, making one sharp removes one, and the corners
+/// after it are renumbered. A corner changed by hand stays linked: the canvas and
+/// Properties unlink it themselves. Returns true if one changed.
+fn apply_corners(layer: &mut Layer, vars: &[Variable]) -> bool {
+    let mut changed = false;
+    let mut below = u32::MAX;
+    loop {
+        let next = layer.bindings.keys().rev().find_map(|f| match *f {
+            Field::CornerAt(i) if i < below => Some(i),
+            _ => None,
+        });
+        let Some(i) = next else {
+            return changed;
+        };
+        below = i;
+        let field = Field::CornerAt(i);
+        let (Some(now), Ok(v)) = (
+            raw(layer, field),
+            eval(&layer.bindings[&field], vars, field.kind()),
+        ) else {
+            continue;
+        };
+        let mut probe = layer.clone();
+        let Some(target) = set(&mut probe, field, v as f32) else {
+            continue;
+        };
+        if !same(now, target) {
+            // Its curve ending on the first point, it is one before once sharp.
+            if let Some(first) = shape::set_corner_radius(layer, i as usize, v as f32) {
+                below = below.min(first as u32);
+            }
+            changed = true;
+        }
+    }
 }
 
 /// The variables `layer` is linked to that `vars` no longer has (or that are no longer of
@@ -1262,6 +1536,134 @@ mod tests {
             variables: vars(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn corner_fields_are_saved_apart_by_their_point() {
+        let mut l = Layer::new(1, "a".into(), "".into());
+        l.bindings = Bindings::from([
+            (Field::CornerRadius, "r".to_owned()),
+            (Field::CornerAt(3), "button / 2".to_owned()),
+            (Field::CornerAt(10), "1".to_owned()),
+        ]);
+        let json = serde_json::to_string(&l).unwrap();
+        assert!(
+            json.contains(
+                r#""bindings":{"corner_radius":"r"},"corner_bindings":{"3":"button / 2","10":"1"}"#
+            ),
+            "{json}"
+        );
+        let back: Layer = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.bindings, l.bindings);
+        // Versions before corner links read `bindings` alone, by names they all know.
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let old: Bindings = serde_json::from_value(value["bindings"].clone()).unwrap();
+        assert_eq!(old, Bindings::from([(Field::CornerRadius, "r".to_owned())]));
+
+        // A name or number this version doesn't know is skipped, the rest read.
+        let mut value = value;
+        value["bindings"] = serde_json::json!({ "x": "a", "glow": "b", "corner_radius_2": "c" });
+        value["corner_bindings"] = serde_json::json!({ "x": "r", "4": "d" });
+        let read: Layer = serde_json::from_value(value).unwrap();
+        let want = Bindings::from([
+            (Field::X, "a".to_owned()),
+            (Field::CornerAt(2), "c".to_owned()),
+            (Field::CornerAt(4), "d".to_owned()),
+        ]);
+        assert_eq!(read.bindings, want);
+
+        let mut b = Bindings::from([
+            (Field::X, "a".to_owned()),
+            (Field::CornerAt(1), "b".to_owned()),
+            (Field::CornerAt(4), "c".to_owned()),
+        ]);
+        renumber_corner_links(&mut b, &[PointChange::Added(2), PointChange::Removed(1)]);
+        let want = Bindings::from([
+            (Field::X, "a".to_owned()),
+            (Field::CornerAt(4), "c".to_owned()),
+        ]);
+        assert_eq!(b, want, "1 removed; 4 moved to 5, then back");
+    }
+
+    #[test]
+    fn linked_corners_follow_their_variables() {
+        let mut l = shape::new_layer(1, ShapeKind::Polygon, [100.0, 100.0]);
+        l.shape.as_mut().unwrap().points = vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]];
+        l.bindings.insert(Field::CornerAt(0), "button / 6".into());
+        l.bindings.insert(Field::CornerAt(2), "2".into());
+        l.bindings.insert(Field::CornerAt(3), "button / 10".into());
+        let mut doc = doc_with(l);
+        let mut applied = Applied::new();
+        let radii = |doc: &Document| -> Vec<(u32, f32)> {
+            let l = doc.layer(1).unwrap();
+            (l.bindings.keys())
+                .filter_map(|f| match *f {
+                    Field::CornerAt(i) => Some((i, raw(l, *f).unwrap_or(-1.0))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let close = |got: Vec<(u32, f32)>, want: &[(u32, f32)]| {
+            got.len() == want.len()
+                && got
+                    .iter()
+                    .zip(want)
+                    .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-3)
+        };
+        assert!(apply(&mut doc, &mut applied, &[]));
+        // Each rounded corner added a point: those after it moved on.
+        let got = radii(&doc);
+        assert!(
+            close(got.clone(), &[(0, 5.0), (3, 2.0), (5, 3.0)]),
+            "{got:?}"
+        );
+        assert_eq!(
+            doc.layer(1).unwrap().shape.as_ref().unwrap().points.len(),
+            7
+        );
+        assert!(!apply(&mut doc, &mut applied, &[]), "nothing more to do");
+        // Sharp again: a point less each.
+        doc.variables[0].value = Value::Length(0.0);
+        assert!(apply(&mut doc, &mut applied, &[]));
+        let got = radii(&doc);
+        assert!(
+            // The 2 mm corner keeps its two points.
+            close(got.clone(), &[(0, 0.0), (2, 2.0), (4, 0.0)]),
+            "{got:?}"
+        );
+
+        // A rounded corner whose curve ends on the first point: one before once sharp.
+        let mut l = shape::new_layer(1, ShapeKind::Polygon, [100.0, 100.0]);
+        let s = l.shape.as_mut().unwrap();
+        s.points = vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]];
+        s.set_corner_radius(0, 5.0);
+        s.points.rotate_left(1);
+        s.handles.rotate_left(1);
+        l.bindings.insert(Field::CornerAt(4), "button - 30".into());
+        l.bindings.insert(Field::CornerAt(2), "1".into());
+        let mut doc = doc_with(l);
+        // 4 made sharp removes point 0: every link moves down one; then 1 rounded adds
+        // a point after it.
+        assert!(apply(&mut doc, &mut Applied::new(), &[]));
+        let got = radii(&doc);
+        assert!(close(got.clone(), &[(1, 1.0), (4, 0.0)]), "{got:?}");
+    }
+
+    #[test]
+    fn a_linked_corner_leaves_the_size_linked() {
+        let mut l = shape::new_layer(1, ShapeKind::Polygon, [100.0, 100.0]);
+        l.shape.as_mut().unwrap().points = vec![[0.0, 0.0], [60.0, 0.0], [30.0, 40.0]];
+        l.bindings.insert(Field::CornerAt(2), "button / 6".into());
+        l.bindings.insert(Field::Height, "40".into());
+        let mut doc = doc_with(l);
+        let mut applied = Applied::new();
+        apply(&mut doc, &mut applied, &[]);
+        // A larger apex radius pulls the top in: the height still follows its formula.
+        doc.variables[0].value = Value::Length(60.0);
+        assert!(apply(&mut doc, &mut applied, &[]));
+        let l = doc.layer(1).unwrap();
+        assert!(l.bindings.contains_key(&Field::Height), "{:?}", l.bindings);
+        assert!(same(l.shape.as_ref().unwrap().geometry_size()[1], 40.0));
     }
 
     #[test]

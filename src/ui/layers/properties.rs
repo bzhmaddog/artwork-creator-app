@@ -566,6 +566,28 @@ pub(super) fn properties(
                                 out.changed = true;
                             }
                             ui.end_row();
+                            // Holes a project can leave out, as a mod's extra buttons.
+                            if tag.kind == crate::template::ElementKind::Holes {
+                                ui.label("");
+                                out.changed |= ui
+                                    .checkbox(&mut tag.optional, tr!("OPTIONAL_HOLES"))
+                                    .on_hover_text(tr!("OPTIONAL_HOLES_EDIT_HINT"))
+                                    .changed();
+                                ui.end_row();
+                                if tag.optional {
+                                    ui.label("");
+                                    let mut on = !tag.off_by_default;
+                                    if ui
+                                        .checkbox(&mut on, tr!("OPTIONAL_HOLES_ON_BY_DEFAULT"))
+                                        .on_hover_text(tr!("OPTIONAL_HOLES_ON_BY_DEFAULT_HINT"))
+                                        .changed()
+                                    {
+                                        tag.off_by_default = !on;
+                                        out.changed = true;
+                                    }
+                                    ui.end_row();
+                                }
+                            }
                             return;
                         }
                         if plain {
@@ -1033,6 +1055,8 @@ pub(super) fn properties(
                     layer,
                     locked,
                     &mut state.edit_points,
+                    state.picked_point,
+                    &mut state.repick_point,
                     &mut state.pick_pattern,
                     &delete,
                     plain,

@@ -354,6 +354,20 @@ does not fit on the page is flagged.
   lacks break (see [Renaming and removing](#renaming-and-removing)); Undo goes back. The
   template manager doesn't change the project's template: the Template panel does.
 - The template is centered on the page, as it is drawn: never turned or mirrored.
+
+### Optional holes
+
+- A holes group the template's author made **Optional** (in the template editor, the
+  group's Properties: for a mod's extra buttons, say, so one template serves both
+  controllers) is shown or not with **Show optional elements**, a box in the Template
+  panel between the template's name and its elements (for all its optional groups at
+  once), saved with the project. Not shown, their rows leave the list below it, and their
+  holes are neither drawn, left blank in the export nor printed with the template lines, and neither snapped to nor offered as points to link positions to
+  (a position already linked to one of them stays where it is, its link shown broken,
+  and follows it again once they are shown). **Included by default**,
+  beside Optional, says whether a new project shows them; Undo covers the box.
+- Only holes groups can be optional, not the holes at the top of the list: put them in a
+  group first.
 - The center of each closed shape of the template is a point layers snap to (see
   [Snapping](#snapping-rulers-and-guides)), drawn as a small cross in the element's color.
   Centers are not printed.
@@ -1113,7 +1127,9 @@ group's `id` (the app always writes its fields in the order shown below):
     { "kind": "outline", "id": "outline", "name": "Trim line", "color": "#ff00ff" },
     { "kind": "holes", "id": "action-buttons", "name": "Action buttons", "color": "#00aaff" },
     { "kind": "holes", "id": "menu-buttons", "name": "Menu buttons", "color": "#00aaff" },
-    { "kind": "holes", "id": "fastener-holes", "name": "Fastener holes", "color": "#ff8c00" }
+    { "kind": "holes", "id": "fastener-holes", "name": "Fastener holes", "color": "#ff8c00" },
+    { "kind": "holes", "id": "mod-buttons", "name": "Mod buttons", "color": "#00aaff",
+      "optional": true, "off_by_default": true }
   ]
 }
 ```
@@ -1131,6 +1147,10 @@ group's `id` (the app always writes its fields in the order shown below):
   shown under the trim line's name in the interface's language. The template editor writes the holes at the top of its list in the `artwork-creator-root-holes`
   element (no holes group takes that id) and opens it as them again. No two ids of the
   SVG, an element's group or a shape, are the same.
+- `optional` (holes groups only, `false` when missing) lets a project leave the group's
+  holes out (see [Optional holes](#optional-holes)); `off_by_default` leaves them out of
+  a project until they are included. Older versions of the app ignore both: the holes are
+  always there.
   `buttons` and `cutouts`, from older templates, are read as `holes`; the template is saved
   with `holes`. An `anchors` element from an older version is ignored: the centers of the
   holes replace it.
@@ -1179,7 +1199,13 @@ The template editor adds what a template is made from. A copy names its `source`
 required, its vendor optional: a `source` lacking its name or version is ignored, and a
 copy of a template without a version gets none). `variables` lists the template's
 variables, as a project saves them, and `bindings` the formulas of each linked shape, by
-the `id` the editor gives that shape in `template.svg`; `bindings_origin` is where the
+the `id` the editor gives that shape in `template.svg` (by field: `width`, `height`, `x`,
+`y`, `stroke_width`, `corner_radius` for a rectangle's corners; a name it doesn't know is
+skipped). The corners of a polygon or path linked one by one are in `corner_bindings`, by
+shape too, then by point number, as the editor numbers its points (`{ "outline-1": { "3":
+"r" } }`): kept apart so that versions without them, which fail on a name they don't know
+in `bindings`, skip them and read the corners as they were rounded when saved. Projects save
+a layer's links the same way, its own `bindings` and `corner_bindings`. `bindings_origin` is where the
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
 (they are moved along when the template opens elsewhere on its page). `guides` are the
 editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the
@@ -1359,9 +1385,40 @@ its points; Esc or selecting something else stops.
 
 - Drag a point to move it, or double-click a segment to add a point there; the curve keeps
   its shape.
+- Drag a straight segment to move it across itself, as when stretching an edge in CAD: it
+  stays parallel, a rounded corner (a curve) at each end moves with it unchanged, and the
+  straight segments beyond grow or shrink along their own direction, stopping when one
+  would shrink to nothing. The pointer shows which way it moves. The segment under the
+  pointer is drawn thicker and the one picked last dashed, both over the shape's own line
+  there; the **arrow keys** move that one
+  the same way.
 - The picked point shows its curve handles, and its neighbors the ones facing it: drag them
   to bend the curve. A smooth point's two handles turn together; **Alt** moves one on its
   own.
+- Picking a corner (a point where two straight sides meet, or a point of a curve rounding
+  such a corner: its handles within 30° of the sides, one end at most 3 times as far from
+  where they meet as the other) shows a dot inside it. A curve that isn't a circle's arc
+  (its ends not as far, or its handles not along the sides) has a hollow dot, its radius
+  shown as "r ≈", that of their average; double-click the dot, or **Make circular** (a
+  corner icon after Properties' **Corner radius**), to make it a circle's arc of that
+  radius. Drag the dot to round the corner
+  with a circle's arc, at any angle, to tenths of a millimeter (whole ones with **Shift**),
+  the radius shown beside it; back to the corner, it is sharp again. Properties shows the
+  picked corner's **Corner radius** too, to type it or link it to a variable (see Linked
+  fields and formulas): a linked corner follows its variable, 0 making it sharp; dragging
+  its dot unlinks it. A link stays with its corner as points are added or removed before
+  it; reshaping or changing the kind of the shape unlinks its corners. The radius stops where a side would
+  have no room left.
+- A straight segment that is horizontal or vertical has a mark beside its middle (a
+  small label, as lengths on the canvas, with a — or a |; above a horizontal one, right of
+  a vertical one): filled when it is exactly so, outlined when it is within 10° of it, or when it is a curve bowing less
+  than 2% of its length (a side traced as an arc of a very large circle). A click on the mark
+  makes it exactly so, a straight line, with the straight segments before and after it running the same
+  way (a side traced in pieces) merged into one, along the line their points are on
+  average; a rounded corner at either end moves with it unchanged. Segments too short on
+  screen have no mark.
+- A press moves what it grabbed only once the pointer has gone a few points from it, so a
+  click picks without moving; near a segment's ends, it is for the point.
 - Double-click a point to make it smooth or sharp. **Del** removes the point picked last
   and the **arrow keys** nudge it.
 - While drawing or editing points, **Shift** keeps the segment at 15° steps, and points
@@ -1931,7 +1988,8 @@ Named values kept with the project, in the **Variables** panel, each of a kind: 
 ### Linked fields and formulas
 
 - Type a variable's name, or a formula such as `button + 2` or `(panel - 2 * margin) / 3`,
-  in a layer's width, height, x, y, stroke width or corner radius field (lengths),
+  in a layer's width, height, x, y, stroke width or corner radius field (lengths; a
+  polygon's or path's picked corner's too, each corner linked on its own),
   rotation and tilt fields (angles) or text size field (text sizes) to link it: the field
   then shows the result (the formula is in its tooltip and its fx button is filled with the
   link color), and follows when a variable changes.

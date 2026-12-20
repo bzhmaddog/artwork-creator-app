@@ -1022,8 +1022,32 @@ impl ArtworkApp {
             return;
         };
         ui.add_space(4.0);
+        // Its optional holes (a mod's, say), all in the project or all out.
+        let optional: Vec<&String> = (t.elements.iter())
+            .filter(|e| e.optional)
+            .filter_map(|e| e.id.as_ref())
+            .collect();
+        if !optional.is_empty() {
+            let mut on = (t.elements.iter())
+                .filter(|e| e.optional)
+                .all(|e| self.doc.element_on(e));
+            if ui
+                .checkbox(&mut on, tr!("SHOW_OPTIONAL_ELEMENTS"))
+                .on_hover_text(tr!("OPTIONAL_HOLES_HINT"))
+                .changed()
+            {
+                for id in optional {
+                    self.doc.template_options.insert(id.clone(), on);
+                }
+            }
+            ui.add_space(4.0);
+        }
         for (k, e) in t.elements.iter().enumerate() {
-            if k >= self.canvas.element_show.len() || k >= self.canvas.element_color.len() {
+            // Optional holes left out of the project aren't listed.
+            if k >= self.canvas.element_show.len()
+                || k >= self.canvas.element_color.len()
+                || !self.doc.element_on(e)
+            {
                 continue;
             }
             ui.horizontal(|ui| {

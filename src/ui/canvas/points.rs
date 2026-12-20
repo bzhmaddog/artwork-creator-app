@@ -19,7 +19,7 @@ use egui::{Color32, CursorIcon, Key, PointerButton, Pos2, Rect, Response, Shape,
 
 use crate::document::shape::{self, Mirror, ShapeKind};
 use crate::document::{Document, Layer, Node, P2};
-use crate::i18n::translate;
+use crate::i18n::{tr, translate};
 use crate::ui::canvas::{Camera, nearest_snap};
 use crate::ui::layers;
 
@@ -47,6 +47,26 @@ enum Grab {
         which: usize,
         smooth: bool,
     },
+    /// Straight segment `k`, moved across itself.
+    Segment(usize),
+    /// The dot inside the picked point's corner, rounding it.
+    Radius,
+    /// The mark beside straight segment `k` saying it is horizontal or vertical (or
+    /// nearly): a press straightens it.
+    Mark(usize),
+}
+
+/// A corner being rounded by dragging its dot.
+#[derive(Clone, Debug, PartialEq)]
+struct Rounding {
+    /// The shape as it was at the press: each move rounds its corner again.
+    base: shape::Shape,
+    /// The layer's links as they were, but that of this corner: dragged, it is unlinked.
+    bindings: crate::document::variables::Bindings,
+    corner: shape::Corner,
+    /// How much farther from the vertex than the middle of the arc the press was, in mm
+    /// along the corner's bisector.
+    offset: f32,
 }
 
 /// Editing in progress of a shape's points.
@@ -56,7 +76,22 @@ pub struct PointEdit {
     /// The point picked last, which the keyboard deletes or nudges, and whose Bezier
     /// handles are shown.
     pub selected: Option<usize>,
+    /// The straight segment picked last, which the arrow keys move across itself; none
+    /// while a point is picked.
+    pub segment: Option<usize>,
+    /// The straight segment under the pointer, or dragged: drawn thicker.
+    hovered_segment: Option<usize>,
     dragging: Option<Grab>,
+    /// While a segment is dragged: the points as they were, in the shape's frame, and
+    /// where the press was on the page.
+    moving: Option<(Vec<P2>, P2)>,
+    rounding: Option<Box<Rounding>>,
+    /// Where the press being held was: what it grabbed moves once the pointer is
+    /// [DRAG_THRESHOLD] away from it, not for a click.
+    press: Option<Pos2>,
+    started: bool,
+    /// The corner's dot is under the pointer or dragged: its radius is shown.
+    radius_shown: bool,
 }
 
 impl PointEdit {
@@ -64,7 +99,14 @@ impl PointEdit {
         Self {
             layer,
             selected: None,
+            segment: None,
+            hovered_segment: None,
             dragging: None,
+            moving: None,
+            rounding: None,
+            press: None,
+            started: false,
+            radius_shown: false,
         }
     }
 }
@@ -512,15 +554,54 @@ pub fn input(
                 which,
                 smooth: layer.shape.as_ref().is_some_and(|s| s.is_smooth(i)),
             })
+            .or_else(|| {
+                radius_dot(layer, e.selected, cam, rect)
+                    .filter(|(dot, _)| dot.distance(p) <= POINT_REACH)
+                    .map(|_| Grab::Radius)
+            })
+            .or_else(|| {
+                axis_marks(layer, cam, rect)
+                    .into_iter()
+                    .find(|m| m.at.distance(p) <= MARK_SIZE / 2.0)
+                    .map(|m| Grab::Mark(m.segment))
+            })
             .or_else(|| point_at(layer, cam, rect, p).map(Grab::Point))
+            .or_else(|| straight_segment_at(layer, cam, rect, p).map(Grab::Segment))
     });
     out.over_handle = hit.is_some();
 
     if pressed && let Some(g) = hit {
-        if let Grab::Point(i) = g {
-            e.selected = Some(i);
+        match g {
+            Grab::Point(i) => {
+                e.selected = Some(i);
+                e.segment = None;
+            }
+            Grab::Segment(k) => {
+                e.segment = Some(k);
+                e.selected = None;
+                let base = layer
+                    .shape
+                    .as_ref()
+                    .map_or(Vec::new(), |s| s.points.clone());
+                e.moving = pointer.map(|p| (base, cam.to_mm(rect, p)));
+            }
+            Grab::Radius => {
+                e.rounding = start_rounding(layer, e.selected, cam, rect, pointer);
+            }
+            Grab::Mark(k) => {
+                if let Some(l) = doc.layer_mut(e.layer)
+                    && let Some(k) = shape::straighten(l, k)
+                {
+                    e.segment = Some(k);
+                    e.selected = None;
+                    out.changed = true;
+                }
+            }
+            Grab::Handle { .. } => {}
         }
         e.dragging = Some(g);
+        e.press = pointer;
+        e.started = false;
     } else if response.double_clicked_by(PointerButton::Primary)
         && let Some(p) = pointer
     {
@@ -530,12 +611,24 @@ pub fn input(
                 out.changed |= shape::toggle_smooth(l, i);
                 out.took = true;
             }
-            (None, Some(l)) => {
+            // A corner rounded by another curve: made a circle's arc of its radius.
+            (Some(Grab::Radius), Some(l)) => {
+                if let Some(first) = make_circular(l, e.selected) {
+                    e.selected = Some(first);
+                    out.changed = true;
+                }
+                e.dragging = None;
+                e.rounding = None;
+                out.took = true;
+            }
+            (None | Some(Grab::Segment(_)), Some(l)) => {
                 let layer = &*l;
                 if let Some((k, t)) = segment_at(layer, cam, rect, p)
                     && shape::split_segment(l, k, t)
                 {
                     e.selected = Some(k + 1);
+                    e.segment = None;
+                    e.dragging = None;
                     out.changed = true;
                     out.took = true;
                 }
@@ -549,9 +642,13 @@ pub fn input(
         out.took = true;
         if !down {
             e.dragging = None;
+            e.moving = None;
+            e.rounding = None;
         } else if let Some(p) = pointer
+            && (e.started || e.press.is_none_or(|at| at.distance(p) >= DRAG_THRESHOLD))
             && let Some(layer) = doc.layer_mut(e.layer)
         {
+            e.started = true;
             let m = cam.to_mm(rect, p);
             match g {
                 Grab::Point(i) => {
@@ -581,16 +678,326 @@ pub fn input(
                     };
                     out.changed |= shape::set_handle(layer, i, which, at, mirror);
                 }
+                Grab::Segment(k) => {
+                    if let Some((base, from)) = &e.moving {
+                        // Snapped, the segment goes through the anchor.
+                        let at = place(
+                            m,
+                            None,
+                            false,
+                            keys.anchors,
+                            keys.snap_reach,
+                            &mut out.snapped,
+                        );
+                        out.changed |= shape::move_segment(layer, base, k, *from, at);
+                    }
+                }
+                Grab::Radius => {
+                    if let Some(r) = &e.rounding
+                        && let Some(first) = round(layer, r, m, keys.shift, &mut out.changed)
+                    {
+                        e.selected = Some(first);
+                    }
+                }
+                Grab::Mark(_) => {}
             }
         }
     }
 
+    let segment = match (e.dragging, hit) {
+        (Some(Grab::Segment(k)), _) | (None, Some(Grab::Segment(k))) => Some(k),
+        _ => None,
+    };
+    e.hovered_segment = segment;
+    e.radius_shown = matches!(
+        (e.dragging, hit),
+        (Some(Grab::Radius), _) | (None, Some(Grab::Radius))
+    );
     match (e.dragging, hit) {
+        _ if let Some(k) = segment
+            && let Some(layer) = doc.layer(e.layer) =>
+        {
+            ui.ctx().set_cursor_icon(across_cursor(layer, k, cam, rect));
+        }
+        (None, Some(Grab::Mark(k))) => {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            if let Some(m) = doc.layer(e.layer).and_then(|l| {
+                axis_marks(l, cam, rect)
+                    .into_iter()
+                    .find(|m| m.segment == k)
+            }) {
+                response.clone().on_hover_text_at_pointer(mark_hint(&m));
+            }
+        }
+        (Some(Grab::Mark(_)), _) => ui.ctx().set_cursor_icon(CursorIcon::PointingHand),
+        (None, Some(Grab::Radius))
+            if let Some(l) = doc.layer(e.layer)
+                && radius_dot(l, e.selected, cam, rect).is_some_and(|(_, c)| !c.circular) =>
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+            response
+                .clone()
+                .on_hover_text_at_pointer(tr!("CORNER_NOT_CIRCULAR"));
+        }
         (Some(_), _) => ui.ctx().set_cursor_icon(CursorIcon::Grabbing),
         (None, Some(_)) => ui.ctx().set_cursor_icon(CursorIcon::Grab),
         _ => {}
     }
     out
+}
+
+/// Distance in screen points from the middle of a corner's arc (or its point, when sharp)
+/// to its dot, inward.
+const DOT_OFFSET: f32 = 16.0;
+/// Radius of a corner's dot.
+const DOT_RADIUS: f32 = 4.5;
+
+/// The dot that rounds the corner at point `picked`, on screen, and the corner.
+pub(super) fn radius_dot(
+    layer: &Layer,
+    picked: Option<usize>,
+    cam: Camera,
+    rect: Rect,
+) -> Option<(Pos2, shape::Corner)> {
+    let c = shape::corner(layer, picked?)?;
+    let screen = |p: P2| shape::to_page(layer, p).map(|p| cam.to_screen(rect, p));
+    let [b, v] = [c.bisector(), c.vertex];
+    let d = c.arc_middle(c.radius);
+    let middle = screen([v[0] + b[0] * d, v[1] + b[1] * d])?;
+    let inward = (screen([v[0] + b[0], v[1] + b[1]])? - screen(v)?).normalized();
+    Some((middle + inward * DOT_OFFSET, c))
+}
+
+/// Where a press on the corner's dot starts rounding it from.
+fn start_rounding(
+    layer: &Layer,
+    picked: Option<usize>,
+    cam: Camera,
+    rect: Rect,
+    pointer: Option<Pos2>,
+) -> Option<Box<Rounding>> {
+    let (_, corner) = radius_dot(layer, picked, cam, rect)?;
+    let at = along_bisector(layer, &corner, cam.to_mm(rect, pointer?))?;
+    let mut bindings = layer.bindings.clone();
+    bindings.remove(&crate::document::variables::Field::CornerAt(
+        corner.first as u32,
+    ));
+    Some(Box::new(Rounding {
+        base: layer.shape.as_deref()?.clone(),
+        bindings,
+        offset: at - corner.arc_middle(corner.radius),
+        corner,
+    }))
+}
+
+/// Makes the corner at point `picked`, rounded by a curve that isn't a circle's arc,
+/// one of the radius it has about. Returns its first point, if it changed.
+pub fn make_circular(layer: &mut Layer, picked: Option<usize>) -> Option<usize> {
+    let c = shape::corner(layer, picked?).filter(|c| !c.circular)?;
+    shape::set_corner_radius(layer, c.first, c.radius)
+}
+
+/// How far from a corner's vertex a page position is, along its bisector, in mm.
+fn along_bisector(layer: &Layer, c: &shape::Corner, page: P2) -> Option<f32> {
+    let p = shape::from_page(layer, page)?;
+    let b = c.bisector();
+    Some((p[0] - c.vertex[0]) * b[0] + (p[1] - c.vertex[1]) * b[1])
+}
+
+/// Rounds the corner being dragged for the pointer at `page`: to tenths of a mm, or
+/// whole ones with `whole` (Shift). Returns its first point.
+fn round(
+    layer: &mut Layer,
+    r: &Rounding,
+    page: P2,
+    whole: bool,
+    changed: &mut bool,
+) -> Option<usize> {
+    let at = along_bisector(layer, &r.corner, page)?;
+    let step = if whole { 1.0 } else { 0.1 };
+    let radius =
+        ((at - r.offset).max(0.0) / r.corner.arc_middle(1.0).max(1e-6) / step).round() * step;
+    let s = layer.shape.as_deref_mut()?;
+    let before = (s.points.clone(), s.handles.clone(), layer.bindings.clone());
+    s.points.clone_from(&r.base.points);
+    s.handles.clone_from(&r.base.handles);
+    s.contours.clone_from(&r.base.contours);
+    layer.bindings.clone_from(&r.bindings);
+    let first = shape::set_corner_radius(layer, r.corner.first, radius);
+    let s = layer.shape.as_deref()?;
+    *changed |= (&s.points, &s.handles, &layer.bindings) != (&before.0, &before.1, &before.2);
+    first
+}
+
+/// The corner's radius beside its dot, as lengths are shown on the canvas: "r", then
+/// the value and mm, in white on the accent; right of the dot, else left of it, inside
+/// the canvas.
+fn paint_radius_label(
+    painter: &egui::Painter,
+    dot: Pos2,
+    radius: f32,
+    circular: bool,
+    look: &Look,
+) {
+    let white = Color32::WHITE;
+    let font = egui::FontId::proportional(13.0);
+    // About that radius, when it isn't a circle's arc.
+    let name = if circular { "r" } else { "r ≈" };
+    let name = painter.layout_no_wrap(name.into(), font.clone(), white.gamma_multiply(0.75));
+    let value = painter.layout_no_wrap(format!("{radius:.1} mm"), font, white);
+    let size = vec2(name.size().x + 3.0 + value.size().x, value.size().y) + vec2(6.0, 6.0);
+    let gap = DOT_RADIUS + 6.0;
+    let right = Rect::from_min_size(dot + vec2(gap, -size.y / 2.0), size);
+    let left = right.translate(vec2(-2.0 * gap - size.x, 0.0));
+    let room = painter.clip_rect().shrink(8.0);
+    let mut spot = if room.contains_rect(right) || !room.contains_rect(left) {
+        right
+    } else {
+        left
+    };
+    spot = spot.translate(vec2(
+        0.0,
+        (room.top() - spot.top()).max(0.0) + (room.bottom() - spot.bottom()).min(0.0),
+    ));
+    painter.rect_filled(spot, 3.0, look.accent);
+    let inner = spot.shrink(3.0);
+    let name_w = name.size().x;
+    painter.galley(inner.min, name, white);
+    painter.galley(inner.min + vec2(name_w + 3.0, 0.0), value, white);
+}
+
+/// How far in screen points the pointer must go from a press before what it grabbed moves.
+const DRAG_THRESHOLD: f32 = 4.0;
+/// Width of a segment's horizontal or vertical mark, in screen points.
+const MARK_SIZE: f32 = 18.0;
+/// Its height.
+const MARK_HEIGHT: f32 = 14.0;
+/// Distance from a segment to the middle of its mark.
+const MARK_OFFSET: f32 = 16.0;
+/// Shortest segment on screen that shows a mark.
+const MARK_MIN_LENGTH: f32 = 48.0;
+
+/// A mark beside a straight segment that is horizontal or vertical (or nearly).
+pub(super) struct AxisMark {
+    pub(super) segment: usize,
+    /// Its middle on screen.
+    pub(super) at: Pos2,
+    axis: shape::Axis,
+    exact: bool,
+}
+
+/// The marks of the shape's horizontal and vertical straight segments (and nearly so,
+/// nearly straight curves included),
+/// beside their middles: above a horizontal one, right of a vertical one (as the shape's
+/// frame has them), when long enough on screen.
+pub(super) fn axis_marks(layer: &Layer, cam: Camera, rect: Rect) -> Vec<AxisMark> {
+    let Some(s) = layer.shape.as_deref() else {
+        return Vec::new();
+    };
+    let points = screen_points(layer, cam, rect);
+    (0..s.segment_count())
+        .filter_map(|k| {
+            let (axis, exact) = shape::segment_axis(s, k)?;
+            let (a, b) = s.segment_ends(k)?;
+            let (pa, pb) = (*points.get(a)?, *points.get(b)?);
+            let d = pb - pa;
+            if d.length() < MARK_MIN_LENGTH {
+                return None;
+            }
+            let along = d.normalized();
+            let mut side = along.rot90();
+            let away = match axis {
+                shape::Axis::Horizontal => side.y < 0.0,
+                shape::Axis::Vertical => side.x > 0.0,
+            };
+            if !away {
+                side = -side;
+            }
+            Some(AxisMark {
+                segment: k,
+                at: pa + d / 2.0 + side * MARK_OFFSET,
+                axis,
+                exact,
+            })
+        })
+        .collect()
+}
+
+/// What a segment's mark says, and what a click on it does.
+fn mark_hint(m: &AxisMark) -> String {
+    match (m.axis, m.exact) {
+        (shape::Axis::Horizontal, true) => tr!("SEGMENT_HORIZONTAL"),
+        (shape::Axis::Vertical, true) => tr!("SEGMENT_VERTICAL"),
+        (shape::Axis::Horizontal, false) => tr!("SEGMENT_NEARLY_HORIZONTAL"),
+        (shape::Axis::Vertical, false) => tr!("SEGMENT_NEARLY_VERTICAL"),
+    }
+    .to_string()
+}
+
+/// A segment's mark, as the canvas shows lengths: a small label in white on the accent,
+/// a — in it for a horizontal segment, a | for a vertical one; outlined, the sign in the
+/// accent, when only nearly so.
+fn paint_mark(painter: &egui::Painter, m: &AxisMark, look: &Look) {
+    let r = Rect::from_center_size(m.at, vec2(MARK_SIZE, MARK_HEIGHT));
+    let (fill, ink) = if m.exact {
+        (look.accent, Color32::WHITE)
+    } else {
+        (Color32::WHITE, look.accent)
+    };
+    painter.rect(
+        r,
+        3.0,
+        fill,
+        Stroke::new(1.0, look.accent),
+        egui::StrokeKind::Inside,
+    );
+    let half = match m.axis {
+        shape::Axis::Horizontal => vec2(4.5, 0.0),
+        shape::Axis::Vertical => vec2(0.0, 4.0),
+    };
+    painter.line_segment([m.at - half, m.at + half], Stroke::new(1.5, ink));
+}
+
+/// The straight segment near a screen position: one that can be moved across itself.
+/// Not near its ends, where a click is for the point.
+fn straight_segment_at(layer: &Layer, cam: Camera, rect: Rect, p: Pos2) -> Option<usize> {
+    let (k, _) = segment_at(layer, cam, rect, p)?;
+    let points = screen_points(layer, cam, rect);
+    let ends = layer.shape.as_deref().and_then(|s| s.segment_ends(k));
+    if ends.is_some_and(|(a, b)| {
+        [a, b].iter().any(|&i| {
+            points
+                .get(i)
+                .is_some_and(|q| q.distance(p) <= POINT_REACH * 1.6)
+        })
+    }) {
+        return None;
+    }
+    layer
+        .shape
+        .as_deref()
+        .is_some_and(|s| shape::is_straight(s, k))
+        .then_some(k)
+}
+
+/// The cursor over straight segment `k`: a resize arrow across it, as it moves; a move
+/// cross for a slanted one.
+fn across_cursor(layer: &Layer, k: usize, cam: Camera, rect: Rect) -> CursorIcon {
+    let ends = layer.shape.as_deref().and_then(|s| s.segment_ends(k));
+    let points = screen_points(layer, cam, rect);
+    let Some((a, b)) = ends.and_then(|(a, b)| Some((*points.get(a)?, *points.get(b)?))) else {
+        return CursorIcon::Move;
+    };
+    let d = b - a;
+    let (x, y) = (d.x.abs(), d.y.abs());
+    // Within about 15 degrees of vertical or horizontal.
+    if y > 3.7 * x {
+        CursorIcon::ResizeHorizontal
+    } else if x > 3.7 * y {
+        CursorIcon::ResizeVertical
+    } else {
+        CursorIcon::Move
+    }
 }
 
 /// The point before point `i` on the page, or after it for the first point of an open
@@ -612,6 +1019,7 @@ fn at_angle_step(from: P2, to: P2, step: f32) -> P2 {
 }
 
 /// Deletes the point picked last, if the shape keeps enough. Returns true if it did.
+/// A picked segment stays.
 pub fn delete_selected(slot: &mut Option<PointEdit>, doc: &mut Document) -> bool {
     let Some(e) = slot else { return false };
     let Some(i) = e.selected else { return false };
@@ -625,9 +1033,22 @@ pub fn delete_selected(slot: &mut Option<PointEdit>, doc: &mut Document) -> bool
     true
 }
 
-/// Moves the point picked last by `d` mm on the page. Returns true if it moved.
+/// Moves the point picked last by `d` mm on the page, or the segment picked last across
+/// itself by the part of `d` square to it. Returns true if it moved.
 pub fn nudge_selected(slot: &Option<PointEdit>, doc: &mut Document, d: P2) -> bool {
     let Some(e) = slot else { return false };
+    if let Some(k) = e.segment {
+        let Some(layer) = doc.layer_mut(e.layer) else {
+            return false;
+        };
+        let Some(base) = layer.shape.as_ref().map(|s| s.points.clone()) else {
+            return false;
+        };
+        let Some(&p) = shape::page_points(layer).first() else {
+            return false;
+        };
+        return shape::move_segment(layer, &base, k, p, [p[0] + d[0], p[1] + d[1]]);
+    }
     let Some(i) = e.selected else { return false };
     let Some(layer) = doc.layer_mut(e.layer) else {
         return false;
@@ -684,11 +1105,31 @@ fn paint_handles(
     }
 }
 
-/// The shape's segments as thin lines along their curves.
-fn paint_curves(painter: &egui::Painter, curves: Vec<Vec<Pos2>>, look: &Look) {
-    let line = Stroke::new(1.0, look.accent);
-    for c in curves {
-        painter.add(Shape::line(c, line));
+/// The shape's segments as thin lines along their curves: the picked one dashed, the one
+/// under the pointer thicker. Those two cover the shape's own line, `line_width` wide on
+/// screen, so they are all that shows of it there.
+fn paint_curves(
+    painter: &egui::Painter,
+    curves: Vec<Vec<Pos2>>,
+    picked: Option<usize>,
+    hovered: Option<usize>,
+    line_width: f32,
+    look: &Look,
+) {
+    let width = line_width.max(2.0);
+    for (k, c) in curves.into_iter().enumerate() {
+        if picked == Some(k) {
+            // Dashes over the background, hiding the line under them.
+            let under = Stroke::new(width + 1.0, look.background);
+            painter.add(Shape::line(c.clone(), under));
+            let dash = (3.0 * width).max(6.0);
+            let dashes = Stroke::new(width, look.accent);
+            painter.extend(Shape::dashed_line(&c, dashes, dash, dash * 0.7));
+        } else if hovered == Some(k) {
+            painter.add(Shape::line(c, Stroke::new(width.max(3.0), look.accent)));
+        } else {
+            painter.add(Shape::line(c, Stroke::new(1.0, look.accent)));
+        }
     }
 }
 
@@ -706,10 +1147,39 @@ pub fn paint(
         return;
     };
     let points = screen_points(layer, cam, rect);
-    paint_curves(painter, screen_curves(layer, cam, rect), look);
+    let curves = screen_curves(layer, cam, rect);
+    // As wide as the canvas draws the shape's line.
+    let line_width = layer
+        .shape
+        .as_deref()
+        .filter(|s| s.stroke)
+        .map_or(0.0, |s| (s.stroke_width * cam.zoom).max(1.2));
+    paint_curves(
+        painter,
+        curves,
+        e.segment,
+        e.hovered_segment,
+        line_width,
+        look,
+    );
+    for m in axis_marks(layer, cam, rect) {
+        paint_mark(painter, &m, look);
+    }
     let handles = shown_handles(layer, e.selected, cam, rect);
     paint_handles(painter, &points, &handles, look);
     paint_points(painter, &points, e.selected, look);
+    if let Some((dot, c)) = radius_dot(layer, e.selected, cam, rect) {
+        // Hollow for a curve that isn't a circle's arc.
+        let (fill, line) = if c.circular {
+            (look.accent, Stroke::new(1.5, look.background))
+        } else {
+            (Color32::WHITE, Stroke::new(1.5, look.accent))
+        };
+        painter.circle(dot, DOT_RADIUS, fill, line);
+        if e.radius_shown {
+            paint_radius_label(painter, dot, c.radius, c.circular, look);
+        }
+    }
 }
 
 /// Draws the shape being drawn: its points, the handles of the last one, and the
@@ -852,6 +1322,28 @@ mod tests {
         let l = doc.layer(2).unwrap();
         assert_eq!(l.shape.as_ref().unwrap().kind, ShapeKind::Polyline);
         assert_eq!(l.name, "Polyline");
+    }
+
+    #[test]
+    fn an_uneven_corner_is_made_circular() {
+        let mut l = shape::new_layer(1, ShapeKind::Polygon, [100.0, 100.0]);
+        let s = l.shape.as_mut().unwrap();
+        s.points = vec![
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 37.0],
+            [56.5, 40.0],
+            [0.0, 40.0],
+        ];
+        s.handles = vec![[[0.0; 2]; 2]; 5];
+        s.handles[2][1] = [0.0, 1.6];
+        s.handles[3][0] = [1.9, 0.0];
+        let c = shape::corner(&l, 3).unwrap();
+        assert!(!c.circular && (c.radius - 3.25).abs() < 0.01, "{c:?}");
+        assert_eq!(make_circular(&mut l, Some(3)), Some(2));
+        let c = shape::corner(&l, 2).unwrap();
+        assert!(c.circular && (c.radius - 3.25).abs() < 0.01, "{c:?}");
+        assert_eq!(make_circular(&mut l, Some(2)), None, "already");
     }
 
     #[test]
