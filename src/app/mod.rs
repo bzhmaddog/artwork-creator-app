@@ -975,6 +975,7 @@ impl eframe::App for ArtworkApp {
                 let m = self.doc.template_affine(t.size_mm);
                 t.elements
                     .iter()
+                    .filter(|e| self.doc.element_on(e))
                     .flat_map(|e| &e.points)
                     .map(|(id, p)| (id.clone(), m.apply(*p)))
                     .collect()
@@ -1062,6 +1063,12 @@ impl eframe::App for ArtworkApp {
         if panel_points != self.canvas.points.as_ref().map(|e| e.layer) {
             self.canvas.points = panel_points.map(canvas::PointEdit::new);
         }
+        if let Some(i) = self.layers_panel.repick_point.take()
+            && let Some(e) = self.canvas.points.as_mut()
+        {
+            e.selected = Some(i);
+            e.segment = None;
+        }
         // While comparing, the installed template right of the divider, the project's
         // copy, usually older, left of it; in the template editor, the source of the
         // template being edited left of it: before, then after.
@@ -1110,6 +1117,7 @@ impl eframe::App for ArtworkApp {
         });
         tour::mark(&ctx, Anchor::Canvas, canvas.response.rect);
         self.layers_panel.edit_points = self.canvas.points.as_ref().map(|e| e.layer);
+        self.layers_panel.picked_point = self.canvas.points.as_ref().and_then(|e| e.selected);
         self.panels.drag_overlay(&ctx);
 
         // The preview both windows show, freed while neither is open.

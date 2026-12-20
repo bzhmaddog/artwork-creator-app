@@ -13,6 +13,7 @@ pub mod text;
 pub mod text_links;
 pub mod variables;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1355,6 +1356,10 @@ pub struct Document {
     /// Guide lines dragged out of the canvas' rulers, for lining things up; not printed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<Guide>,
+    /// The template's optional holes groups turned on (true) or off, by their group's id
+    /// in its SVG; one not listed is as the template sets it (see `element_on`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub template_options: BTreeMap<String, bool>,
     /// Next id for a new layer or group.
     pub next_id: u64,
 }
@@ -1378,12 +1383,24 @@ impl Default for Document {
             template_variables: Vec::new(),
             template_points: Vec::new(),
             guides: Vec::new(),
+            template_options: BTreeMap::new(),
             next_id: 1,
         }
     }
 }
 
 impl Document {
+    /// Whether the template's element `e` is in the project: always, unless it is an
+    /// optional holes group turned off (by default, or in the Template panel).
+    pub fn element_on(&self, e: &crate::template::TemplateElement) -> bool {
+        match (&e.id, e.optional) {
+            (Some(id), true) => {
+                (self.template_options.get(id).copied()).unwrap_or(!e.off_by_default)
+            }
+            _ => true,
+        }
+    }
+
     /// Every variable formulas can use: the project's, then its template's (those a
     /// project variable doesn't already name).
     pub fn all_variables(&self) -> Vec<crate::document::variables::Variable> {
@@ -1766,10 +1783,7 @@ mod tests {
     #[test]
     fn node_element_reads_groups_and_layers() {
         use crate::template::{ElementKind, ElementTag};
-        let tag = ElementTag {
-            kind: ElementKind::Outline,
-            color: [255, 0, 0],
-        };
+        let tag = ElementTag::new(ElementKind::Outline, [255, 0, 0]);
         let mut layer = Layer::new(1, "Outline".into(), PathBuf::new());
         assert_eq!(Node::Layer(Box::new(layer.clone())).element(), None);
         layer.element = Some(tag);
@@ -1787,10 +1801,7 @@ mod tests {
             blend: BlendMode::Normal,
             expanded: true,
             children: Vec::new(),
-            element: Some(ElementTag {
-                kind: ElementKind::Holes,
-                color: [0, 0, 0],
-            }),
+            element: Some(ElementTag::new(ElementKind::Holes, [0, 0, 0])),
         };
         assert_eq!(Node::Group(g).element().unwrap().kind, ElementKind::Holes);
     }

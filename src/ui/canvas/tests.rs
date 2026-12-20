@@ -4078,3 +4078,261 @@ fn template_bar_preview() {
         super::show(ui, &mut doc.clone(), &[], &mut sel, &mut state.borrow_mut());
     });
 }
+
+#[test]
+fn dragging_a_side_while_editing_points() {
+    use crate::document::shape::{self, Shape, ShapeKind};
+    let close = |a: P2, b: P2| (a[0] - b[0]).abs() < 0.1 && (a[1] - b[1]).abs() < 0.1;
+    let ctx = egui::Context::default();
+    let mut doc = Document::default();
+    let mut state = CanvasState::default();
+    let mut time = 0.0;
+    // 60 × 40 mm, its top-left corner rounded to 5 mm: point 0 down the left side.
+    let k = 0.552_284_8 * 5.0;
+    let mut s = Shape::new(ShapeKind::Polygon);
+    s.points = vec![
+        [0.0, 5.0],
+        [5.0, 0.0],
+        [60.0, 0.0],
+        [60.0, 40.0],
+        [0.0, 40.0],
+    ];
+    s.handles = vec![[[0.0; 2], [0.0, -k]], [[-k, 0.0], [0.0; 2]]];
+    s.handles.resize(5, [[0.0; 2]; 2]);
+    s.fill = false;
+    let id = 1;
+    doc.layers.push(Node::Layer(Box::new(shape::new_shape_layer(
+        id,
+        "Outline".into(),
+        s,
+        [100.0, 100.0],
+    ))));
+    let mut selected = Some(id);
+    let mut frame = |doc: &mut Document, state: &mut CanvasState, events: Vec<Event>| {
+        time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, doc, &[], &mut selected, state);
+            shape::sync(ui.ctx(), doc, !ui.input(|i| i.pointer.any_down()));
+        });
+        out.textures_delta.clear();
+    };
+    for _ in 0..3 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    state.points = Some(PointEdit::new(id));
+    let before = shape::page_points(doc.layer(id).unwrap());
+    let (cam, rect) = (state.camera, state.rect);
+    let s = |p: P2| cam.to_screen(rect, p);
+    let b = |p: P2, pressed| Event::PointerButton {
+        pos: s(p),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // The middle of the left side, dragged 10 mm right (and a little down: ignored).
+    let from = [before[4][0], (before[0][1] + before[4][1]) / 2.0];
+    frame(
+        &mut doc,
+        &mut state,
+        vec![Event::PointerMoved(s(from)), b(from, true)],
+    );
+    for t in [0.25, 0.5, 0.75, 1.0] {
+        let p = [from[0] + 10.0 * t, from[1] + 3.0 * t];
+        frame(&mut doc, &mut state, vec![Event::PointerMoved(s(p))]);
+    }
+    frame(
+        &mut doc,
+        &mut state,
+        vec![b([from[0] + 10.0, from[1] + 3.0], false)],
+    );
+    for _ in 0..5 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    let after = shape::page_points(doc.layer(id).unwrap());
+    let moved = |i: usize, d: P2| [before[i][0] + d[0], before[i][1] + d[1]];
+    for (i, d) in [[10.0, 0.0], [10.0, 0.0], [0.0; 2], [0.0; 2], [10.0, 0.0]]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            close(after[i], moved(i, d)),
+            "point {i}: {:?} {:?}",
+            after[i],
+            moved(i, d)
+        );
+    }
+    assert_eq!(state.points.as_ref().unwrap().segment, Some(4));
+    // The arrow keys move the picked side across itself only.
+    assert!(!points::nudge_selected(&state.points, &mut doc, [0.0, 1.0]));
+    assert!(points::nudge_selected(&state.points, &mut doc, [-1.0, 0.0]));
+    let l = doc.layer(id).unwrap();
+    assert!(close(shape::page_points(l)[4], moved(4, [9.0, 0.0])));
+}
+
+#[test]
+fn dragging_a_corner_dot_rounds_it() {
+    use crate::document::shape::{self, Shape, ShapeKind};
+    let ctx = egui::Context::default();
+    let mut doc = Document::default();
+    let mut state = CanvasState::default();
+    let mut time = 0.0;
+    let mut s = Shape::new(ShapeKind::Polygon);
+    s.points = vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]];
+    s.fill = false;
+    doc.layers.push(Node::Layer(Box::new(shape::new_shape_layer(
+        1,
+        "Outline".into(),
+        s,
+        [100.0, 100.0],
+    ))));
+    let mut selected = Some(1);
+    let mut frame = |doc: &mut Document, state: &mut CanvasState, events: Vec<Event>| {
+        time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, doc, &[], &mut selected, state);
+            shape::sync(ui.ctx(), doc, !ui.input(|i| i.pointer.any_down()));
+        });
+        out.textures_delta.clear();
+    };
+    for _ in 0..3 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    let mut edit = PointEdit::new(1);
+    edit.selected = Some(2);
+    state.points = Some(edit);
+    let (cam, rect) = (state.camera, state.rect);
+    let layer = doc.layer(1).unwrap();
+    let (dot, _) = points::radius_dot(layer, Some(2), cam, rect).unwrap();
+    let from = cam.to_mm(rect, dot);
+    // Inward along the bisector (up and left) by 5 (√2 − 1) mm: a 5 mm radius.
+    let d = 5.0 * (2f32.sqrt() - 1.0) / 2f32.sqrt();
+    let to = [from[0] - d, from[1] - d];
+    let b = |p: P2, pressed| Event::PointerButton {
+        pos: cam.to_screen(rect, p),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(
+        &mut doc,
+        &mut state,
+        vec![Event::PointerMoved(dot), b(from, true)],
+    );
+    for t in [0.25, 0.5, 0.75, 1.0] {
+        let p = [from[0] - d * t, from[1] - d * t];
+        frame(
+            &mut doc,
+            &mut state,
+            vec![Event::PointerMoved(cam.to_screen(rect, p))],
+        );
+    }
+    frame(&mut doc, &mut state, vec![b(to, false)]);
+    for _ in 0..5 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    let l = doc.layer(1).unwrap();
+    assert_eq!(
+        l.shape.as_ref().unwrap().points.len(),
+        5,
+        "two points round it"
+    );
+    let c = shape::corner(l, 2).unwrap();
+    assert!((c.radius - 5.0).abs() < 0.051, "{c:?}");
+    assert_eq!(state.points.as_ref().unwrap().selected, Some(2));
+}
+
+#[test]
+fn clicks_pick_without_moving_and_marks_straighten() {
+    use crate::document::shape::{self, Shape, ShapeKind};
+    let ctx = egui::Context::default();
+    let mut doc = Document::default();
+    let mut state = CanvasState::default();
+    let mut time = 0.0;
+    // The left side traced in two pieces, leaning a little.
+    let mut s = Shape::new(ShapeKind::Polygon);
+    s.points = vec![
+        [0.0, 0.0],
+        [60.0, 0.0],
+        [60.0, 40.0],
+        [0.4, 40.0],
+        [0.0, 20.0],
+    ];
+    s.fill = false;
+    doc.layers.push(Node::Layer(Box::new(shape::new_shape_layer(
+        1,
+        "Outline".into(),
+        s,
+        [100.0, 100.0],
+    ))));
+    let mut selected = Some(1);
+    let mut frame = |doc: &mut Document, state: &mut CanvasState, events: Vec<Event>| {
+        time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, doc, &[], &mut selected, state);
+            shape::sync(ui.ctx(), doc, !ui.input(|i| i.pointer.any_down()));
+        });
+        out.textures_delta.clear();
+    };
+    for _ in 0..3 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    state.points = Some(PointEdit::new(1));
+    let (cam, rect) = (state.camera, state.rect);
+    let click = |at: Pos2| {
+        let b = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![
+            Event::PointerMoved(at),
+            b(true),
+            Event::PointerMoved(at + vec2(2.0, 1.0)),
+            b(false),
+        ]
+    };
+    let before = shape::page_points(doc.layer(1).unwrap());
+    // The middle of the top, a little jiggle: picked, not moved.
+    let top = [(before[0][0] + before[1][0]) / 2.0, before[0][1]];
+    frame(&mut doc, &mut state, click(cam.to_screen(rect, top)));
+    for _ in 0..3 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    assert_eq!(shape::page_points(doc.layer(1).unwrap()), before);
+    assert_eq!(state.points.as_ref().unwrap().segment, Some(0));
+
+    // The lower piece of the left side is nearly vertical: its mark straightens the side.
+    let marks = points::axis_marks(doc.layer(1).unwrap(), cam, rect);
+    let m = marks.iter().find(|m| m.segment == 3).unwrap();
+    frame(&mut doc, &mut state, click(m.at));
+    for _ in 0..3 {
+        frame(&mut doc, &mut state, vec![]);
+    }
+    let l = doc.layer(1).unwrap();
+    let s = l.shape.as_ref().unwrap();
+    assert_eq!(s.points.len(), 4, "one side");
+    let k = state.points.as_ref().unwrap().segment.unwrap();
+    assert_eq!(
+        shape::segment_axis(s, k),
+        Some((shape::Axis::Vertical, true))
+    );
+}

@@ -97,6 +97,24 @@ pub struct ElementTag {
     pub kind: ElementKind,
     /// Its line color.
     pub color: [u8; 3],
+    /// Holes a project can leave out, as [ElementConfig::optional].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+    /// Optional holes a new project leaves out, as [ElementConfig::off_by_default].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub off_by_default: bool,
+}
+
+impl ElementTag {
+    /// An element of `kind` drawn in `color`, never left out.
+    pub fn new(kind: ElementKind, color: [u8; 3]) -> Self {
+        Self {
+            kind,
+            color,
+            optional: false,
+            off_by_default: false,
+        }
+    }
 }
 
 /// Per-kind settings (`ElementKind::index`) as saved: a list longer than the kinds, from
@@ -136,6 +154,13 @@ pub struct ElementConfig {
     /// takes its kind's: magenta for the outline, orange for holes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Holes a project can leave out, in its Template panel (a mod's extra buttons): left
+    /// out, they are neither drawn, left blank nor snapped to. Holes groups only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+    /// Optional holes a project leaves out until they are turned on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub off_by_default: bool,
 }
 
 /// Contents of `template.json`. Every field is optional. Written in the order of the
@@ -406,6 +431,9 @@ pub struct ElementSource {
     pub group: Option<String>,
     /// Color from `template.json`, if set.
     pub color: Option<[u8; 3]>,
+    /// As [ElementConfig::optional] and [ElementConfig::off_by_default].
+    pub optional: bool,
+    pub off_by_default: bool,
 }
 
 impl ElementSource {
@@ -852,6 +880,9 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
         sources.push(ElementSource {
             kind: e.kind,
             name: shown_name(e),
+            // Only a group of the SVG can be told apart in a project.
+            optional: e.optional && e.kind == ElementKind::Holes && group.is_some(),
+            off_by_default: e.off_by_default,
             path,
             group,
             color,
@@ -865,6 +896,8 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
             path: svg,
             group: None,
             color: None,
+            optional: false,
+            off_by_default: false,
         });
     }
     if sources.is_empty() {
@@ -896,6 +929,8 @@ pub fn read_entry(folder: &Path) -> Option<TemplateEntry> {
                 path,
                 group: None,
                 color: None,
+                optional: false,
+                off_by_default: false,
             });
         }
     }
@@ -959,6 +994,12 @@ pub struct TemplateElement {
     /// The centers of its closed shapes that have an id in the template's SVG, with it,
     /// in template mm: a project layer's position can be linked to them.
     pub points: Vec<(String, P2)>,
+    /// Its group's id in the template's SVG, which a project names it by.
+    pub id: Option<String>,
+    /// Holes a project can leave out (see [ElementConfig::optional]).
+    pub optional: bool,
+    /// Optional holes a project leaves out until they are turned on.
+    pub off_by_default: bool,
 }
 
 /// Template geometry in mm, origin at the top-left of the bounding box of all its
@@ -1427,6 +1468,9 @@ pub fn load(entry: &TemplateEntry) -> Result<Template, String> {
             kind: src.kind,
             name: src.name.clone(),
             color: src.color,
+            id: src.group.clone(),
+            optional: src.optional,
+            off_by_default: src.off_by_default,
             polylines: paths
                 .into_iter()
                 .map(|(pts, closed)| Polyline {
@@ -1586,6 +1630,8 @@ pub(crate) mod tests {
             dxf: None,
             name: name.map(str::to_owned),
             color: None,
+            optional: false,
+            off_by_default: false,
         };
         let shown = |kind, name| shown_name(&named(kind, name));
         assert_eq!(

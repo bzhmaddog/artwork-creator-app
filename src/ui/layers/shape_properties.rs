@@ -86,12 +86,17 @@ pub(super) fn shape_size(ui: &mut Ui, layer: &mut Layer, state: &mut LayersPanel
 }
 
 /// The part of Properties for a shape layer: its kind, fill and stroke. Returns true if
-/// it changed. `delete_key` is the Delete command's shortcut, named in a tooltip.
+/// it changed. `delete_key` is the Delete command's shortcut, named in a tooltip. While
+/// its points are edited, `picked_point` is the point picked on the canvas: its corner's
+/// radius is shown, and `repick_point` set to the corner's first point once it changes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn shape_section(
     ui: &mut Ui,
     layer: &mut Layer,
     locked: bool,
     edit_points: &mut Option<u64>,
+    picked_point: Option<usize>,
+    repick_point: &mut Option<usize>,
     pick_pattern: &mut Option<u64>,
     delete_key: &str,
     plain: bool,
@@ -177,6 +182,66 @@ pub(super) fn shape_section(
                             }
                         });
                         ui.end_row();
+                        // The picked point's corner, while its points are edited.
+                        let corner = picked_point
+                            .filter(|_| *edit_points == Some(id))
+                            .and_then(|i| Some((i, s.corner_at(i)?)));
+                        if let Some((i, c)) = corner {
+                            ui.label(tr!("SHAPE_CORNER_RADIUS"));
+                            ui.horizontal(|ui| {
+                                let mut r = c.radius;
+                                let field = Field::CornerAt(c.first as u32);
+                                let edited = ui
+                                    .add_enabled_ui(!locked, |ui| {
+                                        super::prefixed_icon(ui, corner_icon, |ui| {
+                                            variables_ui::field(
+                                                ui,
+                                                &mut layer.bindings,
+                                                field,
+                                                &mut r,
+                                                |d| {
+                                                    d.range(0.0..=c.max_radius())
+                                                        .speed(0.1)
+                                                        .fixed_decimals(1)
+                                                },
+                                            )
+                                            .on_hover_text(tr!("CORNER_RADIUS_HINT"))
+                                        })
+                                        .changed()
+                                    })
+                                    .inner;
+                                if edited && let Some((first, moved)) = s.set_corner_radius(i, r) {
+                                    variables::renumber_corner_links(&mut layer.bindings, &moved);
+                                    *repick_point = Some(first);
+                                    changed = true;
+                                }
+                                unit(ui, "mm");
+                                // Another curve than a circle's arc: made one.
+                                if !c.circular {
+                                    let side = ui.spacing().interact_size.y;
+                                    let tip = tr!("MAKE_CIRCULAR_HINT");
+                                    let b = super::icons::flat_button(
+                                        ui,
+                                        egui::vec2(side, side),
+                                        !locked,
+                                        tip,
+                                        paint_arc_corner,
+                                    );
+                                    if b.clicked()
+                                        && let Some((first, moved)) =
+                                            s.set_corner_radius(c.first, c.radius)
+                                    {
+                                        variables::renumber_corner_links(
+                                            &mut layer.bindings,
+                                            &moved,
+                                        );
+                                        *repick_point = Some(first);
+                                        changed = true;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                        }
                         if k == ShapeKind::Path {
                             ui.label(tr!("SHAPE_FILL_RULE"));
                             changed |= choice(
@@ -340,6 +405,20 @@ pub fn diameter_icon(ui: &mut egui::Ui) {
 
 /// A rounded corner, a field's icon for a corner radius: an edge up, the curve, an edge
 /// to the right; in the weak text color, as [variables_ui::kind_icon]'s.
+/// The Make circular button's icon: a corner rounded by a quarter circle.
+fn paint_arc_corner(p: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let r = rect.shrink(rect.width() * 0.25);
+    let radius = r.width() * 0.6;
+    let mut line = vec![r.left_top()];
+    let center = egui::pos2(r.left() + radius, r.bottom() - radius);
+    line.extend((0..=8).map(|k| {
+        let a = std::f32::consts::FRAC_PI_2 * k as f32 / 8.0;
+        center + egui::vec2(-a.cos(), a.sin()) * radius
+    }));
+    line.push(r.right_bottom());
+    p.add(egui::Shape::line(line, egui::Stroke::new(1.5, color)));
+}
+
 pub fn corner_icon(ui: &mut egui::Ui) {
     let side = ui.spacing().interact_size.y;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
