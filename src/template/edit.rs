@@ -1881,7 +1881,8 @@ pub(crate) mod tests {
             r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
                  "elements": [ { "kind": "outline", "id": "outline" } ],
                  "variables": [ { "name": "r", "kind": "length", "value": 5.0 } ],
-                 "bindings": { "outline-1": { "corner_radius_2": "r", "corner_radius_4": "r / 5" } },
+                 "bindings": { "outline-1": { "glow": "r" } },
+                 "corner_bindings": { "outline-1": { "2": "r", "4": "r / 5" } },
                  "bindings_origin": [0.0, 0.0] }"#,
         )
         .unwrap();
@@ -1914,6 +1915,19 @@ pub(crate) mod tests {
         assert!((before[0].1 - 5.0).abs() < 1e-3 && (before[1].1 - 1.0).abs() < 1e-3);
         let out = dir.join("saved");
         save(&doc, &out).unwrap();
+        // Saved apart from `bindings`, which keeps only names that every version knows,
+        // and once: not kept again with the fields this version doesn't know.
+        let text = std::fs::read_to_string(out.join(CONFIG_FILE)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(json.get("bindings").is_none(), "{text}");
+        assert_eq!(
+            json["corner_bindings"]["outline-1"]
+                .as_object()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(text.matches("corner_bindings").count(), 1, "{text}");
         let written = crate::template::read_entry(&out).unwrap();
         let mut again = open(&written, written.config.clone()).unwrap();
         variables::apply(&mut again, &mut Applied::new(), &[]);

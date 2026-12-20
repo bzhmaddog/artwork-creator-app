@@ -1200,8 +1200,12 @@ required, its vendor optional: a `source` lacking its name or version is ignored
 copy of a template without a version gets none). `variables` lists the template's
 variables, as a project saves them, and `bindings` the formulas of each linked shape, by
 the `id` the editor gives that shape in `template.svg` (by field: `width`, `height`, `x`,
-`y`, `stroke_width`, `corner_radius` for a rectangle's corners, `corner_radius_3` for a
-polygon's or path's corner at its point 3, as the editor numbers its points); `bindings_origin` is where the
+`y`, `stroke_width`, `corner_radius` for a rectangle's corners; a name it doesn't know is
+skipped). The corners of a polygon or path linked one by one are in `corner_bindings`, by
+shape too, then by point number, as the editor numbers its points (`{ "outline-1": { "3":
+"r" } }`): kept apart so that versions without them, which fail on a name they don't know
+in `bindings`, skip them and read the corners as they were rounded when saved. Projects save
+a layer's links the same way, its own `bindings` and `corner_bindings`. `bindings_origin` is where the
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
 (they are moved along when the template opens elsewhere on its page). `guides` are the
 editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the

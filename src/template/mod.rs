@@ -220,8 +220,9 @@ pub struct TemplateConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<crate::document::variables::Variable>,
     /// The formulas of the shapes' linked fields, by the `id` of the shape in
-    /// `template.svg`.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    /// `template.svg`, saved as `bindings` and `corner_bindings` (see
+    /// `variables::saved_shape_bindings`). Before `extra`, which would keep them too.
+    #[serde(flatten, with = "crate::document::variables::saved_shape_bindings")]
     pub bindings: std::collections::BTreeMap<String, crate::document::variables::Bindings>,
     /// Where the top-left corner of `template.svg` was on the editor's page when
     /// `bindings` were written, in mm: their X and Y formulas are page positions, moved

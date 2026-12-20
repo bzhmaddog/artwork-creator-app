@@ -387,6 +387,124 @@ impl Field {
 /// Formulas of a layer's linked fields.
 pub type Bindings = BTreeMap<Field, String>;
 
+/// Linked fields as saved, by name or point number, as read before they are checked.
+type SavedFields = BTreeMap<String, String>;
+
+/// Splits `bindings` as they are saved: the fields without a point by name, the
+/// corners by their point's number.
+fn to_saved(bindings: &Bindings) -> (BTreeMap<String, &str>, BTreeMap<u32, &str>) {
+    let mut fields = BTreeMap::new();
+    let mut corners = BTreeMap::new();
+    for (field, formula) in bindings {
+        match *field {
+            Field::CornerAt(i) => corners.insert(i, formula.as_str()),
+            f => fields.insert(f.key(), formula.as_str()),
+        };
+    }
+    (fields, corners)
+}
+
+/// The bindings saved as `fields` and `corners` (see [to_saved]); a name or a point
+/// number this version doesn't know is skipped.
+fn from_saved(fields: SavedFields, corners: SavedFields) -> Bindings {
+    let fields = (fields.into_iter()).filter_map(|(k, v)| Some((Field::from_key(&k)?, v)));
+    let corners =
+        (corners.into_iter()).filter_map(|(k, v)| Some((Field::CornerAt(k.parse().ok()?), v)));
+    fields.chain(corners).collect()
+}
+
+/// How a layer's links are saved, flattened into it: the fields without a point as
+/// `bindings` (`{"width": "w"}`), the corners apart as `corner_bindings`, by their
+/// point's number (`{"2": "r"}`). Versions without corner links fail on a name they
+/// don't know in `bindings` but skip a field they don't know, `corner_bindings`: they
+/// read the shape, its corners as rounded when saved. A name or number this version
+/// doesn't know is skipped, so that later ones can add fields to `bindings`.
+pub mod saved_bindings {
+    use super::*;
+    use serde::ser::SerializeMap;
+
+    pub fn serialize<S: serde::Serializer>(b: &Bindings, s: S) -> Result<S::Ok, S::Error> {
+        let (fields, corners) = to_saved(b);
+        let mut map = s.serialize_map(None)?;
+        if !fields.is_empty() {
+            map.serialize_entry("bindings", &fields)?;
+        }
+        if !corners.is_empty() {
+            map.serialize_entry("corner_bindings", &corners)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Bindings, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default)]
+            bindings: SavedFields,
+            #[serde(default)]
+            corner_bindings: SavedFields,
+        }
+        let saved = Saved::deserialize(d)?;
+        Ok(from_saved(saved.bindings, saved.corner_bindings))
+    }
+}
+
+/// How a template's links are saved, flattened into `template.json`: as a layer's (see
+/// [saved_bindings]), by the `id` of each shape, `bindings` and `corner_bindings`
+/// each a map of them.
+pub mod saved_shape_bindings {
+    use super::*;
+    use serde::ser::SerializeMap;
+
+    pub fn serialize<S: serde::Serializer>(
+        shapes: &BTreeMap<String, Bindings>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut fields = BTreeMap::new();
+        let mut corners = BTreeMap::new();
+        for (id, b) in shapes {
+            let (f, c) = to_saved(b);
+            if !f.is_empty() {
+                fields.insert(id.as_str(), f);
+            }
+            if !c.is_empty() {
+                corners.insert(id.as_str(), c);
+            }
+        }
+        let mut map = s.serialize_map(None)?;
+        if !fields.is_empty() {
+            map.serialize_entry("bindings", &fields)?;
+        }
+        if !corners.is_empty() {
+            map.serialize_entry("corner_bindings", &corners)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<String, Bindings>, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default)]
+            bindings: BTreeMap<String, SavedFields>,
+            #[serde(default)]
+            corner_bindings: BTreeMap<String, SavedFields>,
+        }
+        let mut saved = Saved::deserialize(d)?;
+        let mut ids: Vec<String> = saved.bindings.keys().cloned().collect();
+        ids.extend(saved.corner_bindings.keys().cloned());
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| {
+                let fields = saved.bindings.remove(&id).unwrap_or_default();
+                let corners = saved.corner_bindings.remove(&id).unwrap_or_default();
+                let b = from_saved(fields, corners);
+                (!b.is_empty()).then_some((id, b))
+            })
+            .collect())
+    }
+}
+
 /// Unlinks the position (x and y) of a copy placed away from its original: linked, it
 /// would go back on the original, on the template shape or the variables they follow.
 /// Its other links stay.
@@ -1421,18 +1539,38 @@ mod tests {
     }
 
     #[test]
-    fn corner_fields_are_saved_by_their_point() {
-        let b = Bindings::from([
+    fn corner_fields_are_saved_apart_by_their_point() {
+        let mut l = Layer::new(1, "a".into(), "".into());
+        l.bindings = Bindings::from([
             (Field::CornerRadius, "r".to_owned()),
             (Field::CornerAt(3), "button / 2".to_owned()),
+            (Field::CornerAt(10), "1".to_owned()),
         ]);
-        let json = serde_json::to_string(&b).unwrap();
-        assert_eq!(
-            json,
-            r#"{"corner_radius":"r","corner_radius_3":"button / 2"}"#
+        let json = serde_json::to_string(&l).unwrap();
+        assert!(
+            json.contains(
+                r#""bindings":{"corner_radius":"r"},"corner_bindings":{"3":"button / 2","10":"1"}"#
+            ),
+            "{json}"
         );
-        assert_eq!(serde_json::from_str::<Bindings>(&json).unwrap(), b);
-        assert!(serde_json::from_str::<Bindings>(r#"{"corner_radius_x":"r"}"#).is_err());
+        let back: Layer = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.bindings, l.bindings);
+        // Versions before corner links read `bindings` alone, by names they all know.
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let old: Bindings = serde_json::from_value(value["bindings"].clone()).unwrap();
+        assert_eq!(old, Bindings::from([(Field::CornerRadius, "r".to_owned())]));
+
+        // A name or number this version doesn't know is skipped, the rest read.
+        let mut value = value;
+        value["bindings"] = serde_json::json!({ "x": "a", "glow": "b", "corner_radius_2": "c" });
+        value["corner_bindings"] = serde_json::json!({ "x": "r", "4": "d" });
+        let read: Layer = serde_json::from_value(value).unwrap();
+        let want = Bindings::from([
+            (Field::X, "a".to_owned()),
+            (Field::CornerAt(2), "c".to_owned()),
+            (Field::CornerAt(4), "d".to_owned()),
+        ]);
+        assert_eq!(read.bindings, want);
 
         let mut b = Bindings::from([
             (Field::X, "a".to_owned()),

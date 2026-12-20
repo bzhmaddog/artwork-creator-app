@@ -702,8 +702,9 @@ pub struct Layer {
     /// Effects applied to the image, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectInstance>,
-    /// Fields linked to formulas of the project's variables (see `variables`).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    /// Fields linked to formulas of the project's variables (see `variables`), saved as
+    /// `bindings` and `corner_bindings` (see `variables::saved_bindings`).
+    #[serde(flatten, with = "crate::document::variables::saved_bindings")]
     pub bindings: crate::document::variables::Bindings,
     /// Colors linked to saved colors, by name (see `colors`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
