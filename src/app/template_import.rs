@@ -225,14 +225,18 @@ fn same_template<'a>(
 }
 
 /// Makes `imported` an editable copy: the user's, no longer the template it was imported
-/// from, so without its source. Named "T16 - imported", not to be taken for the T16
+/// from, so without its source (its repository and id are kept, as `copied_from`). Named "T16 - imported", not to be taken for the T16
 /// installed, unless it is a zip of one of the user's own templates (picked by hand, so
 /// with no repository behind it, and of the same folder or name as one of theirs): it
 /// keeps its name then, to be offered to replace it. One downloaded from a repository is
 /// always renamed, so that it is never offered in place of the user's own work.
 fn make_editable_copy(imported: &mut Imported, templates: &[TemplateEntry]) -> Result<(), String> {
-    let downloaded = imported.source.take().is_some();
+    let source = imported.source.take();
+    let downloaded = source.is_some();
     imported.downloaded |= downloaded;
+    if let Some(source) = source {
+        imported.copied_from = Some((source.repository, source.id));
+    }
     let users = |t: &TemplateEntry| t.origin == template::Origin::User;
     if !downloaded && same_template(templates, imported, users).is_some() {
         return Ok(());
@@ -1137,6 +1141,13 @@ mod tests {
         make_editable_copy(&mut downloaded, &templates).unwrap();
         assert_eq!(downloaded.name, imported_name("T16"));
         assert!(downloaded.source.is_none());
+        assert_eq!(
+            downloaded.copied_from,
+            Some((
+                "https://example.com/templates.json".to_owned(),
+                "cosmox-t16".to_owned()
+            ))
+        );
         // A zip picked by hand: kept as it is, it is offered to replace the user's.
         let mut imported = imported;
         make_editable_copy(&mut imported, &templates).unwrap();

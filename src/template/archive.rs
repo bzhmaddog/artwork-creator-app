@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -41,8 +42,14 @@ pub fn files(entry: &TemplateEntry) -> Result<TemplateFiles, String> {
 /// Writes `entry` into the zip file `path`, its files in a folder named as the
 /// template's.
 pub fn export(entry: &TemplateEntry, path: &Path) -> Result<(), String> {
+    let bytes = export_bytes(entry)?;
+    std::fs::write(path, bytes).map_err(|e| tr!("CANNOT_WRITE_FILE", path = path.display(), e = e))
+}
+
+/// The zip file [export] writes, in memory.
+pub fn export_bytes(entry: &TemplateEntry) -> Result<Vec<u8>, String> {
     let files = files(entry)?;
-    let cannot = |e: &dyn std::fmt::Display| tr!("CANNOT_WRITE_FILE", path = path.display(), e = e);
+    let cannot = |e: &dyn std::fmt::Display| e.to_string();
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (name, data) in &files.0 {
@@ -50,8 +57,7 @@ pub fn export(entry: &TemplateEntry, path: &Path) -> Result<(), String> {
             .map_err(|e| cannot(&e))?;
         zip.write_all(data).map_err(|e| cannot(&e))?;
     }
-    let bytes = zip.finish().map_err(|e| cannot(&e))?.into_inner();
-    std::fs::write(path, bytes).map_err(|e| cannot(&e))
+    Ok(zip.finish().map_err(|e| cannot(&e))?.into_inner())
 }
 
 /// A template read from an archive and found valid, to install.
@@ -76,6 +82,10 @@ pub struct Imported {
     /// installed, its folder gets `imported.json`, to tell later whether it was edited
     /// (see [unchanged_since_import]).
     pub downloaded: bool,
+    /// For an editable copy of a template from a repository: that repository's index
+    /// address and the template's id there, written to `imported.json` so that the copy
+    /// can be pushed back. Kept by [Imported::rename].
+    pub copied_from: Option<(String, String)>,
 }
 
 impl Imported {
@@ -100,7 +110,7 @@ impl Imported {
         self.files.0.sort_by(|a, b| a.0.cmp(&b.0));
         self.name = name.to_owned();
         self.id = self.full_name();
-        // Renamed, it is no longer the repository's template.
+        // Renamed, it is no longer the repository's template (`copied_from` stays).
         self.source = None;
         Ok(())
     }
@@ -217,6 +227,7 @@ pub fn import(path: &Path) -> Result<Imported, String> {
             source: None,
             read_only: false,
             downloaded: false,
+            copied_from: None,
         })
     })()
     // Its errors name the archive, not the folder it was read from.
@@ -292,13 +303,19 @@ pub fn install(
     }
     // An editable copy from a repository: its files as installed, to know later whether
     // they were edited. Not for one picked by hand, nor one installed with its source.
-    let marker = folder.join(IMPORTED_FILE);
     if imported.downloaded && imported.source.is_none() {
-        let json = serde_json::json!({ "fingerprint": imported.files.fingerprint() });
-        std::fs::write(&marker, json.to_string())
-            .map_err(|e| tr!("CANNOT_WRITE_FILE", path = marker.display(), e = e))?;
+        let (repository, id) = match &imported.copied_from {
+            Some((repository, id)) => (Some(repository.clone()), Some(id.clone())),
+            None => (None, None),
+        };
+        ImportedMarker {
+            fingerprint: Some(imported.files.fingerprint()),
+            repository,
+            id,
+        }
+        .write(&folder)?;
     } else {
-        let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(folder.join(IMPORTED_FILE));
     }
     Ok(folder)
 }
@@ -308,22 +325,68 @@ pub fn install(
 /// exported nor kept in projects.
 pub const IMPORTED_FILE: &str = "imported.json";
 
+/// The content of `imported.json`: the fingerprint of the files of an editable copy as
+/// installed and, for a copy of a template from a repository, that repository's index
+/// address and the template's id there (where a push goes by default). A marker from an
+/// older version holds the fingerprint only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImportedMarker {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+impl ImportedMarker {
+    /// The `imported.json` of the template in `folder`, if it has one that reads.
+    pub fn read(folder: &Path) -> Option<Self> {
+        let data = std::fs::read(folder.join(IMPORTED_FILE)).ok()?;
+        serde_json::from_slice(&data).ok()
+    }
+
+    /// Writes it into `folder`.
+    pub fn write(&self, folder: &Path) -> Result<(), String> {
+        let path = folder.join(IMPORTED_FILE);
+        let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        std::fs::write(&path, json)
+            .map_err(|e| tr!("CANNOT_WRITE_FILE", path = path.display(), e = e))
+    }
+
+    /// The repository and id when both are set.
+    pub fn source(&self) -> Option<(&str, &str)> {
+        Some((self.repository.as_deref()?, self.id.as_deref()?))
+    }
+}
+
 /// Whether `entry` is an editable copy downloaded from a repository whose files are still
 /// those it was installed with (`imported.json`). False for one edited since, and for
 /// one without the file (the user's own, or installed before it was written).
 pub fn unchanged_since_import(entry: &TemplateEntry) -> bool {
-    let Ok(data) = std::fs::read(entry.folder.join(IMPORTED_FILE)) else {
-        return false;
-    };
-    let installed = serde_json::from_slice::<serde_json::Value>(&data)
-        .ok()
-        .and_then(|v| v.get("fingerprint")?.as_str().map(str::to_owned));
+    let installed = ImportedMarker::read(&entry.folder).and_then(|m| m.fingerprint);
     installed.is_some_and(|f| files(entry).is_ok_and(|now| now.fingerprint() == f))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const INDEX: &str = "http://127.0.0.1:8766/templates.json";
+
+    /// The provided template, as an editable copy downloaded from `INDEX`.
+    fn downloaded_copy() -> Imported {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = temp(&format!("marker-src-{n}"));
+        let path = dir.join("t16.zip");
+        export(&provided(), &path).unwrap();
+        let mut imported = import(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        imported.downloaded = true;
+        imported.copied_from = Some((INDEX.to_owned(), "acme-pad".to_owned()));
+        imported
+    }
 
     /// A folder of its own for each test.
     fn temp(name: &str) -> std::path::PathBuf {
@@ -648,5 +711,71 @@ mod tests {
         assert_eq!(replaced, beside);
         assert!(!old_left);
         assert_eq!(listed, ["cosmox - T16 (2)"]);
+    }
+
+    #[test]
+    fn an_editable_copy_from_a_repository_records_its_source() {
+        let dir = temp("marker-source");
+        let imported = downloaded_copy();
+        let folder = install(&imported, &dir, None, &[]).unwrap();
+        let marker = ImportedMarker::read(&folder);
+        let renamed = {
+            let mut i = downloaded_copy();
+            i.rename("Copy").unwrap();
+            i.copied_from
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        let m = marker.unwrap();
+        assert_eq!(m.source(), Some((INDEX, "acme-pad")));
+        assert!(m.fingerprint.is_some());
+        // Renaming keeps where it was copied from.
+        assert_eq!(renamed, Some((INDEX.to_owned(), "acme-pad".to_owned())));
+    }
+
+    #[test]
+    fn an_old_marker_with_only_a_fingerprint_still_reads() {
+        let dir = temp("marker-old");
+        let imported = downloaded_copy();
+        let folder = install(&imported, &dir, None, &[]).unwrap();
+        let fingerprint = imported.files.fingerprint();
+        std::fs::write(
+            folder.join(IMPORTED_FILE),
+            serde_json::json!({ "fingerprint": fingerprint }).to_string(),
+        )
+        .unwrap();
+        let m = ImportedMarker::read(&folder).unwrap();
+        let entry = template::read_entry(&folder).unwrap();
+        let unchanged = unchanged_since_import(&entry);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(m.fingerprint.as_deref(), Some(fingerprint.as_str()));
+        assert_eq!(m.source(), None);
+        assert!(unchanged);
+    }
+
+    #[test]
+    fn a_zip_picked_by_hand_writes_no_marker() {
+        let dir = temp("marker-by-hand");
+        let mut imported = downloaded_copy();
+        (imported.downloaded, imported.copied_from) = (false, None);
+        let folder = install(&imported, &dir, None, &[]).unwrap();
+        let exists = folder.join(IMPORTED_FILE).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!exists);
+    }
+
+    #[test]
+    fn save_as_in_the_editor_does_not_copy_the_marker() {
+        let dir = temp("marker-save-as");
+        let imported = downloaded_copy();
+        let folder = install(&imported, &dir, None, &[]).unwrap();
+        let entry = template::read_entry(&folder).unwrap();
+        // The editor's copy (`duplicate`) holds the template's files only.
+        let copy = entry.duplicate(&dir, "Another", None, &[]).unwrap();
+        let (had, has) = (
+            folder.join(IMPORTED_FILE).exists(),
+            copy.join(IMPORTED_FILE).exists(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(had && !has);
     }
 }

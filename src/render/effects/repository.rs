@@ -596,10 +596,43 @@ pub(crate) fn allowed_scheme(url: &str) -> Result<(), String> {
     }
 }
 
-/// What is wrong with the address and the SHA-256 of `d`, if anything; and whether its
-/// file name is safe to save under (no folder, nothing hidden).
-pub(crate) fn check_file(d: &Download) -> Result<bool, String> {
-    allowed_scheme(&d.url)?;
+/// Whether `url` is plain http:// to this machine (`127.0.0.1` or `localhost`, any
+/// port), such as a templates repository served by `make serve`.
+pub(crate) fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or_default();
+    host == "127.0.0.1" || host == "localhost"
+}
+
+/// Whether a template address may be read: https:// always, http:// in debug builds
+/// (`debug`), and http:// to this machine in every build.
+pub(crate) fn template_scheme_ok(url: &str, debug: bool) -> bool {
+    url.starts_with("https://") || (debug && url.starts_with("http://")) || is_loopback_http(url)
+}
+
+/// [`Scheme`] of templates: see [`template_scheme_ok`].
+pub(crate) fn template_scheme(url: &str) -> Result<(), String> {
+    if template_scheme_ok(url, cfg!(debug_assertions)) {
+        Ok(())
+    } else {
+        Err(format!("{url} is not an https:// address"))
+    }
+}
+
+/// Which addresses a download accepts: [`allowed_scheme`] for plugins,
+/// [`template_scheme`] for templates.
+pub(crate) type Scheme = fn(&str) -> Result<(), String>;
+
+/// What is wrong with the address (by `scheme`) and the SHA-256 of `d`, if anything;
+/// and whether its file name is safe to save under (no folder, nothing hidden).
+pub(crate) fn check_file(d: &Download, scheme: Scheme) -> Result<bool, String> {
+    scheme(&d.url)?;
     if d.sha256.len() != 64 || !d.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{}: no valid sha256", d.url));
     }
@@ -611,7 +644,7 @@ pub(crate) fn check_file(d: &Download) -> Result<bool, String> {
 }
 
 fn check_download(d: &Download, kind: Kind) -> Result<(), String> {
-    let safe = check_file(d)?;
+    let safe = check_file(d, allowed_scheme)?;
     let name = d.file_name();
     let ext = Path::new(name).extension().and_then(|e| e.to_str());
     let ext_ok = match kind {
@@ -642,8 +675,8 @@ fn agent(timeout: Duration) -> ureq::Agent {
 }
 
 /// The text at `url`, at most `limit` bytes long: a repository's list.
-pub(crate) fn get_text(url: &str, limit: u64) -> Result<String, String> {
-    allowed_scheme(url)?;
+pub(crate) fn get_text(url: &str, limit: u64, scheme: Scheme) -> Result<String, String> {
+    scheme(url)?;
     let mut response = (agent(LIST_TIMEOUT).get(url).call()).map_err(|e| e.to_string())?;
     (response
         .body_mut()
@@ -655,13 +688,13 @@ pub(crate) fn get_text(url: &str, limit: u64) -> Result<String, String> {
 
 /// Downloads and checks the repository's list at `url`.
 pub fn fetch(url: &str) -> Result<Repository, String> {
-    parse(&get_text(url.trim(), MAX_LIST)?)
+    parse(&get_text(url.trim(), MAX_LIST, allowed_scheme)?)
 }
 
 /// The repository's list at `url` as [`fetch`] reads it, else the copy saved when it
 /// last loaded (see [`get_list`]).
 pub fn fetch_or_saved(url: &str) -> Result<Repository, String> {
-    let (mut list, saved) = get_list(url.trim(), MAX_LIST, parse)?;
+    let (mut list, saved) = get_list(url.trim(), MAX_LIST, allowed_scheme, parse)?;
     list.saved = saved;
     Ok(list)
 }
@@ -683,10 +716,11 @@ fn saved_path(url: &str) -> Option<PathBuf> {
 pub(crate) fn get_list<T>(
     url: &str,
     limit: u64,
+    scheme: Scheme,
     parse: impl Fn(&str) -> Result<T, String>,
 ) -> Result<(T, Option<Saved>), String> {
     let path = saved_path(url);
-    let error = match get_text(url, limit).and_then(|text| Ok((parse(&text)?, text))) {
+    let error = match get_text(url, limit, scheme).and_then(|text| Ok((parse(&text)?, text))) {
         Ok((list, text)) => {
             if let Some(path) = &path {
                 let written = (path.parent())
@@ -715,8 +749,8 @@ pub(crate) fn get_list<T>(
 }
 
 /// The file of `d`, once its size and SHA-256 are those of the list.
-pub(crate) fn get_file(d: &Download) -> Result<Vec<u8>, String> {
-    allowed_scheme(&d.url)?;
+pub(crate) fn get_file(d: &Download, scheme: Scheme) -> Result<Vec<u8>, String> {
+    scheme(&d.url)?;
     let mut response = (agent(DOWNLOAD_TIMEOUT).get(&d.url).call()).map_err(|e| e.to_string())?;
     let data = response
         .body_mut()
@@ -731,7 +765,7 @@ pub(crate) fn get_file(d: &Download) -> Result<Vec<u8>, String> {
 /// Downloads `d` into `dir` (created if need be): the file saved, once its size and
 /// SHA-256 are those of the list.
 pub fn download(d: &Download, dir: &Path) -> Result<PathBuf, String> {
-    save(&get_file(d)?, d, dir)
+    save(&get_file(d, allowed_scheme)?, d, dir)
 }
 
 /// What is wrong with `data` as the file of `d`: its size or SHA-256 differ from the
@@ -863,6 +897,30 @@ pub(crate) fn listed(url: String, data: &[u8]) -> Download {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loopback_http_is_local() {
+        use super::is_loopback_http;
+        assert!(is_loopback_http("http://127.0.0.1:8766/templates.json"));
+        assert!(is_loopback_http("http://localhost:8766/templates.json"));
+        assert!(!is_loopback_http(
+            "http://127.0.0.1.evil.com/templates.json"
+        ));
+        assert!(!is_loopback_http("http://localhost@evil.com/x"));
+        assert!(!is_loopback_http("http://192.168.1.2/templates.json"));
+        assert!(!is_loopback_http("https://127.0.0.1/templates.json"));
+    }
+
+    #[test]
+    fn template_addresses_allow_local_http_in_every_build() {
+        use super::template_scheme_ok;
+        assert!(template_scheme_ok("https://example.com/t.json", false));
+        assert!(template_scheme_ok("http://127.0.0.1:8766/", false));
+        assert!(template_scheme_ok("http://localhost/templates.json", false));
+        assert!(!template_scheme_ok("http://example.com/", false));
+        assert!(template_scheme_ok("http://example.com/", true));
+        assert!(!template_scheme_ok("ftp://127.0.0.1/", false));
+    }
+
     use super::*;
 
     #[test]

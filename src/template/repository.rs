@@ -28,7 +28,8 @@ use semver::VersionReq;
 use serde::{Deserialize, Serialize};
 
 use crate::render::effects::repository::{
-    self as plugins, Download, check_file, get_file, get_text, readable, version_parts,
+    self as plugins, Download, check_file, get_file, get_text, readable, template_scheme,
+    version_parts,
 };
 
 /// The official templates repository, always listed until removed: its index as the
@@ -237,7 +238,7 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
         VersionReq::parse(req).map_err(|e| format!("not a version requirement: {e}"))?;
     }
     v.file.url = resolve(url, &v.file.url);
-    let safe = check_file(&v.file)?;
+    let safe = check_file(&v.file, template_scheme)?;
     let zip = Path::new(v.file.file_name()).extension();
     if !safe || !zip.is_some_and(|e| e.eq_ignore_ascii_case(super::archive::EXTENSION)) {
         return Err(format!("{}: not a template archive name", v.file.url));
@@ -247,7 +248,7 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
     }
     if let Some(thumb) = &mut v.thumbnail {
         thumb.url = resolve(url, &thumb.url);
-        if let Err(e) = check_file(thumb).and_then(|_| {
+        if let Err(e) = check_file(thumb, template_scheme).and_then(|_| {
             (thumb.size <= MAX_THUMBNAIL)
                 .then_some(())
                 .ok_or_else(|| "too large".to_owned())
@@ -262,14 +263,15 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
 /// Downloads and checks the index at `url`.
 pub fn fetch(url: &str) -> Result<Index, String> {
     let url = url.trim();
-    parse(&get_text(url, MAX_INDEX)?, url)
+    parse(&get_text(url, MAX_INDEX, template_scheme)?, url)
 }
 
 /// The index at `url` as [`fetch`] reads it, else the copy saved when it last loaded
 /// (see [`plugins::get_list`]).
 pub fn fetch_or_saved(url: &str) -> Result<Index, String> {
     let url = url.trim();
-    let (mut index, saved) = plugins::get_list(url, MAX_INDEX, |text| parse(text, url))?;
+    let (mut index, saved) =
+        plugins::get_list(url, MAX_INDEX, template_scheme, |text| parse(text, url))?;
     index.saved = saved;
     Ok(index)
 }
@@ -297,7 +299,7 @@ fn cached(d: &Download) -> Result<(Vec<u8>, Option<PathBuf>), String> {
     {
         return Ok((data, Some(path.clone())));
     }
-    let data = get_file(d)?;
+    let data = get_file(d, template_scheme)?;
     let kept = path.filter(|path| {
         let written = path
             .parent()

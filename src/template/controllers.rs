@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 
 use serde::Deserialize;
 
-use crate::render::effects::repository::{get_list, readable};
+use crate::render::effects::repository::{get_list, readable, template_scheme};
 
 /// The format of the file this app reads.
 const FORMAT: u32 = 1;
@@ -80,7 +80,7 @@ pub fn parse(text: &str) -> Result<Database, String> {
 
 /// The official database, downloaded, else the copy saved when it last loaded.
 pub fn fetch_or_saved() -> Result<Database, String> {
-    get_list(&url(), MAX_FILE, parse).map(|(db, _)| db)
+    get_list(&url(), MAX_FILE, template_scheme, parse).map(|(db, _)| db)
 }
 
 /// `text` trimmed, in lowercase, to compare.

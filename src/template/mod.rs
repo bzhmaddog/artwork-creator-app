@@ -21,6 +21,7 @@ pub mod import;
 pub mod reference;
 pub mod repository;
 pub mod svg;
+pub mod upload;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
