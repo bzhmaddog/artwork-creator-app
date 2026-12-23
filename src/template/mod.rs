@@ -1004,6 +1004,14 @@ pub struct TemplateElement {
     pub off_by_default: bool,
 }
 
+impl TemplateElement {
+    /// Whether a new project shows it: all but the optional holes it leaves out until
+    /// they are turned on.
+    pub fn on_by_default(&self) -> bool {
+        !(self.optional && self.off_by_default)
+    }
+}
+
 /// Template geometry in mm, origin at the top-left of the bounding box of all its
 /// elements, y down.
 #[derive(Clone, Debug)]

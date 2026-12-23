@@ -1606,7 +1606,7 @@ fn spinner(ui: &mut Ui, rect: egui::Rect) {
 /// The preview of the installed template `t`, `width` wide in a white page-shaped frame:
 /// its page in white with a gray edge, and its elements' shapes in their colors centered on it as a project
 /// places them, holes first, the outline on top (as the repository's thumbnails are
-/// drawn). A spinner in the frame while `template` is read, the frame alone if it can't be.
+/// drawn); optional holes a new project leaves out aren't drawn. A spinner in the frame while `template` is read, the frame alone if it can't be.
 fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -1640,7 +1640,9 @@ fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, 
     let origin =
         page_rect.center() - egui::vec2(template.size_mm[0], template.size_mm[1]) * scale / 2.0;
     let colors = crate::ui::canvas::element_colors(template);
-    let mut elements: Vec<_> = template.elements.iter().zip(colors).collect();
+    let mut elements: Vec<_> = (template.elements.iter().zip(colors))
+        .filter(|(e, _)| e.on_by_default())
+        .collect();
     elements.sort_by_key(|(e, _)| e.kind == ElementKind::Outline);
     for (e, color) in elements {
         let stroke = egui::Stroke::new(1.0, color);
@@ -1859,6 +1861,33 @@ mod tests {
                 m.installed_card(ui, &mine, CARD_WIDTH);
             });
         });
+    }
+
+    #[test]
+    fn a_preview_leaves_out_optional_holes_off_by_default() {
+        let t16 = crate::template::tests::t16();
+        let mut template = crate::template::load(&t16).unwrap();
+        // The shapes drawn, for the template as it is.
+        let drawn = |template: &Template| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                template_preview(ui, &t16, Shown::Ready(template), CARD_WIDTH);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter(|s| matches!(s.shape, egui::Shape::Path(_)))
+                .count()
+        };
+        let all = drawn(&template);
+        let holes = (template.elements.iter())
+            .position(|e| e.kind == ElementKind::Holes)
+            .unwrap();
+        let shapes = template.elements[holes].polylines.len();
+        assert!(shapes > 0);
+        template.elements[holes].optional = true;
+        assert_eq!(drawn(&template), all, "optional, on by default");
+        template.elements[holes].off_by_default = true;
+        assert_eq!(drawn(&template), all - shapes);
     }
 
     /// The Installed tab's templates for the tests: the T16 the project uses, and some of

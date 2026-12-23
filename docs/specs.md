@@ -466,7 +466,8 @@ template** does.
   and yours; not a project's own copy), as cards (see below), the latest installed, updated
   or saved first. A card shows a
   preview drawn from the template itself (its page in white, its elements in their colors
-  centered on it as a project places them, the trim line on top), its name after the mark of
+  centered on it as a project places them, the trim line on top; optional holes not
+  included by default left out), its name after the mark of
   its origin as the template list shows it (the app's icon for a provided template, a
   padlock for a read-only one, a person for yours; told in full on hover), and after the
   name, as in the template list, a warning mark (red for an error, amber for warnings
