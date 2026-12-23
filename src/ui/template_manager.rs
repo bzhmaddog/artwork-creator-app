@@ -156,8 +156,10 @@ struct PushDialog {
     fixed: bool,
 }
 
-/// Width of the push dialog's fields.
+/// Width of the push dialog's fields, and the narrowest the dialog gets: its messages,
+/// shown as the id is typed, don't resize it.
 const PUSH_FIELD_WIDTH: f32 = 260.0;
+const PUSH_WIDTH: f32 = 350.0;
 
 /// The open window.
 pub struct Manager {
@@ -661,6 +663,7 @@ impl Manager {
     fn push_dialog(&mut self, ctx: &egui::Context) -> Option<Outcome> {
         let d = self.push_dialog.as_mut()?;
         let response = dialog(ctx, "push_template").show(ctx, |ui| {
+            ui.set_min_width(PUSH_WIDTH);
             ui.strong(tr!("PUSH_TEMPLATE_DIALOG_TITLE"));
             ui.add_space(8.0);
             egui::Grid::new("push_template")
@@ -669,17 +672,17 @@ impl Manager {
                 .show(ui, |ui| {
                     ui.label(tr!("PUSH_TEMPLATE_TARGET"));
                     if d.targets.len() > 1 {
-                        let shown = (d.targets.get(d.target)).map_or("", |t| t.index_url.as_str());
+                        let shown = (d.targets.get(d.target)).map_or("", Target::shown);
                         egui::ComboBox::from_id_salt("push_template_target")
                             .width(PUSH_FIELD_WIDTH)
                             .selected_text(shown.to_owned())
                             .show_ui(ui, |ui| {
                                 for (i, t) in d.targets.iter().enumerate() {
-                                    ui.selectable_value(&mut d.target, i, &t.index_url);
+                                    ui.selectable_value(&mut d.target, i, t.shown());
                                 }
                             });
                     } else {
-                        ui.label(d.targets.first().map_or("", |t| t.index_url.as_str()));
+                        ui.label(d.targets.first().map_or("", Target::shown));
                     }
                     ui.end_row();
                     ui.label(tr!("PUSH_TEMPLATE_ID"));

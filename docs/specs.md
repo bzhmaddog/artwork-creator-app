@@ -494,9 +494,9 @@ template** does.
     startup. A template with errors isn't
     pushed: an error toast lists them. One installed as an editable copy from a
     repository, or pushed before, has a source (`imported.json`): when it matches one
-    target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (a
-    drop-down when there are several: those its source matches, the id then fixed to
-    the source's) and the **Folder id**, suggested from its vendor and name
+    target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (its
+    address without `/templates.json`; a drop-down when there are several: those its
+    source matches, the id then fixed to the source's) and the **Folder id**, suggested from its vendor and name
     (`cosmox-t16`), checked as it is typed (lowercase letters, digits and single
     hyphens; **Push** grayed out otherwise), saying when it replaces a template the
     repository has; **Push** and **Cancel**. The push runs in the background, a spinner

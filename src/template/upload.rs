@@ -29,6 +29,13 @@ pub struct Target {
     pub templates: Vec<String>,
 }
 
+impl Target {
+    /// Its address as shown: its index's, without the usual file name.
+    pub fn shown(&self) -> &str {
+        (self.index_url.strip_suffix("/templates.json")).unwrap_or(&self.index_url)
+    }
+}
+
 /// What a server answers to `GET <api>`.
 #[derive(Deserialize)]
 struct Listing {
@@ -273,6 +280,14 @@ mod tests {
         );
         assert_eq!(suggested_id(None, "Pad  Ü!"), "pad");
         assert!(is_valid_id(&suggested_id(Some(" A_b "), "c")));
+    }
+
+    #[test]
+    fn a_target_is_shown_without_the_usual_file_name() {
+        let mut t = target(8766);
+        assert_eq!(t.shown(), "http://127.0.0.1:8766");
+        t.index_url = "http://127.0.0.1:8766/other.json".into();
+        assert_eq!(t.shown(), "http://127.0.0.1:8766/other.json");
     }
 
     #[test]
