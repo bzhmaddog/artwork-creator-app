@@ -110,6 +110,8 @@ table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }
 td:first-child, td:nth-child(2) { white-space: nowrap; }
+.more { text-align: center; }
+.more .button { font: inherit; font-weight: 600; cursor: pointer; }
 
 footer {
   margin-top: 56px;

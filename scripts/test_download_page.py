@@ -206,6 +206,12 @@ class Main(unittest.TestCase):
         self.assertIn("<!-- LATEST -->", text)
         self.assertIn("<!-- OLDER -->", text)
 
+    def test_real_template_folds_the_older_versions(self):
+        # The page's script finds the rows in #older; its button is hidden without it.
+        text = dp.TEMPLATE.read_text(encoding="utf-8")
+        self.assertRegex(text, r'<div id="older">\s*<!-- OLDER -->\s*</div>')
+        self.assertRegex(text, r'<button id="show-more"[^>]* hidden>')
+
 
 if __name__ == "__main__":
     unittest.main()
