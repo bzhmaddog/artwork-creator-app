@@ -7,6 +7,8 @@ const PLUGIN_UPDATES_TOAST: &str = "plugin_updates";
 /// The key of the toast saying a newer version of the app is out.
 const APP_UPDATE_TOAST: &str = "app_update";
 
+use crate::template::archive::ImportedMarker;
+use crate::template::upload::{self, Pushed, Target};
 use crate::ui::tour::{self, Anchor};
 
 /// Opens the menu of the menu bar's button `button`, if it isn't: for the tour's step about
@@ -719,6 +721,7 @@ impl ArtworkApp {
         manager.import_key = keys.remove(&Command::ImportTemplate);
         manager.new_key = keys.remove(&Command::NewTemplate);
         manager.in_use = self.doc.template.clone();
+        manager.pushing = self.template_push.as_ref().map(|j| j.name.clone());
         match manager.show(ctx) {
             crate::ui::template_manager::Outcome::Open => {}
             crate::ui::template_manager::Outcome::Closed => self.close_template_manager(),
@@ -749,6 +752,13 @@ impl ArtworkApp {
             crate::ui::template_manager::Outcome::Import => self.pick_template_archive(ctx),
             crate::ui::template_manager::Outcome::Export(id) => self.ask_export_installed(ctx, id),
             crate::ui::template_manager::Outcome::Delete(id) => self.ask_delete_installed(id),
+            crate::ui::template_manager::Outcome::Push(id) => self.ask_push(id),
+            crate::ui::template_manager::Outcome::PushTo {
+                folder,
+                target,
+                id,
+                record,
+            } => self.start_push(&folder, *target, id, record),
         }
     }
 
@@ -772,5 +782,403 @@ impl ArtworkApp {
             }
             crate::ui::shortcuts::Outcome::Cancel => self.shortcuts_editor = None,
         }
+    }
+}
+
+/// What a push of one of the user's templates takes (see [push_plan]).
+pub(super) enum PushPlan {
+    /// Not pushed: why, the text to show.
+    Refused(String),
+    /// Pushed at once to its source: that target, as that id.
+    Now(Target, String),
+    /// Asked first: which of these targets, as the id given (the source's) or else typed
+    /// in.
+    Ask(Vec<Target>, Option<String>),
+}
+
+/// How `entry` is pushed to one of `targets`: refused while it has errors; at once
+/// when its source (`imported.json`) matches one target; else asked, among the targets
+/// its source matches with its id, or among them all.
+pub(super) fn push_plan(entry: &TemplateEntry, targets: &[Target]) -> PushPlan {
+    if template::check::has_errors(&entry.problems) {
+        let errors: Vec<&str> = (entry.problems.iter())
+            .filter(|p| p.severity == template::check::Severity::Error)
+            .map(|p| p.text.as_str())
+            .collect();
+        let text = tr!("TEMPLATE_PUSH_HAS_ERRORS", problems = errors.join("\n"));
+        return PushPlan::Refused(text.to_owned());
+    }
+    let marker = ImportedMarker::read(&entry.folder);
+    // A recorded id the repository would refuse is no source: the dialog asks.
+    let source =
+        (marker.as_ref().and_then(|m| m.source())).filter(|(_, id)| upload::is_valid_id(id));
+    if let Some((repository, id)) = source {
+        match upload::matching(targets, repository).as_slice() {
+            [] => {}
+            [one] => return PushPlan::Now((*one).clone(), id.to_owned()),
+            several => {
+                let several = several.iter().map(|t| (*t).clone()).collect();
+                return PushPlan::Ask(several, Some(id.to_owned()));
+            }
+        }
+    }
+    PushPlan::Ask(targets.to_vec(), None)
+}
+
+/// A push going on: the template's folder name and folder, where it goes and as which
+/// id, and whether that becomes its source once pushed.
+pub(super) struct PushJob {
+    name: String,
+    folder: PathBuf,
+    target: Target,
+    id: String,
+    record: bool,
+    handle: std::thread::JoinHandle<Result<Pushed, String>>,
+}
+
+/// The result of a push: once pushed, where to is recorded in the template's
+/// `imported.json` when `record` (its fingerprint kept, if it has one), unless it has a
+/// source already, such as one whose server isn't running; a failed push leaves the file
+/// as it was. Also gives why the record couldn't be written, if so.
+pub(super) fn recorded(
+    folder: &Path,
+    target: &Target,
+    id: &str,
+    record: bool,
+    result: Result<Pushed, String>,
+) -> Result<(Pushed, Option<String>), String> {
+    let pushed = result?;
+    if !record {
+        return Ok((pushed, None));
+    }
+    let old = ImportedMarker::read(folder).unwrap_or_default();
+    if old.source().is_some_and(|(_, id)| upload::is_valid_id(id)) {
+        return Ok((pushed, None));
+    }
+    let marker = ImportedMarker {
+        fingerprint: old.fingerprint,
+        repository: Some(target.published.clone()),
+        id: Some(id.to_owned()),
+    };
+    Ok((pushed, marker.write(folder).err()))
+}
+
+/// The title and text of the toast saying `pushed` is done: where to, created or
+/// replaced; then the repository's problems and warnings, and the files left out, if
+/// any.
+pub(super) fn push_message(pushed: &Pushed) -> (String, String) {
+    let title = if pushed.created {
+        tr!("TEMPLATE_PUSHED_CREATED", id = pushed.id)
+    } else {
+        tr!("TEMPLATE_PUSHED_REPLACED", id = pushed.id)
+    };
+    let mut lines = Vec::new();
+    if !pushed.problems.is_empty() {
+        let list = pushed.problems.join(", ");
+        lines.push(tr!("TEMPLATE_PUSH_PROBLEMS", list = list).to_owned());
+    }
+    if !pushed.warnings.is_empty() {
+        let list = pushed.warnings.join(", ");
+        lines.push(tr!("TEMPLATE_PUSH_WARNINGS", list = list).to_owned());
+    }
+    if !pushed.ignored.is_empty() {
+        let list = pushed.ignored.join(", ");
+        lines.push(tr!("TEMPLATE_PUSH_IGNORED", list = list).to_owned());
+    }
+    (title.to_owned(), lines.join("\n"))
+}
+
+impl ArtworkApp {
+    /// Pushes the user's template `id`, picked in the template manager (see
+    /// [push_plan]): refused with errors, at once to its source, else after asking where.
+    fn ask_push(&mut self, id: String) {
+        let (Some(entry), Some(manager)) = (self.installed(&id), &self.template_manager) else {
+            return;
+        };
+        match push_plan(entry, manager.push_targets()) {
+            PushPlan::Refused(text) => self.push_failed(&text),
+            PushPlan::Now(target, as_id) => self.start_push(&id, target, as_id, false),
+            PushPlan::Ask(targets, as_id) => {
+                if let Some(manager) = &mut self.template_manager {
+                    manager.ask_push(id, targets, as_id);
+                }
+            }
+        }
+    }
+
+    /// Pushes the user's template `name` (its folder name) to `target` as `id`, in the
+    /// background (see `template_push_done`); `record`: that becomes its source.
+    fn start_push(&mut self, name: &str, target: Target, id: String, record: bool) {
+        if self.template_push.is_some() {
+            return;
+        }
+        let Some(entry) = self.installed(name).cloned() else {
+            return;
+        };
+        let folder = entry.folder.clone();
+        let (to, as_id) = (target.clone(), id.clone());
+        let handle = std::thread::spawn(move || {
+            let zip = template::archive::export_bytes(&entry)?;
+            upload::push(&to, &as_id, zip)
+        });
+        self.template_push = Some(PushJob {
+            name: name.to_owned(),
+            folder,
+            target,
+            id,
+            record,
+            handle,
+        });
+    }
+
+    /// Tells why a template was not pushed, in an error toast.
+    fn push_failed(&mut self, e: &str) {
+        let title = tr!("TEMPLATE_NOT_PUSHED_TITLE");
+        (self.toasts).push(Toast::new("template_not_pushed", Intent::Error, title, e));
+    }
+
+    /// Once the push going on is over: tells how it went (see [push_message]), records
+    /// the template's source when asked (see [recorded]), and downloads the target's
+    /// index again in the template manager.
+    pub(super) fn template_push_done(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.template_push else {
+            return;
+        };
+        if !job.handle.is_finished() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        let job = self.template_push.take().unwrap();
+        let result = (job.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
+        match recorded(&job.folder, &job.target, &job.id, job.record, result) {
+            Ok((pushed, error)) => {
+                let (title, text) = push_message(&pushed);
+                let intent = if pushed.problems.is_empty() && pushed.warnings.is_empty() {
+                    Intent::Success
+                } else {
+                    Intent::Warning
+                };
+                (self.toasts).push(Toast::new("template_pushed", intent, &title, &text));
+                if let Some(e) = error {
+                    self.messages.push(e);
+                }
+                if let Some(manager) = &mut self.template_manager {
+                    manager.pushed_to(&job.target);
+                }
+            }
+            Err(e) => self.push_failed(&e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template::check::{Item, Problem, Severity};
+
+    fn target(port: u16, published: &str) -> Target {
+        Target {
+            index_url: format!("http://127.0.0.1:{port}/templates.json"),
+            api: format!("http://127.0.0.1:{port}/api/upload"),
+            published: published.to_owned(),
+            templates: Vec::new(),
+        }
+    }
+
+    const PUBLISHED: &str = "https://example.com/templates.json";
+
+    /// One of the user's templates in a folder of its own, with `marker` as its
+    /// `imported.json` if any.
+    fn mine(name: &str, marker: Option<&ImportedMarker>) -> TemplateEntry {
+        let dir = std::env::temp_dir().join(format!("artwork-push-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(m) = marker {
+            m.write(&dir).unwrap();
+        }
+        let mut t = crate::template::tests::t16();
+        t.origin = crate::template::Origin::User;
+        t.folder = dir;
+        t
+    }
+
+    fn sourced(id: &str) -> ImportedMarker {
+        ImportedMarker {
+            fingerprint: Some("f".into()),
+            repository: Some(PUBLISHED.into()),
+            id: Some(id.into()),
+        }
+    }
+
+    fn pushed() -> Pushed {
+        Pushed {
+            id: "acme-pad".into(),
+            created: true,
+            problems: Vec::new(),
+            warnings: Vec::new(),
+            ignored: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_template_with_errors_is_not_pushed() {
+        let mut t = mine("errors", None);
+        t.problems.push(Problem {
+            severity: Severity::Error,
+            text: "No outline".into(),
+            layer: None,
+            item: Item::default(),
+        });
+        let targets = [target(1, PUBLISHED)];
+        let PushPlan::Refused(text) = push_plan(&t, &targets) else {
+            panic!("not refused");
+        };
+        assert!(text.contains("No outline"), "{text}");
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn a_source_with_one_target_is_pushed_at_once() {
+        let t = mine("one-target", Some(&sourced("cosmox-t16")));
+        let targets = [
+            target(1, PUBLISHED),
+            target(2, "https://other.example/t.json"),
+        ];
+        let PushPlan::Now(to, id) = push_plan(&t, &targets) else {
+            panic!("not pushed at once");
+        };
+        assert_eq!(
+            (to.index_url.as_str(), id.as_str()),
+            (targets[0].index_url.as_str(), "cosmox-t16")
+        );
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn a_source_with_an_invalid_id_is_no_source() {
+        let t = mine("bad-source-id", Some(&sourced("Not A Valid Id")));
+        let targets = [target(1, PUBLISHED)];
+        let PushPlan::Ask(offered, id) = push_plan(&t, &targets) else {
+            panic!("not asked");
+        };
+        assert_eq!((offered.len(), id), (1, None));
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn a_source_with_several_targets_asks_which_with_its_id() {
+        let t = mine("several-targets", Some(&sourced("cosmox-t16")));
+        let targets = [
+            target(1, PUBLISHED),
+            target(2, "https://other.example/t.json"),
+            target(3, PUBLISHED),
+        ];
+        let PushPlan::Ask(to, id) = push_plan(&t, &targets) else {
+            panic!("not asked");
+        };
+        let ports: Vec<_> = to.iter().map(|t| t.index_url.clone()).collect();
+        assert_eq!(
+            ports,
+            vec![targets[0].index_url.clone(), targets[2].index_url.clone()]
+        );
+        assert_eq!(id.as_deref(), Some("cosmox-t16"));
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn without_a_matching_source_every_target_is_offered() {
+        let targets = [
+            target(1, "https://other.example/t.json"),
+            target(2, PUBLISHED),
+        ];
+        let none = mine("no-source", None);
+        let elsewhere = ImportedMarker {
+            repository: Some("https://elsewhere.example/t.json".into()),
+            ..sourced("x")
+        };
+        let other = mine("other-source", Some(&elsewhere));
+        for t in [none, other] {
+            let PushPlan::Ask(to, id) = push_plan(&t, &targets) else {
+                panic!("not asked");
+            };
+            assert_eq!(to.len(), 2);
+            assert_eq!(id, None);
+            let _ = std::fs::remove_dir_all(&t.folder);
+        }
+    }
+
+    #[test]
+    fn a_push_without_a_source_records_the_target() {
+        let to = target(1, PUBLISHED);
+        // Without imported.json: one is written, without a fingerprint.
+        let t = mine("record-new", None);
+        assert!(recorded(&t.folder, &to, "acme-pad", true, Ok(pushed())).is_ok());
+        let m = ImportedMarker::read(&t.folder).unwrap();
+        assert_eq!(m.source(), Some((PUBLISHED, "acme-pad")));
+        assert_eq!(m.fingerprint, None);
+        let _ = std::fs::remove_dir_all(&t.folder);
+        // With one: its fingerprint is kept.
+        let old = ImportedMarker {
+            fingerprint: Some("abc".into()),
+            ..Default::default()
+        };
+        let t = mine("record-old", Some(&old));
+        assert!(recorded(&t.folder, &to, "acme-pad", true, Ok(pushed())).is_ok());
+        let m = ImportedMarker::read(&t.folder).unwrap();
+        assert_eq!(m.source(), Some((PUBLISHED, "acme-pad")));
+        assert_eq!(m.fingerprint.as_deref(), Some("abc"));
+        let _ = std::fs::remove_dir_all(&t.folder);
+        // With a source, of a repository not running: kept.
+        let old = sourced("cosmox-t16");
+        let t = mine("record-sourced", Some(&old));
+        let elsewhere = target(2, "https://other.example/t.json");
+        assert!(recorded(&t.folder, &elsewhere, "test-t16", true, Ok(pushed())).is_ok());
+        assert_eq!(ImportedMarker::read(&t.folder), Some(old));
+        let _ = std::fs::remove_dir_all(&t.folder);
+        // A push to the source's id doesn't write it.
+        let t = mine("record-none", None);
+        assert!(recorded(&t.folder, &to, "acme-pad", false, Ok(pushed())).is_ok());
+        assert_eq!(ImportedMarker::read(&t.folder), None);
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn a_failed_push_leaves_imported_json_as_it_was() {
+        let to = target(1, PUBLISHED);
+        let t = mine("failed-none", None);
+        assert!(recorded(&t.folder, &to, "acme-pad", true, Err("stopped".into())).is_err());
+        assert!(
+            !t.folder
+                .join(crate::template::archive::IMPORTED_FILE)
+                .exists()
+        );
+        let _ = std::fs::remove_dir_all(&t.folder);
+        let old = ImportedMarker {
+            fingerprint: Some("abc".into()),
+            ..Default::default()
+        };
+        let t = mine("failed-old", Some(&old));
+        assert!(recorded(&t.folder, &to, "acme-pad", true, Err("stopped".into())).is_err());
+        assert_eq!(ImportedMarker::read(&t.folder), Some(old));
+        let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn the_push_message_says_what_the_repository_found() {
+        let mut p = pushed();
+        assert_eq!(
+            push_message(&p).0,
+            tr!("TEMPLATE_PUSHED_CREATED", id = "acme-pad")
+        );
+        assert!(push_message(&p).1.is_empty());
+        p.created = false;
+        p.warnings = vec!["changed since 1.0".into()];
+        p.ignored = vec!["notes.txt".into()];
+        let (title, text) = push_message(&p);
+        assert_eq!(title, tr!("TEMPLATE_PUSHED_REPLACED", id = "acme-pad"));
+        assert!(
+            text.contains("changed since 1.0") && text.contains("notes.txt"),
+            "{text}"
+        );
     }
 }

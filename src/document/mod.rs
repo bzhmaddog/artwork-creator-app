@@ -1396,7 +1396,7 @@ impl Document {
     pub fn element_on(&self, e: &crate::template::TemplateElement) -> bool {
         match (&e.id, e.optional) {
             (Some(id), true) => {
-                (self.template_options.get(id).copied()).unwrap_or(!e.off_by_default)
+                (self.template_options.get(id).copied()).unwrap_or(e.on_by_default())
             }
             _ => true,
         }

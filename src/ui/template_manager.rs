@@ -1,6 +1,8 @@
 //! The template manager (Tools > Templates > Manage templates...). Its Installed tab shows
 //! the templates installed, as cards with a preview drawn from each, the problems the
-//! template check finds, and buttons to use, edit, show, export or delete each. Its Available tab shows
+//! template check finds, and buttons to use, edit, show, export or delete each (and push
+//! one of the user's to a local template repository: `template::upload`). Its Available
+//! tab shows
 //! the templates of a repository (the official one until removed, and those the user
 //! added) as cards. Both tabs show their cards as many to a row as the window's width
 //! allows, the latest first, with a
@@ -22,6 +24,7 @@ use crate::render::effects::repository::Download;
 use crate::template::archive::Imported;
 use crate::template::check::Severity;
 use crate::template::repository::{self, Entry, Index, Repositories, Source, Version};
+use crate::template::upload::{self, Target};
 use crate::template::{ElementKind, Origin, Template, TemplateEntry};
 use crate::ui::callout::{Tone, callout};
 use crate::ui::layers::Tool;
@@ -140,6 +143,24 @@ impl Job {
     }
 }
 
+/// The question asked before pushing a template (see `Manager::ask_push`): where to, and
+/// as which id.
+struct PushDialog {
+    /// The template's folder.
+    folder: String,
+    /// The repositories to pick from, and the one picked.
+    targets: Vec<Target>,
+    target: usize,
+    /// The id typed, or the source's when `fixed`.
+    id: String,
+    fixed: bool,
+}
+
+/// Width of the push dialog's fields, and the narrowest the dialog gets: its messages,
+/// shown as the id is typed, don't resize it.
+const PUSH_FIELD_WIDTH: f32 = 260.0;
+const PUSH_WIDTH: f32 = 350.0;
+
 /// The open window.
 pub struct Manager {
     tab: Tab,
@@ -187,6 +208,18 @@ pub struct Manager {
     verified: std::collections::HashSet<std::path::PathBuf>,
     /// The button clicked on an installed template's card, with the template's folder.
     card: Option<(CardAction, String)>,
+    /// The local repositories that take pushes (see `upload::targets`), and the
+    /// background job asking for them again.
+    push_targets: Vec<Target>,
+    probing: Option<JoinHandle<Vec<Target>>>,
+    /// The repositories `probing` asks: asked again after it if they changed meanwhile.
+    probed: Vec<String>,
+    push_dialog: Option<PushDialog>,
+    /// The push the dialog asked for, until a frame with no other outcome gives it.
+    pending_push: Option<Outcome>,
+    /// The template being pushed, by folder: its card shows a spinner, and no other
+    /// push starts.
+    pub pushing: Option<String>,
     /// The shortcuts of Import template... and New template, shown in their buttons'
     /// tooltips.
     pub import_key: Option<String>,
@@ -212,6 +245,7 @@ enum CardAction {
     Edit,
     OpenFolder,
     Export,
+    Push,
     Delete,
 }
 
@@ -239,6 +273,18 @@ pub enum Outcome {
     /// Delete the installed template of this folder, once the user confirms; the window
     /// stays open.
     Delete(String),
+    /// Push the user's template of this folder to a local template repository: at once
+    /// to its source, else after asking where (`Manager::ask_push`); the window stays
+    /// open.
+    Push(String),
+    /// Push the user's template of `folder` to `target` as `id`, as the push dialog
+    /// asked; `record`: that target and id become its source once pushed, if it has none.
+    PushTo {
+        folder: String,
+        target: Box<Target>,
+        id: String,
+        record: bool,
+    },
 }
 
 impl Manager {
@@ -258,6 +304,7 @@ impl Manager {
             })
             .collect();
         m.set_templates(templates);
+        m.probe();
         m
     }
 
@@ -288,6 +335,12 @@ impl Manager {
             previews: HashMap::new(),
             verified: Default::default(),
             card: None,
+            push_targets: Vec::new(),
+            probing: None,
+            probed: Vec::new(),
+            push_dialog: None,
+            pending_push: None,
+            pushing: None,
             import_key: None,
             new_key: None,
             in_use: None,
@@ -414,6 +467,10 @@ impl Manager {
             }
             self.grip = resize_grip(ui, [width, body]);
         });
+        // Above the window: shown after it.
+        if let Some(push) = self.push_dialog(ctx) {
+            self.pending_push = Some(push);
+        }
         // Kept inside the app's window, wherever it was dragged. Not a centered one, which
         // its size limits keep in (and which egui hasn't placed yet when it first opens).
         let rect = response.response.rect.translate(moved - offset);
@@ -432,6 +489,14 @@ impl Manager {
         if new && matches!(outcome, Outcome::Open) {
             outcome = Outcome::New;
         }
+        // Beside another outcome (a download that ended), the push waits for the next frame.
+        if matches!(outcome, Outcome::Open) {
+            if let Some(push) = self.pending_push.take() {
+                outcome = push;
+            }
+        } else if self.pending_push.is_some() {
+            ctx.request_repaint();
+        }
         if let Some((action, id)) = self.card.take()
             && matches!(outcome, Outcome::Open)
         {
@@ -439,6 +504,7 @@ impl Manager {
                 CardAction::Edit => Outcome::Edit(id),
                 CardAction::OpenFolder => Outcome::OpenFolder(id),
                 CardAction::Export => Outcome::Export(id),
+                CardAction::Push => Outcome::Push(id),
                 CardAction::Delete => Outcome::Delete(id),
             };
         }
@@ -468,11 +534,23 @@ impl Manager {
                         index: Fetch::Ready(index),
                     });
                     self.new_repo.clear();
+                    // It may take pushes.
+                    self.probe();
                 }
                 Err(e) => {
                     let text = tr!("TEMPLATE_REPOSITORY_INVALID", url = url, error = e);
                     self.add_error = Some(text);
                 }
+            }
+        }
+        if self.probing.as_ref().is_some_and(|h| h.is_finished()) {
+            let found = self.probing.take().unwrap().join();
+            self.push_targets = found.unwrap_or_default();
+            // A repository added or removed meanwhile: asked again.
+            let repos = &self.repos;
+            (self.push_targets).retain(|t| repos.iter().any(|r| r.url == t.index_url));
+            if !self.probed.iter().eq(self.repos.iter().map(|r| &r.url)) {
+                self.probe();
             }
         }
         for preview in self.previews.values_mut() {
@@ -504,6 +582,7 @@ impl Manager {
         }
         let busy = self.adding.is_some()
             || self.download.is_some()
+            || self.probing.is_some()
             || self
                 .repos
                 .iter()
@@ -529,6 +608,118 @@ impl Manager {
             Err(e) => self.download_error = Some(e),
         }
         Outcome::Open
+    }
+
+    /// Asks in the background which of the repositories are local ones that take pushes
+    /// (see `upload::targets`), unless it is being asked already.
+    fn probe(&mut self) {
+        if self.probing.is_some() {
+            return;
+        }
+        let urls: Vec<String> = self.repos.iter().map(|r| r.url.clone()).collect();
+        self.probed = urls.clone();
+        self.probing = Some(std::thread::spawn(move || upload::targets(&urls)));
+    }
+
+    /// The local repositories that take pushes, as last asked.
+    pub fn push_targets(&self) -> &[Target] {
+        &self.push_targets
+    }
+
+    /// Asks where to push the user's template of `folder`: to one of `targets`, as `id`
+    /// (its source's, which can't be changed) or else as the id typed in, suggested from
+    /// its vendor and name.
+    pub fn ask_push(&mut self, folder: String, targets: Vec<Target>, id: Option<String>) {
+        let fixed = id.is_some();
+        let id = id.unwrap_or_else(|| {
+            (self.templates.iter().find(|t| t.id == folder))
+                .map(|t| upload::suggested_id(t.vendor.as_deref(), &t.name))
+                .unwrap_or_default()
+        });
+        self.push_dialog = Some(PushDialog {
+            folder,
+            targets,
+            target: 0,
+            id,
+            fixed,
+        });
+    }
+
+    /// After a push to `target`: its index downloaded again, as its templates changed, and
+    /// the push targets asked for again.
+    pub fn pushed_to(&mut self, target: &Target) {
+        if let Some(r) = self.repos.iter_mut().find(|r| r.url == target.index_url)
+            && !matches!(r.index, Fetch::Loading(_))
+        {
+            r.index = Fetch::start(&r.url);
+        }
+        self.probe();
+    }
+
+    /// The push dialog, while open: the repository (a drop-down when there are several),
+    /// the folder id (fixed to a source's, else typed in, checked against the
+    /// repository's rule), whether that replaces a template, then Push and Cancel.
+    /// Returns the push asked for.
+    fn push_dialog(&mut self, ctx: &egui::Context) -> Option<Outcome> {
+        let d = self.push_dialog.as_mut()?;
+        let response = dialog(ctx, "push_template").show(ctx, |ui| {
+            ui.set_min_width(PUSH_WIDTH);
+            ui.strong(tr!("PUSH_TEMPLATE_DIALOG_TITLE"));
+            ui.add_space(8.0);
+            egui::Grid::new("push_template")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(tr!("PUSH_TEMPLATE_TARGET"));
+                    if d.targets.len() > 1 {
+                        let shown = (d.targets.get(d.target)).map_or("", Target::shown);
+                        egui::ComboBox::from_id_salt("push_template_target")
+                            .width(PUSH_FIELD_WIDTH)
+                            .selected_text(shown.to_owned())
+                            .show_ui(ui, |ui| {
+                                for (i, t) in d.targets.iter().enumerate() {
+                                    ui.selectable_value(&mut d.target, i, t.shown());
+                                }
+                            });
+                    } else {
+                        ui.label(d.targets.first().map_or("", Target::shown));
+                    }
+                    ui.end_row();
+                    ui.label(tr!("PUSH_TEMPLATE_ID"));
+                    if d.fixed {
+                        ui.label(&d.id);
+                    } else {
+                        let field =
+                            egui::TextEdit::singleline(&mut d.id).desired_width(PUSH_FIELD_WIDTH);
+                        ui.add(field);
+                    }
+                    ui.end_row();
+                });
+            let valid = upload::is_valid_id(&d.id);
+            let target = d.targets.get(d.target);
+            if !valid {
+                ui.colored_label(ui.visuals().error_fg_color, tr!("PUSH_TEMPLATE_ID_INVALID"));
+            } else if target.is_some_and(|t| t.templates.contains(&d.id)) {
+                ui.weak(tr!("PUSH_TEMPLATE_REPLACES"));
+            }
+            ui.separator();
+            crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE"), valid && target.is_some())
+        });
+        let (push, cancel) = response.inner;
+        if push {
+            let d = self.push_dialog.take()?;
+            let target = d.targets.get(d.target)?.clone();
+            return Some(Outcome::PushTo {
+                folder: d.folder,
+                target: Box::new(target),
+                id: d.id,
+                record: !d.fixed,
+            });
+        }
+        if cancel || response.should_close() {
+            self.push_dialog = None;
+        }
+        None
     }
 
     /// The download going on, for the app to finish once the window is closed.
@@ -657,14 +848,24 @@ impl Manager {
     /// An installed template's card, `width` wide inside: its preview, name (its origin
     /// told in full on hover, and a mark after it when the template check finds problems,
     /// listed on hover), vendor and model, description, and
-    /// its version with its icon buttons at its right: Edit, Open folder, Export and Delete,
-    /// each told on hover. The template the project uses has its border in the selection
-    /// color, and says so on hover. Returns the one clicked.
+    /// its version with its icon buttons at its right: Edit, Open folder, Push to
+    /// repository (one of the user's, while a push target answers; a spinner while it is
+    /// pushed), Export and Delete, each told on hover. The template the project uses has
+    /// its border in the selection color, and says so on hover. Returns the one clicked.
     fn installed_card(&mut self, ui: &mut Ui, t: &TemplateEntry, width: f32) -> Option<CardAction> {
         let mut action = None;
         let verified = self.verified.contains(&t.folder);
         let in_use = self.in_use.as_deref() == Some(t.id.as_str());
         let mut drawn = Vec::new();
+        // Push to repository: on one of the user's while a push target answers, enabled
+        // while no push goes on; `Some(None)`: this one is being pushed.
+        let push = (t.origin == Origin::User && !self.push_targets.is_empty()).then(|| match self
+            .pushing
+            .as_deref()
+        {
+            Some(id) if id == t.id => None,
+            other => Some(other.is_none()),
+        });
         let preview = self.preview(t);
         let mut frame =
             egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
@@ -743,22 +944,35 @@ impl Manager {
                             Origin::User => tr!("EDIT_TEMPLATE_HINT"),
                             _ => tr!("EDIT_INSTALLED_TEMPLATE_COPY_HINT"),
                         };
-                        for (tool, enabled, tip, act) in [
-                            (Tool::Delete, deletable, tip, CardAction::Delete),
-                            (
+                        let mut buttons = vec![
+                            Some((Tool::Delete, deletable, tip, CardAction::Delete)),
+                            Some((
                                 Tool::Export,
                                 true,
                                 tr!("EXPORT_TEMPLATE_HINT"),
                                 CardAction::Export,
-                            ),
-                            (
+                            )),
+                        ];
+                        // None: the spinner of the push going on.
+                        if let Some(push) = push {
+                            let tip = tr!("PUSH_TEMPLATE_HINT");
+                            buttons.push(push.map(|on| (Tool::Push, on, tip, CardAction::Push)));
+                        }
+                        buttons.extend([
+                            Some((
                                 Tool::OpenFolder,
                                 true,
                                 tr!("OPEN_TEMPLATE_FOLDER_HINT"),
                                 CardAction::OpenFolder,
-                            ),
-                            (Tool::Pencil, true, edit_tip, CardAction::Edit),
-                        ] {
+                            )),
+                            Some((Tool::Pencil, true, edit_tip, CardAction::Edit)),
+                        ]);
+                        for button in buttons {
+                            let Some((tool, enabled, tip, act)) = button else {
+                                let side = egui::Vec2::splat(crate::ui::tokens::ICON_TOOL);
+                                ui.add_sized(side, egui::Spinner::new());
+                                continue;
+                            };
                             let r = crate::ui::layers::tool_icon(ui, tool, enabled, tip);
                             drawn.push((act, r.rect));
                             if enabled && r.clicked() {
@@ -807,11 +1021,12 @@ impl Manager {
             let tip = tr!("REFRESH_TEMPLATES_HINT");
             let refresh = crate::ui::layers::field_icon(ui, Tool::Refresh, !loading, tip);
             self.refresh_button = refresh.rect;
-            if refresh.clicked()
-                && !loading
-                && let Some(r) = self.repos.iter_mut().find(|r| r.url == current)
-            {
-                r.index = Fetch::start(&current);
+            // The push targets are asked for again too.
+            if refresh.clicked() && !loading {
+                if let Some(r) = self.repos.iter_mut().find(|r| r.url == current) {
+                    r.index = Fetch::start(&current);
+                }
+                self.probe();
             }
             if self.selected.is_none() {
                 beside = ui.available_width() >= filters_width(ui);
@@ -1131,6 +1346,9 @@ impl Manager {
             if self.source == r.url {
                 self.selected = None;
             }
+            // No push target any more; its server may still be one by its other name.
+            self.push_targets.retain(|t| t.index_url != r.url);
+            self.probe();
         }
     }
 }
@@ -1388,7 +1606,7 @@ fn spinner(ui: &mut Ui, rect: egui::Rect) {
 /// The preview of the installed template `t`, `width` wide in a white page-shaped frame:
 /// its page in white with a gray edge, and its elements' shapes in their colors centered on it as a project
 /// places them, holes first, the outline on top (as the repository's thumbnails are
-/// drawn). A spinner in the frame while `template` is read, the frame alone if it can't be.
+/// drawn); optional holes a new project leaves out aren't drawn. A spinner in the frame while `template` is read, the frame alone if it can't be.
 fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, width: f32) {
     let size = egui::vec2(width, width * PICTURE_RATIO);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -1422,7 +1640,9 @@ fn template_preview(ui: &mut Ui, t: &TemplateEntry, template: Shown<&Template>, 
     let origin =
         page_rect.center() - egui::vec2(template.size_mm[0], template.size_mm[1]) * scale / 2.0;
     let colors = crate::ui::canvas::element_colors(template);
-    let mut elements: Vec<_> = template.elements.iter().zip(colors).collect();
+    let mut elements: Vec<_> = (template.elements.iter().zip(colors))
+        .filter(|(e, _)| e.on_by_default())
+        .collect();
     elements.sort_by_key(|(e, _)| e.kind == ElementKind::Outline);
     for (e, color) in elements {
         let stroke = egui::Stroke::new(1.0, color);
@@ -1641,6 +1861,33 @@ mod tests {
                 m.installed_card(ui, &mine, CARD_WIDTH);
             });
         });
+    }
+
+    #[test]
+    fn a_preview_leaves_out_optional_holes_off_by_default() {
+        let t16 = crate::template::tests::t16();
+        let mut template = crate::template::load(&t16).unwrap();
+        // The shapes drawn, for the template as it is.
+        let drawn = |template: &Template| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                template_preview(ui, &t16, Shown::Ready(template), CARD_WIDTH);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter())
+                .filter(|s| matches!(s.shape, egui::Shape::Path(_)))
+                .count()
+        };
+        let all = drawn(&template);
+        let holes = (template.elements.iter())
+            .position(|e| e.kind == ElementKind::Holes)
+            .unwrap();
+        let shapes = template.elements[holes].polylines.len();
+        assert!(shapes > 0);
+        template.elements[holes].optional = true;
+        assert_eq!(drawn(&template), all, "optional, on by default");
+        template.elements[holes].off_by_default = true;
+        assert_eq!(drawn(&template), all - shapes);
     }
 
     /// The Installed tab's templates for the tests: the T16 the project uses, and some of
@@ -1935,6 +2182,7 @@ mod tests {
                 CardAction::OpenFolder => matches!(&outcome, Outcome::OpenFolder(i) if *i == id),
                 CardAction::Export => matches!(&outcome, Outcome::Export(i) if *i == id),
                 CardAction::Delete => matches!(&outcome, Outcome::Delete(i) if *i == id),
+                CardAction::Push => matches!(&outcome, Outcome::Push(i) if *i == id),
             };
             if expected {
                 asked.push((id, action));
@@ -2068,7 +2316,12 @@ mod tests {
                 "description": "", "versions": [{"version": "1.0",
                     "file": {"url": "t16.zip", "sha256": "0".repeat(64), "size": 1}}]}]
         });
-        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let listing =
+            r#"{"format": 1, "published": "https://example.com/t.json", "templates": []}"#;
+        let base = serve(vec![
+            ("templates.json", index.to_string().into_bytes()),
+            ("api/upload", listing.as_bytes().to_vec()),
+        ]);
         let url = format!("{base}templates.json");
         let mut settings = Repositories::read_from(Some(dir.join("repos.json")));
         settings.remove(repository::OFFICIAL);
@@ -2088,12 +2341,194 @@ mod tests {
         let refresh = m.refresh_button.center();
         click(&ctx, &mut m, refresh);
         assert!(matches!(m.repos[0].index, Fetch::Loading(_)));
+        // The push targets are asked for again too.
+        assert!(m.probing.is_some());
         wait(&ctx, &mut m, |_, m| {
-            matches!(m.repos[0].index, Fetch::Ready(_))
+            matches!(m.repos[0].index, Fetch::Ready(_)) && m.probing.is_none()
         });
+        assert_eq!(m.push_targets().len(), 1);
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(find(&texts, "T16").is_some());
+    }
+
+    /// A push target at `port` holding `templates`, published at the official address.
+    fn push_target(port: u16, templates: &[&str]) -> upload::Target {
+        upload::Target {
+            index_url: format!("http://127.0.0.1:{port}/templates.json"),
+            api: format!("http://127.0.0.1:{port}/api/upload"),
+            published: repository::OFFICIAL.to_owned(),
+            templates: templates.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    /// The window on its Installed tab with a provided template, one installed read-only
+    /// and one of the user's ("Acme Pad", folder "acme pad"), previews read.
+    fn push_scene(ctx: &egui::Context) -> Manager {
+        let mut m = Manager::with(Repositories::read_from(None));
+        let mut mine = crate::template::tests::t16();
+        mine.id = "acme pad".into();
+        mine.origin = Origin::User;
+        mine.vendor = Some("Acme".into());
+        mine.name = "Pad".into();
+        let mut read_only = crate::template::tests::t16();
+        read_only.id = "read only".into();
+        read_only.origin = Origin::Installed;
+        m.set_templates(&[crate::template::tests::t16(), mine, read_only]);
+        wait(ctx, &mut m, |_, m| {
+            (m.previews.values()).all(|p| matches!(p, Preview::Ready(_))) && !m.previews.is_empty()
+        });
+        m
+    }
+
+    fn pushes(m: &Manager) -> Vec<String> {
+        (m.card_buttons.iter())
+            .filter(|(_, a, _)| *a == CardAction::Push)
+            .map(|(id, _, _)| id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_push_button_shows_only_on_editable_cards_with_a_target() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        frame(&ctx, &mut m, Vec::new());
+        assert!(pushes(&m).is_empty(), "no push target");
+        m.push_targets = vec![push_target(1, &[])];
+        frame(&ctx, &mut m, Vec::new());
+        assert_eq!(pushes(&m), vec!["acme pad".to_owned()]);
+    }
+
+    #[test]
+    fn clicking_push_gives_its_outcome() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.push_targets = vec![push_target(1, &[])];
+        frame(&ctx, &mut m, Vec::new());
+        let (_, _, rect) = (m.card_buttons.iter())
+            .find(|(_, a, _)| *a == CardAction::Push)
+            .cloned()
+            .unwrap();
+        let outcome = click(&ctx, &mut m, rect.center());
+        assert!(matches!(&outcome, Outcome::Push(id) if id == "acme pad"));
+        // While a push goes on, its card shows a spinner, and no other push starts.
+        m.pushing = Some("acme pad".into());
+        frame(&ctx, &mut m, Vec::new());
+        assert!(pushes(&m).is_empty());
+    }
+
+    #[test]
+    fn the_dialog_suggests_an_id_and_checks_it() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.ask_push("acme pad".into(), vec![push_target(1, &[])], None);
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_DIALOG_TITLE")).is_some());
+        assert!(find(&texts, "acme-pad").is_some(), "the suggested id");
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_ID_INVALID")).is_none());
+        // An id against the rule: said, and Push does nothing.
+        m.push_dialog.as_mut().unwrap().id = "Bad Id".into();
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_ID_INVALID")).is_some());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        assert!(matches!(click(&ctx, &mut m, push.center()), Outcome::Open));
+        assert!(m.push_dialog.is_some());
+        // A valid one: pushed there, its source to be recorded.
+        m.push_dialog.as_mut().unwrap().id = "acme-pad-2".into();
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        let outcome = click(&ctx, &mut m, push.center());
+        let Outcome::PushTo {
+            folder,
+            target,
+            id,
+            record,
+        } = outcome
+        else {
+            panic!("not pushed");
+        };
+        assert_eq!(
+            (folder.as_str(), id.as_str(), record),
+            ("acme pad", "acme-pad-2", true)
+        );
+        assert_eq!(target.index_url, push_target(1, &[]).index_url);
+        assert!(m.push_dialog.is_none());
+    }
+
+    #[test]
+    fn a_push_asked_for_as_a_download_ends_comes_next() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.ask_push("acme pad".into(), vec![push_target(1, &[])], None);
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        // The download ends in the frame of the click.
+        let imported = || {
+            let dir =
+                std::env::temp_dir().join(format!("artwork-push-download-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let zip = dir.join("t16.zip");
+            crate::template::archive::export(&crate::template::tests::t16(), &zip).unwrap();
+            let read = crate::template::archive::import(&zip).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            read
+        };
+        let done = imported();
+        let handle = std::thread::spawn(move || Ok(done));
+        while !handle.is_finished() {
+            std::thread::yield_now();
+        }
+        let press = |pressed| egui::Event::PointerButton {
+            pos: push.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&ctx, &mut m, vec![egui::Event::PointerMoved(push.center())]);
+        frame(&ctx, &mut m, vec![press(true)]);
+        m.download = Some(Job {
+            name: "T16".into(),
+            handle,
+        });
+        let (outcome, _) = frame(&ctx, &mut m, vec![press(false)]);
+        assert!(matches!(outcome, Outcome::Install(_)));
+        assert!(m.push_dialog.is_none());
+        let (outcome, _) = frame(&ctx, &mut m, Vec::new());
+        assert!(matches!(&outcome, Outcome::PushTo { id, .. } if id == "acme-pad"));
+        let (outcome, _) = frame(&ctx, &mut m, Vec::new());
+        assert!(matches!(outcome, Outcome::Open), "pushed once");
+    }
+
+    #[test]
+    fn a_known_id_says_it_replaces() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.ask_push("acme pad".into(), vec![push_target(1, &["acme-pad"])], None);
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_REPLACES")).is_some());
+        // The id of a source, fixed: pushed there, nothing recorded.
+        m.ask_push(
+            "acme pad".into(),
+            vec![push_target(1, &[]), push_target(2, &["cosmox-t16"])],
+            Some("cosmox-t16".into()),
+        );
+        m.push_dialog.as_mut().unwrap().target = 1;
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, "cosmox-t16").is_some());
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_REPLACES")).is_some());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        let Outcome::PushTo {
+            id, target, record, ..
+        } = click(&ctx, &mut m, push.center())
+        else {
+            panic!("not pushed");
+        };
+        assert_eq!((id.as_str(), record), ("cosmox-t16", false));
+        assert_eq!(target.index_url, push_target(2, &[]).index_url);
     }
 
     #[test]
@@ -2140,7 +2575,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
-        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let listing =
+            r#"{"format": 1, "published": "https://example.com/t.json", "templates": []}"#;
+        let base = serve(vec![
+            ("templates.json", index.to_string().into_bytes()),
+            ("api/upload", listing.as_bytes().to_vec()),
+        ]);
         let ok = format!("{base}templates.json");
         let file = dir.join("repos.json");
         let mut settings = Repositories::read_from(Some(file.clone()));
@@ -2161,6 +2601,9 @@ mod tests {
         assert_eq!(m.repos.len(), 1);
         assert!(m.new_repo.is_empty() && m.add_error.is_none());
         assert!(std::fs::read_to_string(&file).unwrap().contains(&ok));
+        // It takes pushes: a push target at once.
+        wait(&ctx, &mut m, |_, m| m.probing.is_none());
+        assert_eq!(m.push_targets().len(), 1);
         // The same one again is refused at once.
         m.new_repo = ok.clone();
         click(&ctx, &mut m, add.center());
@@ -2183,6 +2626,9 @@ mod tests {
         let remove = find(&texts, tr!("REMOVE_REPOSITORY")).unwrap();
         click(&ctx, &mut m, remove.center());
         assert!(m.repos.is_empty() && m.selected.is_none());
+        assert!(m.push_targets().is_empty(), "no push target any more");
+        wait(&ctx, &mut m, |_, m| m.probing.is_none());
+        assert!(m.push_targets().is_empty());
         assert!(!std::fs::read_to_string(&file).unwrap().contains(&ok));
         // The other tabs say what they lack.
         m.tab = Tab::Available;

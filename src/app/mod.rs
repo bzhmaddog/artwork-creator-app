@@ -249,6 +249,9 @@ pub struct ArtworkApp {
     /// A template being downloaded to install, its manager closed: installed once
     /// downloaded, or the manager takes it back when opened again.
     template_download: Option<crate::ui::template_manager::Job>,
+    /// The push of a template to a local template repository going on, picked in the
+    /// template manager (see `commands::PushJob`).
+    template_push: Option<commands::PushJob>,
     /// The controllers database, suggested in the Template properties panel: loaded when
     /// the template manager opens or a template is edited.
     controllers: crate::template::controllers::Loader,
@@ -631,6 +634,7 @@ impl ArtworkApp {
             ask_template_change: None,
             template_manager: None,
             template_download: None,
+            template_push: None,
             controllers: Default::default(),
             plugins_offered: false,
             plugin_generation: crate::render::effects::registry().generation(),
@@ -1146,6 +1150,7 @@ impl eframe::App for ArtworkApp {
         self.about_modal(&ctx);
         self.template_differs_modal(&ctx);
         self.template_download_done(&ctx);
+        self.template_push_done(&ctx);
         // Under the popup asking about a template it installs.
         self.templates_window(&ctx);
         self.import_mode_modal(&ctx);

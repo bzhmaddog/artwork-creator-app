@@ -111,7 +111,8 @@ three tabs:
 
 - **Installed**: every template, the latest installed or updated first, with its origin (provided, yours, or the
   repository it came from), version and problems, the one the project uses outlined, and its actions: Edit..., Open folder,
-  Export... and Delete...; New template beside Import template... at the top. Still to
+  Push to repository (see [Publishing](#publishing)), Export... and Delete...; New template
+  beside Import template... at the top. Still to
   come: an update icon when the repository has a later version that works here.
 - **Available**: the template explorer. The templates of one repository as a grid of
   cards (thumbnail, vendor and name, description, version, and **Verified** when the index
@@ -181,9 +182,25 @@ being renamed (" (2)"), which the import does today.
 
 ## Publishing
 
-Nothing in the app: the maintainer adds templates to the official repository. Anyone can
-still host a repository of their own with the same layout, which users add in the
-Repositories tab.
+The maintainer adds templates to the official repository. Anyone can still host a
+repository of their own with the same layout, which users add in the Repositories tab.
+
+**Pushing to a local clone.** `make serve` in a clone of the templates repository serves
+its preview, `http://127.0.0.1:8766/templates.json`, with an upload API beside it
+(`GET /api/upload`, `PUT /api/upload/<id>`; see the templates repository's design).
+Added in the Repositories tab, it becomes a push target: **Push to repository** on an
+editable template's card (Installed tab) writes the template's `template.json`,
+`template.svg` and reference into `templates/<id>/` of that working tree, never
+`thumbnail.jpg`, `imported.json` or `source.json`; the preview is rebuilt, and
+`git diff` shows what changed, to commit and release as usual. A template installed as an
+editable copy from a repository records that repository and id in its `imported.json`, so
+its push goes back to that id at once (the repository keeps its template's name); one
+without a source asks for the repository and id, which it records once pushed (see
+"Manage templates" in [specs.md](specs.md)).
+
+Template indexes and their files on `http://127.0.0.1` or `http://localhost` are read in
+every build, the files only when their index is there too; other addresses must be
+`https://` (`http://` in debug builds too).
 
 ## Rollout
 
