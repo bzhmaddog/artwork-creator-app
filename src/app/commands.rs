@@ -837,8 +837,9 @@ pub(super) struct PushJob {
 }
 
 /// The result of a push: once pushed, where to is recorded in the template's
-/// `imported.json` when `record` (its fingerprint kept, if it has one); a failed push
-/// leaves the file as it was. Also gives why the record couldn't be written, if so.
+/// `imported.json` when `record` (its fingerprint kept, if it has one), unless it has a
+/// source already, such as one whose server isn't running; a failed push leaves the file
+/// as it was. Also gives why the record couldn't be written, if so.
 pub(super) fn recorded(
     folder: &Path,
     target: &Target,
@@ -850,8 +851,12 @@ pub(super) fn recorded(
     if !record {
         return Ok((pushed, None));
     }
+    let old = ImportedMarker::read(folder).unwrap_or_default();
+    if old.source().is_some_and(|(_, id)| upload::is_valid_id(id)) {
+        return Ok((pushed, None));
+    }
     let marker = ImportedMarker {
-        fingerprint: ImportedMarker::read(folder).and_then(|m| m.fingerprint),
+        fingerprint: old.fingerprint,
         repository: Some(target.published.clone()),
         id: Some(id.to_owned()),
     };
@@ -1122,6 +1127,13 @@ mod tests {
         let m = ImportedMarker::read(&t.folder).unwrap();
         assert_eq!(m.source(), Some((PUBLISHED, "acme-pad")));
         assert_eq!(m.fingerprint.as_deref(), Some("abc"));
+        let _ = std::fs::remove_dir_all(&t.folder);
+        // With a source, of a repository not running: kept.
+        let old = sourced("cosmox-t16");
+        let t = mine("record-sourced", Some(&old));
+        let elsewhere = target(2, "https://other.example/t.json");
+        assert!(recorded(&t.folder, &elsewhere, "test-t16", true, Ok(pushed())).is_ok());
+        assert_eq!(ImportedMarker::read(&t.folder), Some(old));
         let _ = std::fs::remove_dir_all(&t.folder);
         // A push to the source's id doesn't write it.
         let t = mine("record-none", None);

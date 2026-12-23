@@ -489,8 +489,9 @@ template** does.
     tree (see "Publishing" in [docs/template-repository.md](template-repository.md)). A
     push target is a repository of the Repositories tab on `http://127.0.0.1` or
     `http://localhost` whose server (`make serve` in the templates repository) takes
-    uploads; they are asked for in the background when the window opens and on the
-    Available tab's refresh button, never at startup. A template with errors isn't
+    uploads; they are asked for in the background when the window opens, when a
+    repository is added or removed and on the Available tab's refresh button, never at
+    startup. A template with errors isn't
     pushed: an error toast lists them. One installed as an editable copy from a
     repository, or pushed before, has a source (`imported.json`): when it matches one
     target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (a
@@ -502,8 +503,8 @@ template** does.
     in place of the button meanwhile; a toast then says where it went, created or
     replaced, with the repository's problems and warnings and the files it left out,
     if any, or an error toast why it failed. Once pushed, a template without a source
-    gets that repository and id as its source, and the Available tab downloads that
-    repository's index again.
+    gets that repository and id as its source (one with a source keeps it, also when it
+    was pushed elsewhere), and the Available tab downloads that repository's index again.
   - **Export** (an arrow going up out of a tray) writes it into a zip file (see
     [Importing and exporting templates](#importing-and-exporting-templates)).
   - **Delete** (a trash can; not for a provided template, which the app never changes:

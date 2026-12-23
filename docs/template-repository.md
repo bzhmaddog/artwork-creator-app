@@ -199,7 +199,8 @@ without a source asks for the repository and id, which it records once pushed (s
 "Manage templates" in [specs.md](specs.md)).
 
 Template indexes and their files on `http://127.0.0.1` or `http://localhost` are read in
-every build; other addresses must be `https://` (`http://` in debug builds too).
+every build, the files only when their index is there too; other addresses must be
+`https://` (`http://` in debug builds too).
 
 ## Rollout
 

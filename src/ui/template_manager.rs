@@ -210,7 +210,11 @@ pub struct Manager {
     /// background job asking for them again.
     push_targets: Vec<Target>,
     probing: Option<JoinHandle<Vec<Target>>>,
+    /// The repositories `probing` asks: asked again after it if they changed meanwhile.
+    probed: Vec<String>,
     push_dialog: Option<PushDialog>,
+    /// The push the dialog asked for, until a frame with no other outcome gives it.
+    pending_push: Option<Outcome>,
     /// The template being pushed, by folder: its card shows a spinner, and no other
     /// push starts.
     pub pushing: Option<String>,
@@ -272,7 +276,7 @@ pub enum Outcome {
     /// open.
     Push(String),
     /// Push the user's template of `folder` to `target` as `id`, as the push dialog
-    /// asked; `record`: that target and id become its source once pushed.
+    /// asked; `record`: that target and id become its source once pushed, if it has none.
     PushTo {
         folder: String,
         target: Box<Target>,
@@ -331,7 +335,9 @@ impl Manager {
             card: None,
             push_targets: Vec::new(),
             probing: None,
+            probed: Vec::new(),
             push_dialog: None,
+            pending_push: None,
             pushing: None,
             import_key: None,
             new_key: None,
@@ -460,7 +466,9 @@ impl Manager {
             self.grip = resize_grip(ui, [width, body]);
         });
         // Above the window: shown after it.
-        let pushed = self.push_dialog(ctx);
+        if let Some(push) = self.push_dialog(ctx) {
+            self.pending_push = Some(push);
+        }
         // Kept inside the app's window, wherever it was dragged. Not a centered one, which
         // its size limits keep in (and which egui hasn't placed yet when it first opens).
         let rect = response.response.rect.translate(moved - offset);
@@ -479,10 +487,13 @@ impl Manager {
         if new && matches!(outcome, Outcome::Open) {
             outcome = Outcome::New;
         }
-        if let Some(push) = pushed
-            && matches!(outcome, Outcome::Open)
-        {
-            outcome = push;
+        // Beside another outcome (a download that ended), the push waits for the next frame.
+        if matches!(outcome, Outcome::Open) {
+            if let Some(push) = self.pending_push.take() {
+                outcome = push;
+            }
+        } else if self.pending_push.is_some() {
+            ctx.request_repaint();
         }
         if let Some((action, id)) = self.card.take()
             && matches!(outcome, Outcome::Open)
@@ -521,6 +532,8 @@ impl Manager {
                         index: Fetch::Ready(index),
                     });
                     self.new_repo.clear();
+                    // It may take pushes.
+                    self.probe();
                 }
                 Err(e) => {
                     let text = tr!("TEMPLATE_REPOSITORY_INVALID", url = url, error = e);
@@ -531,6 +544,12 @@ impl Manager {
         if self.probing.as_ref().is_some_and(|h| h.is_finished()) {
             let found = self.probing.take().unwrap().join();
             self.push_targets = found.unwrap_or_default();
+            // A repository added or removed meanwhile: asked again.
+            let repos = &self.repos;
+            (self.push_targets).retain(|t| repos.iter().any(|r| r.url == t.index_url));
+            if !self.probed.iter().eq(self.repos.iter().map(|r| &r.url)) {
+                self.probe();
+            }
         }
         for preview in self.previews.values_mut() {
             if let Preview::Loading(h) = preview
@@ -596,6 +615,7 @@ impl Manager {
             return;
         }
         let urls: Vec<String> = self.repos.iter().map(|r| r.url.clone()).collect();
+        self.probed = urls.clone();
         self.probing = Some(std::thread::spawn(move || upload::targets(&urls)));
     }
 
@@ -1323,6 +1343,9 @@ impl Manager {
             if self.source == r.url {
                 self.selected = None;
             }
+            // No push target any more; its server may still be one by its other name.
+            self.push_targets.retain(|t| t.index_url != r.url);
+            self.probe();
         }
     }
 }
@@ -2402,6 +2425,51 @@ mod tests {
     }
 
     #[test]
+    fn a_push_asked_for_as_a_download_ends_comes_next() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.ask_push("acme pad".into(), vec![push_target(1, &[])], None);
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        // The download ends in the frame of the click.
+        let imported = || {
+            let dir =
+                std::env::temp_dir().join(format!("artwork-push-download-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let zip = dir.join("t16.zip");
+            crate::template::archive::export(&crate::template::tests::t16(), &zip).unwrap();
+            let read = crate::template::archive::import(&zip).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            read
+        };
+        let done = imported();
+        let handle = std::thread::spawn(move || Ok(done));
+        while !handle.is_finished() {
+            std::thread::yield_now();
+        }
+        let press = |pressed| egui::Event::PointerButton {
+            pos: push.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&ctx, &mut m, vec![egui::Event::PointerMoved(push.center())]);
+        frame(&ctx, &mut m, vec![press(true)]);
+        m.download = Some(Job {
+            name: "T16".into(),
+            handle,
+        });
+        let (outcome, _) = frame(&ctx, &mut m, vec![press(false)]);
+        assert!(matches!(outcome, Outcome::Install(_)));
+        assert!(m.push_dialog.is_none());
+        let (outcome, _) = frame(&ctx, &mut m, Vec::new());
+        assert!(matches!(&outcome, Outcome::PushTo { id, .. } if id == "acme-pad"));
+        let (outcome, _) = frame(&ctx, &mut m, Vec::new());
+        assert!(matches!(outcome, Outcome::Open), "pushed once");
+    }
+
+    #[test]
     fn a_known_id_says_it_replaces() {
         let ctx = egui::Context::default();
         let mut m = push_scene(&ctx);
@@ -2475,7 +2543,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
-        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
+        let listing =
+            r#"{"format": 1, "published": "https://example.com/t.json", "templates": []}"#;
+        let base = serve(vec![
+            ("templates.json", index.to_string().into_bytes()),
+            ("api/upload", listing.as_bytes().to_vec()),
+        ]);
         let ok = format!("{base}templates.json");
         let file = dir.join("repos.json");
         let mut settings = Repositories::read_from(Some(file.clone()));
@@ -2496,6 +2569,9 @@ mod tests {
         assert_eq!(m.repos.len(), 1);
         assert!(m.new_repo.is_empty() && m.add_error.is_none());
         assert!(std::fs::read_to_string(&file).unwrap().contains(&ok));
+        // It takes pushes: a push target at once.
+        wait(&ctx, &mut m, |_, m| m.probing.is_none());
+        assert_eq!(m.push_targets().len(), 1);
         // The same one again is refused at once.
         m.new_repo = ok.clone();
         click(&ctx, &mut m, add.center());
@@ -2518,6 +2594,9 @@ mod tests {
         let remove = find(&texts, tr!("REMOVE_REPOSITORY")).unwrap();
         click(&ctx, &mut m, remove.center());
         assert!(m.repos.is_empty() && m.selected.is_none());
+        assert!(m.push_targets().is_empty(), "no push target any more");
+        wait(&ctx, &mut m, |_, m| m.probing.is_none());
+        assert!(m.push_targets().is_empty());
         assert!(!std::fs::read_to_string(&file).unwrap().contains(&ok));
         // The other tabs say what they lack.
         m.tab = Tab::Available;

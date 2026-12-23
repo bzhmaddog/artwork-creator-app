@@ -228,6 +228,17 @@ fn check_entry(t: &mut Entry, url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses a file on this machine (`http://127.0.0.1` or `http://localhost`) listed by an
+/// index that isn't: a remote index would have the app send requests to local servers.
+/// Debug builds (`debug`) allow it, to test with.
+fn check_local_file(index: &str, file: &str, debug: bool) -> Result<(), String> {
+    if debug || !plugins::is_loopback_http(file) || plugins::is_loopback_http(index) {
+        Ok(())
+    } else {
+        Err(format!("{file} is on this machine, its index isn't"))
+    }
+}
+
 /// What is wrong with a version of the index at `url`, if anything; its addresses made
 /// absolute.
 fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
@@ -238,6 +249,7 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
         VersionReq::parse(req).map_err(|e| format!("not a version requirement: {e}"))?;
     }
     v.file.url = resolve(url, &v.file.url);
+    check_local_file(url, &v.file.url, cfg!(debug_assertions))?;
     let safe = check_file(&v.file, template_scheme)?;
     let zip = Path::new(v.file.file_name()).extension();
     if !safe || !zip.is_some_and(|e| e.eq_ignore_ascii_case(super::archive::EXTENSION)) {
@@ -248,11 +260,15 @@ fn check_version(v: &mut Version, url: &str) -> Result<(), String> {
     }
     if let Some(thumb) = &mut v.thumbnail {
         thumb.url = resolve(url, &thumb.url);
-        if let Err(e) = check_file(thumb, template_scheme).and_then(|_| {
-            (thumb.size <= MAX_THUMBNAIL)
-                .then_some(())
-                .ok_or_else(|| "too large".to_owned())
-        }) {
+        let local = check_local_file(url, &thumb.url, cfg!(debug_assertions));
+        if let Err(e) = local
+            .and_then(|()| check_file(thumb, template_scheme))
+            .and_then(|_| {
+                (thumb.size <= MAX_THUMBNAIL)
+                    .then_some(())
+                    .ok_or_else(|| "too large".to_owned())
+            })
+        {
             log::warn!("template index: {} thumbnail left out: {e}", v.version);
             v.thumbnail = None;
         }
@@ -510,6 +526,18 @@ mod tests {
             "http://127.0.0.1:8766/files/a.zip"
         );
         assert_eq!(resolve(base, "https://x.org/a.zip"), "https://x.org/a.zip");
+    }
+
+    #[test]
+    fn only_a_local_index_lists_local_files() {
+        let local = "http://127.0.0.1:8766/templates.json";
+        let remote = "https://example.com/templates.json";
+        let file = "http://localhost:8766/t16.zip";
+        assert!(check_local_file(local, file, false).is_ok());
+        assert!(check_local_file(remote, file, false).is_err());
+        assert!(check_local_file(remote, file, true).is_ok());
+        assert!(check_local_file(remote, "https://example.com/t16.zip", false).is_ok());
+        assert!(check_local_file(local, "https://example.com/t16.zip", false).is_ok());
     }
 
     #[test]
