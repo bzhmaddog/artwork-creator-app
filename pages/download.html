@@ -7,6 +7,28 @@
   <meta name="description" content="Download Artwork Creator for Windows and Linux.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Shows the last 5 older versions, and 10 more on each click. Without JavaScript,
+    // all of them are shown.
+    document.addEventListener("DOMContentLoaded", () => {
+      const FIRST = 5, STEP = 10;
+      const rows = [...document.querySelectorAll("#older tbody tr")];
+      const button = document.getElementById("show-more");
+      let shown = FIRST;
+      const update = () => {
+        rows.forEach((row, i) => { row.hidden = i >= shown; });
+        button.hidden = shown >= rows.length;
+      };
+      button.addEventListener("click", () => {
+        const firstNew = rows[shown];
+        shown += STEP;
+        update();
+        // The button is gone: keep the keyboard focus where the reader is.
+        if (button.hidden) firstNew.querySelector("a").focus({ preventScroll: true });
+      });
+      update();
+    });
+  </script>
 </head>
 <body>
   <header>
@@ -20,7 +42,10 @@
     <!-- LATEST -->
 
     <h2>Older versions</h2>
+    <div id="older">
     <!-- OLDER -->
+    </div>
+    <p class="more"><button id="show-more" class="button secondary" type="button" hidden>Show more</button></p>
     <p class="muted">All releases, with their notes, are also
       <a href="https://github.com/bzhmaddog/artwork-creator-app/releases">on GitHub</a>.</p>
   </main>
