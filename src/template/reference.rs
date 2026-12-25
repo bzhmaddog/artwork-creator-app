@@ -89,6 +89,14 @@ pub fn load_with_units(id: u64, path: &Path, units: Option<f64>) -> Result<Loade
 /// in doubt (see `template::geom::units_doubt`), in inches then in millimeters (its frame lies the same in any units: see
 /// `template::geom::dxf_frame`). Empty if it can't be read.
 pub fn file_sizes_mm(path: &Path) -> Vec<P2> {
+    let is_tiff = path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("tif") || x.eq_ignore_ascii_case("tiff"));
+    if is_tiff {
+        // From its header alone: decoding a large scan takes a while.
+        let size = std::fs::read(path).ok().and_then(|d| tiff_size_mm(&d).ok());
+        return size.into_iter().collect();
+    }
     let Ok(r) = render(path, None) else {
         return Vec::new();
     };
@@ -171,17 +179,16 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
     upright(img, orientation, dpi)
 }
 
-/// `img` turned as `orientation` says and made a PNG (no larger than `MAX_SIDE`); its size
-/// from `dpi`, the resolution of the image as stored (x, y), 96 DPI without one.
-fn upright(
-    mut img: image::DynamicImage,
+/// The size in mm of an image of `stored` pixels at `dpi` (x, y, as stored; 96 DPI without
+/// one), once turned as `orientation` says.
+fn upright_size_mm(
+    stored: [u32; 2],
     orientation: image::metadata::Orientation,
     dpi: Option<[f32; 2]>,
-) -> Result<Rendered, String> {
+) -> P2 {
     use image::metadata::Orientation;
-    img.apply_orientation(orientation);
-    let guessed = dpi.is_none();
-    let dpi = dpi.unwrap_or([96.0; 2]);
+    let [dx, dy] = dpi.unwrap_or([96.0; 2]);
+    let [w, h] = [stored[0] as f32 * 25.4 / dx, stored[1] as f32 * 25.4 / dy];
     // Turned a quarter, its columns are its rows.
     let turned = matches!(
         orientation,
@@ -190,11 +197,18 @@ fn upright(
             | Orientation::Rotate90FlipH
             | Orientation::Rotate270FlipH
     );
-    let [dx, dy] = if turned { [dpi[1], dpi[0]] } else { dpi };
-    let size_mm = [
-        img.width() as f32 * 25.4 / dx,
-        img.height() as f32 * 25.4 / dy,
-    ];
+    if turned { [h, w] } else { [w, h] }
+}
+
+/// `img` turned as `orientation` says and made a PNG (no larger than `MAX_SIDE`); its size
+/// from `dpi`, the resolution of the image as stored (x, y), 96 DPI without one.
+fn upright(
+    mut img: image::DynamicImage,
+    orientation: image::metadata::Orientation,
+    dpi: Option<[f32; 2]>,
+) -> Result<Rendered, String> {
+    let size_mm = upright_size_mm([img.width(), img.height()], orientation, dpi);
+    img.apply_orientation(orientation);
     if img.width().max(img.height()) as f64 > MAX_SIDE {
         let side = MAX_SIDE as u32;
         img = img.resize(side, side, image::imageops::FilterType::Triangle);
@@ -206,7 +220,7 @@ fn upright(
         png,
         size_px: [img.width(), img.height()],
         size_mm,
-        guessed,
+        guessed: dpi.is_none(),
         pdf_image: false,
         units_doubt: false,
     })
@@ -216,6 +230,31 @@ fn upright(
 /// (see [upright]): turned as its Orientation says, at the size its resolution gives, 96
 /// DPI when it says none.
 fn tiff(data: &[u8]) -> Result<Rendered, String> {
+    let (decoder, orientation) = tiff_decoder(data)?;
+    let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    let color = img.color();
+    let img = if color.bytes_per_pixel() == color.channel_count() {
+        img
+    } else if color.has_alpha() {
+        img.into_rgba8().into()
+    } else {
+        img.into_rgb8().into()
+    };
+    upright(img, orientation, tiff_dpi(data))
+}
+
+/// The size in mm [tiff] gives, from the file's header alone.
+fn tiff_size_mm(data: &[u8]) -> Result<P2, String> {
+    use image::ImageDecoder;
+    let (decoder, orientation) = tiff_decoder(data)?;
+    let (w, h) = decoder.dimensions();
+    Ok(upright_size_mm([w, h], orientation, tiff_dpi(data)))
+}
+
+type TiffDecoder<'a> = image::codecs::tiff::TiffDecoder<std::io::Cursor<&'a [u8]>>;
+
+/// The decoder of a TIFF's first image, its pixels not read yet, and its Orientation.
+fn tiff_decoder(data: &[u8]) -> Result<(TiffDecoder<'_>, image::metadata::Orientation), String> {
     use image::ImageDecoder;
     let mut decoder = image::codecs::tiff::TiffDecoder::new(std::io::Cursor::new(data))
         .map_err(|e| e.to_string())?;
@@ -228,16 +267,7 @@ fn tiff(data: &[u8]) -> Result<Rendered, String> {
     limits.max_alloc = Some(2 * MAX_TIFF_BYTES);
     decoder.set_limits(limits).map_err(|e| e.to_string())?;
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    let color = img.color();
-    let img = if color.bytes_per_pixel() == color.channel_count() {
-        img
-    } else if color.has_alpha() {
-        img.into_rgba8().into()
-    } else {
-        img.into_rgb8().into()
-    };
-    upright(img, orientation, tiff_dpi(data))
+    Ok((decoder, orientation))
 }
 
 /// The resolution a JPEG's JFIF header gives, in dots per inch (x, y), and the step of its
@@ -319,7 +349,7 @@ fn tiff_resolution(tiff: &[u8]) -> Option<([f32; 2], u16)> {
         let rational = || -> Option<f32> {
             let at = u32_at(entry + 8)? as usize;
             let (num, den) = (u32_at(at)?, u32_at(at + 4)?);
-            (num > 0 && den > 0).then(|| num as f32 / den as f32)
+            (num > 0 && den > 0).then_some(num as f32 / den as f32)
         };
         match u16_at(entry)? {
             0x011A => x = rational(),
@@ -1045,6 +1075,15 @@ mod tests {
             let l = load(1, &path).unwrap();
             let image = image::load_from_memory(l.layer.data.as_ref().unwrap()).unwrap();
             assert_eq!([image.width(), image.height()], l.layer.size_px);
+            // The header alone gives the same size.
+            let [size] = file_sizes_mm(&path)[..] else {
+                panic!("one size")
+            };
+            let placed = l.layer.size_mm();
+            assert!(
+                (0..2).all(|i| (size[i] - placed[i]).abs() < 0.1),
+                "{size:?}"
+            );
             // As bright as in the file, in 8 bits.
             assert_eq!(
                 image.color().bytes_per_pixel(),

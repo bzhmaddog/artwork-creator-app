@@ -229,7 +229,8 @@ impl Autosave {
     }
 
     /// Writes a copy when one is due, or deletes it when there is nothing to recover.
-    /// `busy` holds a copy back (a drag going on). Returns an error to show, once, and
+    /// `busy` holds both back (a drag going on, a value being typed: it may pass through
+    /// the saved one). Returns an error to show, once, and
     /// asks for a frame when the next copy is due.
     pub fn tick(&mut self, ctx: &egui::Context, p: Project, busy: bool) -> Option<String> {
         let mut error = None;
@@ -252,6 +253,9 @@ impl Autosave {
         }
         if self.job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
+            return error;
+        }
+        if !p.modified && busy && self.minutes != 0 {
             return error;
         }
         if !p.modified || self.minutes == 0 {
@@ -442,6 +446,9 @@ mod tests {
         autosave.due = Some(Instant::now());
         autosave.tick(&ctx, project("b", true), true);
         assert!(autosave.job.is_none());
+        // As saved for a moment, while a value is typed: the copy stays.
+        autosave.tick(&ctx, project("b", false), true);
+        assert!(copy.is_file());
         // Saved: the copy goes, the folder stays until the app closes.
         autosave.tick(&ctx, project("b", false), false);
         assert!(!copy.exists());
