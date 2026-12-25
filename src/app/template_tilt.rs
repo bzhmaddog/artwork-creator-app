@@ -16,20 +16,24 @@ pub(super) struct TiltJob {
 }
 
 /// The question whether to straighten the reference just chosen, which is shown
-/// straightened meanwhile.
+/// straightened or as it was meanwhile, as picked.
 pub(super) struct TiltQuestion {
     /// The panel's tilt, in degrees.
     tilt: f32,
-    /// The reference's rotation before.
+    /// The reference's rotation as it was chosen, and straightened.
     before: f32,
+    after: f32,
+    /// It is shown straightened, else as it was.
+    straightened: bool,
     /// Asked this frame: an Enter pressed for something else isn't its answer.
     fresh: bool,
 }
 
-/// The bar of the question: how much the panel is tilted by, Straighten, and Keep as is
-/// on its left. Returns whether to straighten, once answered.
-fn tilt_bar(ui: &mut egui::Ui, tilt: f32) -> Option<bool> {
-    let mut answer = None;
+/// The bar of the question: how much the panel is tilted by, a radio button for each way to
+/// have the reference (`straightened` or as it was), then Continue. Returns whether it was
+/// clicked.
+fn tilt_bar(ui: &mut egui::Ui, tilt: f32, straightened: &mut bool) -> bool {
+    let mut done = false;
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
@@ -41,17 +45,15 @@ fn tilt_bar(ui: &mut egui::Ui, tilt: f32) -> Option<bool> {
                 "STRAIGHTEN_REFERENCE_TEXT",
                 deg = format!("{:.1}", tilt.abs())
             ));
+            ui.add_space(6.0);
+            ui.radio_value(straightened, false, tr!("SHOW_REFERENCE_ORIGINAL"));
+            ui.radio_value(straightened, true, tr!("SHOW_REFERENCE_STRAIGHTENED"));
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                if ui.button(tr!("STRAIGHTEN_REFERENCE")).clicked() {
-                    answer = Some(true);
-                }
-                if ui.button(tr!("KEEP_REFERENCE_TILTED")).clicked() {
-                    answer = Some(false);
-                }
+                done = ui.button(tr!("CONTINUE_WITH_REFERENCE")).clicked();
             });
         });
-    answer
+    done
 }
 
 impl ArtworkApp {
@@ -102,58 +104,64 @@ impl ArtworkApp {
             return;
         }
         edit::straighten_reference(&mut self.doc, tilt);
+        let after = edit::reference(&self.doc).map_or(0.0, |l| l.transform.rotation_deg);
         if let Some(editing) = &mut self.editing {
             editing.tilt_question = Some(TiltQuestion {
                 tilt,
                 before: job.rotation,
+                after,
+                straightened: true,
                 fresh: true,
             });
         }
         ctx.request_repaint();
     }
 
-    /// Whether the question to straighten the reference is asked: it shows straightened,
-    /// which is no undo step until answered.
+    /// Whether the question to straighten the reference is asked: how it shows meanwhile is
+    /// no undo step.
     pub(super) fn tilt_asked(&self) -> bool {
         (self.editing.as_ref()).is_some_and(|e| e.tilt_question.is_some())
     }
 
     /// The question whether to straighten the reference just chosen, in a bar at the bottom
-    /// of the canvas: Straighten (Enter) leaves it as shown, Keep as is (Esc, or closing
-    /// the window) turns it back. `typing`: a text field had the keyboard as the frame
-    /// began, so Enter and Esc were its.
+    /// of the canvas, the reference shown as picked there: Continue (Enter) leaves it so; Esc,
+    /// or closing the window, leaves it as it was. `typing`: a text field had the keyboard as
+    /// the frame began, so Enter and Esc were its.
     pub(super) fn template_tilt_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some(q) = (self.editing.as_mut()).and_then(|e| e.tilt_question.as_mut()) else {
             return;
         };
-        let mut answer = None;
+        let mut done = false;
         egui::Area::new(egui::Id::unique("reference_tilt_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(self.canvas.rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| answer = tilt_bar(ui, q.tilt));
+            .show(ctx, |ui| done = tilt_bar(ui, q.tilt, &mut q.straightened));
         let fresh = std::mem::take(&mut q.fresh);
         let keys = !fresh && !typing && !ctx.egui_wants_keyboard_input();
         ctx.input(|i| {
             if i.viewport().close_requested() || keys && i.key_pressed(Key::Escape) {
-                answer = Some(false);
+                q.straightened = false;
+                done = true;
             } else if keys && i.key_pressed(Key::Enter) {
-                answer = answer.or(Some(true));
+                done = true;
             }
         });
-        let Some(straighten) = answer else {
-            return;
-        };
-        let before = q.before;
-        if let Some(editing) = &mut self.editing {
-            editing.tilt_question = None;
+        let straightened = q.straightened;
+        let rotation = if straightened { q.after } else { q.before };
+        if let Some(l) = edit::reference_mut(&mut self.doc)
+            && l.transform.rotation_deg != rotation
+        {
+            l.transform.rotation_deg = rotation;
+            ctx.request_repaint();
         }
-        if straighten {
-            self.dirty = true;
-        } else if let Some(l) = edit::reference_mut(&mut self.doc) {
-            l.transform.rotation_deg = before;
+        if done {
+            if let Some(editing) = &mut self.editing {
+                editing.tilt_question = None;
+            }
+            self.dirty |= straightened;
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 
     /// The Reference section's **Straighten**: turns the reference so that the panel on it
@@ -244,7 +252,7 @@ mod tests {
         let texts = settle(&ctx, |ctx| app.template_tilt_bar(ctx, false));
         let text = tr!("STRAIGHTEN_REFERENCE_TEXT", deg = "1.2");
         assert!(texts.iter().any(|(t, _)| *t == text), "{texts:?}");
-        click(&ctx, tr!("STRAIGHTEN_REFERENCE"), |ctx| {
+        click(&ctx, tr!("CONTINUE_WITH_REFERENCE"), |ctx| {
             app.template_tilt_bar(ctx, false)
         });
         assert!(!app.tilt_asked() && !app.app_locked());
@@ -278,13 +286,30 @@ mod tests {
     }
 
     #[test]
+    fn continue_leaves_the_reference_as_the_radio_buttons_show_it() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "shown", 1.2);
+        let original = tr!("SHOW_REFERENCE_ORIGINAL");
+        let straightened = tr!("SHOW_REFERENCE_STRAIGHTENED");
+        for (state, expected) in [(original, 0.0), (straightened, -1.2), (original, 0.0)] {
+            click(&ctx, state, |ctx| app.template_tilt_bar(ctx, false));
+            assert!(app.tilt_asked());
+            assert!((rotation(&app) - expected).abs() < 0.05, "{state}");
+        }
+        let next = tr!("CONTINUE_WITH_REFERENCE");
+        click(&ctx, next, |ctx| app.template_tilt_bar(ctx, false));
+        assert!(!app.tilt_asked());
+        assert_eq!(rotation(&app), 0.0);
+    }
+
+    #[test]
     #[ignore = "draws the bar to $TILT_PREVIEW"]
     fn tilt_bar_preview() {
         let Ok(path) = std::env::var("TILT_PREVIEW") else {
             return;
         };
-        crate::ui::preview::render(&path, egui::vec2(420.0, 130.0), |ui| {
-            tilt_bar(ui, 1.2);
+        crate::ui::preview::render(&path, egui::vec2(420.0, 180.0), |ui| {
+            tilt_bar(ui, 1.2, &mut true);
         });
     }
 

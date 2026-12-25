@@ -839,9 +839,9 @@ stays).
 Once an image is chosen (a PNG, JPEG or TIFF, or a PDF holding a scan), the tilt of the
 panel on it, laid a little askew on the scanner, is measured in the background, as
 **Straighten** in the Reference section does. From 0.2° to 10°, a bar at the bottom of the
-canvas asks whether to straighten the reference, shown straightened meanwhile:
-**Straighten** (Enter) leaves it so, one Undo turning it back; **Keep as is** (Esc) turns it
-back at once. Nothing else can be done while it is asked. Nothing is asked when the
+canvas asks whether to straighten the reference. Two radio buttons show it on the canvas
+**Straightened** (to start with) or **Original**, and **Continue** (Enter) leaves it as shown,
+one Undo turning it back when straightened; Esc leaves it as it was. Nothing else can be done while it is asked. Nothing is asked when the
 panel's edges give no clear tilt (a round panel, slanted sides, an unclear image), when the
 reference was turned, replaced or used by a tool before the tilt was known, for a drawing,
 or when a template is opened again. Only the reference's rotation changes, never its file.
