@@ -8,6 +8,7 @@ mod preferences;
 mod project_template;
 mod template_edit;
 mod template_import;
+mod template_tilt;
 mod template_turn;
 mod tour;
 mod version_check;
@@ -376,6 +377,10 @@ struct TemplateEditing {
     simplify_after_pick: bool,
     /// A reference chosen that doesn't say its real size: ask whether to import it.
     reference_to_import: Option<Box<Layer>>,
+    /// The tilt of the panel on the reference just chosen, being measured.
+    measuring_tilt: Option<template_tilt::TiltJob>,
+    /// The panel on the reference just chosen is tilted: ask whether to straighten it.
+    tilt_question: Option<template_tilt::TiltQuestion>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
@@ -996,6 +1001,7 @@ impl eframe::App for ArtworkApp {
         self.layers_panel.shapes_busy = self.editing.is_some() && self.shapes_busy();
         self.poll_export(&ctx);
         self.poll_detect(&ctx);
+        self.poll_tilt(&ctx);
         self.poll_dwg_conversion(&ctx);
         self.poll_template_load(&ctx);
         self.watch_template(&ctx);
@@ -1173,6 +1179,7 @@ impl eframe::App for ArtworkApp {
         self.template_detect_choice_bar(&ctx, typing);
         self.template_import_outline_bar(&ctx, typing);
         self.template_center_pick_bar(&ctx, typing);
+        self.template_tilt_bar(&ctx, typing);
         self.template_import_turn_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);
@@ -1194,10 +1201,12 @@ impl eframe::App for ArtworkApp {
         // shape scaled by a drag that just ended takes its new size first, so the drag
         // and that are one step.
         // While Import shapes shows a reference of its own, no step: the import and whether
-        // the reference is kept are one.
+        // the reference is kept are one. Nor while the reference shows straightened, until
+        // the user says whether it stays so.
         let finished = !ctx.input(|i| i.pointer.any_down())
             && !ctx.egui_wants_keyboard_input()
-            && !self.import_reference_pending();
+            && !self.import_reference_pending()
+            && !self.tilt_asked();
         // Linked fields follow their variables, and linked colors their color variables,
         // before shapes and texts are laid out.
         variables::apply(&mut self.doc, &mut self.applied, &self.canvas.held_layers());

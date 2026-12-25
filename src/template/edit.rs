@@ -1636,6 +1636,20 @@ pub fn center_reference_at(doc: &mut Document, c: P2) -> bool {
     true
 }
 
+/// Turns the reference back by `tilt` degrees (clockwise: see [template::tilt::panel_tilt])
+/// about its middle. Whether it turned.
+pub fn straighten_reference(doc: &mut Document, tilt: f32) -> bool {
+    let Some(layer) = reference_mut(doc) else {
+        return false;
+    };
+    // To a hundredth of a degree: 0.05 mm across 300 mm.
+    let to = ((layer.transform.rotation_deg - tilt) * 100.0).round() / 100.0;
+    let to = crate::document::variables::wrap_degrees(to);
+    let turned = to != layer.transform.rotation_deg;
+    layer.transform.rotation_deg = to;
+    turned
+}
+
 /// Moves the reference and every shape together so that the middle of the trim line
 /// (the outline element's box) is in the middle of the page, as after **Detect shapes**
 /// added one: they keep their places on each other. Whether anything moved.

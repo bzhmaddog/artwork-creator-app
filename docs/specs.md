@@ -836,6 +836,16 @@ saying inches that would be over 1 m in them, is asked about instead, as Import 
 **Inches**, the guess from its size selected, then **Import**, or **Cancel** (the reference it had
 stays).
 
+Once an image is chosen (a PNG, JPEG or TIFF, or a PDF holding a scan), the tilt of the
+panel on it, laid a little askew on the scanner, is measured in the background, as
+**Straighten** in the Reference section does. From 0.2° to 10°, a bar at the bottom of the
+canvas asks whether to straighten the reference, shown straightened meanwhile:
+**Straighten** (Enter) leaves it so, one Undo turning it back; **Keep as is** (Esc) turns it
+back at once. Nothing else can be done while it is asked. Nothing is asked when the
+panel's edges give no clear tilt (a round panel, slanted sides, an unclear image), when the
+reference was turned, replaced or used by a tool before the tilt was known, for a drawing,
+or when a template is opened again. Only the reference's rotation changes, never its file.
+
 On the canvas it is shown with all its pixels up to 8192 on a side (other images up to
 4096), smaller only when the graphics card can't hold that, and zoomed in each pixel is
 a sharp square, as an image editor shows it, so that the edges to draw along don't blur;
@@ -870,7 +880,10 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units, for a DXF without units in millimeters or in inches, whichever is
-  nearer its size; grayed out when it is at that size) and rotation, then
+  nearer its size; grayed out when it is at that size) and rotation (then **Straighten**, which
+  turns the reference about its middle so that the panel found on it is upright, or at the
+  nearest quarter turn: by its long straight edges, when they agree within 0.3° and are
+  tilted by 10° at most; a toast says when it is already straight, or why it can't be), then
   **Choose...** (another file replaces it) and **Remove** at the right; a note with a
   Choose... button when there is none. **Set scale** is in the canvas' tool bar (see
   [Template tool bar](#template-tool-bar)), **Detect shapes** and **Import shapes** in the
@@ -909,7 +922,8 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
 - **Detect shapes** (a PNG, JPEG or TIFF reference, or a PDF whose first page draws an image,
   such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
   side; a PDF of paths is read as a drawing, below) finds the panel's
-  trim line and holes on the image and adds them as shapes, at the reference's place and
+  trim line and holes on the image (read as turned when the reference is by 10° at most from a
+  quarter turn, so that a scan straightened gives upright shapes) and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
   on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit

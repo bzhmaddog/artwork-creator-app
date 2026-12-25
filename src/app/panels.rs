@@ -323,6 +323,9 @@ impl ArtworkApp {
         if out.center_panel {
             self.center_template_panel(ctx);
         }
+        if out.straighten_reference {
+            self.straighten_template_reference();
+        }
     }
 
     /// Bottom bar: zoom, page size, cursor position and warnings.

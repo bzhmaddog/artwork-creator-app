@@ -580,6 +580,7 @@ fn icon_gallery() {
                 (DetectShapes, "DetectShapes"),
                 (ImportShapes, "ImportShapes"),
                 (CenterPanel, "CenterPanel"),
+                (Straighten, "Straighten"),
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
                 (Paste, "Paste"),

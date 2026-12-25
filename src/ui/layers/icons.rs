@@ -240,6 +240,8 @@ pub enum Tool {
     /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
     /// at a dot at its middle.
     CenterPanel,
+    /// Straightening a reference: a tilted panel over a level line.
+    Straighten,
     /// Showing a folder in the file manager: a folder.
     OpenFolder,
     /// Exporting into a file: an arrow going up out of an open tray (Lucide's upload).
@@ -749,6 +751,11 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             g.line(&[(12.0, 5.0), (12.0, 8.5)]);
             g.line(&[(12.0, 19.0), (12.0, 15.5)]);
             g.disc((12.0, 12.0), 1.75, c);
+        }
+        Tool::Straighten => {
+            // A tilted panel, its low corner touching a level line.
+            g.closed(&[(3.5, 7.0), (18.0, 3.0), (20.5, 13.0), (6.0, 17.0)], 1.5);
+            g.line(&[(2.0, 21.0), (22.0, 21.0)]);
         }
         Tool::Align(a) => {
             // A guide line and two filled bars of different lengths lined up against

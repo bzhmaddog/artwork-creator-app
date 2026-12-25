@@ -7,7 +7,7 @@ use super::*;
 /// The Reference section: the reference's file (eye, name), opacity, position (then
 /// buttons lining it up with the page's edges and middle, and one centering the panel
 /// found on it),
-/// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
+/// size (its aspect kept) and rotation (then a button straightening it), laid out in `grid`, then Choose / Remove; a note
 /// with a Choose button when there is none. Set scale is in the canvas' tool bar, Detect
 /// shapes and Import shapes in the Elements panel's toolbar.
 pub fn reference_section(
@@ -208,6 +208,11 @@ pub fn reference_section(
                     out.changed |=
                         crate::ui::dial::angle_dial(ui, rot, crate::ui::dial::Turn::FromTop, 0.0)
                             .changed();
+                    // By the panel found on it, as Center the panel.
+                    let can = !layer.broken && !state.shapes_busy;
+                    let hint = tr!("STRAIGHTEN_REFERENCE_HINT");
+                    let straighten = field_icon(ui, Tool::Straighten, can, hint);
+                    out.straighten_reference |= can && straighten.clicked();
                 });
                 ui.end_row();
             });

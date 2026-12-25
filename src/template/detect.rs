@@ -36,7 +36,7 @@ pub fn reads_as_image(layer: &Layer) -> bool {
 }
 
 /// Where the reference `layer`'s pixels lie on the page.
-fn placement(layer: &Layer) -> shapes_detect::Placement {
+pub(super) fn placement(layer: &Layer) -> shapes_detect::Placement {
     let m = layer.affine();
     shapes_detect::Placement {
         size_px: Some(layer.size_px),
@@ -55,11 +55,14 @@ fn placement(layer: &Layer) -> shapes_detect::Placement {
 
 /// The shapes on the reference `layer`, on the page; fails with what makes its image
 /// unfit. Says how far it is in `progress`, and stops (with [Problem::Canceled]) once it
-/// is canceled there: it runs on a thread of its own.
+/// is canceled there: it runs on a thread of its own. A reference turned a little (a scan
+/// straightened) is read as turned: its shapes are upright.
 pub fn detect_layer_with(layer: &Layer, progress: &Progress) -> Result<Shapes, Problem> {
     if !reads_as_image(layer) {
         return Err(Problem::NotImage);
     }
+    let straightened = super::tilt::straightened(layer);
+    let layer = straightened.as_ref().unwrap_or(layer);
     let data = layer.data.as_deref().ok_or(Problem::NotImage)?;
     shapes_detect::detect_with(
         data,

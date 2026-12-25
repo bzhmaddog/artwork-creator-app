@@ -4029,8 +4029,8 @@ dependencies = [
 
 [[package]]
 name = "shapes-detect"
-version = "0.2.1"
-source = "git+https://github.com/bzhmaddog/shapes-detect?tag=v0.2.1#e0803859f9567c5cc436eb5877bb7c63c210e630"
+version = "0.3.0"
+source = "git+https://github.com/bzhmaddog/shapes-detect?tag=v0.3.0#fd2eaef978abd07323e95d878991ed6f4ac6b9f1"
 dependencies = [
  "dxf",
  "image",
