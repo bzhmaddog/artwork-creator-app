@@ -1547,3 +1547,77 @@ fn snap_to_other_items_is_a_command_that_toggles_it() {
     assert!(!app.canvas.snap_to_items);
     assert_eq!(Command::SnapToItems.label(), tr!("SNAP_TO_ITEMS"));
 }
+
+#[test]
+fn closing_a_template_while_a_variable_is_typed_asks_to_save_it() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let mut doc = crate::template::edit::new_document(Default::default());
+    doc.variables.push(variables::Variable {
+        name: "length1".into(),
+        value: variables::Value::Length(32.25),
+        formula: None,
+    });
+    app.start_template_editing(None, None, None, doc);
+    app.panels.reveal(PanelId::Variables);
+    let mut eframe = eframe::Frame::_new_kittest();
+    let mut show = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 2400.0),
+            )),
+            max_texture_side: Some(8192),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe));
+        out.textures_delta.clear();
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()).center(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        show(&mut app, Vec::new());
+    }
+    assert!(!app.dirty, "just opened");
+    let texts = show(&mut app, Vec::new());
+    let at = |text: &str| {
+        (texts.iter().find(|(t, _)| t == text))
+            .unwrap_or_else(|| panic!("{text:?} not drawn in {texts:?}"))
+            .1
+    };
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    let (value, close) = (at("32.25"), at(tr!("CLOSE_TEMPLATE")));
+    show(
+        &mut app,
+        vec![egui::Event::PointerMoved(value), button(value, true)],
+    );
+    show(&mut app, vec![button(value, false)]);
+    show(&mut app, Vec::new());
+    assert!(!app.dirty, "a field entered is no change");
+    show(&mut app, vec![egui::Event::Text("45".into())]);
+    show(&mut app, Vec::new());
+    assert_eq!(app.doc.variables[0].value, variables::Value::Length(45.0));
+    // Straight from the field to Close: no Enter, no click elsewhere.
+    show(
+        &mut app,
+        vec![egui::Event::PointerMoved(close), button(close, true)],
+    );
+    show(&mut app, vec![button(close, false)]);
+    assert!(
+        app.editing.as_ref().is_some_and(|e| e.confirm_end),
+        "asked whether to save"
+    );
+}

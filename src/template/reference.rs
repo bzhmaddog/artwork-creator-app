@@ -1,4 +1,4 @@
-//! The template editor's reference: a DXF, SVG, PNG, JPEG or PDF file the template's shapes are
+//! The template editor's reference: a DXF, SVG, PNG, JPEG, TIFF or PDF file the template's shapes are
 //! drawn over, shown at its true size as an image layer below every element. Only the
 //! editor shows it (see `template::edit`).
 
@@ -9,14 +9,18 @@ use crate::document::{Layer, P2};
 use crate::i18n::tr;
 
 /// The files a reference can be.
-pub const EXTENSIONS: &[&str] = &["dxf", "svg", "png", "jpg", "jpeg", "pdf"];
+pub const EXTENSIONS: &[&str] = &["dxf", "svg", "png", "jpg", "jpeg", "tif", "tiff", "pdf"];
 /// As [EXTENSIONS], with DWG when a converter is installed (see `template::dwg`).
-pub const EXTENSIONS_WITH_DWG: &[&str] = &["dxf", "dwg", "svg", "png", "jpg", "jpeg", "pdf"];
+pub const EXTENSIONS_WITH_DWG: &[&str] = &[
+    "dxf", "dwg", "svg", "png", "jpg", "jpeg", "tif", "tiff", "pdf",
+];
 /// Pixels per mm the drawings (DXF, SVG, PDF) are rendered at, unless that makes them
 /// larger than `MAX_SIDE`.
 const PX_PER_MM: f64 = 10.0;
 /// Largest width or height of a rendered drawing, in pixels.
 const MAX_SIDE: f64 = 4096.0;
+/// Largest TIFF read, in bytes once decoded: an A3 page in color at 1200 DPI is 0.8 GB.
+const MAX_TIFF_BYTES: u64 = 1024 * 1024 * 1024;
 /// Width of a DXF's lines, in mm.
 const DXF_LINE_MM: f64 = 0.3;
 
@@ -105,6 +109,7 @@ fn render(path: &Path, units: Option<f64>) -> Result<Rendered, String> {
     match ext.as_str() {
         "png" => png(data).map_err(|e| fail(&e)),
         "jpg" | "jpeg" => jpeg(&data).map_err(|e| fail(&e)),
+        "tif" | "tiff" => tiff(&data).map_err(|e| fail(&e)),
         "svg" => svg(&data).map_err(|e| fail(&e)),
         "pdf" => pdf(data).map_err(|e| fail(&e)),
         "dxf" => dxf(path, units).map_err(|e| fail(&e)),
@@ -156,14 +161,25 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
         .map_err(|e| e.to_string())?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let exif = decoder.exif_metadata().ok().flatten();
-    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    img.apply_orientation(orientation);
+    let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     let exif_dpi = exif.as_deref().and_then(exif_dpi);
     let dpi = match (jfif_dpi(data), exif_dpi) {
         (Some((j, step)), Some(e)) if (0..2).all(|i| (j[i] - e[i]).abs() < step) => Some(e),
         (Some((j, _)), _) => Some(j),
         (None, e) => e,
     };
+    upright(img, orientation, dpi)
+}
+
+/// `img` turned as `orientation` says and made a PNG (no larger than `MAX_SIDE`); its size
+/// from `dpi`, the resolution of the image as stored (x, y), 96 DPI without one.
+fn upright(
+    mut img: image::DynamicImage,
+    orientation: image::metadata::Orientation,
+    dpi: Option<[f32; 2]>,
+) -> Result<Rendered, String> {
+    use image::metadata::Orientation;
+    img.apply_orientation(orientation);
     let guessed = dpi.is_none();
     let dpi = dpi.unwrap_or([96.0; 2]);
     // Turned a quarter, its columns are its rows.
@@ -194,6 +210,34 @@ fn jpeg(data: &[u8]) -> Result<Rendered, String> {
         pdf_image: false,
         units_doubt: false,
     })
+}
+
+/// The first image of a TIFF, decoded, made 8 bits a channel, and made a PNG as a JPEG is
+/// (see [upright]): turned as its Orientation says, at the size its resolution gives, 96
+/// DPI when it says none.
+fn tiff(data: &[u8]) -> Result<Rendered, String> {
+    use image::ImageDecoder;
+    let mut decoder = image::codecs::tiff::TiffDecoder::new(std::io::Cursor::new(data))
+        .map_err(|e| e.to_string())?;
+    // Checked before its pixels are given memory: a damaged file can say any size.
+    if decoder.total_bytes() > MAX_TIFF_BYTES {
+        return Err("too large".into());
+    }
+    // The decoder's own limit stops at a letter page scanned at 1200 DPI.
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(2 * MAX_TIFF_BYTES);
+    decoder.set_limits(limits).map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    let color = img.color();
+    let img = if color.bytes_per_pixel() == color.channel_count() {
+        img
+    } else if color.has_alpha() {
+        img.into_rgba8().into()
+    } else {
+        img.into_rgb8().into()
+    };
+    upright(img, orientation, tiff_dpi(data))
 }
 
 /// The resolution a JPEG's JFIF header gives, in dots per inch (x, y), and the step of its
@@ -228,6 +272,22 @@ fn jfif_dpi(data: &[u8]) -> Option<([f32; 2], f32)> {
 /// first directory's XResolution and YResolution, in inches or centimeters as its
 /// ResolutionUnit says (inches when it doesn't).
 fn exif_dpi(tiff: &[u8]) -> Option<[f32; 2]> {
+    let (resolution, unit) = tiff_resolution(tiff)?;
+    let per_inch = if unit == 3 { 2.54 } else { 1.0 };
+    Some(resolution.map(|r| r * per_inch))
+}
+
+/// The resolution a TIFF file gives, in dots per inch (x, y); `None` when it has none, or
+/// gives only the pixels' proportions (a ResolutionUnit of 1).
+fn tiff_dpi(data: &[u8]) -> Option<[f32; 2]> {
+    let (_, unit) = tiff_resolution(data)?;
+    exif_dpi(data).filter(|_| unit != 1)
+}
+
+/// The XResolution and YResolution of TIFF data's first directory, and its ResolutionUnit
+/// (1 none, 2 inches, 3 centimeters; 2 when it doesn't say). `None` for a BigTIFF, whose
+/// directories are laid out otherwise.
+fn tiff_resolution(tiff: &[u8]) -> Option<([f32; 2], u16)> {
     let little = match tiff.get(0..2)? {
         b"II" => true,
         b"MM" => false,
@@ -249,8 +309,11 @@ fn exif_dpi(tiff: &[u8]) -> Option<[f32; 2]> {
             u32::from_be_bytes(b)
         })
     };
+    if u16_at(2)? != 42 {
+        return None;
+    }
     let ifd = u32_at(4)? as usize;
-    let (mut x, mut y, mut per_inch) = (None, None, 1.0);
+    let (mut x, mut y, mut unit) = (None, None, 2);
     for k in 0..u16_at(ifd)? as usize {
         let entry = ifd + 2 + 12 * k;
         let rational = || -> Option<f32> {
@@ -261,12 +324,11 @@ fn exif_dpi(tiff: &[u8]) -> Option<[f32; 2]> {
         match u16_at(entry)? {
             0x011A => x = rational(),
             0x011B => y = rational(),
-            // ResolutionUnit: 2 inches, 3 centimeters.
-            0x0128 if u16_at(entry + 8)? == 3 => per_inch = 2.54,
+            0x0128 => unit = u16_at(entry + 8)?,
             _ => {}
         }
     }
-    Some([x? * per_inch, y? * per_inch])
+    Some(([x?, y?], unit))
 }
 
 /// Rendered with resvg; its size as the SVG says (CSS pixels, 96 to the inch, without
@@ -920,6 +982,141 @@ mod tests {
             "e.jpg",
         );
         assert!(near(mm, [50.8, 25.4]), "{mm:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An uncompressed little-endian TIFF of `w` x `h` gray pixels of `bits` bits (8 or
+    /// 16), at `dpi` (x, y) per `unit` (its ResolutionUnit: 1 none, 2 inches, 3
+    /// centimeters) if given, turned as `orientation` says.
+    fn small_tiff(
+        [w, h]: [u32; 2],
+        bits: u16,
+        resolution: Option<([u32; 2], u16)>,
+        orientation: u16,
+    ) -> Vec<u8> {
+        let pixels = (w * h) as usize * bits as usize / 8;
+        // Its pixels from 8, then its resolutions, then its directory.
+        let at = 8 + pixels as u32;
+        let mut entries: Vec<(u16, u16, u32)> = vec![
+            (0x0100, 4, w),
+            (0x0101, 4, h),
+            (0x0102, 3, bits.into()),
+            (0x0103, 3, 1),
+            (0x0106, 3, 1),
+            (0x0111, 4, 8),
+            (0x0112, 3, orientation.into()),
+            (0x0115, 3, 1),
+            (0x0116, 4, h),
+            (0x0117, 4, pixels as u32),
+        ];
+        if let Some((_, unit)) = resolution {
+            entries.extend([
+                (0x011A, 5, at),
+                (0x011B, 5, at + 8),
+                (0x0128, 3, unit.into()),
+            ]);
+        }
+        let mut t = b"II*\0".to_vec();
+        t.extend((at + 16).to_le_bytes());
+        t.resize(at as usize, 0x80);
+        for v in resolution.map_or([1, 1], |(r, _)| r) {
+            t.extend(v.to_le_bytes());
+            t.extend(1u32.to_le_bytes());
+        }
+        t.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, value) in entries {
+            t.extend(tag.to_le_bytes());
+            t.extend(kind.to_le_bytes());
+            t.extend(1u32.to_le_bytes());
+            t.extend(value.to_le_bytes());
+        }
+        t.extend(0u32.to_le_bytes());
+        t
+    }
+
+    #[test]
+    fn a_tiff_comes_at_its_resolution_and_upright() {
+        let dir =
+            std::env::temp_dir().join(format!("artwork-reference-tiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |data: Vec<u8>, name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, data).unwrap();
+            let l = load(1, &path).unwrap();
+            let image = image::load_from_memory(l.layer.data.as_ref().unwrap()).unwrap();
+            assert_eq!([image.width(), image.height()], l.layer.size_px);
+            // As bright as in the file, in 8 bits.
+            assert_eq!(
+                image.color().bytes_per_pixel(),
+                image.color().channel_count()
+            );
+            assert_eq!(image.to_luma8().get_pixel(0, 0).0, [0x80]);
+            (l.layer.size_mm(), l.layer.size_px, l.size_guessed)
+        };
+        let near = |[w, h]: P2, [ew, eh]: P2| (w - ew).abs() < 0.1 && (h - eh).abs() < 0.1;
+        // 200 per inch.
+        let (mm, px, guessed) = open(small_tiff([400, 200], 8, Some(([200; 2], 2)), 1), "a.tif");
+        assert!(near(mm, [50.8, 25.4]) && !guessed, "{mm:?}");
+        assert_eq!(px, [400, 200]);
+        // 40 per centimeter, 16 bits.
+        let (mm, _, guessed) = open(small_tiff([400, 200], 16, Some(([40; 2], 3)), 1), "b.TIFF");
+        assert!(near(mm, [100.0, 50.0]) && !guessed, "{mm:?}");
+        // Turned a quarter, 100 per inch across the file's rows and 200 down.
+        let (mm, px, _) = open(
+            small_tiff([400, 200], 8, Some(([100, 200], 2)), 6),
+            "c.tiff",
+        );
+        assert!(near(mm, [25.4, 101.6]), "{mm:?}");
+        assert_eq!(px, [200, 400]);
+        // No resolution, or only the pixels' proportions: 96 DPI, a guess.
+        for resolution in [None, Some(([200; 2], 1))] {
+            let (mm, _, guessed) = open(small_tiff([96, 48], 8, resolution, 1), "d.tif");
+            assert!(near(mm, [25.4, 12.7]) && guessed, "{mm:?}");
+        }
+        // Larger than MAX_SIDE: reduced, at the same size in mm.
+        let (mm, px, _) = open(small_tiff([5000, 50], 8, Some(([100; 2], 2)), 1), "e.tif");
+        assert!((mm[0] - 1270.0).abs() < 0.1, "{mm:?}");
+        assert_eq!(px[0], MAX_SIDE as u32);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_damaged_or_huge_tiff_is_refused() {
+        assert!(tiff(b"II*\0").is_err());
+        let mut cut = small_tiff([40, 20], 8, None, 1);
+        cut.truncate(100);
+        assert!(tiff(&cut).is_err());
+        // Says it is 4 billion pixels on a side: refused before any memory is asked for.
+        let mut huge = small_tiff([40, 20], 8, None, 1);
+        let ifd = 8 + 40 * 20 + 16;
+        for entry in [ifd + 2, ifd + 14] {
+            huge[entry + 8..entry + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        assert!(tiff(&huge).is_err());
+    }
+
+    #[test]
+    fn a_tiff_reference_is_saved_as_it_is_and_opens_again() {
+        use crate::template::edit;
+        let dir =
+            std::env::temp_dir().join(format!("artwork-reference-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("scan.TIF");
+        let data = small_tiff([400, 200], 8, Some(([200; 2], 2)), 1);
+        std::fs::write(&file, &data).unwrap();
+        let source = crate::template::tests::fixture();
+        let mut doc = edit::open(&source, source.config.clone()).unwrap();
+        let l = layer(doc.alloc_id(), &file).unwrap();
+        edit::set_reference(&mut doc, l);
+        let folder = dir.join("template");
+        let saved = edit::save(&doc, &folder).unwrap().config;
+        assert_eq!(saved.reference.unwrap().file, "reference.tif");
+        assert_eq!(std::fs::read(folder.join("reference.tif")).unwrap(), data);
+        let entry = crate::template::read_entry(&folder).unwrap();
+        let again = edit::open(&entry, entry.config.clone()).unwrap();
+        let l = edit::reference(&again).unwrap();
+        assert!(!l.broken && l.size_px == [400, 200]);
+        assert!((l.size_mm()[0] - 50.8).abs() < 0.1);
         std::fs::remove_dir_all(&dir).ok();
     }
 
