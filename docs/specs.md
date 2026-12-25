@@ -300,7 +300,8 @@ title closes the window.
   app's, the same for every project.
 - **File > Open Recent** lists the last 10 projects; a missing one says so.
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
-  whether to save them (Save, Don't save or Cancel).
+  whether to save them (Save, Don't save or Cancel). A value still being typed counts, in
+  the template editor too.
 - A project is self-contained: an image or pattern tile is read once, when it is added,
   and the project holds it from then on. Nothing a project (or a paste) names is read from
   disk, so a shared project can't make the app open a file of the computer it opens on, or
@@ -822,8 +823,9 @@ shapes are there too.
 ### Reference
 
 A drawing to draw the template over: **Choose...** in the **Reference** section of the
-Template properties panel takes a DXF, DWG, SVG, PNG, JPEG or PDF file (a PDF's first page, on white paper as a viewer shows it; a DXF's lines in black on white paper too; a DWG, when a converter is installed, converted to a DXF first, see [DWG files](#dwg-files)), shown at
-its true size (a PNG or a JPEG from its resolution, 96 DPI when it says none; a
+Template properties panel takes a DXF, DWG, SVG, PNG, JPEG, TIFF or PDF file (a TIFF's first image; a PDF's first page, on white paper as a viewer shows it; a DXF's lines in black on white paper too; a DWG, when a converter is installed, converted to a DXF first, see [DWG files](#dwg-files)), shown at
+its true size (a PNG, a JPEG or a TIFF from its resolution, 96 DPI when it says none, as a TIFF
+giving one without a unit or a BigTIFF does; a TIFF turned upright as its orientation says; a
 JPEG's from its JFIF header, else its EXIF, or its EXIF's when the JFIF header's is the
 same rounded to whole numbers, and turned upright as its EXIF says), centered
 on the template. A file that doesn't say its real size (an image without a resolution, an
@@ -904,7 +906,7 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
     circular arrow after its size in the Reference section puts it back at the size its
     file gives. Enter with nothing typed takes the length measured as it is: the scale
     stays, and setting it ends. Esc or Select stops at any time.
-- **Detect shapes** (a PNG or JPEG reference, or a PDF whose first page draws an image,
+- **Detect shapes** (a PNG, JPEG or TIFF reference, or a PDF whose first page draws an image,
   such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
   side; a PDF of paths is read as a drawing, below) finds the panel's
   trim line and holes on the image and adds them as shapes, at the reference's place and
@@ -926,7 +928,7 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   on light or light on dark) and a line drawing (shapes then along the lines' middle).
   Transparent parts are background, whatever color is under them: laid over white when
   what is opaque is mostly dark, over black otherwise. An image larger than 4096 pixels
-  on a side is reduced to that first, as a JPEG reference is when imported (a pixel is
+  on a side is reduced to that first, as a JPEG or TIFF reference is when imported (a pixel is
   still finer than the sizes' 0.1 mm), so that a large scan takes a moment. Detection
   runs in the background, with a progress window as an export has (what it is doing:
   reading the image, finding the regions, fitting the shapes; the time taken; and
@@ -1109,7 +1111,7 @@ chosen in Preferences, so the question isn't asked again. It is asked for a DWG 
 before too, so that it can be imported again with the other converter (the one used
 before gives its DXF back at once). The
 file dialogs of **Choose...** (Reference) and **Import shapes...** offer DWG files ("DXF,
-DWG, SVG, PNG, JPEG, PDF") only when one is found, looked for each time a dialog opens,
+DWG, SVG, PNG, JPEG, TIFF, PDF") only when one is found, looked for each time a dialog opens,
 so one installed while the app runs is found. The conversion runs in the background, with
 a progress window as an export has ("Converting R16.dwg", the time taken and Cancel); a
 converter still running after 2 minutes has hung, and is stopped. The DXF is kept in the

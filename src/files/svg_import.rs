@@ -549,7 +549,7 @@ fn gradient(
     let from_svg = |s: f32| -> Option<f32> {
         // `to_svg` is linear: its inverse from two points.
         let (a, b) = (to_svg(0.0), to_svg(1.0));
-        ((b - a).abs() > 1e-9).then(|| (s - a) / (b - a))
+        ((b - a).abs() > 1e-9).then_some((s - a) / (b - a))
     };
     // The SVG's stops that fall on ours, and our ends.
     let mut stops: Vec<Stop> = svg

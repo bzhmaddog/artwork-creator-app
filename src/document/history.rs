@@ -20,7 +20,10 @@ pub struct History {
     /// The document as of the last recorded step.
     current: Document,
     current_key: String,
-    /// `current_key` when the project was last opened or saved.
+    /// The key of the document as last reported, an edit not finished included (a value
+    /// still being typed): what tells whether it is modified.
+    latest_key: String,
+    /// `latest_key` when the project was last opened or saved.
     saved_key: String,
 }
 
@@ -69,6 +72,7 @@ impl History {
             redo: Vec::new(),
             current: snapshot(doc),
             current_key: k.clone(),
+            latest_key: k.clone(),
             saved_key: k,
         }
     }
@@ -78,13 +82,12 @@ impl History {
         *self = Self::new(doc);
     }
 
-    /// Records `doc` as a new step if it changed and the edit is `finished`.
+    /// Records `doc` as a new step if it changed and the edit is `finished`; until then,
+    /// it only counts as modified.
     pub fn update(&mut self, doc: &Document, finished: bool) {
-        if !finished {
-            return;
-        }
         let k = key(doc);
-        if k == self.current_key {
+        self.latest_key.clone_from(&k);
+        if !finished || k == self.current_key {
             return;
         }
         let prev = std::mem::replace(&mut self.current, snapshot(doc));
@@ -144,17 +147,18 @@ impl History {
             });
         }
         self.current_key = key(doc);
+        self.latest_key.clone_from(&self.current_key);
     }
 
     /// The current state is what was last saved.
     pub fn mark_saved(&mut self, doc: &Document) {
         self.update(doc, true);
-        self.saved_key = self.current_key.clone();
+        self.saved_key.clone_from(&self.latest_key);
     }
 
-    /// The document differs from the saved project.
+    /// The document differs from the saved project, an edit not finished included.
     pub fn is_modified(&self) -> bool {
-        self.current_key != self.saved_key
+        self.latest_key != self.saved_key
     }
 
     /// What the project file holds of the document as of the last step: equal for equal
@@ -249,6 +253,24 @@ mod tests {
         assert_eq!(x(&doc), 0.0);
         assert!(h.redo(&mut doc));
         assert_eq!(x(&doc), 3.0);
+    }
+
+    #[test]
+    fn unfinished_edit_counts_as_modified_without_being_a_step() {
+        let mut doc = doc_with_layer();
+        let mut h = History::new(&doc);
+        doc.layer_mut(1).unwrap().transform.center[0] = 3.0;
+        h.update(&doc, false);
+        assert!(h.is_modified() && !h.can_undo());
+        // Put back before it is finished: no change.
+        doc.layer_mut(1).unwrap().transform.center[0] = 0.0;
+        h.update(&doc, false);
+        assert!(!h.is_modified());
+        // Undone while unfinished: back to the saved state.
+        doc.layer_mut(1).unwrap().transform.center[0] = 3.0;
+        h.update(&doc, false);
+        assert!(h.undo(&mut doc));
+        assert!(!h.is_modified());
     }
 
     #[test]

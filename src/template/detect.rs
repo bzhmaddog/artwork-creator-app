@@ -1,4 +1,4 @@
-//! Finding a template's shapes on its reference image (a PNG or JPEG scan, photo or
+//! Finding a template's shapes on its reference image (a PNG, JPEG or TIFF scan, photo or
 //! drawing of the panel), for the template editor's **Detect shapes**: the reference
 //! layer's image and where it lies on the page, given to the `shapes-detect` crate, which
 //! finds the shapes (see its documentation for how), and its problems and progress in the
@@ -20,15 +20,18 @@ pub fn can_detect(layer: &Layer) -> bool {
     reads_as_image(layer) || crate::template::import::is_drawing(layer)
 }
 
-/// Whether shapes are detected on the reference `layer`'s image ([detect_layer]): a PNG
-/// or JPEG, or a PDF drawing an image (a scan; its page as rendered is read), loaded.
+/// Whether shapes are detected on the reference `layer`'s image ([detect_layer]): a PNG,
+/// JPEG or TIFF, or a PDF drawing an image (a scan; its page as rendered is read), loaded.
 pub fn reads_as_image(layer: &Layer) -> bool {
     let ext = layer
         .source
         .extension()
         .map(|x| x.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    let image = IMAGE_EXTENSIONS.contains(&ext.as_str()) || (ext == "pdf" && layer.pdf_image);
+    // A TIFF is made a PNG when loaded: the crate, which doesn't read TIFFs, is given that.
+    let image = IMAGE_EXTENSIONS.contains(&ext.as_str())
+        || matches!(ext.as_str(), "tif" | "tiff")
+        || (ext == "pdf" && layer.pdf_image);
     image && !layer.broken && layer.data.is_some()
 }
 
@@ -296,8 +299,27 @@ mod tests {
     }
 
     #[test]
-    fn png_jpeg_and_pdf_references_are_read_and_svg_dxf_as_drawings() {
+    fn shapes_are_found_on_a_tiff_reference() {
+        let dir = std::env::temp_dir().join(format!("artwork-detect-tiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plate.tif");
+        image::load_from_memory(&sample_plate_png())
+            .unwrap()
+            .save_with_format(&path, image::ImageFormat::Tiff)
+            .unwrap();
+        let mut layer = crate::template::reference::layer(1, &path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        layer.transform.scale = [0.25; 2];
+        let shapes = detect_layer(&layer).unwrap();
+        assert!(close(shapes.outline.unwrap().size()[0], 125.0, 0.5));
+        assert_eq!(shapes.groups.len(), 3);
+    }
+
+    #[test]
+    fn png_jpeg_tiff_and_pdf_references_are_read_and_svg_dxf_as_drawings() {
         let png = || sample_plate_png();
+        assert!(can_detect(&reference("a.tif", png(), [600, 400], 0.25)));
+        assert!(can_detect(&reference("a.TIFF", png(), [600, 400], 0.25)));
         assert!(can_detect(&reference("a.PNG", png(), [600, 400], 0.25)));
         assert!(can_detect(&reference("a.jpeg", png(), [600, 400], 0.25)));
         // A DXF's paths, as an SVG's.
