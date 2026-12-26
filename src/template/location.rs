@@ -476,8 +476,9 @@ mod tests {
         let length = data.len();
         assert!(remove(&mut data));
         assert_eq!(data.len(), length);
-        for gone in [&latitude(true)[..], b"GPS", b"48,51", b"Paris", b"+48.85"] {
-            assert!(!has(&data, gone), "{gone:?}");
+        let gone = [&latitude(true)[..], b"GPS", b"48,51", b"Paris", b"+48.85"];
+        for (i, gone) in gone.into_iter().enumerate() {
+            assert!(!has(&data, gone), "number {i} is still there");
         }
         assert!(has(&data, b"Panel"), "its title stays");
         let pixels = |d: &[u8]| image::load_from_memory(d).unwrap().into_rgb8();
