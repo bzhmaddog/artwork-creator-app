@@ -2916,6 +2916,22 @@ fn zoom_keeps_anchor_fixed() {
 }
 
 #[test]
+fn show_box_shows_what_is_too_large_for_the_farthest_zoom() {
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+    let mut state = CanvasState {
+        rect,
+        ..Default::default()
+    };
+    // A phone's photo at a guessed resolution, above a bar.
+    let (lo, hi) = ([0.0, 0.0], [1067.0, 800.0]);
+    state.show_box(lo, hi, 210.0);
+    let cam = state.camera;
+    assert!(cam.zoom < MIN_ZOOM && cam.floor == cam.zoom);
+    assert!(rect.contains(cam.to_screen(rect, lo)));
+    assert!(cam.to_screen(rect, hi).y <= 590.0 && cam.to_screen(rect, hi).x <= 1000.0);
+}
+
+#[test]
 fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
     let mut cam = Camera {
@@ -4335,4 +4351,113 @@ fn clicks_pick_without_moving_and_marks_straighten() {
         shape::segment_axis(s, k),
         Some((shape::Axis::Vertical, true))
     );
+}
+
+#[test]
+fn the_corners_of_the_panel_are_dragged_and_nothing_else_is() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    let square = [[20.0, 20.0], [80.0, 20.0], [80.0, 60.0], [20.0, 60.0]];
+    c.state.corners = Some(Corners::new(square));
+    let at = |c: &Canvas| c.state.corners.as_ref().unwrap().at;
+    let screen = |c: &Canvas, p: P2| c.state.camera.to_screen(c.state.rect, p);
+    let drag = |c: &mut Canvas, doc: &mut Document, from: Pos2, by: Vec2| {
+        c.frame(doc, vec![Event::PointerMoved(from)]);
+        c.frame(doc, vec![Canvas::button(from, true)]);
+        for k in [0.5, 1.0] {
+            c.frame(doc, vec![Event::PointerMoved(from + by * k)]);
+        }
+        c.frame(doc, vec![Canvas::button(from + by, false)]);
+        c.frame(doc, Vec::new());
+    };
+    let layers = |doc: &Document| serde_json::to_string(doc).unwrap();
+    let before = layers(&doc);
+    // Grabbed a little beside its middle: it moves by as much as the pointer.
+    let from = screen(&c, square[1]) + vec2(4.0, -3.0);
+    drag(&mut c, &mut doc, from, vec2(30.0, 20.0));
+    let moved = screen(&c, at(&c)[1]) - screen(&c, square[1]);
+    assert!((moved - vec2(30.0, 20.0)).length() < 0.1, "{moved:?}");
+    assert_eq!(
+        [at(&c)[0], at(&c)[2], at(&c)[3]],
+        [square[0], square[2], square[3]]
+    );
+    assert!(c.state.corners.as_ref().unwrap().moved);
+    // Dropped on a hole: at its center; beside it, where it is dropped.
+    c.state.corners.as_mut().unwrap().holes = vec![([60.0, 50.0], 6.0), ([20.0, 60.0], 2.0)];
+    let zoom = c.state.camera.zoom;
+    let (from, to) = (screen(&c, at(&c)[2]), screen(&c, [63.0, 48.0]));
+    drag(&mut c, &mut doc, from, to - from);
+    assert_eq!(at(&c)[2], [60.0, 50.0]);
+    let away = vec2(12.0 * zoom, 0.0);
+    let from = screen(&c, at(&c)[2]);
+    drag(&mut c, &mut doc, from, away);
+    assert!((at(&c)[2][0] - 72.0).abs() < 0.1, "{:?}", at(&c)[2]);
+    // Away from the corners, or while they are hidden: nothing moves.
+    let kept = at(&c);
+    let middle = screen(&c, [50.0, 40.0]);
+    drag(&mut c, &mut doc, middle, vec2(30.0, 20.0));
+    c.state.corners.as_mut().unwrap().shown = false;
+    let from = screen(&c, square[0]);
+    drag(&mut c, &mut doc, from, vec2(30.0, 20.0));
+    assert_eq!(at(&c), kept);
+    assert_eq!(layers(&doc), before);
+    assert_eq!(c.selected, None);
+}
+
+#[test]
+fn the_corners_stay_while_the_sides_between_them_are_measured() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    let square = [[20.0, 20.0], [80.0, 20.0], [80.0, 60.0], [20.0, 60.0]];
+    c.state.corners = Some(Corners::new(square));
+    let named = |c: &Canvas| c.texts.iter().any(|(t, _)| t == "Real width");
+    c.frame(&mut doc, Vec::new());
+    assert!(!named(&c));
+    c.state.corners.as_mut().unwrap().measured = true;
+    c.frame(&mut doc, Vec::new());
+    assert!(named(&c));
+    let from = c.state.camera.to_screen(c.state.rect, square[0]);
+    let to = from + vec2(30.0, 20.0);
+    c.frame(&mut doc, vec![Event::PointerMoved(from)]);
+    c.frame(&mut doc, vec![Canvas::button(from, true)]);
+    c.frame(&mut doc, vec![Event::PointerMoved(to)]);
+    c.frame(&mut doc, vec![Canvas::button(to, false)]);
+    assert_eq!(c.state.corners.as_ref().unwrap().at, square);
+}
+
+#[test]
+fn only_the_divider_moves_while_the_reference_is_compared_straightened() {
+    let mut doc = crate::template::edit::new_document(Default::default());
+    crate::template::edit::add_element(&mut doc, crate::template::ElementKind::Outline);
+    let mut c = Canvas::new(&mut doc);
+    c.selected = None;
+    c.state.before_after = Some(BeforeAfter {
+        after: Some(Layer::new(9, "turned".into(), "turned.png".into())),
+        split: 100.0,
+        label: "Straightened",
+    });
+    c.frame(&mut doc, Vec::new());
+    assert!(c.texts.iter().any(|(t, _)| t == "Straightened"));
+    let before = serde_json::to_string(&doc).unwrap();
+    let screen = |c: &Canvas, p: P2| c.state.camera.to_screen(c.state.rect, p);
+    let split = |c: &Canvas| c.state.before_after.as_ref().unwrap().split;
+    // Over the page's middle, then on the divider.
+    let middle = doc.page_mm().map(|v| v / 2.0);
+    for (from, expected) in [(middle, 100.0), ([100.0, 40.0], 60.0)] {
+        let (from, by) = (
+            screen(&c, from),
+            screen(&c, [60.0, 0.0]) - screen(&c, [100.0, 0.0]),
+        );
+        c.frame(&mut doc, vec![Event::PointerMoved(from)]);
+        c.frame(&mut doc, vec![Canvas::button(from, true)]);
+        c.frame(&mut doc, vec![Event::PointerMoved(from + by * 0.5)]);
+        c.frame(&mut doc, vec![Event::PointerMoved(from + by)]);
+        c.frame(&mut doc, vec![Canvas::button(from + by, false)]);
+        c.frame(&mut doc, Vec::new());
+        assert!((split(&c) - expected).abs() < 0.5, "{}", split(&c));
+    }
+    assert_eq!(c.selected, None);
+    assert_eq!(serde_json::to_string(&doc).unwrap(), before);
 }

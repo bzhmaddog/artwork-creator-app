@@ -164,6 +164,9 @@ impl ArtworkApp {
             || self.plugin_manager.is_some()
             || self.shortcuts_editor.is_some()
             || self.browser.is_open()
+            // Their bars and the canvas are used meanwhile.
+            || self.tilt_asked()
+            || self.perspective_open()
             || (ctx.memory(|m| m.top_modal_layer()).is_some() && !self.detecting())
     }
 

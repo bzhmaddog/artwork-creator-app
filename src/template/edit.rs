@@ -321,7 +321,13 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         let mut l = match template::normal_path(&r.file) {
             Some(rel) => {
                 let path = entry.folder.join(rel);
-                crate::template::reference::layer(id, &path).unwrap_or_else(|_| broken(path))
+                crate::template::reference::layer(id, &path)
+                    .ok()
+                    .and_then(|l| match r.perspective {
+                        Some(p) => crate::template::perspective::rebuilt(&l, p),
+                        None => Some(l),
+                    })
+                    .unwrap_or_else(|| broken(path))
             }
             None => broken(PathBuf::from(&r.file)),
         };
@@ -332,6 +338,7 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         l.transform.scale = [r.size[0] / w, r.size[1] / h];
         l.transform.center = r.center;
         l.transform.rotation_deg = r.rotation;
+        (l.transform.flip_x, l.transform.flip_y) = (r.flip_x, r.flip_y);
         l.opacity = r.opacity;
         l.visible = r.visible;
         doc.layers.insert(0, Node::Layer(Box::new(l)));
@@ -860,6 +867,7 @@ pub fn set_reference(doc: &mut Document, mut layer: Layer) -> u64 {
 }
 
 /// Copies the reference's file into the template's folder, as `reference.<extension>`,
+/// without where a photo was taken (see [template::location]),
 /// and says where it lies: from `corner`, the top-left corner of the saved shapes, which
 /// is the frame's when the template opens again (`doc` is in the frame it is edited in,
 /// which may be larger). A reference whose file couldn't be read stays as it was
@@ -887,9 +895,14 @@ fn save_reference(
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    if !same(&l.source, &to) {
-        std::fs::copy(&l.source, &to)
-            .map_err(|e| tr!("CANNOT_WRITE_FILE", path = to.display(), e = e))?;
+    // Without where a photo was taken: templates are shared. The file chosen keeps it.
+    let cannot = |path: &Path, e| tr!("CANNOT_WRITE_FILE", path = path.display(), e = e);
+    let mut data = std::fs::read(&l.source).map_err(|e| cannot(&to, e))?;
+    if template::location::remove(&mut data) || !same(&l.source, &to) {
+        // It may be the only copy of the photo: a failed save leaves it as it was.
+        crate::files::project::write_safely(&to, |tmp| {
+            std::fs::write(tmp, &data).map_err(|e| e.to_string())
+        })?;
     }
     let [x, y] = l.transform.center;
     Ok(Some(template::ReferenceConfig {
@@ -897,6 +910,9 @@ fn save_reference(
         center: [x - corner[0], y - corner[1]],
         size: l.size_mm(),
         rotation: l.transform.rotation_deg,
+        perspective: l.perspective,
+        flip_x: l.transform.flip_x,
+        flip_y: l.transform.flip_y,
         opacity: l.opacity,
         visible: l.visible,
     }))
@@ -1634,6 +1650,20 @@ pub fn center_reference_at(doc: &mut Document, c: P2) -> bool {
     let at = &mut layer.transform.center;
     *at = [at[0] + d[0], at[1] + d[1]];
     true
+}
+
+/// Turns the reference back by `tilt` degrees (clockwise: see [template::tilt::panel_tilt])
+/// about its middle. Whether it turned.
+pub fn straighten_reference(doc: &mut Document, tilt: f32) -> bool {
+    let Some(layer) = reference_mut(doc) else {
+        return false;
+    };
+    // To a hundredth of a degree: 0.05 mm across 300 mm.
+    let to = ((layer.transform.rotation_deg - tilt) * 100.0).round() / 100.0;
+    let to = crate::document::variables::wrap_degrees(to);
+    let turned = to != layer.transform.rotation_deg;
+    layer.transform.rotation_deg = to;
+    turned
 }
 
 /// Moves the reference and every shape together so that the middle of the trim line
@@ -2430,6 +2460,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_photo_is_saved_without_where_it_was_taken() {
+        let dir = std::env::temp_dir().join(format!("artwork-edit-located-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("photo.jpg");
+        let photo = crate::template::location::located_jpeg();
+        std::fs::write(&file, &photo).unwrap();
+        let source = crate::template::tests::fixture();
+        let mut doc = open(&source, source.config.clone()).unwrap();
+        let layer = crate::template::reference::layer(doc.alloc_id(), &file).unwrap();
+        let (size_px, size) = (layer.size_px, layer.size_mm());
+        // Upright, at its resolution, as its EXIF says.
+        assert_eq!(size_px, [40, 60]);
+        set_reference(&mut doc, layer);
+        let folder = dir.join("template");
+        let saved = save(&doc, &folder).unwrap().config;
+        let copy = folder.join("reference.jpg");
+        let clean = std::fs::read(&copy).unwrap();
+        assert!(clean != photo && !crate::template::location::remove(&mut clean.clone()));
+        assert!(std::fs::read(&file).unwrap() == photo, "the file chosen");
+        let l = crate::template::reference::layer(1, &copy).unwrap();
+        assert_eq!((l.size_px, l.size_mm()), (size_px, size));
+        // One saved by an older app: cleaned when saved again, from its own copy.
+        std::fs::write(&copy, &photo).unwrap();
+        use_saved_reference(&mut doc, &folder, &saved);
+        save(&doc, &folder).unwrap();
+        let again = std::fs::read(&copy).unwrap();
+        let left = folder.join("reference.jpg.tmp").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(again == clean && !left);
+    }
+
+    #[test]
     fn the_reference_is_saved_with_the_template_and_opens_where_it_was() {
         let source = crate::template::tests::fixture();
         let mut doc = open(&source, source.config.clone()).unwrap();
@@ -2454,6 +2516,7 @@ pub(crate) mod tests {
         let l = reference_mut(&mut doc).unwrap();
         l.transform.center[0] += 12.0;
         l.transform.rotation_deg = 30.0;
+        l.transform.flip_x = true;
         l.opacity = 0.5;
         let before = (l.transform.center, l.size_mm());
 
@@ -2462,6 +2525,10 @@ pub(crate) mod tests {
         assert_eq!(r.file, "reference.svg");
         assert!(folder.join("reference.svg").is_file());
         assert_eq!((r.rotation, r.opacity, r.visible), (30.0, 0.5, true));
+        assert!(r.flip_x && !r.flip_y);
+        // Written only when it is mirrored.
+        let json = std::fs::read_to_string(folder.join("template.json")).unwrap();
+        assert!(json.contains("flip_x") && !json.contains("flip_y"));
         // Read from the template's copy from now on, not from the file chosen.
         let mut kept = doc.clone();
         use_saved_reference(&mut kept, &folder, &saved);
@@ -2483,6 +2550,7 @@ pub(crate) mod tests {
         );
         assert!(close(l.size_mm(), before.1));
         assert_eq!(l.opacity, 0.5);
+        assert!(l.transform.flip_x && !l.transform.flip_y);
 
         // Shapes moved within the frame (a new template's frame is larger than its
         // shapes): the reference stays where it is on them once opened again.

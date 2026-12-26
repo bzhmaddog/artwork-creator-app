@@ -265,6 +265,12 @@ pub struct LayersOutput {
     /// Center the panel was clicked in the Reference section: move the reference so the
     /// panel on it is in the middle of the page.
     pub center_panel: bool,
+    /// Straighten was clicked in the Reference section: turn the reference so that the
+    /// panel on it is upright.
+    pub straighten_reference: bool,
+    /// Fix perspective was clicked in the Reference section: correct a photo taken at an
+    /// angle by its panel's corners.
+    pub fix_perspective: bool,
     /// The height the layer list and its toolbar would take without a limit.
     pub natural_height: f32,
     /// A row was clicked in the list, selecting it: the template editor brings its

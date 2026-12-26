@@ -1,13 +1,17 @@
 //! The Reference section of the template editor's Template properties panel: the
-//! template's reference, its file, place, size, turn and opacity, and what acts on it.
+//! template's reference, whether it shows, its place, size, turn and opacity, and what acts on it.
 //! The reference isn't picked on the canvas: it is set here only.
 
 use super::*;
 
-/// The Reference section: the reference's file (eye, name), opacity, position (then
+/// The rotation field's width: room for "-180.0", the longest angle.
+const ROTATION_WIDTH: f32 = 56.0;
+
+/// The Reference section: a switch showing or hiding it at the right of its header, its file when missing, opacity, position (then
 /// buttons lining it up with the page's edges and middle, and one centering the panel
 /// found on it),
-/// size (its aspect kept) and rotation, laid out in `grid`, then Choose / Remove; a note
+/// size (its aspect kept) and rotation (then a button straightening it), then a row of buttons
+/// mirroring it and one fixing its perspective, laid out in `grid`, then Choose / Remove; a note
 /// with a Choose button when there is none. Set scale is in the canvas' tool bar, Detect
 /// shapes and Import shapes in the Elements panel's toolbar.
 pub fn reference_section(
@@ -21,11 +25,21 @@ pub fn reference_section(
         tr!("CHOOSE_TEMPLATE_REFERENCE_HINT"),
         Command::ChooseReference,
     );
+    let mut shown = crate::template::edit::reference(doc).map(|l| l.visible);
+    let mut switched = false;
     section(
         ui,
         "template_reference",
         RichText::new(tr!("TEMPLATE_REFERENCE_TITLE")).strong(),
-        |_| false,
+        |ui| {
+            if let Some(shown) = &mut shown {
+                let hint = tr!("TEMPLATE_REFERENCE_SHOWN_HINT");
+                switched = crate::ui::switch::switch(ui, shown, hint)
+                    .on_hover_text(hint)
+                    .changed();
+            }
+            false
+        },
         |ui| {
             let id = crate::template::edit::reference(doc).map(|l| l.id);
             let page = doc.page_mm();
@@ -46,32 +60,13 @@ pub fn reference_section(
                 );
                 return;
             };
+            // Why nothing shows, whatever the switch says.
+            if layer.broken {
+                let path = layer.source.display().to_string();
+                let text = tr!("LAYER_FILE_MISSING", path = path);
+                crate::ui::callout::callout(ui, crate::ui::callout::Tone::Error, &text);
+            }
             grid.show(ui, |ui| {
-                ui.label(tr!("TEMPLATE_REFERENCE_FILE"));
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    out.changed |= eye_toggle(ui, &mut layer.visible, false)
-                        .on_hover_text(tr!("TEMPLATE_REFERENCE_SHOWN_HINT"))
-                        .changed();
-                    let path = layer.source.display().to_string();
-                    let name = layer
-                        .source
-                        .file_name()
-                        .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-                    let text = if layer.broken {
-                        RichText::new(name).color(ui.visuals().error_fg_color)
-                    } else {
-                        RichText::new(name)
-                    };
-                    let tip = if layer.broken {
-                        tr!("LAYER_FILE_MISSING", path = path)
-                    } else {
-                        path
-                    };
-                    ui.add(egui::Label::new(text).truncate()).on_hover_text(tip);
-                });
-                ui.end_row();
-
                 ui.label(tr!("OPACITY"));
                 out.changed |=
                     crate::ui::slider::add(ui, &mut layer.opacity, 0.0..=1.0, Some(2)).changed();
@@ -150,11 +145,21 @@ pub fn reference_section(
                         })
                     });
                     unit(ui, "mm");
-                    // Back to the size the file gives (after Set scale, or a size typed).
-                    if let Some(file) = true_size(&file_sizes(ui, &layer.source), layer.size_mm()) {
+                    // Back to the size the file gives (after Set scale, or a size typed), or to the
+                    // one its perspective was fixed with.
+                    let corrected = layer.perspective.is_some();
+                    let file = match layer.perspective {
+                        Some(_) => crate::template::perspective::true_size_mm(layer),
+                        None => true_size(&file_sizes(ui, &layer.source), layer.size_mm()),
+                    };
+                    if let Some(file) = file {
                         let [w, h] = layer.size_mm();
                         let differs = (w - file[0]).abs() > 0.005 || (h - file[1]).abs() > 0.005;
-                        let tip = if differs {
+                        let tip = if differs && corrected {
+                            tr!("TEMPLATE_REFERENCE_RESET_CORRECTED_SIZE_HINT").to_owned()
+                        } else if corrected {
+                            tr!("TEMPLATE_REFERENCE_SIZE_IS_CORRECTED").to_owned()
+                        } else if differs {
                             tr!(
                                 "TEMPLATE_REFERENCE_RESET_SIZE_HINT",
                                 w = format!("{:.1}", file[0]),
@@ -193,8 +198,10 @@ pub fn reference_section(
                             variables_ui::kind_icon(ui, crate::document::variables::Kind::Angle);
                         },
                         |ui| {
-                            let mut r =
-                                ui.add(DragValue::new(&mut *rot).fixed_decimals(1).speed(0.5));
+                            // As wide whatever the angle: what follows stays in place.
+                            let size = egui::vec2(ROTATION_WIDTH, ui.spacing().interact_size.y);
+                            let field = DragValue::new(&mut *rot).fixed_decimals(1).speed(0.5);
+                            let mut r = ui.add_sized(size, field);
                             crate::ui::slider::angle_wheel(&mut r, rot, variables::wrap_degrees);
                             r
                         },
@@ -208,6 +215,37 @@ pub fn reference_section(
                     out.changed |=
                         crate::ui::dial::angle_dial(ui, rot, crate::ui::dial::Turn::FromTop, 0.0)
                             .changed();
+                    // By the panel found on it, as Center the panel.
+                    let can = !layer.broken && !state.shapes_busy;
+                    let hint = tr!("STRAIGHTEN_REFERENCE_HINT");
+                    out.straighten_reference |=
+                        field_icon(ui, Tool::Straighten, can, hint).clicked() && can;
+                });
+                ui.end_row();
+
+                ui.label(tr!("TEMPLATE_REFERENCE_FLIP"));
+                ui.horizontal(|ui| {
+                    for (tool, horizontally, hint) in [
+                        (Tool::FlipH, true, tr!("FLIP_REFERENCE_HORIZONTALLY_HINT")),
+                        (Tool::FlipV, false, tr!("FLIP_REFERENCE_VERTICALLY_HINT")),
+                    ] {
+                        if tool_button(ui, tool, !layer.broken, hint) {
+                            mirror_reference(layer, horizontally);
+                            out.changed = true;
+                        }
+                    }
+                });
+                ui.end_row();
+
+                ui.label(tr!("TEMPLATE_REFERENCE_PERSPECTIVE"));
+                ui.horizontal(|ui| {
+                    // Hidden, the marks would be placed on nothing.
+                    let can = !layer.broken
+                        && layer.visible
+                        && !state.shapes_busy
+                        && crate::template::detect::reads_as_image(layer);
+                    let hint = tr!("FIX_PERSPECTIVE_HINT");
+                    out.fix_perspective |= tool_button(ui, Tool::Perspective, can, hint);
                 });
                 ui.end_row();
             });
@@ -236,7 +274,28 @@ pub fn reference_section(
             }
         },
     );
+    if switched
+        && let Some(shown) = shown
+        && let Some(layer) = crate::template::edit::reference_mut(doc)
+    {
+        layer.visible = shown;
+        out.changed = true;
+    }
     out
+}
+
+/// Mirrors the reference `layer` in place, left to right (`horizontally`) or top to bottom,
+/// as it shows on the page: its turn goes the other way, so that one straightened stays
+/// straight.
+fn mirror_reference(layer: &mut Layer, horizontally: bool) {
+    let t = &mut layer.transform;
+    // Not -0 for a reference not turned.
+    t.rotation_deg = 0.0 - t.rotation_deg;
+    if horizontally {
+        t.flip_x ^= true;
+    } else {
+        t.flip_y ^= true;
+    }
 }
 
 /// Moves the reference so that its box, as drawn, lines up with the page of `page` mm as
@@ -307,6 +366,62 @@ mod tests {
         // Any other file: its one size.
         assert_eq!(true_size(&[[10.0, 5.0]], [400.0, 200.0]), Some([10.0, 5.0]));
         assert_eq!(true_size(&[], [400.0, 200.0]), None);
+    }
+
+    #[test]
+    fn a_reference_is_mirrored_as_it_shows_on_the_page() {
+        let mut layer = Layer::new(1, "ref".into(), "ref.png".into());
+        layer.size_px = [200, 100];
+        layer.transform.scale = [0.5, 0.25];
+        layer.transform.center = [60.0, 70.0];
+        layer.transform.rotation_deg = 20.0;
+        let points = [[0.0, 0.0], [30.0, 10.0], [200.0, 100.0]];
+        let shown = |l: &Layer| points.map(|p| l.affine().apply(p));
+        for (horizontally, axis, middle) in [(true, 0, 60.0), (false, 1, 70.0)] {
+            let before = layer.transform;
+            let mut expected = shown(&layer);
+            expected
+                .iter_mut()
+                .for_each(|p| p[axis] = 2.0 * middle - p[axis]);
+            mirror_reference(&mut layer, horizontally);
+            for (p, q) in shown(&layer).iter().zip(expected) {
+                assert!((p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3);
+            }
+            // Twice: as it was.
+            let mut twice = layer.clone();
+            mirror_reference(&mut twice, horizontally);
+            assert_eq!(twice.transform, before);
+        }
+    }
+
+    #[test]
+    fn a_photo_of_a_panels_back_mirrored_gives_its_front() {
+        let mut back = crate::template::perspective::panel_photo();
+        back.transform.center = [300.0, 200.0];
+        let mut front = back.clone();
+        mirror_reference(&mut front, true);
+        let holes = |l: &Layer| {
+            let found = crate::template::detect::detect_layer(l).unwrap();
+            assert!(found.outline.is_some(), "the trim line");
+            let choices = found
+                .choices
+                .iter()
+                .map(|c| c.options[c.default_pick()].center());
+            let mut all: Vec<_> = (found.groups.iter().flatten().map(|p| p.center()))
+                .chain(choices)
+                .collect();
+            all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            all
+        };
+        let (back, front) = (holes(&back), holes(&front));
+        assert_eq!((back.len(), front.len()), (31, 31));
+        // Each hole on the other side of the photo's middle, as high as it was.
+        for p in &back {
+            let q = [600.0 - p[0], p[1]];
+            let found =
+                (front.iter()).any(|f| (f[0] - q[0]).abs() < 0.3 && (f[1] - q[1]).abs() < 0.3);
+            assert!(found, "{q:?} not in {front:?}");
+        }
     }
 
     #[test]

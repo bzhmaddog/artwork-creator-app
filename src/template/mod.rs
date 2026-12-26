@@ -18,9 +18,12 @@ pub mod dwg;
 pub mod edit;
 pub mod geom;
 pub mod import;
+pub mod location;
+pub mod perspective;
 pub mod reference;
 pub mod repository;
 pub mod svg;
+pub mod tilt;
 pub mod upload;
 
 use std::path::{Path, PathBuf};
@@ -258,6 +261,14 @@ pub struct ReferenceConfig {
     pub size: P2,
     #[serde(default)]
     pub rotation: f32,
+    /// Corrects its photo, taken at an angle: `size` is then the corrected image's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<perspective::Perspective>,
+    /// Its image mirrored left to right, top to bottom, before it is turned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_x: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_y: bool,
     #[serde(default = "full")]
     pub opacity: f32,
     #[serde(default = "shown")]

@@ -1406,6 +1406,14 @@ mod tests {
             (c[0] - want[0]).abs() < 0.02 && (c[1] - want[1]).abs() < 0.02,
             "{c:?}"
         );
+        // Mirrored: on the other side of the frame's middle.
+        layer.transform.flip_x = true;
+        let c = plate_at(&layer, 1.0);
+        assert!(
+            (c[0] - (20.0 + 11.8826)).abs() < 0.02 && (c[1] - want[1]).abs() < 0.02,
+            "{c:?}"
+        );
+        layer.transform.flip_x = false;
         // Scaled twice as large by the user: still where the reference shows it.
         layer.transform.scale = layer.transform.scale.map(|s| s * 2.0);
         let c = plate_at(&layer, 2.0);

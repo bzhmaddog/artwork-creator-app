@@ -727,10 +727,17 @@ pub struct Layer {
     /// shape at the top of the list; holes are groups, see `Group::element`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element: Option<crate::template::ElementTag>,
+    /// A template's reference whose photo, taken at an angle, is corrected (see
+    /// `template::perspective`): `data` is then the corrected image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<crate::template::perspective::Perspective>,
 
     /// The image file's original bytes, saved into project archives as they are.
     #[serde(skip)]
     pub data: Option<Arc<Vec<u8>>>,
+    /// The photo `perspective` corrects, as loaded.
+    #[serde(skip)]
+    pub photo: Option<Arc<Vec<u8>>>,
     /// Full-resolution pixels, premultiplied, used for export.
     #[serde(skip)]
     pub pixmap: Option<Arc<tiny_skia::Pixmap>>,
@@ -814,7 +821,9 @@ impl Layer {
             shape: None,
             shape_state: ShapeState::default(),
             element: None,
+            perspective: None,
             data: None,
+            photo: None,
             pixmap: None,
             preview: None,
             texture: None,

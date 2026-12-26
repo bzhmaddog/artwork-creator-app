@@ -19,6 +19,7 @@ pub(crate) use repositories::title_bar;
 pub mod shortcuts;
 pub mod slider;
 pub mod suggest;
+pub mod switch;
 pub mod template;
 pub mod template_manager;
 pub mod text_links;

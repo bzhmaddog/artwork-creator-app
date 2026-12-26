@@ -279,6 +279,8 @@ pub(super) struct Painting<'a> {
     /// The template's reference, when one is edited: a drawing is drawn at the zoom.
     reference: Option<u64>,
     reference_tiles: &'a mut super::reference_tiles::ReferenceTiles,
+    /// The reference corrected, shown in its place right of here on screen (see [BeforeAfter]).
+    corrected: Option<(f32, &'a Layer)>,
 }
 
 /// Cache key of the offscreen render of the layers up to the last one in a blend mode.
@@ -342,6 +344,11 @@ impl Painting<'_> {
             Node::Layer(l) if l.visible && self.shapes_as_lines && l.shape.is_some() => {
                 paint_shape_lines(&self.painter, self.cam, self.rect, l, l.opacity * opacity);
             }
+            Node::Layer(l)
+                if l.visible && self.reference == Some(l.id) && self.corrected.is_some() =>
+            {
+                self.compared(l, l.opacity * opacity);
+            }
             Node::Layer(l) if l.visible => match l.shown_texture() {
                 Some(tex)
                     if self.reference == Some(l.id)
@@ -381,6 +388,21 @@ impl Painting<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Draws the reference `l` left of the divider, and it corrected right of it.
+    fn compared(&self, l: &Layer, opacity: f32) {
+        let Some((x, corrected)) = self.corrected else {
+            return;
+        };
+        let (mut left, mut right) = (self.rect, self.rect);
+        (left.max.x, right.min.x) = (x, x);
+        for (side, l) in [(left, l), (right, corrected)] {
+            if let Some(tex) = l.shown_texture() {
+                let painter = self.painter.with_clip_rect(side);
+                paint_layer(&painter, self.cam, self.rect, l, tex.id(), opacity);
+            }
         }
     }
 
@@ -793,6 +815,7 @@ pub(super) fn paint(
         used: HashMap::new(),
         reference: crate::template::edit::reference(doc).map(|l| l.id),
         reference_tiles: &mut state.reference_tiles,
+        corrected: (state.before_after.as_ref()).and_then(|b| b.shown(cam, rect)),
     };
     painting.top(&doc.layers);
     // In the template editor, the centers of the elements' closed shapes, crossed as a

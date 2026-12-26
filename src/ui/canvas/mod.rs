@@ -3,6 +3,8 @@
 pub mod points;
 pub mod text;
 
+mod before_after;
+mod corners;
 mod drag;
 mod draw;
 mod handles;
@@ -47,6 +49,8 @@ use crate::render::{Cuts, PlacedElement};
 use crate::template::ElementKind;
 pub use crate::ui::canvas::points::{Drawing, PointEdit};
 use crate::ui::layers;
+pub use before_after::BeforeAfter;
+pub use corners::Corners;
 pub use measure::{Mark, Measure, MeasureKind, length_field, parse_length, shape_label_rect};
 
 /// Screen points per mm when the page is shown at real size on a 96 DPI screen.
@@ -402,6 +406,12 @@ pub struct CanvasState {
     pub drawing: Option<Drawing>,
     /// The template reference's scale being set by a known length (see `measure`).
     pub measure: Option<Measure>,
+    /// The corners of the panel on the reference while its perspective is fixed: nothing
+    /// else is done on the canvas then. Set by the app.
+    pub corners: Option<Corners>,
+    /// The reference compared with it straightened or corrected, before that is answered:
+    /// nothing else is done on the canvas then. Set by the app.
+    pub before_after: Option<BeforeAfter>,
     /// What Scale measures: the sub-tool picked last.
     pub measure_kind: MeasureKind,
     /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
@@ -482,6 +492,8 @@ impl Default for CanvasState {
             points: None,
             drawing: None,
             measure: None,
+            corners: None,
+            before_after: None,
             measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
             group_previews: HashMap::new(),
@@ -630,6 +642,26 @@ impl CanvasState {
         }
     }
 
+    /// Shows the whole of the box from `lo` to `hi` (page mm), clear of the bottom `below`
+    /// screen points of the canvas; the view stays when it shows it already.
+    pub fn show_box(&mut self, lo: P2, hi: P2, below: f32) {
+        let mut room = self.rect;
+        room.max.y -= below.min(room.height() / 2.0);
+        let shown = |p| room.contains(self.camera.to_screen(self.rect, p));
+        if !room.is_positive() || shown(lo) && shown(hi) {
+            return;
+        }
+        let room = room.shrink(16.0);
+        let size = vec2(hi[0] - lo[0], hi[1] - lo[1]).max(vec2(1.0, 1.0));
+        let zoom = (room.width() / size.x).min(room.height() / size.y);
+        // Below the farthest zoom if needed, as [Self::reveal].
+        self.camera.zoom = zoom.min(MAX_ZOOM);
+        self.camera.floor = MIN_ZOOM.min(self.camera.zoom);
+        let middle = vec2(lo[0] + hi[0], lo[1] + hi[1]) / 2.0;
+        self.camera.pan = room.center() - self.rect.min - middle * self.camera.zoom;
+        self.fit_pending = false;
+    }
+
     /// Starts typing in a text layer on the canvas, all of its text selected.
     pub fn type_in(&mut self, layer: &Layer) {
         let n = layer.text.as_ref().map_or(0, |t| t.content.chars().count());
@@ -688,7 +720,11 @@ pub fn show(
     let f = drag::Frame::new(ui, doc, elements, state, rect);
     let cam = f.cam;
     let mut snapped = drag::Snapped::default();
-    if state.show_rulers && state.guide_drag.is_none() {
+    if state.show_rulers
+        && state.guide_drag.is_none()
+        && state.corners.is_none()
+        && state.before_after.is_none()
+    {
         changed |= ruler_input(ui, doc, state, full, rect);
     }
 
@@ -727,6 +763,10 @@ pub fn show(
     // Setting the reference's scale takes the left clicks, and Esc.
     let measuring =
         !space && measure::input(ui, doc, &mut state.measure, cam, rect, &response, hover);
+    // So do the corners of the panel, for its perspective.
+    let cornering = corners::input(ui, &mut state.corners, cam, rect, &response, hover, space)
+        || state.before_after.is_some();
+    let measuring = measuring || cornering;
     if measuring {
         state.typing = None;
         state.drawing = None;
@@ -786,10 +826,13 @@ pub fn show(
         drag::press_input(ui, doc, selected, state, &response, &f);
     }
     changed |= text::field(ui, doc, &mut state.typing, cam, rect);
-    changed |= drag::guide_input(ui, doc, state, &f, &mut snapped);
+    if !cornering {
+        changed |= drag::guide_input(ui, doc, state, &f, &mut snapped);
+    }
     // The guide under the pointer, or the one dragged, is highlighted.
     state.guide_hover = state.guide_drag.or_else(|| {
         hover
+            .filter(|_| !cornering)
             .filter(|_| {
                 state.drag.is_none() && paint_tool.is_none() && !dropper && state.drawing.is_none()
             })
@@ -825,7 +868,9 @@ pub fn show(
     paint(ui, doc, elements, *selected, state, rect, f.distorting);
     // The template editor has nothing to paint or pick colors for: its own tools instead.
     let paintable = can_paint(doc, *selected);
-    if doc.edited_template.is_some() {
+    if cornering {
+        // No other tool meanwhile.
+    } else if doc.edited_template.is_some() {
         template_bar(ui, doc, state, rect);
     } else if tool_bar(ui, state, rect, paintable, has_paint(doc, *selected)) && paintable {
         changed |= clear_paint(doc, *selected);
@@ -842,6 +887,8 @@ pub fn show(
     points::paint(&painter, doc, &state.points, cam, rect, &look);
     points::paint_drawing(&painter, doc, &state.drawing, cam, rect, hover, keys, &look);
     measure::paint(ui, &state.measure, cam, rect, state.bar_rect, hover);
+    corners::paint(&painter, &state.corners, cam, rect);
+    before_after::paint(ui, &painter, state, rect);
     paint_proposed(&painter, &state.proposed, cam, rect, &look);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.

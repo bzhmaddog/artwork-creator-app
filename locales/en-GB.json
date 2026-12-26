@@ -3,6 +3,7 @@
   "ALIGN_CENTER_HORIZONTALLY": "Centre horizontally",
   "ALIGN_CENTER_VERTICALLY": "Centre vertically",
   "CENTER_TEMPLATE_PANEL_FAILED_TITLE": "Can't centre the panel",
+  "PLACE_MARKS_TEXT": "Drag the four marks onto points that make a true rectangle, as far apart as you can: the panel's corners (where its sides would meet, if they are rounded), or the centres of four holes. A mark dropped on a hole goes to its centre.",
   "CENTER_TEMPLATE_PANEL_HINT": "Centre the panel: move the reference so the panel on it lines up with the template's trim line, middle on middle, or is in the middle of the page when there is no trim line yet. On a drawing (SVG, DXF, a PDF of paths) with several shapes, asks which one is the panel; on an image, the largest shape found is.",
   "CENTER_PANEL_PICK_DONE": "Centre",
   "BLEND_COLOR": "Colour",

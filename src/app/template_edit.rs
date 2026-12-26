@@ -648,7 +648,7 @@ impl ArtworkApp {
 
     /// Nothing can be done but answer the question at hand: while the template opened is
     /// read, or while Center the panel asks which shape is the panel (the reference must
-    /// stay as it was read for it). Panels, menus, the canvas, shortcuts and dropped files
+    /// stay as it was read for it), or whether to straighten the reference is asked. Panels, menus, the canvas, shortcuts and dropped files
     /// do nothing meanwhile.
     pub(super) fn app_locked(&self) -> bool {
         self.template_loading()
@@ -656,6 +656,8 @@ impl ArtworkApp {
                 .editing
                 .as_ref()
                 .is_some_and(|e| e.center_pick.is_some())
+            || self.tilt_asked()
+            || self.perspective_open()
     }
 
     /// The window shown while the template opened for editing is read (see
@@ -866,6 +868,9 @@ impl ArtworkApp {
             offer_simplify: 0,
             simplify_after_pick: false,
             reference_to_import: None,
+            measuring_tilt: None,
+            tilt_question: None,
+            perspective: None,
             detect_choices: None,
             detecting: None,
             converting: None,
@@ -1823,6 +1828,8 @@ impl ArtworkApp {
                 || e.ask_keep_reference
                 || e.ask_units.is_some()
                 || e.center_pick.is_some()
+                || e.tilt_question.is_some()
+                || e.perspective.is_some()
                 || e.converting.is_some()
                 || e.ask_converter.is_some()
         })
@@ -2375,12 +2382,15 @@ impl ArtworkApp {
             }
             return;
         }
-        self.place_template_reference(layer);
+        self.place_template_reference(ctx, layer);
     }
 
     /// Makes `layer` the reference of the template being edited, in place of the one it
-    /// had.
-    fn place_template_reference(&mut self, layer: Layer) {
+    /// had; then offers to straighten it if the panel on it is tilted (see
+    /// [Self::poll_tilt]).
+    fn place_template_reference(&mut self, ctx: &egui::Context, layer: Layer) {
+        // Asked about the one it replaces.
+        self.drop_reference_questions();
         // Not selected: it isn't picked on the canvas, its settings are in Template
         // properties.
         let id = crate::template::edit::set_reference(&mut self.doc, layer);
@@ -2388,6 +2398,7 @@ impl ArtworkApp {
             self.selected = None;
         }
         self.dirty = true;
+        self.measure_reference_tilt(ctx);
     }
 
     /// Once Import shapes has added the shapes, with the drawing shown as the reference
@@ -2441,7 +2452,7 @@ impl ArtworkApp {
             .as_mut()
             .and_then(|e| e.reference_to_import.take());
         if let Some(layer) = layer.filter(|_| import) {
-            self.place_template_reference(*layer);
+            self.place_template_reference(ctx, *layer);
         }
     }
 

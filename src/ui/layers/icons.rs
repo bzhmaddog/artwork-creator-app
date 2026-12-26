@@ -240,6 +240,15 @@ pub enum Tool {
     /// Centering the panel on a reference: a rounded panel, ticks from its sides pointing
     /// at a dot at its middle.
     CenterPanel,
+    /// Straightening a reference: a tilted panel over a level line.
+    Straighten,
+    /// Mirroring left to right: two triangles facing each other across a dashed line (as
+    /// Lucide's flip-horizontal-2).
+    FlipH,
+    /// Mirroring top to bottom: [Tool::FlipH] turned.
+    FlipV,
+    /// Fixing a reference's perspective: a panel seen at an angle, its corners marked.
+    Perspective,
     /// Showing a folder in the file manager: a folder.
     OpenFolder,
     /// Exporting into a file: an arrow going up out of an open tray (Lucide's upload).
@@ -749,6 +758,28 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             g.line(&[(12.0, 5.0), (12.0, 8.5)]);
             g.line(&[(12.0, 19.0), (12.0, 15.5)]);
             g.disc((12.0, 12.0), 1.75, c);
+        }
+        Tool::FlipH | Tool::FlipV => {
+            // Drawn left to right, then swapped for top to bottom.
+            let vertical = matches!(tool, Tool::FlipV);
+            let pt = |x: f32, y: f32| if vertical { (y, x) } else { (x, y) };
+            g.closed(&[pt(3.0, 6.0), pt(8.5, 12.0), pt(3.0, 18.0)], 0.5);
+            g.closed(&[pt(21.0, 6.0), pt(15.5, 12.0), pt(21.0, 18.0)], 0.5);
+            for y in [2.0, 8.0, 14.0, 20.0] {
+                g.line(&[pt(12.0, y), pt(12.0, y + 2.0)]);
+            }
+        }
+        Tool::Perspective => {
+            let q = [(7.0, 5.0), (17.0, 5.0), (21.0, 19.0), (3.0, 19.0)];
+            g.closed(&q, 0.5);
+            for p in q {
+                g.disc(p, 2.25, c);
+            }
+        }
+        Tool::Straighten => {
+            // A tilted panel, its low corner touching a level line.
+            g.closed(&[(3.5, 7.0), (18.0, 3.0), (20.5, 13.0), (6.0, 17.0)], 1.5);
+            g.line(&[(2.0, 21.0), (22.0, 21.0)]);
         }
         Tool::Align(a) => {
             // A guide line and two filled bars of different lengths lined up against

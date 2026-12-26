@@ -836,6 +836,62 @@ saying inches that would be over 1 m in them, is asked about instead, as Import 
 **Inches**, the guess from its size selected, then **Import**, or **Cancel** (the reference it had
 stays).
 
+Once an image is chosen (a PNG, JPEG or TIFF, or a PDF holding a scan), the tilt of the
+panel on it, laid a little askew on the scanner, is measured in the background, as
+**Straighten** in the Reference section does. From 0.2° to 10°, a bar at the bottom of the
+canvas asks whether to straighten the reference. A divider on the canvas, dragged across,
+compares them: the reference as it is left of it (**Original**), turned right of it
+(**Straightened**), from its left edge to start with, all of it straightened. **Straighten** (Enter) turns it, in one Undo
+step; **Ignore** (Esc) leaves it as it was. The canvas can be zoomed and panned meanwhile, and
+nothing else done. Nothing is asked when the
+panel's edges give no clear tilt (a round panel, slanted sides, an unclear image), when the
+reference was turned, mirrored, hidden, replaced or used by a tool before the tilt was known, for a drawing,
+or when a template is opened again. Only the reference's rotation changes, never its file.
+
+When the panel's opposite sides aren't parallel (by 0.25° to 20°: a photo taken at an angle; a
+scan's are within 0.15°), or are bent as a camera's lens bends them, **Fix perspective** (below) is offered instead, in the same cases: it
+first asks whether to, nothing drawn on the photo yet. A panel really of that shape can't be
+told from one seen at an angle: **Ignore** (Esc) keeps the photo as it was,
+and a clear tilt is then asked about.
+
+**Fix perspective**, in the Reference section (grayed out for a drawing, or while the reference is hidden), corrects a photo
+taken at an angle, by four points on it that make a true rectangle, and that rectangle's real
+size. A bar at the bottom of the canvas goes through it step by step, with **Next** (Enter),
+**Back** and **Cancel** (Esc, the photo left as it was); offered by the app, it starts with the
+question, answered **Start** or **Ignore**:
+
+1. **Place the marks**: four marks on the canvas, on the panel's corners when its four sides are
+   found (where the sides would meet, when it is rounded), and dragged elsewhere otherwise: for
+   a panel of another shape, the centers of four holes, or the corners of a sheet of paper lying
+   level with it. A mark dropped on a hole goes to its center (Alt leaves it where it is
+   dropped), the holes being those **Detect shapes** finds, looked for in the background. The
+   marks turn amber, and the step can't be left, when no rectangle can have such corners.
+2. **Type the real size**: the rectangle's **Real width** and **Real height**, measured with a
+   ruler along the sides named on the photo. One left empty follows the other, in the
+   proportions seen on the photo; one at least is needed. They are filled in, selected for typing
+   to replace them, when the size is known, and a note says from where: a photo corrected before
+   has its marks and size as they were then; otherwise the template's trim line gives its own, when
+   the marks are on the panel's corners as found and it is of that shape (within 3%), unless it is
+   as large as the photo shows the panel: it may have been traced from it. Marks dragged elsewhere
+   empty them, but not of what was typed.
+3. **Check the result**: a divider on the canvas, dragged across, compares the photo
+   (**Original**, left of it) with it **Corrected** (right of it), laid over it at the same
+   scale, from its left edge to start with, all of it corrected. **Apply** (Enter) keeps the correction, in one Undo
+   step.
+
+The view moves to show the whole reference if it isn't. The canvas can be zoomed and panned
+meanwhile, and nothing else done; Compare with source is hidden.
+
+The corrected image is upright, the rectangle's middle where it was, and holds the whole photo,
+but what is so far away that it would be stretched more than four times. Corrected again, it is
+drawn from the photo again, so it doesn't blur. The template keeps the photo, and the corners
+and size in `template.json` (`reference.perspective`): the corrected image is made again when
+it opens. An app too old to know them shows the photo, stretched to the corrected image's size.
+A phone's
+wide lens bends straight lines outward a little (1 mm along a 300 mm panel): how much is told
+by the panel's four sides, and corrected too, when that makes them clearly straighter (not a
+panel lying uneven, nor one with a curved side). It is saved as `lens`, 0 for none.
+
 On the canvas it is shown with all its pixels up to 8192 on a side (other images up to
 4096), smaller only when the graphics card can't hold that, and zoomed in each pixel is
 a sharp square, as an image editor shows it, so that the edges to draw along don't blur;
@@ -849,8 +905,8 @@ drawing's box where viewers cut it in half (an SVG's lines past its viewBox by h
 widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
 
 - Everything about it is in the **Reference** section, at the bottom of the Template
-  properties panel: its file (an eye that hides it, the file's name, its
-  path in the tooltip), opacity, position (a circular arrow after it puts it back where it
+  properties panel: a switch at the right of its title that shows or hides it, a message
+  giving the file's path when it is missing, its opacity, position (a circular arrow after it puts it back where it
   was when the template was last saved or opened; grayed out when it is there, or for a
   file chosen since and not saved yet; and under it, **Align**: six buttons lining it up,
   as drawn, turned or not, with the page's left edge, middle across, right edge, top edge,
@@ -870,8 +926,18 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   goes back, and a toast says why when no panel is found), size (its aspect kept; a circular arrow after it puts it
   back at the size its file gives: an image's resolution, 96 DPI if it says none, or a
   drawing's units, for a DXF without units in millimeters or in inches, whichever is
-  nearer its size; grayed out when it is at that size) and rotation, then
-  **Choose...** (another file replaces it) and **Remove** at the right; a note with a
+  nearer its size; grayed out when it is at that size) and rotation, then:
+  - **Straighten**, after the rotation's dial, which turns the reference about its middle so that
+    the panel found on it is upright, or at the nearest quarter turn: by its long straight edges,
+    when they agree within 0.3° and are tilted by 10° at most; a toast says when it is already
+    straight, or why it can't be.
+  - Flip: **Flip horizontally** and **Flip vertically**, which mirror it in place as it shows
+    on the page, one straightened staying straight, for a photo or a scan of the panel's back;
+    saved with the template, its file left as it is; shapes already added don't move with it.
+  - Perspective: **Fix perspective**, for a photo taken at an angle, which straightens it too,
+    see below.
+
+  Then **Choose...** (another file replaces it) and **Remove** at the right; a note with a
   Choose... button when there is none. **Set scale** is in the canvas' tool bar (see
   [Template tool bar](#template-tool-bar)), **Detect shapes** and **Import shapes** in the
   Elements panel's (see [Elements panel](#elements-panel)). It is
@@ -909,7 +975,8 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
 - **Detect shapes** (a PNG, JPEG or TIFF reference, or a PDF whose first page draws an image,
   such as a scan: its page is read as it is shown, at 10 px per mm, at most 4096 px on a
   side; a PDF of paths is read as a drawing, below) finds the panel's
-  trim line and holes on the image and adds them as shapes, at the reference's place and
+  trim line and holes on the image (read as turned when the reference is by 10° at most from a
+  quarter turn, so that a scan straightened gives upright shapes) and adds them as shapes, at the reference's place and
   scale, so set its scale first. The image is checked
   before anything is added, and a toast says what makes it unfit: smaller than 200 pixels
   on a side, fewer than 2 pixels per mm, no two clear tones (a dim, blurred or unevenly lit
@@ -1086,6 +1153,11 @@ widest of them, a DXF's past its frame); a PDF's page is paper, cut at its edge.
   stray marks: open lines under 2.5 mm across and points that touch nothing else (as some
   exporters leave at the origin, one per layer), measured at the file's own units (its header's, or
   the guess for one without), so the frame is the same whatever units it is read at; the frame has a margin of 0.1 % of its larger side.
+- Where a photo was taken is never kept in a template: the GPS position a phone writes in it
+  (a JPEG, PNG or TIFF, or a photo in a PDF), and the place its XMP or IPTC names, are removed
+  from the template's copy when it is saved, and when a template is exported, pushed or
+  imported. The image isn't encoded again; its resolution, orientation, date and camera stay,
+  and so does the file it was chosen from.
 - Saving copies it into the template's folder as `reference.<extension>`, with where it
   lies in `template.json`. Only the template editor shows it: projects, export and print
   never do. A reference that `template.json` names outside the template's folder (as a
