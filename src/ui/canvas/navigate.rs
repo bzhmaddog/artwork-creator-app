@@ -25,9 +25,18 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
         state.compare_cut_preview = None;
         state.compare_safe_area = None;
         state.compare_bleed_line = None;
-        return false;
+        return before_after::divider(ui, state, rect);
     }
     let x = rect.left() + rect.width() * state.compare_split;
+    let (on, to) = drag_divider(ui, "compare_divider", x, rect);
+    if let Some(x) = to {
+        state.compare_split = (x - rect.left()) / rect.width();
+    }
+    on
+}
+
+/// A divider at `x` on screen: whether the pointer is on it, and where it is dragged to.
+pub(super) fn drag_divider(ui: &egui::Ui, id: &str, x: f32, rect: Rect) -> (bool, Option<f32>) {
     // Along the line, and a dead area around the handle wider than it: there, the
     // divider takes the press (click or drag), never what is drawn under it.
     let line = Rect::from_x_y_ranges(x - DIVIDER_GRAB..=x + DIVIDER_GRAB, rect.y_range());
@@ -35,19 +44,17 @@ pub(super) fn divider(ui: &egui::Ui, state: &mut CanvasState, rect: Rect) -> boo
         pos2(x, rect.center().y),
         Vec2::splat(2.0 * HANDLE_DEAD_ZONE),
     );
-    let id = ui.scope_id().with("compare_divider");
+    let id = ui.scope_id().with(id);
     let r = ui.interact(line, id, Sense::click_and_drag())
         | ui.interact(handle, id.with("handle"), Sense::click_and_drag());
-    if r.dragged()
-        && let Some(p) = r.interact_pointer_pos()
-    {
-        state.compare_split = ((p.x - rect.left()) / rect.width()).clamp(0.02, 0.98);
-    }
+    let to = (r.interact_pointer_pos().filter(|_| r.dragged())).map(|p| {
+        rect.left() + rect.width() * ((p.x - rect.left()) / rect.width()).clamp(0.02, 0.98)
+    });
     let on = r.hovered() || r.dragged();
     if on {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
-    on
+    (on, to)
 }
 
 /// Wheel with the pointer at `pos`: the wheel pans up and down, Alt+wheel or

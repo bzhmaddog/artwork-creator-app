@@ -200,7 +200,7 @@ fn ui_tokens() {
 #[ignore = "draws docs/widgets.png"]
 fn widget_gallery() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/widgets.png");
-    crate::ui::preview::render(path, vec2(640.0, 1775.0), |ui| {
+    crate::ui::preview::render(path, vec2(640.0, 1805.0), |ui| {
         layers::field_frames(ui);
 
         section(ui, "egui widgets, as the app uses them");
@@ -242,6 +242,12 @@ fn widget_gallery() {
                 ui.checkbox(&mut off, "Off");
                 let _ = ui.radio(true, "Picked");
                 let _ = ui.radio(false, "Not picked");
+            });
+        });
+        row(ui, "Switch", |ui| {
+            ui.horizontal(|ui| {
+                crate::ui::switch::switch(ui, &mut true, "On");
+                crate::ui::switch::switch(ui, &mut false, "Off");
             });
         });
         row(ui, "Number, unit, slider", |ui| {
@@ -581,6 +587,9 @@ fn icon_gallery() {
                 (ImportShapes, "ImportShapes"),
                 (CenterPanel, "CenterPanel"),
                 (Straighten, "Straighten"),
+                (FlipH, "FlipH"),
+                (FlipV, "FlipV"),
+                (Perspective, "Perspective"),
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
                 (Paste, "Paste"),

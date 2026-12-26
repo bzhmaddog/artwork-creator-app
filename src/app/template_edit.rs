@@ -657,6 +657,7 @@ impl ArtworkApp {
                 .as_ref()
                 .is_some_and(|e| e.center_pick.is_some())
             || self.tilt_asked()
+            || self.perspective_open()
     }
 
     /// The window shown while the template opened for editing is read (see
@@ -869,6 +870,7 @@ impl ArtworkApp {
             reference_to_import: None,
             measuring_tilt: None,
             tilt_question: None,
+            perspective: None,
             detect_choices: None,
             detecting: None,
             converting: None,
@@ -1827,6 +1829,7 @@ impl ArtworkApp {
                 || e.ask_units.is_some()
                 || e.center_pick.is_some()
                 || e.tilt_question.is_some()
+                || e.perspective.is_some()
                 || e.converting.is_some()
                 || e.ask_converter.is_some()
         })

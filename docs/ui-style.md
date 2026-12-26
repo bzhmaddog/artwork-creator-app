@@ -96,6 +96,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A field's short name ("x", "y", "W") goes in a shaded segment on its left:
   `layers::prefixed`, or `prefixed_icon` for an icon.
 - A position or size in mm is `mm_value` (one decimal, up to 5000 mm).
+- A setting that is on or off is a switch (`ui::switch::switch`) on a row whose label says
+  what it turns on, or at the right of a section's header for the whole of it (the
+  Reference section's), a checkbox when its text follows it (View settings, dialogs).
 - A 0 to 100 % value is a slider, unless something else already sets it (a gradient
   stop is dragged on its bar, so its position is a plain field).
 - A slider is `ui::slider::add` (`add_with` for a logarithmic one or other settings),

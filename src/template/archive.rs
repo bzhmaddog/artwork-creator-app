@@ -22,7 +22,7 @@ const MAX_SIZE: u64 = 256 * 1024 * 1024;
 const MAX_FILES: usize = 1000;
 
 /// The files of `entry` an export holds: those a project keeps, and the template
-/// editor's reference when there is one.
+/// editor's reference when there is one, without where a photo was taken.
 pub fn files(entry: &TemplateEntry) -> Result<TemplateFiles, String> {
     let mut files = TemplateFiles::read(entry)?;
     if let Some(reference) = &entry.config.reference
@@ -31,8 +31,10 @@ pub fn files(entry: &TemplateEntry) -> Result<TemplateFiles, String> {
         && !files.0.iter().any(|(n, _)| *n == reference.file)
     {
         let path = entry.folder.join(rel);
-        let data = std::fs::read(&path)
+        let mut data = std::fs::read(&path)
             .map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
+        // Saved by an older app, or put there by hand: never shared with where it was taken.
+        template::location::remove(&mut data);
         files.0.push((reference.file.clone(), Arc::new(data)));
         files.0.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -463,11 +465,16 @@ mod tests {
             center: [0.0, 0.0],
             size: [10.0, 10.0],
             rotation: 0.0,
+            perspective: None,
+            flip_x: false,
+            flip_y: false,
             opacity: 1.0,
             visible: true,
         });
         template::write_config(&folder, &config).unwrap();
-        std::fs::write(folder.join("reference.png"), b"png").unwrap();
+        // A photo that says where it was taken, whatever its name.
+        let photo = template::location::located_jpeg();
+        std::fs::write(folder.join("reference.png"), &photo).unwrap();
         std::fs::write(folder.join("notes.txt"), b"not part of it").unwrap();
         let entry = template::read_entry(&folder).unwrap();
         let path = dir.join("t16.zip");
@@ -476,6 +483,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let names: Vec<&str> = imported.files.0.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["reference.png", "template.json", "template.svg"]);
+        let mut shared = imported.files.0[0].1.to_vec();
+        assert!(shared != photo && !template::location::remove(&mut shared));
         assert_eq!(imported.id, "with reference");
     }
 

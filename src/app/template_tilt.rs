@@ -3,37 +3,36 @@
 //! by the Reference section's button.
 
 use super::*;
-use crate::template::detect::{Problem, ProblemText};
+use crate::template::detect::ProblemText;
+use crate::template::perspective::{Lie, panel_lie};
 use crate::template::{edit, tilt};
+use crate::ui::canvas::BeforeAfter;
 
-/// The tilt of the panel on a reference just chosen, being measured on a thread of its
-/// own.
+/// How the panel on a reference just chosen lies, being measured on a thread of its own.
 pub(super) struct TiltJob {
-    job: JoinHandle<Result<Option<f32>, Problem>>,
-    /// The reference's layer id, and its rotation when it was chosen.
+    job: JoinHandle<Lie>,
+    /// The reference's layer id, and its rotation and mirroring when it was chosen.
     id: u64,
     rotation: f32,
+    flip: [bool; 2],
 }
 
-/// The question whether to straighten the reference just chosen, which is shown
-/// straightened or as it was meanwhile, as picked.
+/// The question whether to straighten the reference just chosen, compared on the canvas with it
+/// straightened meanwhile.
 pub(super) struct TiltQuestion {
     /// The panel's tilt, in degrees.
     tilt: f32,
-    /// The reference's rotation as it was chosen, and straightened.
-    before: f32,
-    after: f32,
-    /// It is shown straightened, else as it was.
-    straightened: bool,
     /// Asked this frame: an Enter pressed for something else isn't its answer.
     fresh: bool,
 }
 
-/// The bar of the question: how much the panel is tilted by, a radio button for each way to
-/// have the reference (`straightened` or as it was), then Continue. Returns whether it was
-/// clicked.
-fn tilt_bar(ui: &mut egui::Ui, tilt: f32, straightened: &mut bool) -> bool {
-    let mut done = false;
+/// The room the bar takes at the bottom of the canvas, in screen points.
+const BAR_ROOM: f32 = 150.0;
+
+/// The bar of the question: how much the panel is tilted by, then Ignore and Straighten.
+/// Returns whether to straighten it, once answered.
+fn tilt_bar(ui: &mut egui::Ui, tilt: f32) -> Option<bool> {
+    let mut answer = None;
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(crate::ui::tokens::DIALOG_MARGIN))
@@ -45,15 +44,17 @@ fn tilt_bar(ui: &mut egui::Ui, tilt: f32, straightened: &mut bool) -> bool {
                 "STRAIGHTEN_REFERENCE_TEXT",
                 deg = format!("{:.1}", tilt.abs())
             ));
-            ui.add_space(6.0);
-            ui.radio_value(straightened, false, tr!("SHOW_REFERENCE_ORIGINAL"));
-            ui.radio_value(straightened, true, tr!("SHOW_REFERENCE_STRAIGHTENED"));
             ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
-                done = ui.button(tr!("CONTINUE_WITH_REFERENCE")).clicked();
+                if ui.button(tr!("STRAIGHTEN_REFERENCE_BUTTON")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(tr!("IGNORE_REFERENCE_FIX")).clicked() {
+                    answer = Some(false);
+                }
             });
         });
-    done
+    answer
 }
 
 impl ArtworkApp {
@@ -70,21 +71,25 @@ impl ArtworkApp {
                 TiltJob {
                     id: l.id,
                     rotation: l.transform.rotation_deg,
-                    job: std::thread::spawn(move || tilt::panel_tilt(&layer)),
+                    flip: [l.transform.flip_x, l.transform.flip_y],
+                    job: std::thread::spawn(move || panel_lie(&layer)),
                 }
             });
         ctx.request_repaint();
     }
 
-    /// Once the tilt of the reference just chosen is measured, asks whether to straighten
-    /// it if it is clearly tilted (see [Self::template_tilt_bar]). Not once the reference
-    /// was turned, replaced or removed, nor while something else is done with it.
+    /// Once how the panel on the reference just chosen lies is measured, offers to fix its
+    /// perspective if it is seen at an angle (see [Self::offer_perspective]), else asks whether
+    /// to straighten it if it is clearly tilted (see [Self::template_tilt_bar]). Not once the reference
+    /// was turned, mirrored, replaced or removed, nor while something else is done with it.
     pub(super) fn poll_tilt(&mut self, ctx: &egui::Context) {
         let Some(job) = (self.editing.as_ref()).and_then(|e| e.measuring_tilt.as_ref()) else {
             return;
         };
-        let same = edit::reference(&self.doc)
-            .is_some_and(|l| l.id == job.id && l.transform.rotation_deg == job.rotation);
+        let same = edit::reference(&self.doc).is_some_and(|l| {
+            let t = &l.transform;
+            l.id == job.id && t.rotation_deg == job.rotation && [t.flip_x, t.flip_y] == job.flip
+        });
         let wanted = same && !self.shapes_busy() && self.canvas.measure.is_none();
         // Not under a drag, nor before the choice of the reference is an undo step.
         let waits = !job.job.is_finished() || ctx.input(|i| i.pointer.any_down());
@@ -97,71 +102,92 @@ impl ArtworkApp {
             return;
         };
         // No panel found, or no clear tilt: nothing to ask.
-        let Ok(Ok(Some(tilt))) = job.job.join() else {
+        let Ok(lie) = job.job.join() else {
             return;
         };
-        if tilt.abs() < tilt::MIN_ASKED_DEG {
-            return;
+        match lie.at_an_angle {
+            Some(corners) => self.offer_perspective(ctx, corners, lie.tilt),
+            None => self.ask_tilt(ctx, lie.tilt),
         }
+    }
+
+    /// Asks whether to straighten the reference, its panel tilted by `tilt`; nothing when it
+    /// isn't clearly.
+    pub(super) fn ask_tilt(&mut self, ctx: &egui::Context, tilt: Option<f32>) {
+        let Some(tilt) = tilt.filter(|t| t.abs() >= tilt::MIN_ASKED_DEG) else {
+            return;
+        };
+        let Some(before) = edit::reference(&self.doc).cloned() else {
+            return;
+        };
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        editing.tilt_question = Some(TiltQuestion { tilt, fresh: true });
+        // Straightened for the comparison only, until answered.
         edit::straighten_reference(&mut self.doc, tilt);
-        let after = edit::reference(&self.doc).map_or(0.0, |l| l.transform.rotation_deg);
-        if let Some(editing) = &mut self.editing {
-            editing.tilt_question = Some(TiltQuestion {
-                tilt,
-                before: job.rotation,
-                after,
-                straightened: true,
-                fresh: true,
-            });
+        let after =
+            edit::reference_mut(&mut self.doc).map(|l| std::mem::replace(l, before.clone()));
+        let (lo, hi) = edit::bounds(before.corners()).unwrap_or_default();
+        self.canvas.measure = None;
+        // At the left edge: the whole of it straightened is seen first.
+        let split = after
+            .as_ref()
+            .map_or(lo[0], |l| BeforeAfter::left_of(&before, l));
+        self.canvas.before_after = Some(BeforeAfter {
+            after,
+            split,
+            label: tr!("SHOW_REFERENCE_STRAIGHTENED"),
+        });
+        if hi[0] > lo[0] {
+            self.canvas.show_box(lo, hi, BAR_ROOM);
         }
         ctx.request_repaint();
     }
 
-    /// Whether the question to straighten the reference is asked: how it shows meanwhile is
-    /// no undo step.
+    /// Whether the question to straighten the reference is asked: only the canvas' view and
+    /// divider can be moved meanwhile.
     pub(super) fn tilt_asked(&self) -> bool {
         (self.editing.as_ref()).is_some_and(|e| e.tilt_question.is_some())
     }
 
     /// The question whether to straighten the reference just chosen, in a bar at the bottom
-    /// of the canvas, the reference shown as picked there: Continue (Enter) leaves it so; Esc,
+    /// of the canvas, where a divider compares both: Straighten (Enter) turns it; Ignore (Esc),
     /// or closing the window, leaves it as it was. `typing`: a text field had the keyboard as
     /// the frame began, so Enter and Esc were its.
     pub(super) fn template_tilt_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some(q) = (self.editing.as_mut()).and_then(|e| e.tilt_question.as_mut()) else {
             return;
         };
-        let mut done = false;
-        egui::Area::new(egui::Id::unique("reference_tilt_bar"))
+        let tilt = q.tilt;
+        let clicked = egui::Area::new(egui::Id::unique("reference_tilt_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(self.canvas.rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| done = tilt_bar(ui, q.tilt, &mut q.straightened));
+            .show(ctx, |ui| tilt_bar(ui, tilt))
+            .inner;
         let fresh = std::mem::take(&mut q.fresh);
         let keys = !fresh && !typing && !ctx.egui_wants_keyboard_input();
-        ctx.input(|i| {
+        let answer = ctx.input(|i| {
             if i.viewport().close_requested() || keys && i.key_pressed(Key::Escape) {
-                q.straightened = false;
-                done = true;
+                Some(false)
             } else if keys && i.key_pressed(Key::Enter) {
-                done = true;
+                Some(true)
+            } else {
+                clicked
             }
         });
-        let straightened = q.straightened;
-        let rotation = if straightened { q.after } else { q.before };
-        if let Some(l) = edit::reference_mut(&mut self.doc)
-            && l.transform.rotation_deg != rotation
-        {
-            l.transform.rotation_deg = rotation;
-            ctx.request_repaint();
+        let Some(straighten) = answer else {
+            return;
+        };
+        if let Some(editing) = &mut self.editing {
+            editing.tilt_question = None;
         }
-        if done {
-            if let Some(editing) = &mut self.editing {
-                editing.tilt_question = None;
-            }
-            self.dirty |= straightened;
-            ctx.request_repaint();
+        self.canvas.before_after = None;
+        if straighten {
+            self.dirty |= edit::straighten_reference(&mut self.doc, tilt);
         }
+        ctx.request_repaint();
     }
 
     /// The Reference section's **Straighten**: turns the reference so that the panel on it
@@ -248,14 +274,20 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = chosen(&ctx, "straighten", 1.2);
         assert!(app.tilt_asked() && app.app_locked() && app.shapes_busy());
-        assert!((rotation(&app) + 1.2).abs() < 0.05, "shown straightened");
+        // Compared on the canvas alone, from its left edge.
+        assert_eq!(rotation(&app), 0.0);
+        let compared = app.canvas.before_after.as_ref().unwrap();
+        let after = compared.after.as_ref().unwrap();
+        assert!((after.transform.rotation_deg + 1.2).abs() < 0.05);
+        assert!(after.corners().iter().all(|p| p[0] >= compared.split));
+        assert!(after.corners().iter().any(|p| p[0] < compared.split + 10.0));
         let texts = settle(&ctx, |ctx| app.template_tilt_bar(ctx, false));
         let text = tr!("STRAIGHTEN_REFERENCE_TEXT", deg = "1.2");
         assert!(texts.iter().any(|(t, _)| *t == text), "{texts:?}");
-        click(&ctx, tr!("CONTINUE_WITH_REFERENCE"), |ctx| {
+        click(&ctx, tr!("STRAIGHTEN_REFERENCE_BUTTON"), |ctx| {
             app.template_tilt_bar(ctx, false)
         });
-        assert!(!app.tilt_asked() && !app.app_locked());
+        assert!(!app.tilt_asked() && !app.app_locked() && app.canvas.before_after.is_none());
         assert!((rotation(&app) + 1.2).abs() < 0.05);
         // One step of its own: Undo gives the tilt back, the reference staying.
         app.history.update(&app.doc, true);
@@ -286,19 +318,12 @@ mod tests {
     }
 
     #[test]
-    fn continue_leaves_the_reference_as_the_radio_buttons_show_it() {
+    fn ignore_leaves_the_reference_as_it_was() {
         let ctx = egui::Context::default();
-        let mut app = chosen(&ctx, "shown", 1.2);
-        let original = tr!("SHOW_REFERENCE_ORIGINAL");
-        let straightened = tr!("SHOW_REFERENCE_STRAIGHTENED");
-        for (state, expected) in [(original, 0.0), (straightened, -1.2), (original, 0.0)] {
-            click(&ctx, state, |ctx| app.template_tilt_bar(ctx, false));
-            assert!(app.tilt_asked());
-            assert!((rotation(&app) - expected).abs() < 0.05, "{state}");
-        }
-        let next = tr!("CONTINUE_WITH_REFERENCE");
-        click(&ctx, next, |ctx| app.template_tilt_bar(ctx, false));
-        assert!(!app.tilt_asked());
+        let mut app = chosen(&ctx, "ignored", 1.2);
+        let ignore = tr!("IGNORE_REFERENCE_FIX");
+        click(&ctx, ignore, |ctx| app.template_tilt_bar(ctx, false));
+        assert!(!app.tilt_asked() && app.canvas.before_after.is_none());
         assert_eq!(rotation(&app), 0.0);
     }
 
@@ -308,8 +333,8 @@ mod tests {
         let Ok(path) = std::env::var("TILT_PREVIEW") else {
             return;
         };
-        crate::ui::preview::render(&path, egui::vec2(420.0, 180.0), |ui| {
-            tilt_bar(ui, 1.2, &mut true);
+        crate::ui::preview::render(&path, egui::vec2(560.0, 140.0), |ui| {
+            tilt_bar(ui, 1.2);
         });
     }
 
@@ -335,6 +360,11 @@ mod tests {
         measured(&ctx, &mut app);
         assert!(!app.tilt_asked());
         assert_eq!(rotation(&app), -3.0);
+        // Mirrored: it leans the other way now.
+        app.measure_reference_tilt(&ctx);
+        edit::reference_mut(&mut app.doc).unwrap().transform.flip_x = true;
+        measured(&ctx, &mut app);
+        assert!(!app.tilt_asked());
         app.measure_reference_tilt(&ctx);
         let id = edit::reference(&app.doc).unwrap().id;
         edit::remove_reference(&mut app.doc, id);
@@ -374,6 +404,8 @@ mod tests {
         app.measure_reference_tilt(&ctx);
         measured(&ctx, &mut app);
         assert!(app.tilt_asked());
-        assert!((rotation(&app) + 1.7).abs() < 0.05, "{}", rotation(&app));
+        let after = app.canvas.before_after.as_ref().unwrap().after.as_ref();
+        let turned = after.unwrap().transform.rotation_deg;
+        assert!((turned + 1.7).abs() < 0.05, "{turned}");
     }
 }

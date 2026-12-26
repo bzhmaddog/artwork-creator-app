@@ -34,11 +34,15 @@ const SAMPLES: usize = 2000;
 /// the page, in degrees, clockwise; none when it has no long straight edges that agree, or
 /// is turned by more than [MAX_TILT_DEG]. Fails when no panel is found.
 pub fn panel_tilt(layer: &Layer) -> Result<Option<f32>, Problem> {
+    Ok(tilt_of(&panel_ring(layer)?))
+}
+
+/// The edge of the panel on the reference `layer`, on the page, as found.
+pub(super) fn panel_ring(layer: &Layer) -> Result<Vec<P2>, Problem> {
     let data = (layer.data.as_deref())
         .filter(|_| !layer.broken)
         .ok_or(Problem::Unreadable)?;
-    let ring = shapes_detect::outline_points(data, &placement(layer))?;
-    Ok(tilt_of(&ring))
+    shapes_detect::outline_points(data, &placement(layer))
 }
 
 /// `deg` from the nearest quarter turn, -45 to 45.
@@ -47,7 +51,7 @@ fn past_quarter(deg: f32) -> f32 {
 }
 
 /// [panel_tilt] of the closed outline `ring`.
-fn tilt_of(ring: &[P2]) -> Option<f32> {
+pub(super) fn tilt_of(ring: &[P2]) -> Option<f32> {
     let (lo, hi) = super::edit::bounds(ring.iter().copied())?;
     let side = (hi[0] - lo[0]).max(hi[1] - lo[1]);
     let points = evenly_spaced(ring)?;
@@ -80,7 +84,7 @@ fn distance(a: P2, b: P2) -> f32 {
 
 /// [SAMPLES] points evenly spaced along the closed outline `ring`, from its point
 /// farthest from its middle (a corner, when it has some), which ends them too.
-fn evenly_spaced(ring: &[P2]) -> Option<Vec<P2>> {
+pub(super) fn evenly_spaced(ring: &[P2]) -> Option<Vec<P2>> {
     let n = ring.len() as f32;
     let middle = [0, 1].map(|i| ring.iter().map(|p| p[i]).sum::<f32>() / n);
     let start = (0..ring.len())
@@ -136,26 +140,34 @@ fn straight_edges(points: &[P2], stray: f32) -> Vec<(usize, usize)> {
 /// The angle in degrees of the line closest to `edge`, but its ends (see [EDGE_ENDS]).
 fn angle_of(edge: &[P2]) -> f32 {
     let ends = (edge.len() as f32 * EDGE_ENDS) as usize;
-    let edge = &edge[ends..edge.len() - ends];
-    let n = edge.len() as f64;
-    let middle = [0, 1].map(|i| edge.iter().map(|p| f64::from(p[i])).sum::<f64>() / n);
+    line_of(&edge[ends..edge.len() - ends]).1.to_degrees() as f32
+}
+
+/// The line closest to `points`: their middle, and its angle in radians.
+pub(super) fn line_of(points: &[P2]) -> ([f64; 2], f64) {
+    let n = points.len() as f64;
+    let middle = [0, 1].map(|i| points.iter().map(|p| f64::from(p[i])).sum::<f64>() / n);
     let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
-    for p in edge {
+    for p in points {
         let (x, y) = (f64::from(p[0]) - middle[0], f64::from(p[1]) - middle[1]);
         xx += x * x;
         xy += x * y;
         yy += y * y;
     }
-    ((2.0 * xy).atan2(xx - yy) / 2.0).to_degrees() as f32
+    (middle, (2.0 * xy).atan2(xx - yy) / 2.0)
 }
 
-/// The reference `layer` with its pixels turned as it is, so that it lies at a quarter turn
-/// and shows the same on the page; none when it already does, when it is turned from it by
-/// more than [MAX_TILT_DEG], or when its image can't be read. What the turn uncovers is as
+/// The reference `layer` with its pixels turned and mirrored as it is, so that it lies at a
+/// quarter turn, not mirrored, and shows the same on the page; none when it already does, or
+/// when its image can't be read. Turned from a quarter turn by more than [MAX_TILT_DEG], it
+/// keeps its turn. What the turn uncovers is as
 /// the image's edge there, or transparent when the image has transparent parts.
 pub fn straightened(layer: &Layer) -> Option<Layer> {
-    let turn = past_quarter(layer.transform.rotation_deg);
-    if turn.abs() < 0.001 || turn.abs() > MAX_TILT_DEG {
+    let turn = match past_quarter(layer.transform.rotation_deg) {
+        t if t.abs() < 0.001 || t.abs() > MAX_TILT_DEG => 0.0,
+        t => t,
+    };
+    if turn == 0.0 && !layer.transform.flip_x && !layer.transform.flip_y {
         return None;
     }
     let mut img = image::load_from_memory(layer.data.as_deref()?).ok()?;
@@ -181,7 +193,8 @@ pub fn straightened(layer: &Layer) -> Option<Layer> {
         size[0] * cos + size[1] * sin.abs(),
         size[0] * sin.abs() + size[1] * cos,
     ]
-    .map(|v| (v / px).ceil() as u32);
+    // A hair under a whole number of pixels more: rounding, not a pixel.
+    .map(|v| (v / px - 0.01).ceil() as u32);
     let flip = [t.flip_x, t.flip_y].map(|f| if f { -1.0 } else { 1.0 });
     let see_through = img.pixels().any(|p| p.0[1] < 255);
     let turned = GrayAlphaImage::from_fn(out[0], out[1], |x, y| {
@@ -433,6 +446,33 @@ mod tests {
         assert!(
             (c[0] - 137.5).abs() < 0.3 && (c[1] - 80.0).abs() < 0.3,
             "{c:?}"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_reference_is_read_as_it_shows() {
+        // Whether it is turned a little, not at all, or on purpose.
+        for (rotation, at) in [(0.0, [137.5, 80.0]), (90.0, [120.0, 137.5])] {
+            let mut l = plate(0.0);
+            l.transform.flip_x = true;
+            l.transform.rotation_deg = rotation;
+            let s = straightened(&l).unwrap();
+            assert_eq!(s.size_px, [700, 520]);
+            assert!(!s.transform.flip_x);
+            assert_eq!(s.transform.rotation_deg, rotation);
+            let c = detect_layer(&l).unwrap().groups[0][0].center();
+            assert!(
+                (c[0] - at[0]).abs() < 0.3 && (c[1] - at[1]).abs() < 0.3,
+                "{c:?}"
+            );
+        }
+        let mut l = plate(0.0);
+        l.transform.flip_y = true;
+        l.transform.rotation_deg = 30.0;
+        let s = straightened(&l).unwrap();
+        assert_eq!(
+            (s.transform.rotation_deg, s.transform.flip_y),
+            (30.0, false)
         );
     }
 

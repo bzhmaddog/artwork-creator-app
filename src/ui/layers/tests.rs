@@ -269,16 +269,40 @@ fn the_reference_is_set_in_its_section_not_among_the_elements() {
     h.state.template_mode = true;
     h.reference_section = true;
     let labels = h.frame(vec![]);
-    // Its file in the section, not a row of the elements' list.
-    assert_eq!(
-        labels.iter().filter(|(t, _)| t == "plate.png").count(),
-        1,
-        "{labels:?}"
-    );
+    // The switch at the right of the section's title hides it, then shows it again.
+    let shown = |h: &Harness| crate::template::edit::reference(&h.doc).unwrap().visible;
+    let title = h.label("Reference");
+    let click_switch = |h: &mut Harness| {
+        let before = shown(h);
+        for x in (title.x as i32 + 80..600).step_by(10) {
+            h.click(Pos2::new(x as f32, title.y));
+            if shown(h) != before {
+                return;
+            }
+        }
+        panic!("no switch at the right of the title");
+    };
+    click_switch(&mut h);
+    assert!(!shown(&h));
+    click_switch(&mut h);
+    assert!(shown(&h));
+    // Its file isn't named, nor a row of the elements' list.
     assert!(
-        !labels.iter().any(|(t, _)| t.starts_with("Reference:")),
+        !labels.iter().any(|(t, _)| t.contains("plate.png")),
         "{labels:?}"
     );
+    // But when it is missing.
+    crate::template::edit::reference_mut(&mut h.doc)
+        .unwrap()
+        .broken = true;
+    let labels = h.frame(vec![]);
+    assert!(
+        labels.iter().any(|(t, _)| t.starts_with("Missing file")),
+        "{labels:?}"
+    );
+    crate::template::edit::reference_mut(&mut h.doc)
+        .unwrap()
+        .broken = false;
     // Its size, kept in aspect: 600 × 400 px at 1 mm/px by default.
     assert!(labels.iter().any(|(t, _)| t == "Size"));
     let at = h.label("Choose...");
@@ -662,6 +686,46 @@ fn delete_and_cut_leave_the_reference() {
     assert!(crate::template::edit::reference(&doc).is_some());
 }
 
+#[test]
+fn the_references_rotation_field_is_as_wide_whatever_the_angle() {
+    let ctx = egui::Context::default();
+    // Where the unit after the field starts, and whether the angle fits before it.
+    let unit_at = |deg: f32| {
+        let mut doc = crate::template::edit::new_document(Default::default());
+        let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), "plate.png".into());
+        layer.size_px = [600, 400];
+        layer.transform.rotation_deg = deg;
+        crate::template::edit::set_reference(&mut doc, layer);
+        let state = LayersPanel::default();
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let grid = egui::Grid::new("reference").num_columns(2);
+                reference_section(ui, &mut doc, &state, grid);
+            });
+            out.textures_delta.clear();
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.pos.x, t.galley.size().x))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        let unit = texts.iter().find(|(t, ..)| t == "°").unwrap().1;
+        let angle = format!("{deg:.1}");
+        let (_, x, width) = (texts.iter().find(|(t, ..)| *t == angle))
+            .unwrap_or_else(|| panic!("{angle:?} not in {texts:?}"));
+        assert!(x + width < unit, "{deg}");
+        unit
+    };
+    let expected = unit_at(1.2);
+    for deg in [-9.9, 12.3, 123.4, -179.9] {
+        assert_eq!(unit_at(deg), expected, "{deg}");
+    }
+}
+
 /// Draws the Reference section, with and without a reference, to `REFERENCE_PREVIEW`.
 #[test]
 #[ignore]
@@ -676,11 +740,12 @@ fn reference_section_preview() {
     let mut layer = Layer::new(doc.alloc_id(), "plate.png".into(), file.clone());
     layer.size_px = [600, 400];
     layer.transform.scale = [0.5; 2];
+    layer.transform.rotation_deg = -179.9;
     layer.data = Some(std::sync::Arc::new(Vec::new()));
     crate::template::edit::set_reference(&mut doc, layer);
     let empty = crate::template::edit::new_document(Default::default());
     let state = LayersPanel::default();
-    crate::ui::preview::render(&path, vec2(300.0, 330.0), |ui| {
+    crate::ui::preview::render(&path, vec2(300.0, 390.0), |ui| {
         let grid = |id: &str| {
             egui::Grid::new(id.to_owned())
                 .num_columns(2)

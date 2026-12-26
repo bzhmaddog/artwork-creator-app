@@ -8,6 +8,7 @@ mod preferences;
 mod project_template;
 mod template_edit;
 mod template_import;
+mod template_perspective;
 mod template_tilt;
 mod template_turn;
 mod tour;
@@ -317,12 +318,14 @@ pub struct ArtworkApp {
 /// Labels of the rows of the Page, Template and Print panels: the first column of
 /// their grids is as wide as the widest, so that the fields line up within a panel and
 /// from one to the next.
-const PANEL_LABELS: [&str; 16] = [
-    tr_noop!("TEMPLATE_REFERENCE_FILE"),
+const PANEL_LABELS: [&str; 18] = [
     tr_noop!("OPACITY"),
     tr_noop!("LAYER_POSITION"),
     tr_noop!("LAYER_SIZE"),
     tr_noop!("LAYER_ROTATION"),
+    tr_noop!("TEMPLATE_REFERENCE_ALIGN"),
+    tr_noop!("TEMPLATE_REFERENCE_FLIP"),
+    tr_noop!("TEMPLATE_REFERENCE_PERSPECTIVE"),
     tr_noop!("PAGE_BACKGROUND"),
     tr_noop!("EXPORT_RESOLUTION"),
     tr_noop!("EXPORT_MIN_IMAGE_DPI"),
@@ -381,6 +384,8 @@ struct TemplateEditing {
     measuring_tilt: Option<template_tilt::TiltJob>,
     /// The panel on the reference just chosen is tilted: ask whether to straighten it.
     tilt_question: Option<template_tilt::TiltQuestion>,
+    /// The reference's perspective being fixed.
+    perspective: Option<Box<template_perspective::PerspectiveTool>>,
     /// Detect shapes found shapes that two fits suit about as well: ask which to use.
     detect_choices: Option<template_edit::DetectChoices>,
     /// Detect shapes running, on a thread of its own.
@@ -1083,6 +1088,8 @@ impl eframe::App for ArtworkApp {
         // copy, usually older, left of it; in the template editor, the source of the
         // template being edited left of it: before, then after.
         self.canvas.compare = match self.editing.as_ref().map(|e| &e.comparing) {
+            // The canvas has one divider: that of the reference's fix.
+            Some(_) if self.perspective_open() || self.tilt_asked() => None,
             None if self.pending_import.is_some() => self
                 .pending_import
                 .as_ref()
@@ -1113,8 +1120,9 @@ impl eframe::App for ArtworkApp {
             }),
         };
         let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
-            // Seen, not acted on, while a question locks the app.
-            if locked {
+            // Seen, not acted on, while a question locks the app; but the corners
+            // and the divider dragged to fix the reference.
+            if locked && !self.perspective_open() && !self.tilt_asked() {
                 ui.disable();
             }
             self.dirty |= canvas::show(
@@ -1180,6 +1188,7 @@ impl eframe::App for ArtworkApp {
         self.template_import_outline_bar(&ctx, typing);
         self.template_center_pick_bar(&ctx, typing);
         self.template_tilt_bar(&ctx, typing);
+        self.template_perspective_bar(&ctx, typing);
         self.template_import_turn_bar(&ctx, typing);
         self.template_outline_pick_bar(&ctx, typing);
         self.template_export_modal(&ctx);
@@ -1201,12 +1210,13 @@ impl eframe::App for ArtworkApp {
         // shape scaled by a drag that just ended takes its new size first, so the drag
         // and that are one step.
         // While Import shapes shows a reference of its own, no step: the import and whether
-        // the reference is kept are one. Nor while the reference shows straightened, until
-        // the user says whether it stays so.
+        // the reference is kept are one. Nor while the user is asked whether to
+        // straighten or correct the reference.
         let finished = !ctx.input(|i| i.pointer.any_down())
             && !ctx.egui_wants_keyboard_input()
             && !self.import_reference_pending()
-            && !self.tilt_asked();
+            && !self.tilt_asked()
+            && !self.perspective_open();
         // Linked fields follow their variables, and linked colors their color variables,
         // before shapes and texts are laid out.
         variables::apply(&mut self.doc, &mut self.applied, &self.canvas.held_layers());
