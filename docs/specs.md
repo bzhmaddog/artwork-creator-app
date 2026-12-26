@@ -881,8 +881,8 @@ question, answered **Start** or **Ignore**:
    ruler along the sides named on the photo. One left empty follows the other, in the
    proportions seen on the photo; one at least is needed. They are filled in, selected for typing
    to replace them, when the size is known, and a note says from where: a photo corrected before
-   has its marks and size as they were then; the template tour's sample has its panel's;
-   otherwise the template's trim line gives its own, when
+   has its marks and size as they were then; the template tour's sample has its panel's, when the
+   marks are on its corners as found; otherwise the template's trim line gives its own, when
    the marks are on the panel's corners as found and it is of that shape (within 3%), unless it is
    as large as the photo shows the panel: it may have been traced from it. Marks dragged elsewhere
    empty them, but not of what was typed.

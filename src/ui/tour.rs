@@ -248,6 +248,13 @@ pub fn sample_reference() -> Option<std::path::PathBuf> {
         .filter(|p| p.is_file())
 }
 
+/// Whether `path` is the template tour's sample reference, however it is written: a system file
+/// dialog may give another path than [sample_reference] for the same file.
+pub fn is_sample(path: &std::path::Path) -> bool {
+    let real = |p: &std::path::Path| p.canonicalize().ok();
+    sample_reference().is_some_and(|sample| real(&sample).is_some_and(|s| real(path) == Some(s)))
+}
+
 /// What a step asks the user to do; the app tells when it's done (see
 /// [Running::goal]), and the tour goes on by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

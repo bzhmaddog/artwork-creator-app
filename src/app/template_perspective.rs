@@ -321,8 +321,8 @@ fn size_fields(ui: &mut egui::Ui, bar: &mut Bar, measured: P2) -> bool {
 }
 
 /// The real size between the marks `at`, when it is known, and where from: they are where they
-/// were when the photo was last corrected, it is the template tour's sample, whose user has no
-/// panel to measure, or they are on the corners of a panel shaped as the box of the `trim` line.
+/// were when the photo was last corrected, or on the corners of the template tour's sample, whose
+/// user has no panel to measure, or of a panel shaped as the box of the `trim` line.
 fn known_size(
     tool: &PerspectiveTool,
     at: &[P2; 4],
@@ -335,11 +335,13 @@ fn known_size(
     if let Some((_, size)) = tool.last.filter(|(q, _)| on(q)) {
         return Some((size, tr!("REAL_SIZE_FROM_LAST_FIX")));
     }
-    if crate::ui::tour::sample_reference().is_some_and(|sample| sample == tool.original.source) {
-        return Some((
-            crate::ui::tour::SAMPLE_PANEL_MM,
-            tr!("REAL_SIZE_OF_TOUR_PANEL"),
-        ));
+    if (tool.panel).is_some_and(|q| on(&q)) && crate::ui::tour::is_sample(&tool.original.source) {
+        let mut size = crate::ui::tour::SAMPLE_PANEL_MM;
+        // Turned by a quarter.
+        if shown[1] > shown[0] {
+            size.swap(0, 1);
+        }
+        return Some((size, tr!("REAL_SIZE_OF_TOUR_PANEL")));
     }
     let trim = trim.filter(|t| t[0] > 0.0 && t[1] > 0.0)?;
     tool.panel.filter(|q| on(q))?;
@@ -937,6 +939,44 @@ mod tests {
             answer(&ctx, &mut app, next);
             assert_eq!(typed(&app), ["300", ""]);
             escape(&ctx, |ctx| app.template_perspective_bar(ctx, false));
+            escape(&ctx, |ctx| app.template_perspective_bar(ctx, false));
+            assert!(!app.perspective_open());
+        }
+    }
+
+    #[test]
+    fn the_size_of_the_tours_panel_is_known_between_its_corners() {
+        let ctx = egui::Context::default();
+        i18n::set(i18n::Language::English);
+        let mut app = ArtworkApp::for_tests();
+        app.new_template();
+        app.canvas.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        // As a system file dialog may give its path: another one for the same file.
+        let sample = crate::ui::tour::sample_reference().unwrap();
+        let folder = sample.parent().unwrap();
+        let path = folder.join("..").join(folder.file_name().unwrap());
+        let mut layer =
+            crate::template::reference::layer(1, &path.join(sample.file_name().unwrap())).unwrap();
+        assert_ne!(layer.source, sample);
+        layer.id = app.doc.alloc_id();
+        edit::set_reference(&mut app.doc, layer);
+        for (turned, expected) in [(0.0, [326.0, 224.0]), (90.0, [224.0, 326.0])] {
+            let layer = edit::reference_mut(&mut app.doc).unwrap();
+            layer.transform.rotation_deg = turned;
+            app.fix_template_perspective(&ctx);
+            wait(&ctx, &mut app);
+            let at = app.canvas.corners.as_ref().unwrap().at;
+            let tool = app.editing.as_ref().unwrap().perspective.as_ref().unwrap();
+            let known = |at: &[P2; 4]| known_size(tool, at, None).map(|k| k.0);
+            assert_eq!(known(&at), Some(expected), "turned by {turned}");
+            // A mark put a little better: still its corners. Elsewhere on it: not.
+            let moved = |by: f32| {
+                let mut at = at;
+                at[0] = [at[0][0] + by, at[0][1] + by];
+                at
+            };
+            assert_eq!(known(&moved(1.0)), Some(expected));
+            assert_eq!(known(&moved(20.0)), None);
             escape(&ctx, |ctx| app.template_perspective_bar(ctx, false));
             assert!(!app.perspective_open());
         }
