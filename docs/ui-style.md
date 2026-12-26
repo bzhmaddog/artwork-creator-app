@@ -225,7 +225,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   shapes' choices at the bottom of the canvas, raised above the shade: marked with
   `mark_on` and its layer), and so does the part of the window the step's task is done in
   when it is larger (`work_area`: the canvas, for Detect shapes' choices), the outline and
-  the arrow staying on what the step is about. A panel a step is about is opened and unfolded for it, then put
+  the arrow staying on what the step is about. The card of a question about the reference is
+  beside the reference on the canvas, its arrow on it, not over the marks and the divider
+  dragged there (`place_by_picture`). A panel a step is about is opened and unfolded for it, then put
   back; a menu entry's menu (and submenu) is opened and kept open. The tour steps aside (no
   card, no shade) while a dialog or a window of the app's is open, but for a progress
   window it waits for (Detect shapes), pointing at the canvas meanwhile, and for a window
@@ -236,8 +238,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   for a floating one, `mark_scrolled` for a control in a panel that scrolls).
 - A tour card with a question (the artwork tour's last, offering the template tour) has
   its two answers in place of Next/Finish, the one that goes on rightmost ("Take the
-  template tour", then "Not now"), Back on their left. A step doesn't add buttons of its
-  own for its task: it points at the app's own control (Choose..., which then offers the
+  template tour", then "Not now"), Back on their left. A text the user is asked to type
+  ("Name it") is a link in the card's text, which fills in its field. Otherwise, a step
+  doesn't add buttons of its own for its task: it points at the app's own control (Choose..., which then offers the
   tour's sample).
 - A job that makes the user wait (Export, Print, Detect shapes, opening a template for
   editing, converting a DWG) shows a modal progress

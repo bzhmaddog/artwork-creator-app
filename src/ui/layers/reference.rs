@@ -268,6 +268,9 @@ pub fn reference_section(
                         .clicked();
                 },
             );
+            // The template tour's step about what the section offers points here.
+            let anchor = crate::ui::tour::Anchor::ReferenceSection;
+            crate::ui::tour::mark_scrolled(ui, anchor, ui.min_rect());
             if remove && let Some(id) = id {
                 doc.remove(id);
                 out.changed = true;

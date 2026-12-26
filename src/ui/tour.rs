@@ -71,6 +71,13 @@ pub enum Anchor {
     TemplateName,
     /// **Choose...** in the Reference section of Template properties, scrolled into view.
     ChooseReference,
+    /// The bar at the bottom of the canvas asking about the reference just chosen: fix its
+    /// perspective, or straighten it.
+    ReferenceQuestion,
+    /// The reference on the canvas, while a question is asked about it: its card goes beside it.
+    ReferencePicture,
+    /// The Reference section of Template properties, scrolled into view.
+    ReferenceSection,
     /// **Detect shapes** in the Elements toolbar.
     DetectShapes,
     /// The bar at the bottom of the canvas where Detect shapes asks which fits to use.
@@ -122,6 +129,12 @@ impl Seen {
         template: true,
     };
 
+    /// Those counted as taken as a session starts: the ones `kept` from the sessions before;
+    /// none when they start in `each_session` (the `tour-at-each-start` feature).
+    pub fn at_start(kept: Option<Self>, each_session: bool) -> Self {
+        kept.filter(|_| !each_session).unwrap_or_default()
+    }
+
     pub fn has(self, tour: Tour) -> bool {
         match tour {
             Tour::Artwork => self.artwork,
@@ -154,14 +167,41 @@ pub fn asked_name() -> (&'static str, &'static str) {
     )
 }
 
-/// A step's text, with the name and description to type in "Name it".
-fn card_text(step: &Step) -> String {
-    let text = translate(step.text);
-    if step.goal != Some(Goal::Named) {
-        return text.to_owned();
-    }
+/// A field "Name it" asks to fill in, filled in by a click on its text on the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Name,
+    Description,
+}
+
+/// The `text` of "Name it", the name and the description it asks for as links: the one
+/// clicked is to be filled in.
+fn asked_text(ui: &mut egui::Ui, text: &str) -> Option<Asked> {
     let (name, description) = asked_name();
-    crate::i18n::fill(text, &[("name", &name), ("description", &description)])
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        // One text, its parts following each other.
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.spacing_mut().interact_size.y = 0.0;
+        let mut rest = text;
+        while let Some((at, key, value, asked)) = [
+            ("{name}", name, Asked::Name),
+            ("{description}", description, Asked::Description),
+        ]
+        .into_iter()
+        .filter_map(|(key, value, asked)| Some((rest.find(key)?, key, value, asked)))
+        .min_by_key(|(at, ..)| *at)
+        {
+            ui.label(&rest[..at]);
+            let link = ui.link(value).on_hover_text(tr!("TOUR_FILL_IN_HINT"));
+            if link.clicked() {
+                clicked = Some(asked);
+            }
+            rest = &rest[at + key.len()..];
+        }
+        ui.label(rest);
+    });
+    clicked
 }
 
 /// A card's `text`, laid out in the body style but for each "fx" word, drawn as the
@@ -193,8 +233,12 @@ fn card_job(style: &egui::Style, text: &str) -> egui::text::LayoutJob {
 
 /// The folder the app ships the template tour's sample in (see [sample_reference]).
 pub const SAMPLE_DIR: &str = "tour";
-/// The template tour's sample reference: a scan of a fight stick panel, at 10 px per mm.
+/// The template tour's sample reference: a fight stick panel ([SAMPLE_PANEL_MM]), turned and
+/// seen at an angle, for the tour to fix its perspective.
 pub const SAMPLE_FILE: &str = "detect_panel_generic.png";
+/// The real width and height of the panel on it, in mm: filled in when its perspective is
+/// fixed.
+pub const SAMPLE_PANEL_MM: [f32; 2] = [326.0, 224.0];
 
 /// The template tour's sample reference, shipped with the app (in [SAMPLE_DIR], found as
 /// the provided templates are); `None` when it is missing.
@@ -202,6 +246,13 @@ pub fn sample_reference() -> Option<std::path::PathBuf> {
     crate::shipped_dir(SAMPLE_DIR)
         .map(|d| d.join(SAMPLE_FILE))
         .filter(|p| p.is_file())
+}
+
+/// Whether `path` is the template tour's sample reference, however it is written: a system file
+/// dialog may give another path than [sample_reference] for the same file.
+pub fn is_sample(path: &std::path::Path) -> bool {
+    let real = |p: &std::path::Path| p.canonicalize().ok();
+    sample_reference().is_some_and(|sample| real(&sample).is_some_and(|s| real(path) == Some(s)))
 }
 
 /// What a step asks the user to do; the app tells when it's done (see
@@ -232,8 +283,13 @@ pub enum Goal {
     /// The template has the name and the description the step asks for
     /// ([asked_name]), case and surrounding spaces aside.
     Named,
-    /// The template has a reference.
+    /// The template has a reference, and how its panel lies was measured: what is asked
+    /// about it is.
     Reference,
+    /// The reference's perspective isn't asked about, nor being fixed.
+    PerspectiveAnswered,
+    /// Whether to straighten the reference isn't asked.
+    TiltAnswered,
     /// Detect shapes is over: its shapes added, or its choices asked.
     Detected,
     /// No detection running or waiting for choices, and a trim line.
@@ -258,8 +314,8 @@ enum Extra {
     None,
     /// A question in place of Finish: take the template tour, or not now.
     OfferTemplateTour,
-    /// Shown only when asked for (the choices of Detect shapes, a manager's window the step
-    /// before opened): its goal is already met otherwise, and Back passes it by.
+    /// Shown only when asked for (the questions about a reference, the choices of Detect
+    /// shapes, a manager's window the step before opened): its goal is already met otherwise, and Back passes it by.
     WhenAsked,
     /// Shown only when the tour starts at it (the template tour's intro, when it starts in
     /// the template editor): passed by otherwise, and not counted.
@@ -498,6 +554,29 @@ const TEMPLATE: &[Step] = &[
         tr_noop!("TOUR_CHOOSE_REFERENCE"),
     )
     .in_template(),
+    // The perspective first: declining it may ask about the tilt.
+    task(
+        Anchor::ReferenceQuestion,
+        Goal::PerspectiveAnswered,
+        tr_noop!("TOUR_FIX_PERSPECTIVE_TITLE"),
+        tr_noop!("TOUR_FIX_PERSPECTIVE"),
+    )
+    .in_template()
+    .with(Extra::WhenAsked),
+    task(
+        Anchor::ReferenceQuestion,
+        Goal::TiltAnswered,
+        tr_noop!("TOUR_STRAIGHTEN_TITLE"),
+        tr_noop!("TOUR_STRAIGHTEN"),
+    )
+    .in_template()
+    .with(Extra::WhenAsked),
+    step(
+        Some(Anchor::ReferenceSection),
+        tr_noop!("TOUR_ADJUST_REFERENCE_TITLE"),
+        tr_noop!("TOUR_ADJUST_REFERENCE"),
+    )
+    .in_template(),
     task(
         Anchor::DetectShapes,
         Goal::Detected,
@@ -682,9 +761,10 @@ impl Running {
             Anchor::TemplatePicker => Some(PanelId::Template),
             Anchor::AddVariable | Anchor::VariableValue => Some(PanelId::Variables),
             Anchor::Effects | Anchor::SizeField => Some(PanelId::Properties),
-            Anchor::TemplateName | Anchor::ChooseReference | Anchor::FitPage => {
-                Some(PanelId::TemplateSettings)
-            }
+            Anchor::TemplateName
+            | Anchor::ChooseReference
+            | Anchor::ReferenceSection
+            | Anchor::FitPage => Some(PanelId::TemplateSettings),
             _ => None,
         }
     }
@@ -793,6 +873,7 @@ enum Clicked {
     Back,
     End,
     TakeTemplateTour,
+    FillIn(Asked),
 }
 
 /// What the app tells [show] about the frame.
@@ -815,6 +896,8 @@ pub enum Outcome {
     Over,
     /// The artwork tour's last card answered: take the template tour now.
     TakeTemplateTour,
+    /// The text "Name it" asks for was clicked: fill in its field.
+    FillIn(Asked),
 }
 
 /// The card of `running`'s step, over what the step is about, which it outlines.
@@ -840,10 +923,11 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
                 drawn(ctx, Anchor::Panel(PanelId::Variables))
             }
             Anchor::AddShape | Anchor::DetectShapes => drawn(ctx, Anchor::LayerTools),
-            Anchor::TemplateName | Anchor::ChooseReference | Anchor::FitPage => {
-                drawn(ctx, Anchor::Panel(PanelId::TemplateSettings))
-            }
-            Anchor::DetectChoices => drawn(ctx, Anchor::Canvas),
+            Anchor::TemplateName
+            | Anchor::ChooseReference
+            | Anchor::ReferenceSection
+            | Anchor::FitPage => drawn(ctx, Anchor::Panel(PanelId::TemplateSettings)),
+            Anchor::DetectChoices | Anchor::ReferenceQuestion => drawn(ctx, Anchor::Canvas),
             _ => None,
         })
     });
@@ -867,7 +951,18 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
         .map_or(vec2(WIDTH + 2.0 * f32::from(DIALOG_MARGIN), 180.0), |r| {
             r.size()
         });
-    let (at, side) = place(ctx.content_rect(), target, size);
+    let picture = (step.anchor == Some(Anchor::ReferenceQuestion))
+        .then(|| self::drawn(ctx, Anchor::ReferencePicture))
+        .flatten()
+        .map(|(rect, _)| rect.expand(PADDING));
+    // What the card is beside, and its arrow points at.
+    let (at, side, target) = match (picture, target) {
+        (Some(picture), Some(bar)) => place_by_picture(ctx.content_rect(), picture, bar, size),
+        _ => {
+            let (at, side) = place(ctx.content_rect(), target, size);
+            (at, side, target)
+        }
+    };
     let last = running.step + 1 == steps.len();
     let mut clicked = None;
     let shown = egui::Area::new(id)
@@ -896,6 +991,7 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
         }
         Some(Clicked::End) => return Outcome::Over,
         Some(Clicked::TakeTemplateTour) => return Outcome::TakeTemplateTour,
+        Some(Clicked::FillIn(asked)) => return Outcome::FillIn(asked),
         None => {}
     }
     Outcome::Going
@@ -916,10 +1012,10 @@ fn above(ctx: &Context, layer: Option<LayerId>) -> Order {
 
 /// The part of the window a step about `anchor` is done in, when larger than `anchor`:
 /// kept clear of the shade with it. The canvas for the choices of Detect shapes, whose
-/// shapes are shown there.
+/// shapes are shown there, and for the questions about the reference, compared and marked there.
 fn work_area(anchor: Anchor) -> Option<Anchor> {
     match anchor {
-        Anchor::DetectChoices => Some(Anchor::Canvas),
+        Anchor::DetectChoices | Anchor::ReferenceQuestion => Some(Anchor::Canvas),
         _ => None,
     }
 }
@@ -936,7 +1032,11 @@ fn card(ui: &mut egui::Ui, step: &Step, running: Running) -> Option<Clicked> {
     );
     ui.label(RichText::new(translate(step.title)).strong().size(15.0));
     ui.add_space(2.0);
-    ui.add(Label::new(card_job(ui.style(), &card_text(step))).wrap());
+    if step.goal == Some(Goal::Named) {
+        clicked = asked_text(ui, translate(step.text)).map(Clicked::FillIn);
+    } else {
+        ui.add(Label::new(card_job(ui.style(), translate(step.text))).wrap());
+    }
     ui.add_space(10.0);
     let last = n == count;
     // The step before a last card that only closes the tour (not a question): its button
@@ -1052,6 +1152,28 @@ fn outline(ctx: &Context, rect: Rect, layer: Option<LayerId>) {
             );
         });
     ctx.move_to_top(LayerId::new(order, id));
+}
+
+/// [place] for a question about the reference, asked in `bar`: beside the `picture`, where
+/// marks and a divider are dragged, never over it. Without room there, beside the bar, as far
+/// from the picture's middle as the window goes. Also what the card is beside.
+fn place_by_picture(
+    screen: Rect,
+    picture: Rect,
+    bar: Rect,
+    size: Vec2,
+) -> (Pos2, Option<Side>, Option<Rect>) {
+    let (at, side) = place(screen, Some(picture), size);
+    if matches!(side, Some(Side::Right | Side::Left))
+        && !Rect::from_min_size(at, size).intersects(bar)
+    {
+        return (at, side, Some(picture));
+    }
+    let (mut at, side) = place(screen, Some(bar), size);
+    if side == Some(Side::Right) {
+        at.x = screen.right() - GAP - size.x;
+    }
+    (at, side, Some(bar))
 }
 
 /// Where a card of `size` goes in `screen`: beside `target` on the first side with
@@ -1224,6 +1346,33 @@ mod tests {
     }
 
     #[test]
+    fn the_card_of_a_question_about_the_reference_is_beside_the_picture() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(2560.0, 1290.0));
+        let bar = Rect::from_min_max(pos2(632.0, 1134.0), pos2(1128.0, 1257.0));
+        let size = vec2(346.0, 186.0);
+        let picture = Rect::from_min_max(pos2(420.0, 280.0), pos2(1345.0, 950.0));
+        let (at, side, beside) = place_by_picture(screen, picture, bar, size);
+        assert!(side == Some(Side::Right) && beside == Some(picture));
+        assert_eq!(at, pos2(1345.0 + GAP, picture.center().y - size.y / 2.0));
+        // As wide as the window: by the bar, at the window's edge.
+        let picture = Rect::from_min_max(pos2(200.0, 100.0), pos2(2400.0, 1100.0));
+        let (at, side, beside) = place_by_picture(screen, picture, bar, size);
+        assert!(side == Some(Side::Right) && beside == Some(bar));
+        assert_eq!(at.x, 2560.0 - GAP - size.x);
+        // Never over the bar.
+        let picture = Rect::from_min_max(pos2(600.0, 1000.0), pos2(700.0, 1100.0));
+        let (at, ..) = place_by_picture(screen, picture, bar, size);
+        assert!(!Rect::from_min_size(at, size).intersects(bar));
+    }
+
+    #[test]
+    fn the_tours_taken_start_again_only_when_built_to() {
+        assert_eq!(Seen::at_start(Some(Seen::ALL), false), Seen::ALL);
+        assert_eq!(Seen::at_start(Some(Seen::ALL), true), Seen::default());
+        assert_eq!(Seen::at_start(None, false), Seen::default());
+    }
+
+    #[test]
     fn the_shade_covers_all_but_the_hole() {
         let hole = Rect::from_min_max(pos2(100.0, 50.0), pos2(400.0, 300.0));
         let parts = around(SCREEN, Some(hole));
@@ -1251,6 +1400,7 @@ mod tests {
         for anchor in [
             Anchor::TemplateName,
             Anchor::ChooseReference,
+            Anchor::ReferenceSection,
             Anchor::FitPage,
         ] {
             assert_eq!(at(anchor).panel(), Some(PanelId::TemplateSettings));

@@ -1,6 +1,6 @@
 [package]
 name = "artwork-creator"
-version = "0.36.0"
+version = "0.36.1"
 edition = "2024"
 description = "Design printable artwork for arcade controllers on DXF templates, with print-ready PNG/PDF export"
 license-file = "LICENSE"
@@ -10,6 +10,15 @@ publish = false
 # The plugin SDK lives in the same workspace; see docs/plugins.md.
 [workspace]
 members = [".", "plugin-sdk"]
+
+[features]
+# To try the guided tours: add "tour-at-each-start" here (or run
+# `cargo run --features tour-at-each-start`). Leave it out of commits: releases are built
+# with the default features.
+default = []
+# The tours start by themselves in every session, whether taken before or not, instead of
+# only the first time.
+tour-at-each-start = []
 
 [dependencies]
 artwork-plugin-sdk = { path = "plugin-sdk" }

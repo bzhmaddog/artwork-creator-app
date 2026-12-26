@@ -630,6 +630,7 @@ fn along_side(points: &[P2], a: P2, b: P2, ends: f64) -> Vec<P2> {
 /// side isn't there.
 fn side_line(points: &[P2], a: P2, b: P2) -> Option<([f64; 2], f64)> {
     let near = along_side(points, a, b, SIDE_ENDS);
+    let (from, to) = (a, b);
     let (a, b) = (a.map(f64::from), b.map(f64::from));
     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
     let u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
@@ -643,18 +644,50 @@ fn side_line(points: &[P2], a: P2, b: P2) -> Option<([f64; 2], f64)> {
     if near.len() < 20 || span(&near) < length / 2.0 {
         return None;
     }
+    let off_line = |(at, angle): ([f64; 2], f64), p: &P2| {
+        let (sin, cos) = angle.sin_cos();
+        ((f64::from(p[1]) - at[1]) * cos - (f64::from(p[0]) - at[0]) * sin).abs()
+    };
+    // Without the walls of a deep notch, what is left is straight: the side. They start on it,
+    // and those of a wide notch, most of the side, would pull the line into it. Otherwise (a
+    // shallow notch, whose bottom is left too, or an arched side), all of them, as below.
+    let along = along_side(&running_along(points, u), from, to, SIDE_ENDS);
+    if along.len() >= 20 && span(&along) >= length / 2.0 {
+        // But for the rounding of its corners.
+        let line = line_of(&along);
+        let reach = length * BOW_REACH / 2.0;
+        let on: Vec<P2> = (along.iter().copied())
+            .filter(|p| off_line(line, p) <= reach)
+            .collect();
+        if on.len() * 10 >= along.len() * 9 {
+            return Some(line_of(&on));
+        }
+    }
     let mut kept = near.clone();
     for _ in 0..4 {
-        let (at, angle) = line_of(&kept);
-        let (sin, cos) = angle.sin_cos();
-        let off =
-            |p: &P2| ((f64::from(p[1]) - at[1]) * cos - (f64::from(p[0]) - at[0]) * sin).abs();
+        let line = line_of(&kept);
+        let off = |p: &P2| off_line(line, p);
         let mut offs: Vec<f64> = near.iter().map(off).collect();
         offs.sort_by(f64::total_cmp);
         let most = (offs[offs.len() / 2] * 3.0).max(length * 1e-4);
         kept = near.iter().copied().filter(|p| off(p) <= most).collect();
     }
     Some(line_of(&kept))
+}
+
+/// Those of `points`, a closed line's, where it runs more along `u` than across it.
+fn running_along(points: &[P2], u: [f64; 2]) -> Vec<P2> {
+    // Its last point is its first again. Over a few points: an edge followed pixel by pixel
+    // isn't smooth.
+    let n = points.len().saturating_sub(1).max(1);
+    (0..n)
+        .filter(|i| {
+            let (p, q) = (points[(i + n - 3 % n) % n], points[(i + 3) % n]);
+            let d = [f64::from(q[0] - p[0]), f64::from(q[1] - p[1])];
+            (d[0] * u[0] + d[1] * u[1]).abs() > (d[1] * u[0] - d[0] * u[1]).abs()
+        })
+        .map(|i| points[i])
+        .collect()
 }
 
 /// Where two lines, each by a point and its angle, meet.
@@ -686,6 +719,71 @@ mod tests {
 
     fn near(a: P2, b: P2, most: f32) -> bool {
         (a[0] - b[0]).abs() <= most && (a[1] - b[1]).abs() <= most
+    }
+
+    #[test]
+    fn a_straight_panels_arched_or_notched_side_doesnt_look_seen_at_an_angle() {
+        let arched = |rise: f32| -> Vec<P2> {
+            (0..=60)
+                .map(|i| {
+                    let t = i as f32 / 30.0 - 1.0;
+                    [150.0 + 150.0 * t, -rise * (1.0 - t * t)]
+                })
+                .chain([[300.0, 200.0], [0.0, 200.0]])
+                .collect()
+        };
+        let notched = |from: f32, to: f32, deep: f32| -> Vec<P2> {
+            vec![
+                [0.0, 0.0],
+                [from, 0.0],
+                [from, deep],
+                [to, deep],
+                [to, 0.0],
+                [300.0, 0.0],
+                [300.0, 200.0],
+                [0.0, 200.0],
+            ]
+        };
+        let rings = [
+            arched(5.0),
+            arched(8.0),
+            arched(12.0),
+            notched(100.0, 200.0, 2.0),
+            notched(100.0, 200.0, 3.0),
+            notched(75.0, 225.0, 3.0),
+            notched(60.0, 240.0, 2.0),
+        ];
+        for ring in rings {
+            let q = corners_of(&ring).unwrap();
+            assert!(skew(&q) < *OFFERED_DEG.start() / 2.0, "{} {q:?}", skew(&q));
+        }
+    }
+
+    #[test]
+    fn a_wide_notch_doesnt_move_the_panels_corners() {
+        // Its top side is mostly a notch, whose walls start on it.
+        let ring = [
+            [5.0, 0.0],
+            [55.0, 0.0],
+            [55.0, 40.0],
+            [250.0, 40.0],
+            [250.0, 0.0],
+            [295.0, 0.0],
+            [300.0, 5.0],
+            [300.0, 195.0],
+            [295.0, 200.0],
+            [5.0, 200.0],
+            [0.0, 195.0],
+            [0.0, 5.0],
+        ];
+        // Turned a little, as a photo's.
+        let (sin, cos) = 3.0_f32.to_radians().sin_cos();
+        let turn = |[x, y]: P2| [x * cos - y * sin, x * sin + y * cos];
+        let q = corners_of(&ring.map(turn)).unwrap();
+        let expected = [[0.0, 0.0], [300.0, 0.0], [300.0, 200.0], [0.0, 200.0]].map(turn);
+        for (a, b) in q.iter().zip(expected) {
+            assert!(near(*a, b, 0.1), "{q:?} {expected:?}");
+        }
     }
 
     #[test]

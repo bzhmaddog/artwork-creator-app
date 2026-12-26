@@ -41,6 +41,11 @@ cargo run --release   # build and start the app
 make test             # Rust workspace, scripts and Python SDK tests
 ```
 
+The guided tours start by themselves only once. To have them start in every session while
+working on them, run `cargo run --features tour-at-each-start`, or add
+`"tour-at-each-start"` to `default` under `[features]` in `Cargo.toml` (without committing
+it: releases are built with the default features).
+
 Before each commit, the hook runs the CI checks: `cargo fmt --check`, clippy for Linux and
 Windows (some lints only fire on one of them), and the tests on Linux under coverage. It
 fails when the lines changed since `main` are covered below 80%, as the SonarQube Cloud

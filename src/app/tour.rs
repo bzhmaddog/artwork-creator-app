@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::document::variables::use_count;
-use crate::ui::tour::{self, Editor, Goal, Outcome, Running, Situation, Tour};
+use crate::ui::tour::{self, Asked, Editor, Goal, Outcome, Running, Situation, Tour};
 
 /// The project as a tour's step found it: what its goal compares with.
 pub(super) struct Baseline {
@@ -164,9 +164,9 @@ impl ArtworkApp {
             || self.plugin_manager.is_some()
             || self.shortcuts_editor.is_some()
             || self.browser.is_open()
-            // Their bars and the canvas are used meanwhile.
-            || self.tilt_asked()
-            || self.perspective_open()
+            // Their bars and the canvas are used meanwhile, but by the steps about them.
+            || (self.tilt_asked() && goal != Some(Goal::TiltAnswered))
+            || (self.perspective_open() && goal != Some(Goal::PerspectiveAnswered))
             || (ctx.memory(|m| m.top_modal_layer()).is_some() && !self.detecting())
     }
 
@@ -253,7 +253,13 @@ impl ArtworkApp {
                     is(c.name.as_ref(), name) && is(c.description.as_ref(), description)
                 })
             }
-            Goal::Reference => crate::template::edit::reference(doc).is_some(),
+            // Once how it lies is measured: what is asked about it is, or won't be.
+            Goal::Reference => {
+                crate::template::edit::reference(doc).is_some()
+                    && editing.is_some_and(|e| e.measuring_tilt.is_none())
+            }
+            Goal::PerspectiveAnswered => !self.perspective_open(),
+            Goal::TiltAnswered => !self.tilt_asked(),
             Goal::Detected => editing.is_some_and(|e| {
                 e.detecting.is_none()
                     && !e.confirm_detect
@@ -269,6 +275,21 @@ impl ArtworkApp {
             Goal::PluginManagerOpen => self.plugin_manager.is_some(),
             Goal::PluginManagerClosed => self.plugin_manager.is_none(),
         }
+    }
+
+    /// Gives the template the name or the description the tour asks for.
+    fn tour_fill_in(&mut self, ctx: &egui::Context, asked: Asked) {
+        let Some(mut config) = crate::template::edit::config(&self.doc).cloned() else {
+            return;
+        };
+        let (name, description) = tour::asked_name();
+        match asked {
+            Asked::Name => config.name = Some(name.into()),
+            Asked::Description => config.description = Some(description.into()),
+        }
+        crate::template::edit::set_config(&mut self.doc, config);
+        self.dirty = true;
+        ctx.request_repaint();
     }
 
     /// A new step's baseline, and on to the next step once its goal is done. While it
@@ -352,6 +373,7 @@ impl ArtworkApp {
             Outcome::Going => {}
             Outcome::Over => self.tour = None,
             Outcome::TakeTemplateTour => self.take_tour(Running::new(Tour::Template)),
+            Outcome::FillIn(asked) => self.tour_fill_in(ctx, asked),
         }
         // A step waiting for a window to be closed, skipped: the window is closed, as its
         // task asked.
@@ -361,6 +383,12 @@ impl ArtworkApp {
                 Some(Goal::PluginManagerClosed) => self.plugin_manager = None,
                 _ => {}
             }
+        }
+        // One about a question, left with Skip or Back: it ends unanswered.
+        if matches!(goal, Some(Goal::PerspectiveAnswered | Goal::TiltAnswered))
+            && self.tour.is_some_and(|t| t.step() != step)
+        {
+            self.drop_reference_questions();
         }
     }
 }

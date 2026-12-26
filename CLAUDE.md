@@ -6,6 +6,9 @@
   its description in docs/specs.md, etc.). Before finishing, compare it with
   the closest existing feature and fill in what it lacks. See "Consistency" in
   docs/conventions.md.
+- **Guided tours**: a change that affects what a tour (`src/ui/tour.rs`: the artwork tour and
+  the template tour) shows or says updates that tour in the same change. See "Guided tours"
+  in docs/conventions.md.
 - **U.S. English** everywhere in code, comments, docs and UI texts (color, center, gray,
   canceled). British spellings go only in `locales/en-GB.json`, which holds just the
   texts spelled differently; add an entry there when a new text has one.

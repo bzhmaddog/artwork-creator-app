@@ -673,11 +673,11 @@ impl ArtworkApp {
             tour_revealed: None,
             tour_baseline: None,
             tour_exported_pdf: false,
-            // The tours taken in earlier sessions: each starts by itself only once.
+            // The tours taken in earlier sessions: each starts by itself only once, unless
+            // the app is built to start them in each session.
             tours_seen: if tours {
-                storage
-                    .and_then(|s| eframe::get_value(s, crate::ui::tour::STORAGE_KEY))
-                    .unwrap_or_default()
+                let kept = storage.and_then(|s| eframe::get_value(s, crate::ui::tour::STORAGE_KEY));
+                crate::ui::tour::Seen::at_start(kept, cfg!(feature = "tour-at-each-start"))
             } else {
                 crate::ui::tour::Seen::ALL
             },
