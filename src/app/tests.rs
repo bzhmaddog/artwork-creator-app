@@ -856,7 +856,10 @@ fn the_sample_reference_is_shipped_at_its_true_size() {
     let path = crate::ui::tour::sample_reference().expect("tour/ in the source tree");
     app.set_template_reference(&ctx, &path);
     let editing = app.editing.as_ref().unwrap();
-    assert!(editing.reference_to_import.is_none(), "no size warning");
+    assert!(
+        editing.reference_to_import.is_none(),
+        "no size warning: the sample is to say its resolution, 254 DPI, which image editors may drop"
+    );
     let layer = crate::template::edit::reference(&app.doc).unwrap();
     let width = layer.size_px[0] as f32 * layer.transform.scale[0];
     assert!((width - 335.8).abs() < 0.5, "{width} mm");

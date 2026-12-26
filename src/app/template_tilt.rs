@@ -509,12 +509,13 @@ mod tests {
         let l = edit::reference(&app.doc).unwrap();
         let to_image = l.homography().inverse().unwrap();
         let expected = [
-            [203.3, 52.1],
-            [3260.2, 248.8],
-            [3170.9, 2297.6],
-            [102.7, 2227.0],
+            [119.9, 50.7],
+            [3283.8, 132.7],
+            [3246.2, 2295.6],
+            [75.6, 2267.1],
         ];
         let marks = app.canvas.corners.as_ref().unwrap().at;
+        // The file edited, these are to be measured on it again.
         for (mark, e) in marks.iter().zip(expected) {
             let p = to_image.apply(*mark);
             assert!((p[0] - e[0]).hypot(p[1] - e[1]) < 3.0, "{p:?} {e:?}");
