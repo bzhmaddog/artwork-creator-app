@@ -654,7 +654,9 @@ impl CanvasState {
         let room = room.shrink(16.0);
         let size = vec2(hi[0] - lo[0], hi[1] - lo[1]).max(vec2(1.0, 1.0));
         let zoom = (room.width() / size.x).min(room.height() / size.y);
-        self.camera.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        // Below the farthest zoom if needed, as [Self::reveal].
+        self.camera.zoom = zoom.min(MAX_ZOOM);
+        self.camera.floor = MIN_ZOOM.min(self.camera.zoom);
         let middle = vec2(lo[0] + hi[0], lo[1] + hi[1]) / 2.0;
         self.camera.pan = room.center() - self.rect.min - middle * self.camera.zoom;
         self.fit_pending = false;

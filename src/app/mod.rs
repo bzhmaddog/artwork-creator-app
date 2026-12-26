@@ -791,6 +791,8 @@ impl ArtworkApp {
         self.canvas.drawing = None;
         self.canvas.brushes.tool = None;
         self.canvas.eyedropper = false;
+        self.canvas.corners = None;
+        self.canvas.before_after = None;
         self.layers_panel.edit_points = None;
         self.layers_panel.template_mode = editing;
         // What Reset puts a template's shape back to: as opened.

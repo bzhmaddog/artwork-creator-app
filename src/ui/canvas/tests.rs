@@ -2916,6 +2916,22 @@ fn zoom_keeps_anchor_fixed() {
 }
 
 #[test]
+fn show_box_shows_what_is_too_large_for_the_farthest_zoom() {
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+    let mut state = CanvasState {
+        rect,
+        ..Default::default()
+    };
+    // A phone's photo at a guessed resolution, above a bar.
+    let (lo, hi) = ([0.0, 0.0], [1067.0, 800.0]);
+    state.show_box(lo, hi, 210.0);
+    let cam = state.camera;
+    assert!(cam.zoom < MIN_ZOOM && cam.floor == cam.zoom);
+    assert!(rect.contains(cam.to_screen(rect, lo)));
+    assert!(cam.to_screen(rect, hi).y <= 590.0 && cam.to_screen(rect, hi).x <= 1000.0);
+}
+
+#[test]
 fn fit_shows_a_page_too_large_for_the_farthest_zoom() {
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
     let mut cam = Camera {

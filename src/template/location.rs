@@ -281,7 +281,21 @@ fn erase_gps(data: &mut [u8], order: Order, at: usize) {
     data[at..end].fill(0);
 }
 
-/// A PNG's EXIF and texts. A compressed text that may hold the position is left out whole.
+/// Whether a PNG's text named `name` says where: a converter writes each of the EXIF's and
+/// XMP's values as a text of its own ("exif:GPSLatitude", "photoshop:City").
+fn names_place(name: &[u8]) -> bool {
+    let name = String::from_utf8_lossy(name).to_lowercase();
+    let last = name.rsplit(':').next().unwrap_or_default();
+    ["gps", "latitude", "longitude"]
+        .iter()
+        .any(|w| name.contains(w))
+        || ["city", "state", "province", "country", "location"]
+            .iter()
+            .any(|w| last.starts_with(w))
+}
+
+/// A PNG's EXIF and texts. A text named after a place, or a compressed one that may hold the
+/// position, is left out whole.
 fn in_png(data: &mut Vec<u8>) -> bool {
     let mut out = data[..PNG_SIGNATURE.len()].to_vec();
     let (mut found, mut at) = (false, out.len());
@@ -294,18 +308,20 @@ fn in_png(data: &mut Vec<u8>) -> bool {
         let body = &mut data[at + 8..end - 4];
         let texts = matches!(&kind, b"iTXt" | b"tEXt" | b"zTXt");
         let is_xmp = body.starts_with(b"XML:com.adobe.xmp\0");
-        // Compressed: an XMP saying so after its name, or a block as ImageMagick writes it.
-        let packed = texts
-            && (is_xmp && (&kind == b"zTXt" || body.get(18) == Some(&1))
+        let named = body.split(|b| *b == 0).next().is_some_and(names_place);
+        // Or compressed: an XMP saying so after its name, or a block as ImageMagick writes it.
+        let left_out = texts
+            && (named
+                || is_xmp && (&kind == b"zTXt" || body.get(18) == Some(&1))
                 || body.starts_with(b"Raw profile type "));
         let changed = match &kind {
             b"eXIf" => in_tiff(body),
-            _ if packed => true,
+            _ if left_out => true,
             _ if texts && is_xmp => in_xmp(body),
             _ => false,
         };
         found |= changed;
-        if !packed {
+        if !left_out {
             let from = out.len();
             out.extend_from_slice(&data[at..end]);
             if changed {
@@ -484,6 +500,9 @@ mod tests {
             (b"eXIf", &exif[..]),
             (b"iTXt", &xmp[..]),
             (b"zTXt", &raw[..]),
+            (b"tEXt", b"exif:GPSLatitude\x0048/1, 51/1, 0/1"),
+            (b"tEXt", b"photoshop:City\0Paris"),
+            (b"tEXt", b"Velocity\0kept"),
         ] {
             let mut chunk = (body.len() as u32).to_be_bytes().to_vec();
             chunk.extend(kind);
@@ -493,10 +512,17 @@ mod tests {
             png.splice(33..33, chunk);
         }
         assert!(remove(&mut png));
-        for gone in [&latitude(false)[..], b"GPS", b"Raw profile"] {
+        for gone in [
+            &latitude(false)[..],
+            b"GPS",
+            b"Raw profile",
+            b"48/1",
+            b"Paris",
+        ] {
             assert!(!has(&png, gone));
         }
         // Its checksums are right: the reader checks them.
+        assert!(has(&png, b"Velocity"));
         assert!(has(&png, b"eXIf") && image::load_from_memory(&png).unwrap() == pixels);
         assert!(!remove(&mut png));
     }

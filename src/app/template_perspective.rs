@@ -522,7 +522,7 @@ impl ArtworkApp {
         let apply = next && tool.step == Step::Compare;
         if apply
             && let Some((_, layer)) = &tool.corrected
-            && let Some(l) = edit::reference_mut(&mut self.doc)
+            && let Some(l) = edit::reference_mut(&mut self.doc).filter(|l| l.id == layer.id)
         {
             *l = layer.clone();
         }
@@ -801,6 +801,31 @@ mod tests {
         enter(&mut app);
         assert!(!app.perspective_open() && !app.tilt_asked());
         assert_eq!(reference(&app).perspective.unwrap().size, [295.0, 195.5]);
+    }
+
+    #[test]
+    fn the_marks_follow_a_photo_moved_and_resized_while_it_is_measured() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx);
+        app.drop_reference_questions();
+        app.measure_reference_tilt(&ctx);
+        let t = &mut edit::reference_mut(&mut app.doc).unwrap().transform;
+        t.center = [t.center[0] + 40.0, t.center[1] - 15.0];
+        t.scale = t.scale.map(|s| s * 1.5);
+        let started = Instant::now();
+        while app.editing.as_ref().unwrap().measuring_tilt.is_some() {
+            assert!(started.elapsed().as_secs() < 60, "takes too long");
+            std::thread::sleep(Duration::from_millis(5));
+            frame(&ctx, vec![], |ctx| app.poll_tilt(ctx));
+        }
+        let expected = perspective::panel_corners(reference(&app)).unwrap();
+        let at = app.canvas.corners.as_ref().unwrap().at;
+        for (a, b) in at.iter().zip(expected) {
+            assert!(
+                (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5,
+                "{at:?} {expected:?}"
+            );
+        }
     }
 
     #[test]

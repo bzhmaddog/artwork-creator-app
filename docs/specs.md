@@ -845,7 +845,7 @@ compares them: the reference as it is left of it (**Original**), turned right of
 step; **Ignore** (Esc) leaves it as it was. The canvas can be zoomed and panned meanwhile, and
 nothing else done. Nothing is asked when the
 panel's edges give no clear tilt (a round panel, slanted sides, an unclear image), when the
-reference was turned, mirrored, replaced or used by a tool before the tilt was known, for a drawing,
+reference was turned, mirrored, hidden, replaced or used by a tool before the tilt was known, for a drawing,
 or when a template is opened again. Only the reference's rotation changes, never its file.
 
 When the panel's opposite sides aren't parallel (by 0.25° to 20°: a photo taken at an angle; a
@@ -854,7 +854,7 @@ first asks whether to, nothing drawn on the photo yet. A panel really of that sh
 told from one seen at an angle: **Ignore** (Esc) keeps the photo as it was,
 and a clear tilt is then asked about.
 
-**Fix perspective**, in the Reference section (grayed out for a drawing), corrects a photo
+**Fix perspective**, in the Reference section (grayed out for a drawing, or while the reference is hidden), corrects a photo
 taken at an angle, by four points on it that make a true rectangle, and that rectangle's real
 size. A bar at the bottom of the canvas goes through it step by step, with **Next** (Enter),
 **Back** and **Cancel** (Esc, the photo left as it was); offered by the app, it starts with the

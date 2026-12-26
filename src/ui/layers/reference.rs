@@ -239,7 +239,9 @@ pub fn reference_section(
 
                 ui.label(tr!("TEMPLATE_REFERENCE_PERSPECTIVE"));
                 ui.horizontal(|ui| {
+                    // Hidden, the marks would be placed on nothing.
                     let can = !layer.broken
+                        && layer.visible
                         && !state.shapes_busy
                         && crate::template::detect::reads_as_image(layer);
                     let hint = tr!("FIX_PERSPECTIVE_HINT");

@@ -24,6 +24,12 @@ const MAX_FILES: usize = 1000;
 /// The files of `entry` an export holds: those a project keeps, and the template
 /// editor's reference when there is one, without where a photo was taken.
 pub fn files(entry: &TemplateEntry) -> Result<TemplateFiles, String> {
+    read_files(entry, true)
+}
+
+/// The files of [files], the reference as it is on disk unless `clean`: without where its
+/// photo was taken.
+fn read_files(entry: &TemplateEntry, clean: bool) -> Result<TemplateFiles, String> {
     let mut files = TemplateFiles::read(entry)?;
     if let Some(reference) = &entry.config.reference
         && let Some(rel) = template::normal_path(&reference.file)
@@ -34,7 +40,9 @@ pub fn files(entry: &TemplateEntry) -> Result<TemplateFiles, String> {
         let mut data = std::fs::read(&path)
             .map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
         // Saved by an older app, or put there by hand: never shared with where it was taken.
-        template::location::remove(&mut data);
+        if clean {
+            template::location::remove(&mut data);
+        }
         files.0.push((reference.file.clone(), Arc::new(data)));
         files.0.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -367,7 +375,12 @@ impl ImportedMarker {
 /// one without the file (the user's own, or installed before it was written).
 pub fn unchanged_since_import(entry: &TemplateEntry) -> bool {
     let installed = ImportedMarker::read(&entry.folder).and_then(|m| m.fingerprint);
-    installed.is_some_and(|f| files(entry).is_ok_and(|now| now.fingerprint() == f))
+    // As they are too: an older app installed the reference with where it was taken.
+    installed.is_some_and(|f| {
+        [true, false]
+            .into_iter()
+            .any(|clean| read_files(entry, clean).is_ok_and(|now| now.fingerprint() == f))
+    })
 }
 
 #[cfg(test)]
@@ -759,6 +772,43 @@ mod tests {
         assert_eq!(m.fingerprint.as_deref(), Some(fingerprint.as_str()));
         assert_eq!(m.source(), None);
         assert!(unchanged);
+    }
+
+    #[test]
+    fn a_copy_installed_by_an_older_app_with_a_located_photo_is_unchanged() {
+        let dir = temp("marker-located");
+        let folder = install(&downloaded_copy(), &dir, None, &[]).unwrap();
+        let mut config = template::read_entry(&folder).unwrap().config;
+        config.reference = Some(template::ReferenceConfig {
+            file: "reference.jpg".into(),
+            center: [0.0, 0.0],
+            size: [10.0, 10.0],
+            rotation: 0.0,
+            perspective: None,
+            flip_x: false,
+            flip_y: false,
+            opacity: 1.0,
+            visible: true,
+        });
+        template::write_config(&folder, &config).unwrap();
+        let photo = template::location::located_jpeg();
+        std::fs::write(folder.join("reference.jpg"), &photo).unwrap();
+        let entry = template::read_entry(&folder).unwrap();
+        // As it was fingerprinted then: with where it was taken.
+        let mark = |clean| ImportedMarker {
+            fingerprint: Some(read_files(&entry, clean).unwrap().fingerprint()),
+            ..Default::default()
+        };
+        assert_ne!(mark(false), mark(true));
+        let unchanged = [false, true].map(|clean| {
+            mark(clean).write(&folder).unwrap();
+            unchanged_since_import(&entry)
+        });
+        std::fs::write(folder.join("reference.jpg"), b"another").unwrap();
+        let edited = !unchanged_since_import(&entry);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(unchanged, [true, true]);
+        assert!(edited);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! by the Reference section's button.
 
 use super::*;
+use crate::document::Transform;
 use crate::template::detect::ProblemText;
 use crate::template::perspective::{Lie, panel_lie};
 use crate::template::{edit, tilt};
@@ -11,10 +12,9 @@ use crate::ui::canvas::BeforeAfter;
 /// How the panel on a reference just chosen lies, being measured on a thread of its own.
 pub(super) struct TiltJob {
     job: JoinHandle<Lie>,
-    /// The reference's layer id, and its rotation and mirroring when it was chosen.
+    /// The reference's layer id, and where it lay when it was chosen.
     id: u64,
-    rotation: f32,
-    flip: [bool; 2],
+    transform: Transform,
 }
 
 /// The question whether to straighten the reference just chosen, compared on the canvas with it
@@ -70,8 +70,7 @@ impl ArtworkApp {
                 let layer = l.clone();
                 TiltJob {
                     id: l.id,
-                    rotation: l.transform.rotation_deg,
-                    flip: [l.transform.flip_x, l.transform.flip_y],
+                    transform: l.transform,
                     job: std::thread::spawn(move || panel_lie(&layer)),
                 }
             });
@@ -81,18 +80,25 @@ impl ArtworkApp {
     /// Once how the panel on the reference just chosen lies is measured, offers to fix its
     /// perspective if it is seen at an angle (see [Self::offer_perspective]), else asks whether
     /// to straighten it if it is clearly tilted (see [Self::template_tilt_bar]). Not once the reference
-    /// was turned, mirrored, replaced or removed, nor while something else is done with it.
+    /// was turned, mirrored, hidden, replaced or removed, nor while something else is done with
+    /// it. Moved or resized meanwhile, its panel's corners follow it.
     pub(super) fn poll_tilt(&mut self, ctx: &egui::Context) {
         let Some(job) = (self.editing.as_ref()).and_then(|e| e.measuring_tilt.as_ref()) else {
             return;
         };
         let same = edit::reference(&self.doc).is_some_and(|l| {
-            let t = &l.transform;
-            l.id == job.id && t.rotation_deg == job.rotation && [t.flip_x, t.flip_y] == job.flip
+            let (now, then) = (&l.transform, &job.transform);
+            l.id == job.id
+                && l.visible
+                && now.rotation_deg == then.rotation_deg
+                && [now.flip_x, now.flip_y] == [then.flip_x, then.flip_y]
         });
         let wanted = same && !self.shapes_busy() && self.canvas.measure.is_none();
-        // Not under a drag, nor before the choice of the reference is an undo step.
-        let waits = !job.job.is_finished() || ctx.input(|i| i.pointer.any_down());
+        // Not under a drag, nor before the choice of the reference is an undo step, nor while
+        // another one is being chosen.
+        let choosing = self.browser.is_open()
+            || (self.editing.as_ref()).is_some_and(|e| e.reference_to_import.is_some());
+        let waits = !job.job.is_finished() || choosing || ctx.input(|i| i.pointer.any_down());
         if wanted && waits {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
@@ -101,14 +107,36 @@ impl ArtworkApp {
         let Some(job) = job.filter(|_| wanted) else {
             return;
         };
+        let TiltJob { job, transform, .. } = job;
         // No panel found, or no clear tilt: nothing to ask.
-        let Ok(lie) = job.job.join() else {
+        let Ok(lie) = job.join() else {
             return;
         };
-        match lie.at_an_angle {
+        let corners = (lie.at_an_angle).and_then(|q| self.where_now(q, &transform));
+        match corners {
             Some(corners) => self.offer_perspective(ctx, corners, lie.tilt),
             None => self.ask_tilt(ctx, lie.tilt),
         }
+    }
+
+    /// Where the points `q` of the reference, on the page when it lay as `then`, are now.
+    fn where_now(&self, q: [P2; 4], then: &Transform) -> Option<[P2; 4]> {
+        let l = edit::reference(&self.doc)?;
+        if l.transform == *then {
+            return Some(q);
+        }
+        let (back, now) = (then.to_affine(l.size_px).inverse()?, l.affine());
+        Some(q.map(|p| now.apply(back.apply(p))))
+    }
+
+    /// Ends the questions asked about the reference, unanswered: another one takes its place.
+    pub(super) fn drop_reference_questions(&mut self) {
+        if let Some(editing) = &mut self.editing {
+            editing.tilt_question = None;
+            editing.perspective = None;
+        }
+        self.canvas.corners = None;
+        self.canvas.before_after = None;
     }
 
     /// Asks whether to straighten the reference, its panel tilted by `tilt`; nothing when it
@@ -274,6 +302,14 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = chosen(&ctx, "straighten", 1.2);
         assert!(app.tilt_asked() && app.app_locked() && app.shapes_busy());
+        // The tour steps aside, for the bar to be clicked: no menu is kept open for it.
+        let mut running = crate::ui::tour::Running::new(crate::ui::tour::Tour::Artwork);
+        while running.menu_entry().is_none() {
+            running.advance();
+        }
+        app.tour = Some(running);
+        assert_eq!(app.tour_menu_entry(&ctx), None);
+        app.tour = None;
         // Compared on the canvas alone, from its left edge.
         assert_eq!(rotation(&app), 0.0);
         let compared = app.canvas.before_after.as_ref().unwrap();
@@ -370,6 +406,58 @@ mod tests {
         edit::remove_reference(&mut app.doc, id);
         measured(&ctx, &mut app);
         assert!(!app.tilt_asked());
+    }
+
+    #[test]
+    fn nothing_is_asked_about_a_hidden_reference() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "hidden", 0.0);
+        let l = edit::reference_mut(&mut app.doc).unwrap();
+        l.data = Some(Arc::new(tilted_plate_png(3.0)));
+        l.visible = false;
+        app.measure_reference_tilt(&ctx);
+        measured(&ctx, &mut app);
+        assert!(!app.tilt_asked());
+    }
+
+    #[test]
+    fn the_question_waits_while_another_reference_is_chosen_and_ends_once_it_is() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "another", 1.2);
+        app.drop_reference_questions();
+        app.measure_reference_tilt(&ctx);
+        let layer = edit::reference(&app.doc).unwrap().clone();
+        let editing = app.editing.as_mut().unwrap();
+        editing.reference_to_import = Some(Box::new(layer));
+        let done = |app: &ArtworkApp| {
+            let job = app.editing.as_ref().unwrap().measuring_tilt.as_ref();
+            job.unwrap().job.is_finished()
+        };
+        let started = Instant::now();
+        while !done(&app) {
+            assert!(started.elapsed().as_secs() < 60, "takes too long");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(&ctx, vec![], |ctx| app.poll_tilt(ctx));
+        assert!(!app.tilt_asked());
+        app.editing.as_mut().unwrap().reference_to_import = None;
+        measured(&ctx, &mut app);
+        assert!(app.tilt_asked());
+        // Asked about the one replaced: not about the new one.
+        let sample = crate::ui::tour::sample_reference().unwrap();
+        app.set_template_reference(&ctx, &sample);
+        assert!(!app.tilt_asked() && app.canvas.before_after.is_none());
+    }
+
+    #[test]
+    fn the_canvas_is_free_again_once_another_document_is_shown() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "switched", 1.2);
+        assert!(app.canvas.before_after.is_some());
+        app.canvas.corners = Some(crate::ui::canvas::Corners::new([[0.0; 2]; 4]));
+        app.editing = None;
+        app.after_switching_documents();
+        assert!(app.canvas.before_after.is_none() && app.canvas.corners.is_none());
     }
 
     #[test]

@@ -2389,6 +2389,8 @@ impl ArtworkApp {
     /// had; then offers to straighten it if the panel on it is tilted (see
     /// [Self::poll_tilt]).
     fn place_template_reference(&mut self, ctx: &egui::Context, layer: Layer) {
+        // Asked about the one it replaces.
+        self.drop_reference_questions();
         // Not selected: it isn't picked on the canvas, its settings are in Template
         // properties.
         let id = crate::template::edit::set_reference(&mut self.doc, layer);

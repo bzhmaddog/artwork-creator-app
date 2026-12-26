@@ -899,7 +899,10 @@ fn save_reference(
     let cannot = |path: &Path, e| tr!("CANNOT_WRITE_FILE", path = path.display(), e = e);
     let mut data = std::fs::read(&l.source).map_err(|e| cannot(&to, e))?;
     if template::location::remove(&mut data) || !same(&l.source, &to) {
-        std::fs::write(&to, data).map_err(|e| cannot(&to, e))?;
+        // It may be the only copy of the photo: a failed save leaves it as it was.
+        crate::files::project::write_safely(&to, |tmp| {
+            std::fs::write(tmp, &data).map_err(|e| e.to_string())
+        })?;
     }
     let [x, y] = l.transform.center;
     Ok(Some(template::ReferenceConfig {
@@ -2483,8 +2486,9 @@ pub(crate) mod tests {
         use_saved_reference(&mut doc, &folder, &saved);
         save(&doc, &folder).unwrap();
         let again = std::fs::read(&copy).unwrap();
+        let left = folder.join("reference.jpg.tmp").exists();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(again == clean);
+        assert!(again == clean && !left);
     }
 
     #[test]

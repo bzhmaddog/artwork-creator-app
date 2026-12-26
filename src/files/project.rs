@@ -259,7 +259,7 @@ fn contents(doc: &Document, export: &ExportSettings) -> Result<Contents, String>
 
 /// Writes through a temporary file renamed over `path`, so a failed save leaves an
 /// existing file untouched.
-fn write_safely(
+pub(crate) fn write_safely(
     path: &Path,
     write: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
