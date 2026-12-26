@@ -321,8 +321,8 @@ fn size_fields(ui: &mut egui::Ui, bar: &mut Bar, measured: P2) -> bool {
 }
 
 /// The real size between the marks `at`, when it is known, and where from: they are where they
-/// were when the photo was last corrected, or on the corners of a panel shaped as the box of the
-/// `trim` line.
+/// were when the photo was last corrected, it is the template tour's sample, whose user has no
+/// panel to measure, or they are on the corners of a panel shaped as the box of the `trim` line.
 fn known_size(
     tool: &PerspectiveTool,
     at: &[P2; 4],
@@ -334,6 +334,12 @@ fn known_size(
         |q: &[P2; 4]| (q.iter().zip(at)).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) <= reach);
     if let Some((_, size)) = tool.last.filter(|(q, _)| on(q)) {
         return Some((size, tr!("REAL_SIZE_FROM_LAST_FIX")));
+    }
+    if crate::ui::tour::sample_reference().is_some_and(|sample| sample == tool.original.source) {
+        return Some((
+            crate::ui::tour::SAMPLE_PANEL_MM,
+            tr!("REAL_SIZE_OF_TOUR_PANEL"),
+        ));
     }
     let trim = trim.filter(|t| t[0] > 0.0 && t[1] > 0.0)?;
     tool.panel.filter(|q| on(q))?;
@@ -449,6 +455,9 @@ impl ArtworkApp {
     /// the window, leaves the reference as it was. `typing`: a text field had the keyboard as
     /// the frame began, so Enter and Esc were its.
     pub(super) fn template_perspective_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        if self.perspective_open() {
+            self.mark_reference_picture(ctx);
+        }
         let Some(editing) = &mut self.editing else {
             return;
         };
@@ -502,12 +511,16 @@ impl ArtworkApp {
             },
             busy: tool.finding.is_some() || tool.correcting.is_some(),
         };
-        let answer = egui::Area::new(egui::Id::unique("reference_perspective_bar"))
+        let shown = egui::Area::new(egui::Id::unique("reference_perspective_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(self.canvas.rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| perspective_bar(ui, &mut tool.bar, &look))
-            .inner;
+            .show(ctx, |ui| perspective_bar(ui, &mut tool.bar, &look));
+        // The template tour's step about the question points here, raised above its shade.
+        let r = &shown.response;
+        let anchor = crate::ui::tour::Anchor::ReferenceQuestion;
+        crate::ui::tour::mark_on(ctx, anchor, r.rect, r.layer_id);
+        let answer = shown.inner;
         let fresh = (tool.offer.as_mut()).is_some_and(|o| std::mem::take(&mut o.fresh));
         let keys = !fresh && !typing && !ctx.egui_wants_keyboard_input();
         let (closing, enter, escape) = ctx.input(|i| {
@@ -598,6 +611,15 @@ mod tests {
     use super::testing::{click, escape, frame, settle};
     use super::*;
     use crate::template::perspective::panel_photo;
+
+    impl ArtworkApp {
+        /// Whether something is being worked out for the perspective tool.
+        pub(in crate::app) fn perspective_busy(&self) -> bool {
+            (self.editing.as_ref())
+                .and_then(|e| e.perspective.as_ref())
+                .is_some_and(|t| t.finding.is_some() || t.holes.is_some() || t.correcting.is_some())
+        }
+    }
 
     /// An app editing a new template, the photo of a panel as its reference, its perspective
     /// being fixed and the panel's corners found.

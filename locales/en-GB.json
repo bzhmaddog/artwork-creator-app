@@ -74,6 +74,7 @@
   "VARIABLE_KIND_COLOR": "Colour",
   "DXF_UNITS_MM": "Millimetres",
   "DXF_UNITS_SAY_INCHES_WHY": "In inches, though, it would be far too large for a panel: drawings made from an imperial template often say inches while being drawn in millimetres.",
+  "TOUR_ADJUST_REFERENCE": "Your own pictures may need other fixes. Here you can centre the panel, straighten it, flip a photo of its back or fix a photo taken at an angle; the switch hides the reference. If its size is wrong, use Set scale, in the bar over the canvas: measure something you know the length of.",
   "TOUR_ELEMENTS": "What Detect shapes found is in the Elements panel: the trim line at the top, then the holes in groups, one for each kind and size, named after it. Click an element or a group to select it on the canvas and see it in Properties, where its colour is set; double-click it to rename it.",
-  "TOUR_PLACE_SHAPE": "Drag the layer on the canvas near one of the holes: it snaps to the hole's centre. Then click Link, so that the layer follows that hole if the template changes."
+  "TOUR_PLACE_SHAPE": "Drag the layer on the canvas near one of the holes: it snaps to the hole's centre. Then click Link, so that the layer follows that hole if the template changes. Layers also line up with each other; hold Alt to drag freely."
 }

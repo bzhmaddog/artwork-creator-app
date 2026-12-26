@@ -179,21 +179,40 @@ impl ArtworkApp {
         (self.editing.as_ref()).is_some_and(|e| e.tilt_question.is_some())
     }
 
+    /// Says where the reference is on the canvas, for the template tour's card about a question
+    /// on it to be beside it.
+    pub(super) fn mark_reference_picture(&self, ctx: &egui::Context) {
+        let Some(layer) = edit::reference(&self.doc) else {
+            return;
+        };
+        let canvas = self.canvas.rect;
+        let corners = (layer.corners()).map(|p| self.canvas.camera.to_screen(canvas, p));
+        let picture = egui::Rect::from_points(&corners).intersect(canvas);
+        crate::ui::tour::mark(ctx, crate::ui::tour::Anchor::ReferencePicture, picture);
+    }
+
     /// The question whether to straighten the reference just chosen, in a bar at the bottom
     /// of the canvas, where a divider compares both: Straighten (Enter) turns it; Ignore (Esc),
     /// or closing the window, leaves it as it was. `typing`: a text field had the keyboard as
     /// the frame began, so Enter and Esc were its.
     pub(super) fn template_tilt_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        if self.tilt_asked() {
+            self.mark_reference_picture(ctx);
+        }
         let Some(q) = (self.editing.as_mut()).and_then(|e| e.tilt_question.as_mut()) else {
             return;
         };
         let tilt = q.tilt;
-        let clicked = egui::Area::new(egui::Id::unique("reference_tilt_bar"))
+        let shown = egui::Area::new(egui::Id::unique("reference_tilt_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(self.canvas.rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| tilt_bar(ui, tilt))
-            .inner;
+            .show(ctx, |ui| tilt_bar(ui, tilt));
+        // The template tour's step about the question points here, raised above its shade.
+        let r = &shown.response;
+        let anchor = crate::ui::tour::Anchor::ReferenceQuestion;
+        crate::ui::tour::mark_on(ctx, anchor, r.rect, r.layer_id);
+        let clicked = shown.inner;
         let fresh = std::mem::take(&mut q.fresh);
         let keys = !fresh && !typing && !ctx.egui_wants_keyboard_input();
         let answer = ctx.input(|i| {
@@ -258,6 +277,7 @@ mod tests {
     use super::testing::{click, escape, frame, settle};
     use super::*;
     use crate::template::tilt::tilted_plate_png;
+    use crate::ui::tour::{Editor, Goal, Running, Tour};
 
     /// An app editing a new template, the plate tilted by `deg` chosen as its reference (at
     /// its guessed size) and its tilt measured. `name`: the test's folder.
@@ -476,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tours_sample_is_asked_about_only_when_laid_askew() {
+    fn the_tours_sample_is_offered_to_be_fixed() {
         let ctx = egui::Context::default();
         let mut app = ArtworkApp::for_tests();
         app.new_template();
@@ -484,16 +504,159 @@ mod tests {
         app.set_template_reference(&ctx, &sample);
         assert!(app.editing.as_ref().unwrap().measuring_tilt.is_some());
         measured(&ctx, &mut app);
-        assert!(!app.tilt_asked());
-        // The same scan laid askew: asked about.
-        let l = edit::reference_mut(&mut app.doc).unwrap();
-        l.transform.rotation_deg = 1.7;
-        *l = tilt::straightened(l).unwrap();
-        app.measure_reference_tilt(&ctx);
-        measured(&ctx, &mut app);
-        assert!(app.tilt_asked());
-        let after = app.canvas.before_after.as_ref().unwrap().after.as_ref();
-        let turned = after.unwrap().transform.rotation_deg;
-        assert!((turned + 1.7).abs() < 0.05, "{turned}");
+        assert!(app.perspective_open() && !app.tilt_asked());
+        // The marks on its corners, its top side's wide notch aside, in pixels of the file.
+        let l = edit::reference(&app.doc).unwrap();
+        let to_image = l.homography().inverse().unwrap();
+        let expected = [
+            [203.3, 52.1],
+            [3260.2, 248.8],
+            [3170.9, 2297.6],
+            [102.7, 2227.0],
+        ];
+        let marks = app.canvas.corners.as_ref().unwrap().at;
+        for (mark, e) in marks.iter().zip(expected) {
+            let p = to_image.apply(*mark);
+            assert!((p[0] - e[0]).hypot(p[1] - e[1]) < 3.0, "{p:?} {e:?}");
+        }
+    }
+
+    /// The template tour at its step for `goal`, in the template editor.
+    fn tour_at(goal: Goal) -> Running {
+        let mut running = Running::in_editor(Tour::Template, Editor::Template);
+        while running.goal() != Some(goal) {
+            running.advance();
+        }
+        running
+    }
+
+    /// The card's title and buttons, the question's bar drawn under it.
+    fn card(ctx: &egui::Context, app: &mut ArtworkApp) -> Vec<String> {
+        // One step passed by each frame.
+        for _ in 0..4 {
+            frame(ctx, vec![], |ctx| app.tour_frame(ctx));
+        }
+        let texts = settle(ctx, |ctx| {
+            app.template_tilt_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        texts.into_iter().map(|(t, _)| t).collect()
+    }
+
+    #[test]
+    fn the_template_tour_follows_the_question_about_a_tilt() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour", 1.2);
+        app.tour = Some(tour_at(Goal::Reference));
+        let texts = card(&ctx, &mut app);
+        assert!(texts.iter().any(|t| t == tr!("TOUR_STRAIGHTEN_TITLE")));
+        assert_eq!(app.tour_goal(), Some(Goal::TiltAnswered));
+        click(&ctx, tr!("STRAIGHTEN_REFERENCE_BUTTON"), |ctx| {
+            app.template_tilt_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        let texts = card(&ctx, &mut app);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == tr!("TOUR_ADJUST_REFERENCE_TITLE"))
+        );
+        assert!((rotation(&app) + 1.2).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_perspective_declined_in_the_tour_goes_on_to_the_tilt() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour-declined", 0.0);
+        app.tour = Some(tour_at(Goal::Reference));
+        app.offer_perspective(
+            &ctx,
+            [[0.0, 0.0], [90.0, 5.0], [90.0, 60.0], [0.0, 60.0]],
+            Some(1.5),
+        );
+        frame(&ctx, vec![], |ctx| app.tour_frame(ctx));
+        assert_eq!(app.tour_goal(), Some(Goal::PerspectiveAnswered));
+        click(&ctx, tr!("IGNORE_REFERENCE_FIX"), |ctx| {
+            app.template_perspective_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        frame(&ctx, vec![], |ctx| app.tour_frame(ctx));
+        assert_eq!(app.tour_goal(), Some(Goal::TiltAnswered));
+    }
+
+    #[test]
+    fn a_question_skipped_in_the_tour_ends_unanswered() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour-skipped", 1.2);
+        app.tour = Some(tour_at(Goal::TiltAnswered));
+        click(&ctx, tr!("TOUR_SKIP"), |ctx| {
+            app.template_tilt_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        assert!(!app.tilt_asked() && app.canvas.before_after.is_none());
+        assert_eq!(rotation(&app), 0.0);
+        let texts = card(&ctx, &mut app);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == tr!("TOUR_ADJUST_REFERENCE_TITLE"))
+        );
+        // The perspective's as well, the marks gone from the canvas.
+        app.tour = Some(tour_at(Goal::PerspectiveAnswered));
+        app.offer_perspective(
+            &ctx,
+            [[0.0, 0.0], [90.0, 5.0], [90.0, 60.0], [0.0, 60.0]],
+            Some(1.5),
+        );
+        click(&ctx, tr!("TOUR_SKIP"), |ctx| {
+            app.template_perspective_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        assert!(!app.perspective_open() && !app.tilt_asked() && app.canvas.corners.is_none());
+    }
+
+    #[test]
+    fn back_from_a_question_in_the_tour_ends_it_too() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour-back", 1.2);
+        app.tour = Some(tour_at(Goal::TiltAnswered));
+        click(&ctx, tr!("TOUR_BACK"), |ctx| {
+            app.template_tilt_bar(ctx, false);
+            app.tour_frame(ctx);
+        });
+        assert!(!app.tilt_asked() && app.canvas.before_after.is_none());
+        // Another reference can be chosen: the tour is shown at that step.
+        let texts = card(&ctx, &mut app);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == tr!("TOUR_CHOOSE_REFERENCE_TITLE"))
+        );
+    }
+
+    #[test]
+    fn the_tour_steps_aside_for_a_question_its_step_isnt_about() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour-aside", 1.2);
+        app.tour = Some(tour_at(Goal::Detected));
+        let title = tr!("TOUR_DETECT_SHAPES_TITLE");
+        assert!(!card(&ctx, &mut app).iter().any(|t| t == title));
+        click(&ctx, tr!("IGNORE_REFERENCE_FIX"), |ctx| {
+            app.template_tilt_bar(ctx, false)
+        });
+        assert!(card(&ctx, &mut app).iter().any(|t| t == title));
+    }
+
+    #[test]
+    fn a_reference_with_nothing_to_ask_passes_the_questions_by() {
+        let ctx = egui::Context::default();
+        let mut app = chosen(&ctx, "tour-straight", 0.0);
+        app.tour = Some(tour_at(Goal::Reference));
+        let texts = card(&ctx, &mut app);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == tr!("TOUR_ADJUST_REFERENCE_TITLE"))
+        );
     }
 }

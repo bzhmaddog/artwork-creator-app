@@ -24,6 +24,22 @@ interface can be drawn that way from a test, with `preview::render`. These and t
 look-and-layout rules are gathered in [ui-style.md](ui-style.md); a change that
 adds or changes one updates it.
 
+## Guided tours
+
+The artwork tour and the template tour (`src/ui/tour.rs`, their app side in
+`src/app/tour.rs`) are kept up to date with the app. When a feature is added or changed,
+read the steps and the `TOUR_` texts near it, and in the same change:
+
+- correct what is no longer so: a button renamed or moved, a question now asked during a
+  step, another default;
+- mention the feature when somebody making a first artwork or a first template would use it:
+  a sentence in the step it belongs to, rather than a new step, unless it has to be tried to
+  be understood. Leave out what few people need;
+- update the tours' texts in every language, their description in
+  [specs.md](specs.md#guided-tour) and their tests, which take each tour from end to end.
+
+`cargo run --features tour-at-each-start` starts the tours in every session, to try them.
+
 ## Language
 
 Write code, comments, docs and texts in U.S. English (color, center, gray, canceled);

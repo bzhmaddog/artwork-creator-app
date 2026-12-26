@@ -220,13 +220,21 @@ template).
   its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later
   changes it visibly (outside the tour a new template gets no page);
   name it (the card says what to type in Name and Description, "My stick panel" and
-  "12-button fight stick" in English; on as soon as both fields hold them, case and
+  "12-button fight stick" in English, each a link that fills in its field; on as soon as both fields hold them, case and
   surrounding spaces aside, no Enter needed, the field being typed in left as the tour goes
   on); choose a reference (**Choose...** in the Reference
   section: the file dialog opens in the sample's folder, the sample selected; the built-in
   file browser stays in that folder, its parent folder, path and places grayed out, while a
   system dialog can't be kept there; without the sample installed, the dialog opens as
-  usual); **Detect shapes** (the magic wand of the Elements toolbar); pick the fits, a
+  usual), on once how its panel lies is measured; fix the perspective, then straighten it,
+  two steps shown only when the reference is asked about (see **Fix perspective** and
+  **Straighten**; the sample is offered the first, its real size already filled in; the
+  second comes up for a reference of the user's own, or once the first is declined for a
+  panel that is tilted too): each points at the question's bar, the canvas left clear of the
+  shade, is passed by when nothing is asked, and its Skip or Back ends the question unanswered, the
+  reference as it was; adjust the reference (the Reference section, which only tells: what it
+  offers for other pictures, and **Set scale**); **Detect shapes** (the magic wand of the
+  Elements toolbar; the card also says what **Import shapes** is for); pick the fits, a
   step shown only when Detect shapes asks which fits to use (passed by when it asks none,
   or was skipped; it points at the bar at the
   bottom of the canvas, the canvas left clear of the shade so the shapes asked about show
@@ -243,16 +251,19 @@ template).
   to the step in the artwork editor. Taken from the artwork tour's offer, it has no such
   card: "Create a template" says it.
 - The sample reference is `tour/detect_panel_generic.png`, shipped next to `templates/`
-  and found as the provided templates are: a scan of a fight stick panel (a gray plate on
-  white paper, 12 round holes), 336 x 234 mm, its PNG saying its resolution (10 px per
-  mm), so it is taken at its true size without the size warning. Like any reference, it is
+  and found as the provided templates are: a fight stick panel (a gray plate on
+  white paper, 12 round holes) of 326 x 224 mm, turned and seen at an angle so that the tour
+  has its perspective fixed. Its PNG gives a resolution (10 px per mm), so it is chosen
+  without the size warning; the panel's real size is filled in when it is fixed, as nobody taking the tour can
+  measure it. Like any reference, it is
   copied into the template's folder when the template is saved.
 - The artwork tour starts by itself the first time the app is used, once nothing else asks
   for attention (a message, a recovery copy offered back, a dialog, a template being read);
   the template tour, when its offer was declined or not reached, the first time a new
   template is made (not when one is edited), in place of the artwork tour when that one is
   being taken (from the template manager's New template). Each, once taken (finished or ended), is not
-  started by itself again. **Help > Guided tour** takes the tour of the editor shown: the
+  started by itself again (but in a build with the `tour-at-each-start` Cargo feature, for
+  development: in every session). **Help > Guided tour** takes the tour of the editor shown: the
   artwork tour from its start, the template tour from its intro card.
 
 ## Preferences
@@ -870,7 +881,8 @@ question, answered **Start** or **Ignore**:
    ruler along the sides named on the photo. One left empty follows the other, in the
    proportions seen on the photo; one at least is needed. They are filled in, selected for typing
    to replace them, when the size is known, and a note says from where: a photo corrected before
-   has its marks and size as they were then; otherwise the template's trim line gives its own, when
+   has its marks and size as they were then; the template tour's sample has its panel's;
+   otherwise the template's trim line gives its own, when
    the marks are on the panel's corners as found and it is of that shape (within 3%), unless it is
    as large as the photo shows the panel: it may have been traced from it. Marks dragged elsewhere
    empty them, but not of what was typed.

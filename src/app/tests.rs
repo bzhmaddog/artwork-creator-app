@@ -908,6 +908,52 @@ fn the_template_tour_makes_a_template_from_the_sample() {
     app.browser.close();
     app.on_files(&ctx, Purpose::TemplateReference, vec![sample], false);
     tour(&mut app);
+    assert_eq!(goal(&app), Some(Goal::Reference), "how it lies is measured");
+    // Seen at an angle: Fix the perspective, its bar and its card shown together.
+    app.canvas.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+    let asking = |ctx: &egui::Context, app: &mut ArtworkApp| {
+        app.poll_tilt(ctx);
+        app.template_perspective_bar(ctx, false);
+        app.tour_frame(ctx);
+    };
+    let wait = |app: &mut ArtworkApp| {
+        let started = std::time::Instant::now();
+        while app.editing.as_ref().unwrap().measuring_tilt.is_some() || app.perspective_busy() {
+            assert!(started.elapsed().as_secs() < 120, "takes too long");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            testing::frame(&ctx, Vec::new(), |ctx| asking(ctx, app));
+        }
+        testing::frame(&ctx, Vec::new(), |ctx| asking(ctx, app));
+    };
+    wait(&mut app);
+    assert_eq!(goal(&app), Some(Goal::PerspectiveAnswered));
+    let texts = testing::settle(&ctx, |ctx| asking(ctx, &mut app));
+    let has = |key: &str| texts.iter().any(|(t, _)| t == key);
+    assert!(has(tr!("TOUR_FIX_PERSPECTIVE_TITLE")) && has(tr!("FIX_PERSPECTIVE_QUESTION")));
+    let next = tr!("PERSPECTIVE_NEXT");
+    for button in [
+        tr!("START_PERSPECTIVE"),
+        next,
+        next,
+        tr!("APPLY_PERSPECTIVE"),
+    ] {
+        assert_eq!(goal(&app), Some(Goal::PerspectiveAnswered), "{button}");
+        // Nothing to type: the size of the tour's panel is filled in.
+        testing::click(&ctx, button, |ctx| asking(ctx, &mut app));
+        wait(&mut app);
+    }
+    let reference = crate::template::edit::reference(&app.doc).unwrap();
+    assert_eq!(reference.perspective.unwrap().size, [326.0, 224.0]);
+    // Upright now: Straighten it is passed by. What else the section offers, which only tells.
+    tour(&mut app);
+    let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+    let title = tr!("TOUR_ADJUST_REFERENCE_TITLE");
+    assert!(texts.iter().any(|(t, _)| t == title), "{texts:?}");
+    assert_eq!(goal(&app), None, "it only tells");
+    app.tour_reveal();
+    let settings = PanelId::TemplateSettings;
+    assert!(app.panels.is_open(settings) && !app.panels.is_folded(settings));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
     assert_eq!(goal(&app), Some(Goal::Detected));
     // Detect shapes, run to its end: the card points at the canvas meanwhile.
     app.detect_template_shapes(&ctx);
@@ -1393,10 +1439,12 @@ fn the_naming_step_goes_on_once_both_fields_hold_what_it_asks() {
         tr!("TOUR_TEMPLATE_NAME_VALUE"),
         tr!("TOUR_TEMPLATE_DESCRIPTION_VALUE"),
     );
-    let card = texts
-        .iter()
-        .find(|(t, _)| t.contains(asked_name) && t.contains(asked_description));
-    assert!(card.is_some(), "the card names both");
+    for asked in [asked_name, asked_description] {
+        assert!(
+            texts.iter().any(|(t, _)| t == asked),
+            "the card says {asked}"
+        );
+    }
     // Something else typed: not on.
     click(&mut app, name);
     show(&mut app, vec![egui::Event::Text("My panel".into())]);
@@ -1428,6 +1476,50 @@ fn the_naming_step_goes_on_once_both_fields_hold_what_it_asks() {
     // The step gone on, the field left: the keys are no longer typed in it.
     show(&mut app, Vec::new());
     assert_eq!(ctx.memory(|m| m.focused()), None, "the field left");
+}
+
+#[test]
+fn the_name_and_description_the_tour_asks_for_are_filled_in_by_a_click() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour, asked_name};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    app.dirty = false;
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    running.advance();
+    app.tour = Some(running);
+    let (name, description) = asked_name();
+    let config = |app: &ArtworkApp| {
+        let config = crate::template::edit::config(&app.doc).unwrap();
+        (config.name.clone(), config.description.clone())
+    };
+    // At an end of its text: in the middle of a line, or over two of them, its box holds more
+    // than its words.
+    let click = |app: &mut ArtworkApp, text: &str, end: fn(egui::Rect) -> egui::Pos2| {
+        let texts = testing::settle(&ctx, |ctx| app.tour_frame(ctx));
+        let rect = texts.iter().find(|(t, _)| t == text).unwrap().1;
+        let at = end(rect.shrink(5.0));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let press = vec![egui::Event::PointerMoved(at), button(true)];
+        testing::frame(&ctx, press, |ctx| app.tour_frame(ctx));
+        testing::frame(&ctx, vec![button(false)], |ctx| app.tour_frame(ctx));
+    };
+    let before = config(&app);
+    click(&mut app, description, |r| r.left_bottom());
+    assert_eq!(config(&app), (before.0, Some(description.to_owned())));
+    assert!(app.dirty);
+    assert_eq!(app.tour_goal(), Some(Goal::Named), "the name is not yet");
+    click(&mut app, name, |r| r.right_bottom());
+    let both = (Some(name.to_owned()), Some(description.to_owned()));
+    assert_eq!(config(&app), both);
+    // Both filled in: on.
+    testing::frame(&ctx, Vec::new(), |ctx| app.tour_frame(ctx));
+    assert_eq!(app.tour_goal(), Some(Goal::Reference));
 }
 
 #[test]
