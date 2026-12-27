@@ -73,6 +73,9 @@ fn main() -> eframe::Result {
         env_logger::Env::default().default_filter_or("error,sctk_adwaita=off"),
     )
     .init();
+    if let Some(dir) = files::crash::root() {
+        files::crash::install(dir);
+    }
     // A project file can be passed on the command line (or by double-clicking an associated file).
     let project = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     // Before the window opens, for the desktop to find its icon.
@@ -103,6 +106,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(app::ArtworkApp::new(cc, project)))),
     );
+    if let Err(e) = &result
+        && let Some(dir) = files::crash::root()
+    {
+        files::crash::closed_by(&dir, e);
+    }
     // Restarted: started again once this one is closed and its settings written, with
     // the project it had open.
     if let Some(project) = RESTART.get()

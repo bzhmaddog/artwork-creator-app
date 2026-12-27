@@ -1024,6 +1024,20 @@ pub fn registry() -> &'static Registry {
     REGISTRY.get_or_init(Registry::builtin)
 }
 
+/// The names and versions of the plugins loaded, for a crash report. It never waits: the
+/// thread that panicked may be the one building the registry or removing a plugin.
+pub fn loaded_plugins() -> Vec<String> {
+    let Some(reg) = REGISTRY.get() else {
+        return Vec::new();
+    };
+    let removed = reg.removed.try_read().ok();
+    reg.parts()
+        .flat_map(|p| &p.plugins)
+        .filter(|p| !(removed.as_ref()).is_some_and(|r| r.items.contains(&addr(*p))))
+        .map(|p| format!("{} {}", p.name, p.version))
+        .collect()
+}
+
 /// What the generator of `inst` makes over `w` x `h` pixels at `px_per_mm`, premultiplied;
 /// `None` when it is off, unknown or fails (the error is logged).
 pub fn generate(inst: &EffectInstance, w: u32, h: u32, px_per_mm: f32) -> Option<Pixmap> {

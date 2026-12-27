@@ -815,6 +815,7 @@ fn new_layers_get_two_random_words_not_used_yet() {
         let name = random_name(&doc);
         let words: Vec<&str> = name.split(' ').collect();
         assert_eq!(words.len(), 2, "{name}");
+        assert!(is_random_name(&name), "{name}");
         assert!(tr!("LAYER_NAME_ADJECTIVES").contains(words[0]), "{name}");
         assert!(tr!("LAYER_NAME_NOUNS").contains(words[1]), "{name}");
         assert!(
@@ -823,6 +824,7 @@ fn new_layers_get_two_random_words_not_used_yet() {
         );
         doc.layers.push(named(k + 1, &name));
     }
+    assert!(!is_random_name("Punch") && !is_random_name("Swift Punch"));
 }
 
 fn named(id: u64, name: &str) -> Node {

@@ -246,6 +246,8 @@ pub struct ArtworkApp {
     /// The template picked (`None`: no template), waiting for the user to confirm, as
     /// layers or variables follow the one in use (see `change_template`).
     ask_template_change: Option<Option<String>>,
+    /// That change removes the links to the template in use (see `unlinks_template`).
+    template_change_unlinks: bool,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
     /// A template being downloaded to install, its manager closed: installed once
@@ -351,6 +353,9 @@ struct TemplateEditing {
     /// The provided template it was opened from: never changed, it is copied into the
     /// user's templates when first saved.
     copy_of: Option<TemplateEntry>,
+    /// The copy is the next version of a template of a repository: that repository's index
+    /// address and its id there, recorded when it is first saved.
+    version_of: Option<(String, String)>,
     /// The project's template it was opened from: the project takes the saved version.
     from: Option<String>,
     /// Its settings when editing began (they are in the edited document).
@@ -642,6 +647,7 @@ impl ArtworkApp {
             shortcuts_editor: None,
             plugin_manager: None,
             ask_template_change: None,
+            template_change_unlinks: false,
             template_manager: None,
             template_download: None,
             template_push: None,
@@ -991,8 +997,7 @@ impl eframe::App for ArtworkApp {
                 let m = self.doc.template_affine(t.size_mm);
                 t.elements
                     .iter()
-                    .filter(|e| self.doc.element_on(e))
-                    .flat_map(|e| &e.points)
+                    .flat_map(|e| e.points.iter().filter(|(id, _)| self.doc.point_on(e, id)))
                     .map(|(id, p)| (id.clone(), m.apply(*p)))
                     .collect()
             }

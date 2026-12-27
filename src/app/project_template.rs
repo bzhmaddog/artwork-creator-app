@@ -1,6 +1,8 @@
 //! Choosing the project's template, comparing it with the installed one and
 //! linking layers to template points.
 
+use egui::collapsing_header::CollapsingState;
+
 use super::*;
 
 /// The key of the toast offering to install a project's template.
@@ -435,9 +437,53 @@ pub(super) fn template_differs_body(
 }
 
 impl ArtworkApp {
-    /// Picks an installed template by folder id: the project gets its own copy of it, then
-    /// uses it.
+    /// Whether making `id` the project's template removes the links to the one in use: no
+    /// template, or one that has nothing to do with it, neither another version nor a copy.
+    /// One that can't be read says nothing: the links stay.
+    fn unlinks_template(&self, id: Option<&str>) -> bool {
+        let Some(id) = id else {
+            return true;
+        };
+        if self.doc.template.as_deref() == Some(id) {
+            return false;
+        }
+        let (Some(new), Some(entry), Some(old)) =
+            (self.installed(id), &self.template_entry, &self.template)
+        else {
+            return false;
+        };
+        !new.is_related_to(entry)
+            && template::load(new)
+                .is_ok_and(|new| !crate::document::holes_off::same_holes(old, &new))
+    }
+
+    /// The ids of the shapes of the project's template, those left out of the project too.
+    fn template_shape_ids(&self) -> Vec<String> {
+        (self.template.iter().flat_map(|t| &t.elements))
+            .flat_map(|e| e.points.iter().map(|(id, _)| id.clone()))
+            .collect()
+    }
+
+    /// Picks an installed template by folder id, as `take_template` does. For one that has
+    /// nothing to do with the template in use, removes the links to that one first: shapes
+    /// of the same id would take them. The holes turned off are on again, too.
     pub(super) fn select_template(&mut self, id: Option<String>) {
+        if self.unlinks_template(id.as_deref()) {
+            let shapes = self.template_shape_ids();
+            variables::unlink_template(&mut self.doc, &shapes);
+            // The fields left linked were not changed by hand.
+            self.applied.clear();
+            let off = self.doc.holes_off.take();
+            if id.is_some() {
+                self.tell_holes_back_on(&off);
+            }
+        }
+        self.take_template(id);
+    }
+
+    /// Makes the installed template of folder `id` the project's: it gets its own copy of
+    /// it, then uses it. The links to the one in use stay.
+    pub(super) fn take_template(&mut self, id: Option<String>) {
         self.doc.template = id.clone();
         self.doc.template_copy = None;
         if let Some(id) = &id {
@@ -455,7 +501,7 @@ impl ArtworkApp {
     pub(super) fn load_template(&mut self) {
         // A change of template asked about was for the template replaced here.
         self.ask_template_change = None;
-        self.template = None;
+        let old = self.template.take();
         self.template_entry = None;
         self.doc.template_variables.clear();
         self.comparing = None;
@@ -507,6 +553,8 @@ impl ArtworkApp {
                 // Each element's lines shown, in its color.
                 self.canvas.element_show = vec![true; t.elements.len()];
                 self.canvas.element_color = canvas::element_colors(&t);
+                let lost = self.doc.holes_off.follow(old.as_ref(), &t);
+                self.tell_holes_back_on(&lost);
                 self.template = Some(t);
                 // Its variables, which the project's layers can use.
                 self.doc.template_variables = entry.config.variables.clone();
@@ -514,6 +562,30 @@ impl ArtworkApp {
             }
             Err(e) => self.messages.push(e),
         }
+    }
+
+    /// Says which holes turned off aren't in the project's template any more, or can't be
+    /// told: if they are, they are on again.
+    fn tell_holes_back_on(&mut self, lost: &[crate::document::holes_off::Off]) {
+        if lost.is_empty() {
+            return;
+        }
+        let names: Vec<String> = (lost.iter())
+            .map(|o| {
+                let group = translate(&o.group);
+                let Some(n) = o.number else {
+                    return group.to_owned();
+                };
+                let hole = (o.name.clone()).unwrap_or_else(|| tr!("HOLE_NUMBER", n = n));
+                tr!("HOLE_IN_GROUP", group = group, hole = hole)
+            })
+            .collect();
+        self.toasts.push(Toast::new(
+            "holes_back_on",
+            Intent::Warning,
+            tr!("HOLES_BACK_ON_TITLE"),
+            &tr!("HOLES_BACK_ON_TEXT", holes = names.join(", ")),
+        ));
     }
 
     /// The installed template of folder `id`.
@@ -721,11 +793,13 @@ impl ArtworkApp {
     }
 
     /// While comparing: the installed template's elements, placed on the page as it says,
-    /// and their colors.
+    /// and their colors. The holes off are those that would be with it.
     pub(super) fn compared_elements(&self) -> Option<(Vec<PlacedElement>, Vec<Color32>)> {
         let (_, t) = self.comparing.as_ref()?;
+        let mut off = self.doc.holes_off.clone();
+        off.follow(self.template.as_ref(), t);
         Some((
-            render::placed_elements(&self.doc, t),
+            render::placed_without(&self.doc, t, &off),
             canvas::element_colors(t),
         ))
     }
@@ -760,28 +834,44 @@ impl ArtworkApp {
     }
 
     /// Makes `id` the project's template (`None`: none) and takes its page, unless it is
-    /// already. When layers or variables follow the template in use (see
-    /// `variables::template_dependents`), asks first: the links to what the new one lacks
-    /// break.
+    /// already. When layers or variables follow the template in use, asks first: their links
+    /// are removed (see `unlinks_template`), or those to what the new one lacks break.
     pub(super) fn change_template(&mut self, id: Option<String>) {
         if id == self.doc.template {
             return;
         }
-        if variables::template_dependents(&self.doc) != (0, 0) {
+        let unlinks = self.unlinks_template(id.as_deref());
+        if self.template_followers(unlinks) != (0, 0) {
             self.ask_template_change = Some(id);
+            self.template_change_unlinks = unlinks;
             return;
         }
         self.select_template(id);
         self.use_template_page();
     }
 
+    /// How many layers and variables a change of template concerns: those linked to the one
+    /// in use, if it removes the links (`unlinks`), else those whose links work now.
+    fn template_followers(&mut self, unlinks: bool) -> (usize, usize) {
+        if unlinks {
+            let shapes = self.template_shape_ids();
+            variables::template_links(&mut self.doc, &shapes)
+        } else {
+            variables::template_dependents(&self.doc)
+        }
+    }
+
     /// Asks whether to change the template when layers or variables follow the one in use:
     /// says how many, and what happens to their links.
     pub(super) fn template_change_modal(&mut self, ctx: &egui::Context) {
+        if self.ask_template_change.is_none() {
+            return;
+        }
+        let unlinks = self.template_change_unlinks;
+        let (layers, vars) = self.template_followers(unlinks);
         let Some(id) = &self.ask_template_change else {
             return;
         };
-        let (layers, vars) = variables::template_dependents(&self.doc);
         let name = (id.as_ref())
             .and_then(|id| self.installed(id))
             .map_or_else(|| tr!("NO_TEMPLATE").to_string(), TemplateEntry::full_name);
@@ -796,7 +886,11 @@ impl ArtworkApp {
             if vars > 0 {
                 ui.label(tr_n!("CHANGE_TEMPLATE_VARIABLES", vars));
             }
-            ui.label(tr!("CHANGE_TEMPLATE_INFO"));
+            ui.label(if unlinks {
+                tr!("CHANGE_TEMPLATE_UNLINK_INFO")
+            } else {
+                tr!("CHANGE_TEMPLATE_INFO")
+            });
             ui.add_space(8.0);
             let (ok, cancel) = dialog_buttons(ui, tr!("CHANGE_TEMPLATE_BUTTON"), true);
             change = ok;
@@ -862,8 +956,12 @@ impl ArtworkApp {
         let result = match outcome {
             Outcome::Open | Outcome::Canceled => Ok(()),
             Outcome::Delete { replacement } => self.delete_template(replacement),
-            Outcome::EditCopy { name } => {
-                self.edit_template(Some(name));
+            Outcome::EditCopy(copy) => {
+                self.edit_template(Some(copy));
+                Ok(())
+            }
+            Outcome::EditMine(id) => {
+                self.edit_mine_instead(id);
                 Ok(())
             }
         };
@@ -1050,11 +1148,19 @@ impl ArtworkApp {
             {
                 continue;
             }
-            ui.horizontal(|ui| {
+            let holes = e.kind == ElementKind::Holes && !e.polylines.is_empty();
+            let fold = ui.make_persistent_id(("template-holes", e.group_key()));
+            let mut fold = CollapsingState::load_with_default_open(ui.ctx(), fold, false);
+            // Its holes are set in to where its color is.
+            let mut set_in = ui.spacing().indent;
+            let row = ui.horizontal(|ui| {
+                let left = ui.cursor().left();
                 ui.add_enabled_ui(self.canvas.show_template, |ui| {
-                    ui.checkbox(&mut self.canvas.element_show[k], "")
-                        .on_hover_text(tr!("SHOW_ELEMENT_LINES"));
+                    let shown = &mut self.canvas.element_show[k];
+                    let (show, hide) = (tr!("SHOW_ELEMENT_LINES"), tr!("HIDE_ELEMENT_LINES"));
+                    crate::ui::layers::icons::eye_toggle_with(ui, shown, false, show, hide);
                 });
+                set_in = ui.cursor().left() - left;
                 let line = &mut self.canvas.element_color[k];
                 let mut c = line.to_srgba_unmultiplied();
                 if crate::ui::colors::button(ui, &mut c, true, None)
@@ -1064,9 +1170,77 @@ impl ArtworkApp {
                     let [r, g, b, a] = c;
                     *line = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
                 }
-                ui.label(translate(&e.name));
-                ui.weak(tr_n!("SHAPE_COUNT", e.polylines.len()));
+                let name = translate(&e.name);
+                if holes {
+                    fold.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                } else {
+                    // The names line up.
+                    ui.add_space(ui.spacing().indent + ui.spacing().item_spacing.x);
+                }
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    let n = e.polylines.len();
+                    if holes {
+                        hole_switch(ui, &mut self.doc, e, None, name);
+                        match (0..n).filter(|&i| self.doc.hole_on(e, i)).count() {
+                            on if on == n => ui.weak(tr_n!("HOLE_COUNT", n)),
+                            on => ui.weak(tr!("HOLES_ON_COUNT", on = on, n = n)),
+                        };
+                    } else {
+                        ui.add_space(crate::ui::switch::WIDTH + ui.spacing().item_spacing.x);
+                        ui.weak(tr_n!("SHAPE_COUNT", n));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(name).truncate());
+                    });
+                });
             });
+            if !holes {
+                continue;
+            }
+            let indent = std::mem::replace(&mut ui.spacing_mut().indent, set_in);
+            fold.show_body_indented(&row.response, ui, |ui| {
+                let group_on = self.doc.holes_on(e);
+                for (i, hole) in e.polylines.iter().enumerate() {
+                    let row = ui.horizontal(|ui| {
+                        let name = e.hole_name(i);
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| {
+                            // Kept as set for when the group is on again.
+                            ui.add_enabled_ui(group_on, |ui| {
+                                hole_switch(ui, &mut self.doc, e, Some(i), &name);
+                            });
+                            let left = egui::Layout::left_to_right(egui::Align::Center);
+                            ui.with_layout(left, |ui| {
+                                ui.add(egui::Label::new(&*name).truncate());
+                            });
+                        });
+                    });
+                    if ui.rect_contains_pointer(row.response.rect) {
+                        let m = self.doc.template_affine(t.size_mm);
+                        let ring = hole.points.iter().map(|&p| m.apply(p)).collect();
+                        self.canvas.pointed = Some(ring);
+                    }
+                }
+            });
+            ui.spacing_mut().indent = indent;
         }
+    }
+}
+
+/// The switch turning the hole `i` of the element `e`, or all of them, on or off in the
+/// project; `name` says which to a screen reader.
+fn hole_switch(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    e: &template::TemplateElement,
+    i: Option<usize>,
+    name: &str,
+) {
+    let key = i.map_or_else(|| e.group_key(), |i| e.hole_key(i));
+    let mut on = !doc.holes_off.contains(&key);
+    let r = crate::ui::switch::switch(ui, &mut on, name).on_hover_text(tr!("HOLES_ON_HINT"));
+    if r.changed() {
+        doc.holes_off.set(e, i, on);
     }
 }

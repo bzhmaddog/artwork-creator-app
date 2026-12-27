@@ -36,7 +36,32 @@ pub enum Dialog {
         /// Where it is: provided with the app, installed read-only, or only in the
         /// project.
         origin: crate::template::Origin,
+        /// For a template of a repository: its next version, offered instead of a
+        /// template of its own.
+        version: Option<NextVersion>,
+        /// The next version is picked, rather than a template of its own.
+        as_version: bool,
     },
+}
+
+/// The next version of a template of a repository, as the Edit a copy dialog offers it.
+pub struct NextVersion {
+    /// The template's name and the version after its own ("T16 1.3").
+    pub name: String,
+    /// Its id in the repository.
+    pub id: String,
+    /// The user's template that is a version of it already, by folder, and its name and
+    /// version: opened rather than making a second one.
+    pub mine: Option<(String, String)>,
+}
+
+/// What a copy of a template is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CopyAs {
+    /// The next version of the same template: its name and its id in the repository kept.
+    NextVersion,
+    /// A template of its own, of this name.
+    Other(String),
 }
 
 /// What the user decided in a dialog.
@@ -48,8 +73,10 @@ pub enum Outcome {
     /// Delete the template being edited; the project, if it used it, uses `replacement`
     /// (`None`: no template).
     Delete { replacement: Option<String> },
-    /// Edit a copy of the template, of this name.
-    EditCopy { name: String },
+    /// Edit a copy of the template.
+    EditCopy(CopyAs),
+    /// Edit the user's template of this folder instead.
+    EditMine(String),
 }
 
 impl Dialog {
@@ -61,7 +88,13 @@ impl Dialog {
                 others,
                 replacement,
             } => delete_dialog(ctx, name, others.as_deref(), replacement),
-            Dialog::EditCopy { name, copy, origin } => edit_copy_dialog(ctx, name, copy, *origin),
+            Dialog::EditCopy {
+                name,
+                copy,
+                origin,
+                version,
+                as_version,
+            } => edit_copy_dialog(ctx, name, copy, *origin, version.as_ref(), as_version),
         }
     }
 }
@@ -201,12 +234,16 @@ fn delete_dialog(
 }
 
 /// Says that editing the template `name` edits a copy, saved into the user's templates,
-/// and asks the copy's name (`copy`, proposed); Edit a copy goes on.
+/// and asks the copy's name (`copy`, proposed); Edit a copy goes on. For a template of a
+/// repository, asks first whether the copy is its next `version` (or the user's own, opened
+/// instead) or a template of its own.
 fn edit_copy_dialog(
     ctx: &egui::Context,
     name: &str,
     copy: &mut String,
     origin: crate::template::Origin,
+    version: Option<&NextVersion>,
+    as_version: &mut bool,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = dialog(ctx, "edit_template_copy").show(ctx, |ui| {
@@ -222,10 +259,32 @@ fn edit_copy_dialog(
         };
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
         ui.add_space(4.0);
-        ui.label(tr!("EDIT_TEMPLATE_COPY_INFO"));
+        let next = version.filter(|_| *as_version);
+        let mine = version.and_then(|v| v.mine.as_ref());
+        if mine.is_none() || next.is_none() {
+            ui.label(tr!("EDIT_TEMPLATE_COPY_INFO"));
+        }
         ui.add_space(6.0);
+        if let Some(v) = version {
+            let (label, about) = match &v.mine {
+                Some((_, mine)) => (
+                    tr!("EDIT_TEMPLATE_COPY_MINE", name = mine),
+                    tr!("EDIT_TEMPLATE_COPY_MINE_INFO", id = v.id),
+                ),
+                None => (
+                    tr!("EDIT_TEMPLATE_COPY_VERSION", name = v.name),
+                    tr!("EDIT_TEMPLATE_COPY_VERSION_INFO", id = v.id),
+                ),
+            };
+            ui.radio_value(as_version, true, label);
+            ui.weak(about);
+            ui.add_space(4.0);
+            ui.radio_value(as_version, false, tr!("EDIT_TEMPLATE_COPY_OTHER"));
+            ui.weak(tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"));
+            ui.add_space(4.0);
+        }
         let mut enter = false;
-        ui.horizontal(|ui| {
+        let name_row = |ui: &mut Ui| {
             ui.label(tr!("TEMPLATE_NAME"));
             let field = text_field(ui, copy, "");
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -235,14 +294,27 @@ fn edit_copy_dialog(
             if ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
-        });
+        };
+        // The next version keeps its name.
+        if next.is_none() {
+            ui.horizontal(name_row);
+        }
         ui.add_space(8.0);
-        let can = non_empty(copy).is_some();
-        let (ok, cancel) = crate::app::dialog_buttons(ui, tr!("EDIT_TEMPLATE_COPY_BUTTON"), can);
-        if (ok || (enter && can))
-            && let Some(name) = non_empty(copy)
-        {
-            outcome = Outcome::EditCopy { name };
+        let can = next.is_some() || non_empty(copy).is_some();
+        let button = match mine {
+            Some(_) if next.is_some() => tr!("EDIT_TEMPLATE_COPY_MINE_BUTTON"),
+            _ => tr!("EDIT_TEMPLATE_COPY_BUTTON"),
+        };
+        let (ok, cancel) = crate::app::dialog_buttons(ui, button, can);
+        if ok || (enter && can) {
+            outcome = match (next, mine) {
+                (Some(_), Some((id, _))) => Outcome::EditMine(id.clone()),
+                (Some(_), None) => Outcome::EditCopy(CopyAs::NextVersion),
+                (None, _) => match non_empty(copy) {
+                    Some(name) => Outcome::EditCopy(CopyAs::Other(name)),
+                    None => Outcome::Open,
+                },
+            };
         } else if cancel {
             outcome = Outcome::Canceled;
         }
@@ -621,7 +693,14 @@ mod tests {
             for _ in 0..2 {
                 let mut outcome = Outcome::Canceled;
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    outcome = edit_copy_dialog(ui.ctx(), "Cosmox - T16", &mut copy, origin);
+                    outcome = edit_copy_dialog(
+                        ui.ctx(),
+                        "Cosmox - T16",
+                        &mut copy,
+                        origin,
+                        None,
+                        &mut false,
+                    );
                 });
                 out.textures_delta.clear();
                 assert!(matches!(outcome, Outcome::Open), "nothing clicked");
@@ -889,8 +968,28 @@ mod previews {
                 name: "Cosmox - T16".into(),
                 copy: "Copy of T16".into(),
                 origin: crate::template::Origin::Provided,
+                version: None,
+                as_version: false,
             },
         )]);
+        let of_a_repository = |mine: Option<(String, String)>| Dialog::EditCopy {
+            name: "Cosmox - T16".into(),
+            copy: "Copy of T16".into(),
+            origin: crate::template::Origin::Installed,
+            version: Some(NextVersion {
+                name: "T16 1.3".into(),
+                id: "cosmox-t16".into(),
+                mine,
+            }),
+            as_version: true,
+        };
+        let dialogs = dialogs.chain([
+            ("edit-version", of_a_repository(None)),
+            (
+                "edit-mine",
+                of_a_repository(Some(("Cosmox - T16".into(), "T16 1.3".into()))),
+            ),
+        ]);
         for (name, dialog) in dialogs {
             let dialog = std::cell::RefCell::new(dialog);
             crate::ui::preview::render(

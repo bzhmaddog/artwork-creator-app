@@ -149,8 +149,9 @@ be read, `engines`; the format is in the templates repository's design) is share
 the data folder, `Origin::Installed`), which only the app writes to: like a provided
 template, editing it makes a copy in your templates, so an update never meets local
 edits. **Editable copy** puts it into your templates, as before; it is yours from then on:
-named with " - imported" added ("T16 - imported"), without `source.json`, and not counted
-as installed by the manager, which counts only read-only and provided templates.
+named with " - imported" added ("T16 - imported"), without `source.json`. The manager
+counts it as installed when its `imported.json` says which template of a repository it is.
+**Read-only** is grayed out when that version is installed read-only already.
 
 **Recommended: install into one folder, not a folder per repository.**
 Plugins go into a folder named by a hash of the repository's address, because effect ids
@@ -193,10 +194,22 @@ editable template's card (Installed tab) writes the template's `template.json`,
 `template.svg` and reference into `templates/<id>/` of that working tree, never
 `thumbnail.jpg`, `imported.json` or `source.json`; the preview is rebuilt, and
 `git diff` shows what changed, to commit and release as usual. A template installed as an
-editable copy from a repository records that repository and id in its `imported.json`, so
+editable copy from a repository, or made as a new version of a read-only one, records that
+repository and id in its `imported.json`, so
 its push goes back to that id at once (the repository keeps its template's name); one
 without a source asks for the repository and id, which it records once pushed (see
-"Manage templates" in [specs.md](specs.md)).
+"Manage templates" in [specs.md](specs.md)). A push over the same or a later version,
+or one that can't be read, asks first.
+
+**One editable version per template.** Of your templates, one at most is a version of a given
+template of a repository: the one in the works, pushed to its id. Editing a read-only
+template asks whether the copy is its next version (its name and id kept, its version one up)
+or a different template (another name, no id); when you have an editable version already, it
+is offered instead of a second. An editable copy imported with **Keep both** beside one takes
+no id. The template manager shows the versions of a template, yours and the read-only one, on
+one card. A read-only version is installed beside yours, unasked. A template installed
+from a local clone's server records the address that clone is published at, so it is the same
+template as one installed from there.
 
 Template indexes and their files on `http://127.0.0.1` or `http://localhost` are read in
 every build, the files only when their index is there too; other addresses must be

@@ -392,7 +392,7 @@ mod tests {
         let found = orphans(&root);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].info, crashed_info);
-        let (doc2, _) = project::load(&found[0].copy_path()).unwrap();
+        let doc2 = project::load(&found[0].copy_path()).unwrap().doc;
         assert_eq!(doc2.layers.len(), doc.layers.len());
         // Found, it is locked: another run starting now doesn't offer it too.
         assert!(orphans(&root).is_empty());

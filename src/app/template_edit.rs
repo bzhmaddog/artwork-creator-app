@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::template::detect::ProblemText;
+use crate::ui::template::CopyAs;
 
 /// What follows a save held by the question about the template's version.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -551,9 +552,9 @@ impl ArtworkApp {
 
     /// Edits the project's template in the window. A provided template, or one the
     /// project alone has, is copied into the user's templates when saved, named as a copy.
-    /// A copy is edited only once the user agreed to and named it (`copy_name`): asked
+    /// A copy is edited only once the user agreed to it and said what it is (`copy`): asked
     /// first.
-    pub(super) fn edit_template(&mut self, copy_name: Option<String>) {
+    pub(super) fn edit_template(&mut self, copy: Option<CopyAs>) {
         let Some(entry) = self.template_to_edit() else {
             return;
         };
@@ -561,7 +562,7 @@ impl ArtworkApp {
             && self
                 .installed(&entry.id)
                 .is_some_and(|e| e.folder == entry.folder);
-        if !user && copy_name.is_none() {
+        if !user && copy.is_none() {
             // Provided or installed read-only, else only in the project.
             let installed = self
                 .installed(&entry.id)
@@ -571,18 +572,21 @@ impl ArtworkApp {
             } else {
                 template::Origin::Project
             };
+            let version = installed.then(|| self.next_version_of(entry)).flatten();
             self.template_dialog = Some(crate::ui::template::Dialog::EditCopy {
                 name: entry.full_name(),
                 copy: self.copy_name(&entry.name, entry.vendor.as_deref()),
                 origin,
+                as_version: version.is_some(),
+                version,
             });
             return;
         }
         let mut config = entry.config.clone();
+        let mut version_of = None;
         let (id, copy_of) = if user {
             (Some(entry.id.clone()), None)
         } else {
-            config.name = copy_name;
             config.vendor = entry.vendor.clone();
             // Said where it comes from (when that is fully known); its own versions
             // start from its source's.
@@ -596,6 +600,18 @@ impl ArtworkApp {
             );
             // The same files at the same version: verified if its source is.
             config.verified = entry.verified();
+            match copy {
+                Some(CopyAs::Other(name)) => config.name = Some(name),
+                // The same template, one version up: not verified yet.
+                _ => {
+                    config.name = Some(entry.name.clone());
+                    config.version = (config.version.as_deref())
+                        .and_then(template::next_version)
+                        .or(config.version);
+                    config.verified = false;
+                    version_of = template::archive::repository_id(entry);
+                }
+            }
             (None, Some(entry.clone()))
         };
         // The editor at once, empty, while the template is read on a thread of its own
@@ -614,6 +630,47 @@ impl ArtworkApp {
         }
         if let Some(editing) = &mut self.editing {
             editing.loading = Some(LoadJob::start(entry, config, installed));
+            editing.version_of = version_of;
+        }
+    }
+
+    /// The next version of `entry`, a template of a repository, for the Edit a copy dialog
+    /// to offer; or the user's template that is a version of it already.
+    fn next_version_of(&self, entry: &TemplateEntry) -> Option<crate::ui::template::NextVersion> {
+        let of = template::archive::repository_id(entry)?;
+        // The latest, should there be several.
+        let mine = (self.templates.iter())
+            .filter(|t| t.origin == template::Origin::User)
+            .filter(|t| template::archive::repository_id(t).as_ref() == Some(&of))
+            .max_by_key(|t| template::repository::version_parts_of(t))
+            .map(|t| {
+                (
+                    t.id.clone(),
+                    crate::ui::template_manager::name_and_version(t),
+                )
+            });
+        let version = entry.version.as_deref();
+        let next = version
+            .and_then(template::next_version)
+            .unwrap_or_else(|| template::FIRST_VERSION.to_owned());
+        Some(crate::ui::template::NextVersion {
+            name: format!("{} {next}", entry.name),
+            id: of.1,
+            mine,
+        })
+    }
+
+    /// Edits the user's template of folder `id`, a version of the template that was to be
+    /// edited, instead of a copy of that one: when that is the project's, the project takes
+    /// it once saved, as it takes a copy.
+    pub(super) fn edit_mine_instead(&mut self, id: String) {
+        let from = (self.doc.template.clone())
+            .filter(|t| self.edit_target.as_ref().is_none_or(|target| target == t));
+        self.edit_installed(id);
+        if let Some(editing) = &mut self.editing
+            && from.is_some()
+        {
+            editing.from = from;
         }
     }
 
@@ -856,6 +913,7 @@ impl ArtworkApp {
         self.editing = Some(TemplateEditing {
             id,
             copy_of,
+            version_of: None,
             from,
             config_before,
             form: None,
@@ -970,15 +1028,27 @@ impl ArtworkApp {
                 // The reference read from the template's copy, not the file chosen.
                 crate::template::edit::use_saved_reference(&mut self.doc, &folder, &saved.config);
                 // The files it lists now: the next save deletes those it no longer does.
-                // Its shapes keep their ids.
+                // Its shapes and groups keep their ids.
                 if let Some(e) = &mut self.doc.edited_template {
                     e.config = saved.config;
                     e.shape_ids = saved.shape_ids;
+                    e.group_ids = saved.group_ids;
                 }
                 self.history.mark_saved(&self.doc);
                 self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
                 self.layers_panel.saved_reference = crate::ui::layers::saved_reference(&self.doc);
                 if let Some(editing) = &mut self.editing {
+                    // The next version of a template of a repository: pushed there as it.
+                    if let Some((repository, id)) = editing.version_of.take() {
+                        let marker = template::archive::ImportedMarker {
+                            fingerprint: None,
+                            repository: Some(repository),
+                            id: Some(id),
+                        };
+                        if let Err(e) = marker.write(&folder) {
+                            self.messages.push(e);
+                        }
+                    }
                     editing.id = Some(id);
                     editing.copy_of = None;
                     editing.saved = true;
@@ -1125,7 +1195,8 @@ impl ArtworkApp {
             if editing.from == editing.id {
                 self.use_installed_template();
             } else {
-                self.select_template(editing.id.clone());
+                // A copy of the project's template, however much it was edited.
+                self.take_template(editing.id.clone());
             }
             if config.page != editing.config_before.page {
                 self.use_template_page();
@@ -2466,8 +2537,9 @@ impl ArtworkApp {
             && self.template_manager.is_none()
     }
 
-    /// The Template panel's Edit button, a pencil next to the template field. A provided
-    /// template is copied into the user's templates when saved.
+    /// The Template panel's Edit button, next to the template field: a pencil, or two
+    /// sheets for a template that can't be changed, copied into the user's templates when
+    /// saved.
     pub(super) fn edit_template_button(&mut self, ui: &mut egui::Ui) {
         let Some(entry) = self.template_to_edit() else {
             return;
@@ -2478,9 +2550,10 @@ impl ArtworkApp {
             template::Origin::Installed => tr!("EDIT_INSTALLED_TEMPLATE_HINT"),
             _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
         };
+        let icon = crate::ui::template_manager::edit_icon(entry.origin);
         let can = self.can_start_template_editing();
         let tip = crate::ui::shortcuts::with_key(hint, keys.get(&Command::EditTemplate));
-        if crate::ui::layers::tool_button(ui, crate::ui::layers::Tool::Pencil, can, &tip) {
+        if crate::ui::layers::tool_button(ui, icon, can, &tip) {
             self.run_command(ui.ctx(), Command::EditTemplate);
         }
     }
@@ -5400,7 +5473,7 @@ mod tests {
             ));
             assert_eq!(app.edit_target.as_deref(), Some("cosmox - T16"));
             // As the dialog's Edit copy does.
-            app.edit_template(Some("Copy of T16".into()));
+            app.edit_template(Some(CopyAs::Other("Copy of T16".into())));
             let editing = app.editing.as_ref().expect("editing");
             assert_eq!(
                 editing.copy_of.as_ref().map(|e| e.id.as_str()),
@@ -5408,6 +5481,87 @@ mod tests {
             );
             assert_eq!(editing.from, None);
             assert!(app.edit_target.is_none());
+        }
+
+        /// The T16 installed read-only from a repository, in an app whose templates are in
+        /// `dir`.
+        fn app_with_installed(dir: &Path) -> ArtworkApp {
+            i18n::set(i18n::Language::English);
+            let _ = std::fs::remove_dir_all(dir);
+            let t16 = crate::template::tests::t16();
+            let folder = dir.join("installed").join("cosmox-t16");
+            template::TemplateFiles::read(&t16)
+                .unwrap()
+                .write_into(&folder)
+                .unwrap();
+            template::repository::Source {
+                repository: "https://example.com/templates.json".into(),
+                id: "cosmox-t16".into(),
+                version: "1.2".into(),
+                fingerprint: String::new(),
+                verified: false,
+            }
+            .write(&folder)
+            .unwrap();
+            let mut entry = template::read_entry(&folder).unwrap();
+            entry.origin = template::Origin::Installed;
+            let mut app = ArtworkApp::for_tests();
+            app.user_templates_dir = Some(dir.join("mine"));
+            app.doc.template = Some(entry.id.clone());
+            app.templates = vec![entry];
+            app
+        }
+
+        #[test]
+        fn the_next_version_keeps_the_template_s_name_and_id() {
+            let dir = std::env::temp_dir().join(format!("artwork-next-{}", std::process::id()));
+            let mut app = app_with_installed(&dir);
+            let of = template::archive::repository_id(&app.templates[0]);
+            let before = (
+                app.templates[0].name.clone(),
+                app.templates[0].version.clone(),
+            );
+            app.edit_installed("cosmox-t16".into());
+            let Some(crate::ui::template::Dialog::EditCopy {
+                version: Some(next),
+                as_version: true,
+                ..
+            }) = &app.template_dialog
+            else {
+                panic!("the next version isn't offered");
+            };
+            assert!(next.mine.is_none() && next.id == "cosmox-t16");
+            app.edit_template(Some(CopyAs::NextVersion));
+            let ctx = egui::Context::default();
+            while app.editing.as_ref().is_some_and(|e| e.loading.is_some()) {
+                std::thread::sleep(Duration::from_millis(5));
+                app.poll_template_load(&ctx);
+            }
+            let edited = app.doc.edited_template.as_mut().unwrap();
+            edited.config.description = Some("A controller".into());
+            app.save_template_edit();
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
+            let id = app.editing.as_ref().unwrap().id.clone().unwrap();
+            let mut mine = template::read_entry(&dir.join("mine").join(&id)).unwrap();
+            mine.origin = template::Origin::User;
+            assert_eq!(mine.name, before.0);
+            assert_eq!(mine.version, template::next_version(&before.1.unwrap()));
+            assert_eq!(template::archive::repository_id(&mine), of);
+            // From then on that one is offered, not a second.
+            let entry = app_with_installed(&dir.join("again")).templates.remove(0);
+            app.templates = vec![entry.clone(), mine];
+            let offered = app.next_version_of(&entry).unwrap();
+            assert_eq!(offered.mine.map(|(folder, _)| folder), Some(id));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_different_template_takes_no_id() {
+            let dir = std::env::temp_dir().join(format!("artwork-other-{}", std::process::id()));
+            let mut app = app_with_installed(&dir);
+            app.edit_template(Some(CopyAs::Other("Copy of T16".into())));
+            assert!(app.editing.as_ref().unwrap().version_of.is_none());
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[test]

@@ -392,7 +392,11 @@ impl ArtworkApp {
     /// Loads a project and its images. Missing images are reported and drawn crossed out.
     pub(super) fn open_project_path(&mut self, ctx: &egui::Context, path: PathBuf) {
         match project::load(&path) {
-            Ok((doc, export)) => {
+            Ok(project::Loaded { doc, export, newer }) => {
+                if let Some(version) = newer {
+                    self.messages
+                        .push(tr!("PROJECT_FROM_NEWER_APP", version = version));
+                }
                 self.doc = doc;
                 // Its choices of what to export, with the app's print settings.
                 self.export_settings = self.export_settings.with_choices_of(&export);

@@ -3,7 +3,7 @@
 use egui::{Response, Sense, Ui, WidgetInfo, pos2, vec2};
 
 /// Its width, in points; it is as high as a field.
-const WIDTH: f32 = 30.0;
+pub const WIDTH: f32 = 30.0;
 
 /// A switch turning `on` on or off by a click (or Space, focused): a knob at the right of a
 /// filled track when on, at the left of a gray one when off. It has no text of its own: a

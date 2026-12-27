@@ -63,6 +63,7 @@ fn changing_the_template_asks_first_when_layers_follow_it() {
     testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
     assert!(app.ask_template_change.is_none());
     assert_eq!(app.doc.template, None);
+    assert!(app.doc.leaves()[0].layer.bindings.is_empty(), "unlinked");
     // Picking the template in use again asks nothing.
     app.change_template(None);
     assert!(app.ask_template_change.is_none());
@@ -241,6 +242,272 @@ fn a_reference_larger_than_the_gpu_takes_is_shown_smaller_and_smoothed() {
     assert_eq!(texture.size(), [2048, 10]);
     let options = ctx.tex_manager().read().meta(texture.id()).unwrap().options;
     assert_eq!(options, add::IMAGE_TEXTURE);
+}
+
+/// An app with the T16 as its project's template, and its first holes element.
+fn app_with_t16() -> (ArtworkApp, crate::template::TemplateElement) {
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&crate::template::tests::fixtures_dir());
+    app.change_template(Some("cosmox - T16".into()));
+    let t = app.template.as_ref().expect("loaded");
+    let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+    let e = t.elements.iter().find(holes).unwrap().clone();
+    (app, e)
+}
+
+#[test]
+fn the_template_panel_turns_holes_off() {
+    let (mut app, e) = app_with_t16();
+    let ctx = egui::Context::default();
+    let n = e.polylines.len();
+    let panel = |app: &mut ArtworkApp, ctx: &egui::Context| {
+        egui::Area::new(egui::Id::unique("panel"))
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(300.0);
+                app.template_panel(ui);
+            });
+    };
+    // The switch at the right end of the row `text` is on, clicked.
+    let click = |app: &mut ArtworkApp, text: &str, from_right: bool| {
+        let texts = testing::settle(&ctx, |ctx| panel(app, ctx));
+        let row = (texts.iter().find(|(t, _)| t == text))
+            .unwrap_or_else(|| panic!("no {text:?} in {texts:?}"))
+            .1;
+        let x = if from_right { 285.0 } else { row.left() - 12.0 };
+        let pos = egui::pos2(x, row.center().y);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            testing::frame(&ctx, vec![egui::Event::PointerMoved(pos), button], |ctx| {
+                panel(app, ctx)
+            });
+        }
+        // The fold opens over a few frames.
+        for _ in 0..30 {
+            testing::frame(&ctx, Vec::new(), |ctx| panel(app, ctx));
+        }
+    };
+    let hole = tr!("HOLE_NUMBER", n = 1);
+    let name = translate(&e.name).to_string();
+    // Folded at first; the arrow left of the name unfolds it.
+    let texts = testing::settle(&ctx, |ctx| panel(&mut app, ctx));
+    assert!(texts.iter().all(|(t, _)| *t != hole), "{texts:?}");
+    click(&mut app, &name, false);
+    // Hole 1 off: pointed at, it is drawn on the canvas all the same.
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.contains(&e.hole_key(0)));
+    assert!(app.canvas.pointed.is_some());
+    let count = tr!("HOLES_ON_COUNT", on = n - 1, n = n);
+    let texts = testing::settle(&ctx, |ctx| panel(&mut app, ctx));
+    assert!(texts.iter().any(|(t, _)| *t == count), "{texts:?}");
+    // The group off: its holes' switches do nothing, and keep what they were.
+    click(&mut app, &name, true);
+    assert!(app.doc.holes_off.contains(&e.group_key()));
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.contains(&e.hole_key(0)));
+    click(&mut app, &name, true);
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.is_empty());
+}
+
+#[test]
+fn holes_stay_off_in_a_renamed_copy_of_the_template() {
+    let (mut app, e) = app_with_t16();
+    let dir = std::env::temp_dir().join(format!("artwork-holes-copy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A copy in a folder of its own, its group and one of its holes renamed.
+    let source = app.installed("cosmox - T16").unwrap();
+    let copy = source.duplicate(&dir, "My T16", None, &[]).unwrap();
+    let group = e.id.clone().unwrap();
+    let hole = e.ids[0].clone().expect("an id");
+    for file in ["template.svg", "template.json"] {
+        let text = std::fs::read_to_string(copy.join(file)).unwrap();
+        let text = (text.replace(&format!("\"{hole}\""), "\"renamed-hole\""))
+            .replace(&format!("\"{group}\""), "\"renamed-group\"");
+        std::fs::write(copy.join(file), text).unwrap();
+    }
+    app.templates.extend(template::scan(&dir));
+    app.doc.holes_off.set(&e, Some(0), false);
+    app.doc.holes_off.set(&e, Some(1), false);
+    let id = copy.file_name().unwrap().to_string_lossy().into_owned();
+    app.select_template(Some(id));
+    let on = |app: &ArtworkApp| -> Vec<usize> {
+        let t = app.template.as_ref().expect("loaded");
+        let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+        let e = t.elements.iter().find(holes).unwrap();
+        (0..e.polylines.len())
+            .filter(|&i| !app.doc.hole_on(e, i))
+            .collect()
+    };
+    let t = app.template.as_ref().unwrap();
+    assert!((t.elements.iter()).any(|e| e.id.as_deref() == Some("renamed-group")));
+    assert_eq!(on(&app), [0, 1]);
+    assert!(!app.toasts.is_up("holes_back_on"));
+    // A template without them: said, and nothing is off.
+    app.select_template(Some("test-stick".into()));
+    assert!(app.doc.holes_off.is_empty());
+    assert!(app.toasts.is_up("holes_back_on"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A project of the T16 with a layer linked to one of its shapes and a variable computed
+/// from one of its variables, and the names both use.
+fn app_linked_to_t16() -> (ArtworkApp, [String; 2]) {
+    use crate::document::variables::{Field, Value, Variable, point_names};
+    let (mut app, e) = app_with_t16();
+    let [x, _] = point_names(&e.points[0].0);
+    let var = app.doc.template_variables[0].name.clone();
+    let mut layer = crate::document::shape::new_layer(
+        1,
+        crate::document::shape::ShapeKind::Ellipse,
+        [12.0, 34.0],
+    );
+    layer.bindings.insert(Field::X, x.clone());
+    // Linked to the project's own variable: no template's business.
+    layer.bindings.insert(Field::Width, "mine".into());
+    let layer = crate::document::Node::Layer(Box::new(layer));
+    app.doc.layers.push(layer);
+    app.doc.variables = vec![Variable {
+        name: "mine".into(),
+        value: Value::Length(7.0),
+        formula: Some(format!("{var} + 1")),
+    }];
+    (app, [x, var])
+}
+
+#[test]
+fn another_template_removes_the_links_to_the_one_before() {
+    use crate::document::variables::Field;
+    let (mut app, _) = app_linked_to_t16();
+    let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+    let e = (app.template.as_ref().unwrap().elements.iter())
+        .find(holes)
+        .unwrap()
+        .clone();
+    // The linked hole turned off: its link, broken meanwhile, goes too, asked first.
+    app.doc.holes_off.set(&e, Some(0), false);
+    app.change_template(Some("test-stick".into()));
+    assert_eq!(app.ask_template_change, Some(Some("test-stick".into())));
+    let ctx = egui::Context::default();
+    let texts = testing::settle(&ctx, |ctx| app.template_change_modal(ctx));
+    let shown = |text: &str| texts.iter().any(|(t, _)| t == text);
+    assert!(shown(tr!("CHANGE_TEMPLATE_UNLINK_INFO")), "{texts:?}");
+    assert!(shown(&tr_n!("CHANGE_TEMPLATE_LAYERS", 1)), "{texts:?}");
+    let button = tr!("CHANGE_TEMPLATE_BUTTON");
+    testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
+    assert_eq!(app.doc.template.as_deref(), Some("test-stick"));
+    let layer = app.doc.leaves()[0].layer;
+    assert_eq!(layer.transform.center, [12.0, 34.0]);
+    let left: Vec<&Field> = layer.bindings.keys().collect();
+    assert_eq!(left, [&Field::Width]);
+    let var = &app.doc.variables[0];
+    assert_eq!(
+        (var.formula.as_deref(), var.value.number()),
+        (None, Some(7.0))
+    );
+    assert!(app.doc.holes_off.is_empty());
+    assert!(app.toasts.is_up("holes_back_on"));
+}
+
+#[test]
+fn a_version_or_a_copy_of_the_template_keeps_the_links() {
+    use crate::document::variables::Field;
+    let (mut app, [x, var]) = app_linked_to_t16();
+    let linked = |app: &ArtworkApp| {
+        let layer = app.doc.leaves()[0].layer;
+        assert_eq!(layer.bindings.get(&Field::X), Some(&x));
+        let formula = app.doc.variables[0].formula.clone();
+        assert_eq!(formula, Some(format!("{var} + 1")));
+    };
+    // The installed template is another version, all its shapes elsewhere.
+    let dir = std::env::temp_dir().join(format!("artwork-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = app.installed("cosmox - T16").unwrap().clone();
+    let stick = app.installed("test-stick").unwrap().clone();
+    let mut version = stick.clone();
+    version.id = source.id.clone();
+    (version.name, version.vendor) = (source.name.clone(), source.vendor.clone());
+    app.templates.retain(|t| t.id != source.id);
+    app.templates.push(version);
+    app.use_installed_template();
+    linked(&app);
+    // Back to it, then a copy that doesn't say what it was made from.
+    app.templates.retain(|t| t.id != source.id);
+    app.templates.push(source.clone());
+    app.use_installed_template();
+    let copy = source.duplicate(&dir, "Mine", None, &[]).unwrap();
+    let id = copy.file_name().unwrap().to_string_lossy().into_owned();
+    app.templates.extend(template::scan(&dir));
+    app.select_template(Some(id.clone()));
+    assert_eq!(app.doc.template, Some(id));
+    linked(&app);
+    // One drawn otherwise that says it was made from the T16.
+    let mut other = stick;
+    (other.id, other.name) = ("other".into(), "Other".into());
+    other.config.source = Some(template::TemplateSource {
+        name: "t16".into(),
+        vendor: source.vendor.clone(),
+        version: "1.0".into(),
+    });
+    assert!(other.is_related_to(&source) && source.is_related_to(&other));
+    app.select_template(Some("cosmox - T16".into()));
+    app.templates.push(other);
+    app.select_template(Some("other".into()));
+    linked(&app);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_compared_template_leaves_out_the_same_holes_whatever_their_ids() {
+    let (mut app, e) = app_with_t16();
+    let mut t = app.template.clone().unwrap();
+    let k = (t.elements.iter())
+        .position(|t| t.kind == ElementKind::Holes)
+        .unwrap();
+    // The first hole's id is now the second's: the one off is still where it was.
+    t.elements[k].ids.swap(0, 1);
+    app.doc.holes_off.set(&e, Some(0), false);
+    let points = |e: &PlacedElement| -> Vec<Vec<P2>> {
+        e.polylines.iter().map(|p| p.points.clone()).collect()
+    };
+    let shown = points(&app.elements()[k]);
+    app.comparing = Some((app.template_entry.clone().unwrap(), t));
+    let (compared, _) = app.compared_elements().unwrap();
+    assert_eq!(compared[k].polylines.len(), e.polylines.len() - 1);
+    assert_eq!(points(&compared[k]), shown);
+}
+
+/// Draws the Template panel with holes turned off, to look at it:
+/// `TEMPLATE_HOLES_PREVIEW=out.png cargo test template_holes_preview -- --ignored`.
+#[test]
+#[ignore]
+fn template_holes_preview() {
+    let Ok(path) = std::env::var("TEMPLATE_HOLES_PREVIEW") else {
+        return;
+    };
+    let (mut app, e) = app_with_t16();
+    app.doc.holes_off.set(&e, Some(1), false);
+    app.canvas.element_show[0] = false;
+    let t = app.template.as_mut().unwrap();
+    for e in &mut t.elements {
+        if let Some(name) = e.names.get_mut(2) {
+            *name = Some("Heavy punch, the one at the right of the panel".into());
+        }
+    }
+    let app = std::cell::RefCell::new(app);
+    crate::ui::preview::render(&path, egui::vec2(300.0, 420.0), |ui| {
+        let fold = ui.make_persistent_id(("template-holes", e.group_key()));
+        let mut fold =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), fold, true);
+        fold.set_open(true);
+        fold.store(ui.ctx());
+        app.borrow_mut().template_panel(ui);
+    });
 }
 
 /// Draws the template selector with its list open, to look at it:

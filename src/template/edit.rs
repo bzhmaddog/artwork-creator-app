@@ -38,17 +38,22 @@ pub struct EditedTemplate {
     /// save, as project layers link their position to it (see `save`).
     #[serde(default)]
     pub shape_ids: std::collections::BTreeMap<u64, String>,
+    /// The id each holes group has there, by group id: made from its name the first time it
+    /// is saved, then kept whatever it is renamed to.
+    #[serde(default)]
+    pub group_ids: std::collections::BTreeMap<u64, String>,
     /// The id of the reference layer: the image at the bottom of the list the shapes are
     /// drawn over (see `template::reference`).
     #[serde(default)]
     pub reference: Option<u64>,
 }
 
-/// What `save` wrote: the template's settings, and the id of each shape in its SVG, by
-/// layer id, which the editor keeps for the next save.
+/// What `save` wrote: the template's settings, and the id of each shape and holes group in
+/// its SVG, by layer or group id, which the editor keeps for the next save.
 pub struct Saved {
     pub config: TemplateConfig,
     pub shape_ids: std::collections::BTreeMap<u64, String>,
+    pub group_ids: std::collections::BTreeMap<u64, String>,
 }
 
 /// The template's settings in the editor's document.
@@ -153,10 +158,29 @@ pub fn new_document(config: TemplateConfig) -> Document {
         config,
         size_mm: [NEW_PAGE_MM[0] - margin, NEW_PAGE_MM[1] - margin],
         shape_ids: Default::default(),
+        group_ids: Default::default(),
         reference: None,
     }));
     place(&mut doc);
     doc
+}
+
+/// Whether a shape's name is one the editor gives (its kind's, a circle's with its
+/// diameter, which it may not have any more, or the random words of one drawn by hand), or
+/// a copy's of one: not worth keeping.
+fn made_up_name(name: &str) -> bool {
+    let base = crate::ui::layers::copy_base(name);
+    let circle = tr!("TEMPLATE_CIRCLE_NAME", d = "\u{1}");
+    let is_circle = || {
+        let (before, after) = circle.split_once('\u{1}')?;
+        let d = base.strip_prefix(before)?.strip_suffix(after)?;
+        d.parse::<f32>().ok()
+    };
+    is_circle().is_some()
+        || crate::ui::layers::is_random_name(base)
+        || (ShapeKind::ALL.iter())
+            .chain([&ShapeKind::Path])
+            .any(|k| base == translate(k.name_key()))
 }
 
 /// A shape layer for what the editor made of a DXF item.
@@ -242,6 +266,7 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
     let frame = Frame::for_bounds(bounds, 0.0);
     let mut doc = Document::default();
     let mut shape_ids = std::collections::BTreeMap::new();
+    let mut group_ids = std::collections::BTreeMap::new();
     let size = [
         (bounds.1[0] - bounds.0[0]) as f32,
         (bounds.1[1] - bounds.0[1]) as f32,
@@ -259,6 +284,12 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
         // The holes at the top of the list: their group's shapes, each a hole of its own.
         let root = src.kind == ElementKind::Holes && src.group.as_deref() == Some(ROOT_HOLES_ID);
         let mut g = element_group(&mut doc, src.kind, translate(&src.name).to_owned(), color);
+        if let Some(id) = &src.group
+            && src.kind == ElementKind::Holes
+            && !root
+        {
+            group_ids.insert(g.id, id.clone());
+        }
         if let Some(tag) = &mut g.element {
             tag.optional = src.optional && !root;
             tag.off_by_default = src.off_by_default;
@@ -270,6 +301,9 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
                     layer.bindings = b.clone();
                 }
                 if let Some(id) = id {
+                    if let Some(name) = config.shape_names.get(id) {
+                        layer.name = name.clone();
+                    }
                     shape_ids.insert(layer.id, id.clone());
                 }
                 g.children.push(Node::Layer(Box::new(layer)));
@@ -348,12 +382,14 @@ pub fn open(entry: &TemplateEntry, config: TemplateConfig) -> Result<Document, S
     let mut config = config;
     doc.variables = std::mem::take(&mut config.variables);
     config.bindings.clear();
+    config.shape_names.clear();
     let saved_origin = config.bindings_origin.take();
     let guides = std::mem::take(&mut config.guides);
     doc.edited_template = Some(Box::new(EditedTemplate {
         config,
         size_mm: size,
         shape_ids,
+        group_ids,
         reference,
     }));
     place(&mut doc);
@@ -447,6 +483,8 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     // in stack order (bottom first) as a group's shapes are, which `open` keeps. Its
     // name is the kind's translation key, shown translated in whatever language.
     let mut elements: Vec<(&str, ElementTag, Vec<&Layer>)> = Vec::new();
+    // The group or layer each comes from.
+    let mut nodes: Vec<u64> = Vec::new();
     let mut root_holes: Option<usize> = None;
     for node in doc.layers.iter().rev() {
         if is_reference(doc, node.id()) {
@@ -464,6 +502,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
                     None => {
                         root_holes = Some(elements.len());
                         elements.push((ElementKind::Holes.label(), tag, layers));
+                        nodes.push(node.id());
                     }
                 }
             }
@@ -479,6 +518,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
                     Node::Layer(l) => l.name.as_str(),
                 };
                 elements.push((name, tag, layers));
+                nodes.push(node.id());
             }
             None => stray.extend(layers.iter().map(|l| l.name.clone())),
         }
@@ -498,6 +538,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     let mut ids: Vec<String> = Vec::new();
     let mut drawn = Vec::new();
     let mut bindings = std::collections::BTreeMap::new();
+    let mut shape_names = std::collections::BTreeMap::new();
     // Every shape drawn in one piece has an id, which the template's links are listed by
     // and project layers link their position to: the one it had, kept from save to save,
     // or a new one. One drawn in several pieces (a path of several outlines) can't be
@@ -523,6 +564,19 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     // "Holes"). The holes at the top of the list have their group's id; no other takes it.
     let mut taken: Vec<String> = used.iter().cloned().collect();
     taken.push(ROOT_HOLES_ID.to_owned());
+    // A holes group keeps the id it had: projects know it by that. All of them are taken
+    // before a new one is made.
+    let mut group_ids = std::collections::BTreeMap::new();
+    for (node, (_, tag, _)) in nodes.iter().zip(&elements) {
+        let had = doc.edited_template.as_ref().map(|e| &e.group_ids);
+        if tag.kind == ElementKind::Holes
+            && let Some(id) = had.and_then(|ids| ids.get(node))
+            && !taken.iter().any(|t| t.eq_ignore_ascii_case(id))
+        {
+            taken.push(id.clone());
+            group_ids.insert(*node, id.clone());
+        }
+    }
     for (i, (name, tag, layers)) in elements.into_iter().enumerate() {
         let id = if root_holes == Some(i) {
             ROOT_HOLES_ID.to_owned()
@@ -530,7 +584,9 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             // Whatever its name and the language: "outline", as `template.json`'s kind.
             group_id("outline", &taken)
         } else {
-            group_id(name, &taken)
+            (group_ids.entry(nodes[i]))
+                .or_insert_with(|| group_id(name, &taken))
+                .clone()
         };
         taken.push(id.clone());
         ids.push(id.clone());
@@ -561,6 +617,13 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
                     })
                     .clone()
             });
+            // The trim line's name is its element's.
+            if let Some(shape_id) = &shape_id
+                && tag.kind == ElementKind::Holes
+                && !made_up_name(&l.name)
+            {
+                shape_names.insert(shape_id.clone(), l.name.clone());
+            }
             if let Some(shape_id) = &shape_id
                 && !l.bindings.is_empty()
             {
@@ -596,6 +659,7 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
     new.variables = variables;
     new.bindings_origin = (!bindings.is_empty()).then_some(origin).flatten();
     new.bindings = bindings;
+    new.shape_names = shape_names;
     // The shapes' top-left corner in the frame: the frame's own once opened again.
     let corner = origin.map_or([0.0; 2], |[ox, oy]| [ox - x, oy - y]);
     new.reference = save_reference(doc, config.reference.as_ref(), folder, corner)?;
@@ -632,14 +696,16 @@ pub fn save(doc: &Document, folder: &Path) -> Result<Saved, String> {
             let _ = std::fs::remove_file(folder.join(p));
         }
     }
-    // The variables, links and guides stay in the document.
+    // The variables, links, names and guides stay in the document.
     new.variables.clear();
     new.guides.clear();
     new.bindings.clear();
+    new.shape_names.clear();
     new.bindings_origin = None;
     Ok(Saved {
         config: new,
         shape_ids,
+        group_ids,
     })
 }
 
@@ -2654,6 +2720,86 @@ pub(crate) mod tests {
         again.sort();
         first.sort();
         assert_eq!(again, first);
+        std::fs::remove_dir_all(&out).ok();
+    }
+
+    #[test]
+    fn the_names_given_to_holes_are_saved() {
+        let source = crate::template::tests::t16();
+        let mut doc = open(&source, source.config.clone()).unwrap();
+        let g = (doc.layers.iter_mut().filter_map(Node::as_group_mut))
+            .find(|g| g.element.is_some_and(|t| t.kind == ElementKind::Holes))
+            .unwrap();
+        // The third as a hole drawn by hand is named.
+        let random = crate::ui::layers::random_name(&Document::default());
+        let names = ["Punch", "Circle 28.0 mm copy", &random];
+        assert!(g.children.len() >= names.len());
+        for (n, name) in g.children.iter_mut().zip(names) {
+            let Node::Layer(l) = n else { panic!("a shape") };
+            l.name = name.to_owned();
+        }
+        let out = std::env::temp_dir().join(format!("artwork-names-{}", std::process::id()));
+        let saved = save(&doc, &out).unwrap();
+        // They stay in the document.
+        assert!(saved.config.shape_names.is_empty());
+        let written = crate::template::read_entry(&out).unwrap();
+        // Not the names the editor makes up.
+        let kept: Vec<&String> = written.config.shape_names.values().collect();
+        assert_eq!(kept, ["Punch"]);
+        // Projects show it, the others by their number.
+        let t = crate::template::load(&written).unwrap();
+        let named = |e: &template::TemplateElement| {
+            (0..e.polylines.len())
+                .filter(|&i| e.hole_name(i) == "Punch")
+                .count()
+        };
+        assert_eq!(t.elements.iter().map(named).sum::<usize>(), 1);
+        // Opened and saved again, it is still there.
+        let again = open(&written, written.config.clone()).unwrap();
+        assert!(again.leaves().iter().any(|l| l.layer.name == "Punch"));
+        save(&again, &out).unwrap();
+        let written = crate::template::read_entry(&out).unwrap();
+        assert_eq!(written.config.shape_names.len(), 1);
+        std::fs::remove_dir_all(&out).ok();
+    }
+
+    #[test]
+    fn a_holes_group_keeps_its_id_when_renamed() {
+        let source = crate::template::tests::t16();
+        let mut doc = open(&source, source.config.clone()).unwrap();
+        let ids = |c: &TemplateConfig| -> Vec<(Option<String>, Option<String>)> {
+            (c.elements.iter().filter(|e| e.kind == ElementKind::Holes))
+                .map(|e| (e.id.clone(), e.name.clone()))
+                .collect()
+        };
+        let before = ids(&source.config);
+        let rename = |doc: &mut Document, group: u64, name: &str| {
+            doc.node_mut(group).unwrap().as_group_mut().unwrap().name = name.to_owned();
+        };
+        let first = (doc.layers.iter().rev().filter_map(Node::as_group))
+            .find(|g| g.element.is_some_and(|t| t.kind == ElementKind::Holes))
+            .map(|g| g.id)
+            .unwrap();
+        let old_name = before[0].1.clone().unwrap();
+        rename(&mut doc, first, "Punches");
+        // A new group takes the name it had: another id, kept in turn.
+        let added = add_element(&mut doc, ElementKind::Holes);
+        rename(&mut doc, added, &old_name);
+        let out = std::env::temp_dir().join(format!("artwork-group-ids-{}", std::process::id()));
+        let saved = save(&doc, &out).unwrap();
+        let after = ids(&saved.config);
+        let id_of = |all: &[(Option<String>, Option<String>)], name: &str| {
+            let found = all.iter().find(|(_, n)| n.as_deref() == Some(name));
+            found.and_then(|(id, _)| id.clone()).expect("the group")
+        };
+        assert_eq!(Some(id_of(&after, "Punches")), before[0].0);
+        let new_id = id_of(&after, &old_name);
+        assert_ne!(Some(&new_id), before[0].0.as_ref());
+        // Renamed again without closing the editor.
+        doc.edited_template.as_mut().unwrap().group_ids = saved.group_ids;
+        rename(&mut doc, added, "Kicks");
+        let saved = save(&doc, &out).unwrap();
+        assert_eq!(id_of(&ids(&saved.config), "Kicks"), new_id);
         std::fs::remove_dir_all(&out).ok();
     }
 

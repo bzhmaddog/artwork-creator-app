@@ -142,6 +142,27 @@ impl Entry {
     }
 }
 
+/// The version of `entry` as numbers, to tell which of two is the later.
+pub fn version_parts_of(entry: &super::TemplateEntry) -> Option<Vec<u64>> {
+    version_parts(entry.version.as_deref()?)
+}
+
+/// The latest version of the template `id` in `index`, if it has any.
+fn latest_of(index: &Index, id: &str) -> Option<String> {
+    let entry = index.templates.iter().find(|t| t.id == id)?;
+    (entry.versions.iter())
+        .max_by_key(|v| version_parts(&v.version))
+        .map(|v| v.version.clone())
+}
+
+/// The version of the template `id` in the repository whose index is `index`, when
+/// pushing `version` over it wouldn't be a step up: the same or a later one. `None`
+/// without one, or when it can't be told.
+pub fn not_older(index: &Index, id: &str, version: Option<&str>) -> Option<String> {
+    let theirs = latest_of(index, id)?;
+    (version.and_then(version_parts) <= version_parts(&theirs)).then_some(theirs)
+}
+
 impl Version {
     /// Whether this app meets its `engines.app`.
     pub fn works_here(&self) -> bool {
@@ -362,7 +383,7 @@ pub fn download(
     // Installed under its id, the same on every computer, whatever the zip's name.
     imported.id = entry.id.clone();
     imported.source = Some(Source {
-        repository: url.to_owned(),
+        repository: super::upload::published(url),
         id: entry.id.clone(),
         version: version.version.clone(),
         fingerprint: String::new(),
@@ -374,7 +395,8 @@ pub fn download(
 /// Where an installed template comes from: its `source.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Source {
-    /// The address of the index it was installed from.
+    /// The address of the index it was installed from; for a local server of a repository,
+    /// the address that is published at (see `upload::published`).
     pub repository: String,
     /// Its id there.
     pub id: String,
@@ -484,6 +506,20 @@ mod tests {
             "thumbnail": {"url": "thumbnails/t.jpg", "sha256": SHA, "size": 10},
             "file": {"url": file, "sha256": SHA, "size": 10}
         })
+    }
+
+    #[test]
+    fn a_push_is_a_step_up_only_over_earlier_versions() {
+        let index = serde_json::json!({ "format": 1, "name": "T", "templates": [
+            { "id": "pad", "name": "Pad", "versions": [version("1.9", "a.zip"), version("1.10", "b.zip")] }
+        ] });
+        let index = parse(&index.to_string(), "https://example.com/templates.json").unwrap();
+        let over = |id: &str, version| not_older(&index, id, version);
+        assert_eq!(over("pad", Some("1.11")), None);
+        assert_eq!(over("pad", Some("1.10")), Some("1.10".into()));
+        assert_eq!(over("pad", Some("1.9")), Some("1.10".into()));
+        assert_eq!(over("pad", None), Some("1.10".into()));
+        assert_eq!(over("other", Some("1.0")), None);
     }
 
     #[test]

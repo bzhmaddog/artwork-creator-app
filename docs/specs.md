@@ -309,6 +309,12 @@ title closes the window.
 - It keeps the Export window's choices too (formats and lines printed); changing them
   counts as an unsaved change, but not as an undo step. The Print panel's settings are the
   app's, the same for every project.
+- It says which version of the app saved it (`app_version` in its `project.json`), and the
+  number of its format (`format`), raised only by changes an older app would lose or
+  misread. Opening a project of a newer format shows a message naming the version that
+  saved it: what this app doesn't know in it is left out, and saving would lose it. If it
+  can't be read at all, the error asks to update the app. Projects without a `format` were
+  saved by 0.36.1 or older.
 - **File > Open Recent** lists the last 10 projects; a missing one says so.
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
   whether to save them (Save, Don't save or Cancel). A value still being typed counts, in
@@ -337,6 +343,13 @@ title closes the window.
   can be recovered, they are offered one after the other.
 - The copy is deleted once the project is saved, its changes let go, or the app closed
   normally. Several windows of the app each keep their own.
+- An internal error of the app (a Rust panic), or an error of the window or the graphics
+  that closes it, leaves a **crash report** in the `crashes`
+  folder of the app's data folder (`~/.local/share/artwork-creator` on Linux,
+  `%APPDATA%\artwork-creator\data` on Windows): a text file with the error, the
+  app's version and the plugins loaded, and for an internal error where it happened and a
+  backtrace. The 20 newest are kept, and none is sent. A crash in a plugin's native code or
+  in the graphics driver leaves none.
 
 ## Page
 
@@ -362,9 +375,15 @@ does not fit on the page is flagged.
   in the list (red for errors, amber for warnings), its tooltip listing them.
 - Changing the template (or picking None) when layers are linked to its variables or
   shapes, or project variables are computed from its variables, asks first, saying how
-  many: **Change template** or **Cancel**. With the new template, the links to what it
-  lacks break (see [Renaming and removing](#renaming-and-removing)); Undo goes back. The
-  template manager doesn't change the project's template: the Template panel does.
+  many: **Change template** or **Cancel**. With a template that has nothing to do with the
+  one in use, or None, these links are removed: layers stay where they are, and the linked
+  fields, colors, texts and variables keep their value. With another version or a copy of the same
+  template, they stay, and those to what it lacks break (see
+  [Renaming and removing](#renaming-and-removing)). It is the same template if its vendor
+  and name, or those of the template it was copied from, are the same, or if it has more
+  than half of the holes at the same places, or all moved by a larger trim line. Undo goes back. The template manager doesn't
+  change the project's template: the Template panel does.
+- Taking the installed version of the project's template (see below) never removes links.
 - The template is centered on the page, as it is drawn: never turned or mirrored.
 
 ### Optional holes
@@ -383,6 +402,31 @@ does not fit on the page is flagged.
 - The center of each closed shape of the template is a point layers snap to (see
   [Snapping](#snapping-rulers-and-guides)), drawn as a small cross in the element's color.
   Centers are not printed.
+
+### Turning holes off
+
+- Any hole can be left out of a project, whether its template makes it optional or not, for
+  a controller that doesn't use them all. In the Template panel, the switch at the right of
+  a holes element's row turns all its holes off or on; the arrow before its name unfolds its
+  holes, by the name they were given in the template editor (else "Hole 7"), each with a
+  switch of its own. The row says how many are on ("7 of 8").
+  Pointing at a hole's row draws it dotted on the canvas, even when it is off.
+- A hole that is off is neither drawn, left blank in the export (the artwork is printed over
+  it) nor printed with the template lines, and neither snapped to nor offered as a point to
+  link positions to (a position already linked to it stays where it is, its link shown
+  broken, and follows it again once it is on). The eye at the left of the row only shows or
+  hides the element's lines on the canvas.
+- Turning a group off then on leaves its holes as they were set one by one. The trim line
+  can't be turned off.
+- This is saved with the project and undone by Undo; the template doesn't change.
+- When the project takes another version of its template, or another template (a copy of it),
+  a hole that is off stays off if there is one of the same size at the same place (to half a
+  millimeter), whatever its name, or one of the same name (its shape's id in the template's
+  SVG) that still covers the middle of where it was; a group, if more than half of its holes
+  are found so in one group. Holes all moved by a larger trim line are followed. Those not
+  found are no longer off: a toast names them. With a template that has nothing to do with
+  the one in use, all are on again, and the toast names them; without a template, none is
+  off.
 
 ### Where templates are found
 
@@ -406,7 +450,8 @@ does not fit on the page is flagged.
   of yours of the same folder name is used instead of it; it is used instead of a
   provided one.
 - Editing a provided or read-only template edits a copy, saved into your templates under a
-  new name; the project uses the copy from then on.
+  new name, or as the next version of a template of a repository (see
+  [Template editor](#template-editor)); the project uses the copy from then on.
 - The templates are listed at startup and again after the app changes them (an import, an
   install, a save, a delete), when the template manager opens, and when the app's window
   gets the focus back (not while a template is edited), so that templates added, changed
@@ -435,20 +480,23 @@ does not fit on the page is flagged.
 - A popup then asks how to import it: **Editable copy** (the default) puts it into your
   templates, to change as you like, named with " - imported" added ("T16 - imported"; one
   named so already keeps its name) and without its `source.json`: it is yours, not the
-  template it came from, so it can't replace a read-only one and the template manager
-  doesn't count it as installed. A zip of one of your own templates (the same folder
+  template it came from, so it can't replace a read-only one. A zip of one of your own templates (the same folder
   name, or the same vendor and name) keeps its name instead, so it can replace it. **Read-only** installs it into the
   installed templates folder (`installed-templates` in the app's data folder), marked
   with a padlock in the template list: like a provided template, it can't be changed, and
   editing it makes a copy in your templates; a template from a repository can be updated
-  from it. Cancel (Esc) imports nothing.
+  from it. It is grayed out, and says so, when that version of the template (of the same
+  repository and id, or of the same vendor and name when either has no repository) is
+  installed read-only already. Cancel (Esc) imports nothing.
 - Once the popup is answered, the template is checked against the installed ones under
   the name it is installed under: its own for a read-only import, "T16 - imported" for an
   editable copy (so an editable copy is compared with an earlier editable copy, not with
   the read-only T16), its own for an editable copy of one of your templates.
 - When a template of the same folder name, or the same vendor and name, is installed
   (provided, read-only or yours; one installed the same way as the import first, which it
-  can replace), both are compared on the canvas at once: the installed
+  can replace), both are compared on the canvas at once (except a read-only install from a
+  repository when that one is your own version of the same template, by its repository and
+  id: it goes beside yours, unasked): the installed
   one left of a divider, the imported one right of it, each labeled with its version, every
   element of both (whatever the View panel hides). A bar at the bottom of the canvas says
   which template is installed and how, and asks: **Replace** (only for one installed the
@@ -457,7 +505,8 @@ does not fit on the page is flagged.
   it left as installed, so that an update never loses your edits; the imported template
   overwrites it; projects that use it are told it changed), **Keep
   both** (installed beside it, named as a copy: "Copy of T16", or "Copy (2) of T16" and so
-  on), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
+  on; an editable copy beside one of yours that is a version of the same template of a
+  repository is a template of its own, not tied to that repository), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
   choices, Cancel (Esc) there too, and **Compare** to go back to the canvas. The popup is
   shown at once when the installed template can't be read. When the installed template
   has the very same files, nothing is asked: a message says there is nothing to import.
@@ -490,13 +539,21 @@ template** does.
   the controller: see `verified` in [Template file format](#template-file-format)), with
   its icon buttons at its right, each told in its tooltip. The card of the template the
   open project uses has a thicker border in the selection color, and its name's tooltip
-  says so (the Template panel changes the project's template). The buttons:
-  - **Edit** (a pencil) closes the window and opens the template in the template editor,
+  says so (the Template panel changes the project's template).
+  The versions of one template of a repository (the same id in the same repository, as
+  their `source.json` or `imported.json` says) share a card: its preview, name and
+  description are the latest version's, and each version has a row, the latest first, with
+  its origin and problem marks before and after its version, a check alone when it is
+  verified, and its own buttons. The card
+  is shown when any of them matches the search. The version the project uses is in bold. The
+  buttons:
+  - **Edit** (a pencil, or two sheets for a provided or read-only template, of which it
+    edits a copy) closes the window and opens the template in the template editor,
     as **Edit template...** does for the project's: one of yours at once, a provided or
     read-only one as a copy, asked first. Saved, the project takes it only if it is the
     project's template.
   - **Open folder** (a folder) shows the template's folder in the file manager.
-  - **Push to repository** (an arrow going up into a tray turned upside down; only on
+  - **Push to repository** (an arrow going down into a tray; only on
     your templates, and only while a push target answers) writes the template into a
     local clone of a template repository, the folder `templates/<id>` of its working
     tree (see "Publishing" in [docs/template-repository.md](template-repository.md)). A
@@ -506,13 +563,17 @@ template** does.
     repository is added or removed and on the Available tab's refresh button, never at
     startup. A template with errors isn't
     pushed: an error toast lists them. One installed as an editable copy from a
-    repository, or pushed before, has a source (`imported.json`): when it matches one
-    target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (its
+    repository, made as a new version of one, or pushed before, has a source
+    (`imported.json`): when it matches one target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (its
     address without `/templates.json`; a drop-down when there are several: those its
     source matches, the id then fixed to the source's) and the **Folder id**, suggested from its vendor and name
     (`cosmox-t16`), checked as it is typed (lowercase letters, digits and single
-    hyphens; **Push** grayed out otherwise), saying when it replaces a template the
-    repository has; **Push** and **Cancel**. The push runs in the background, a spinner
+    hyphens; **Push** grayed out otherwise); **Push** and **Cancel**. An id the repository
+    has already is only for a version of that template: **This is a new version of it** must
+    be ticked, and it is refused when another of your templates is that one already.
+    When the repository has the same version or a later one (its index is read again just
+    before), or has the template but its version can't be read, a question comes first:
+    **Replace** or **Cancel**. The push runs in the background, a spinner
     in place of the button meanwhile; a toast then says where it went, created or
     replaced, with the repository's problems and warnings and the files it left out,
     if any, or an error toast why it failed. Once pushed, a template without a source
@@ -532,12 +593,15 @@ template** does.
   to see templates released since the window opened), as cards (see below), the latest released first:
   thumbnail, name, vendor and model, description (cut short, as on an installed one),
   latest version (with **Verified** when the index marks it
-  so, `"verified": true`), and "Installed" when a template of the same
-  vendor and name, or this one, is installed read-only or provided (not one of yours, such
-  as an editable copy). A card opens the template's page: its thumbnail large, the version to
-  install (the latest by default; a drop-down lists those that work in this version of the
-  app; **Verified** beside it when the one picked is), the installed version, what changed
-  in each version (each verified one marked so), and **Install**.
+  so, `"verified": true`), and "Installed" at the right of its name when any version of it
+  is installed (its page tells which). A card opens the template's page: its thumbnail large, the
+  version to install (the latest by default; a drop-down lists those that work in this
+  version of the app; **Verified** and an **Installed** badge beside it when the one picked
+  is), what changed in each version (each verified or installed one marked so; the installed
+  ones that aren't offered are listed too), and **Install**. The badge has the marks of
+  where that version is installed, told on hover: a person (yours), a padlock (read-only)
+  or the app's icon (provided). The installed versions of a template are those installed or
+  made from it, and the read-only and provided ones of the same vendor and name.
 - Both tabs show their cards as many to a row as fit (four in a window 860 points wide,
   two at least), widened to fill it. The window is resized with the grip in its bottom right corner
   (from two cards wide, never larger than the app's window) and moved by dragging its
@@ -628,7 +692,7 @@ show the panel. What is checked:
 
 ## Template editor
 
-- **Edit** (a pencil) next to the Template panel's template field, or **Tools > Templates >
+- **Edit** (a pencil, or two sheets when it edits a copy) next to the Template panel's template field, or **Tools > Templates >
   Edit template...**, opens the project's template; **Tools > Templates > New template** a
   new one at once, without asking anything: untitled, with the Template properties panel
   open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
@@ -646,7 +710,11 @@ show the panel. What is checked:
   (**Edit a copy** or Cancel), then edits a copy, named "Copy of name" unless you change the
   name there, that saving puts into your templates; the project uses the copy from then
   on. A copy is named "Copy of name", or "Copy (2) of name" and so on when that name is
-  taken.
+  taken. For a read-only template installed from a repository, it asks what the copy is:
+  **New version** (the default: its name and its id in the repository kept, its version one
+  up, no longer verified) or **Different template** (named there, without an id). When one of
+  your templates is a version of it already, **Open yours** takes the place of New version:
+  one at most is the version in the works.
 - The template is shown centered on its page, as a project shows it.
 - A project that uses the template takes the saved version when editing ends (Undo goes
   back).
@@ -1215,7 +1283,11 @@ CAD program).
 
 Saving writes `template.svg` (in mm, a layer per element: circles as circles, arcs as
 arcs, curves as Beziers) and `template.json`; an older template's DXF files are replaced by
-it. Every shape drawn in one piece gets an `id` in the SVG, kept from save to save.
+it. Every shape drawn in one piece gets an `id` in the SVG, kept from save to save. The
+names given to the holes are kept, but for those of a path of several outlines, which has no
+`id`; the names the editor makes up ("Circle 28.0 mm", "Rectangle") are made again. A holes
+group's `id` is made from its name the first time it is saved, then kept too: an `id` never
+changes with a name.
 
 ## Template file format
 
@@ -1313,13 +1385,15 @@ the `id` the editor gives that shape in `template.svg` (by field: `width`, `heig
 skipped). The corners of a polygon or path linked one by one are in `corner_bindings`, by
 shape too, then by point number, as the editor numbers its points (`{ "outline-1": { "3":
 "r" } }`): kept apart so that versions without them, which fail on a name they don't know
-in `bindings`, skip them and read the corners as they were rounded when saved. Projects save
+in `bindings`, skip them and read the corners as they were rounded when saved. `shape_names`
+has the names given to the holes, by shape too (`{ "action-buttons-1": "Punch" }`), which
+projects show in the Template panel. Projects save
 a layer's links the same way, its own `bindings` and `corner_bindings`. `bindings_origin` is where the
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
 (they are moved along when the template opens elsewhere on its page). `guides` are the
 editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the
 template whatever its page; changing them doesn't count as a change of the template for
-the projects that use it. Projects only use the shapes as drawn:
+the projects that use it. Projects only use the shapes as drawn, and their names:
 
 ```json
 {

@@ -383,6 +383,11 @@ pub fn use_count(doc: &mut Document, name: &str) -> usize {
     n
 }
 
+/// Removes the links to the variables `names`: the colors stay as they are.
+pub fn unlink(doc: &mut Document, names: &std::collections::HashSet<String>) {
+    for_each_link(doc, |link| !names.contains(link));
+}
+
 /// Links to the variable `old` go to `new`.
 pub fn rename_links(doc: &mut Document, old: &str, new: &str) {
     for_each_link(doc, |link| {

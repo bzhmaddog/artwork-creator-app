@@ -26,6 +26,23 @@ const FONT_DIR: &str = "fonts/";
 /// Folder of the project's copy of its template inside an archive.
 const TEMPLATE_DIR: &str = "template/";
 
+/// The project format's number, saved with each project. Raise it with a change that an
+/// older app would lose on saving, misread or fail to open (a new field of the document,
+/// a new kind of layer): the older app then says so on opening the project. Not needed
+/// twice between two releases.
+///
+/// 1: `format` and `app_version` themselves, and the template's holes turned off.
+const FORMAT: u64 = 1;
+
+/// A project read from its file.
+pub struct Loaded {
+    pub doc: Document,
+    pub export: ExportSettings,
+    /// The version of the app that saved it, when its format is newer than this app's:
+    /// what this app doesn't know in it was left out ("?" when it isn't told).
+    pub newer: Option<String>,
+}
+
 /// The file has the project extension.
 pub fn is_archive(path: &Path) -> bool {
     path.extension()
@@ -34,7 +51,7 @@ pub fn is_archive(path: &Path) -> bool {
 
 /// Loads a project archive, with its export settings. Images come back in each layer's
 /// `data`, with `source` set to their name inside the archive.
-pub fn load(path: &Path) -> Result<(Document, ExportSettings), String> {
+pub fn load(path: &Path) -> Result<Loaded, String> {
     let bytes =
         std::fs::read(path).map_err(|e| tr!("CANNOT_READ_FILE", path = path.display(), e = e))?;
     if !bytes.starts_with(b"PK\x03\x04") {
@@ -45,7 +62,16 @@ pub fn load(path: &Path) -> Result<(Document, ExportSettings), String> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| invalid(&e))?;
     let json = read_entry(&mut zip, JSON_ENTRY).map_err(|e| invalid(&e))?;
     let text = String::from_utf8(json).map_err(|e| invalid(&e))?;
-    let mut doc = Document::from_json(&text)?;
+    let newer = newer_app(&text);
+    let mut doc = Document::from_json(&text).map_err(|e| match &newer {
+        Some(version) => tr!(
+            "NEWER_PROJECT_NOT_OPENED",
+            path = path.display(),
+            version = version,
+            e = e
+        ),
+        None => e,
+    })?;
     let export = export_of(&text);
     // The template's files, those named by `template_copy`'s fingerprint: an archive
     // saved before projects kept them has none, and the template installed is used.
@@ -98,7 +124,23 @@ pub fn load(path: &Path) -> Result<(Document, ExportSettings), String> {
             }
         }
     });
-    Ok((doc, export))
+    Ok(Loaded { doc, export, newer })
+}
+
+/// The version of the app that saved a project's JSON, if its format is newer than this
+/// app's ("?" when it isn't told).
+fn newer_app(json: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        format: u64,
+        app_version: Option<serde_json::Value>,
+    }
+    let saved = serde_json::from_str::<Saved>(json).ok()?;
+    (saved.format > FORMAT).then(|| {
+        (saved.app_version.as_ref())
+            .and_then(|v| semver::Version::parse(v.as_str()?).ok())
+            .map_or_else(|| "?".to_owned(), |v| v.to_string())
+    })
 }
 
 /// The choices of what to export saved in a project's JSON, in the defaults (only the
@@ -115,9 +157,10 @@ fn export_of(json: &str) -> ExportSettings {
         .unwrap_or_default()
 }
 
-/// A project's JSON with its choices of what to export added, beside the document's
-/// fields. The print settings are the app's, not the project's.
-fn with_export(json: &str, export: &ExportSettings) -> Result<String, String> {
+/// A project's JSON with its format, the app's version and its choices of what to export
+/// added, beside the document's fields. The print settings are the app's, not the
+/// project's.
+fn with_file_fields(json: &str, export: &ExportSettings) -> Result<String, String> {
     #[derive(serde::Serialize)]
     struct Choices<'a> {
         png: bool,
@@ -133,6 +176,8 @@ fn with_export(json: &str, export: &ExportSettings) -> Result<String, String> {
     };
     let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(map) = value.as_object_mut() {
+        map.insert("format".into(), FORMAT.into());
+        map.insert("app_version".into(), env!("CARGO_PKG_VERSION").into());
         map.insert(
             "export".into(),
             serde_json::to_value(choices).map_err(|e| e.to_string())?,
@@ -242,7 +287,7 @@ fn contents(doc: &Document, export: &ExportSettings) -> Result<Contents, String>
         }
     });
     let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-    let json = with_export(&json, export)?;
+    let json = with_file_fields(&json, export)?;
     let template: Vec<(String, Arc<Vec<u8>>)> = doc
         .template_copy
         .iter()
@@ -405,7 +450,7 @@ mod tests {
         doc.layers.push(Node::Layer(Box::new(l)));
         let path = dir.join("s.artwork");
         save(&doc, &ExportSettings::default(), &path).unwrap();
-        let back = load(&path).unwrap().0;
+        let back = load(&path).unwrap().doc;
         let l = back.layer(1).unwrap();
         assert_eq!(l.shape, want);
         assert!(l.source.as_os_str().is_empty() && l.data.is_none());
@@ -435,7 +480,7 @@ mod tests {
         doc.layers.push(Node::Layer(Box::new(l)));
         let path = dir.join("p.artwork");
         save(&doc, &ExportSettings::default(), &path).unwrap();
-        let mut back = load(&path).unwrap().0;
+        let mut back = load(&path).unwrap().doc;
         let mut found = Vec::new();
         back.for_each_pattern_mut(|p| {
             assert_eq!(p.data.as_deref(), Some(&*tile), "its image");
@@ -478,7 +523,7 @@ mod tests {
 
         let path = dir.join("t.artwork");
         save(&doc, &ExportSettings::default(), &path).unwrap();
-        let back = load(&path).unwrap().0;
+        let back = load(&path).unwrap().doc;
         let a = back.layer(1).unwrap();
         assert_eq!(a.data.as_deref(), Some(hack.as_ref()), "font read back");
         assert!(a.source.to_string_lossy().starts_with(FONT_DIR));
@@ -548,7 +593,7 @@ mod tests {
 
         // The autosave copy keeps the user's work: the rest saved, the missing named.
         save_copy(&doc, &ExportSettings::default(), &path).unwrap();
-        let back = load(&path).unwrap().0;
+        let back = load(&path).unwrap().doc;
         assert_eq!(back.layer(1).unwrap().data.as_deref(), Some(&*red));
         let lost = back.layer(2).unwrap();
         assert!(lost.data.is_none());
@@ -587,7 +632,7 @@ mod tests {
         );
         assert!(zip.by_name(JSON_ENTRY).is_ok());
 
-        let back = load(&path).unwrap().0;
+        let back = load(&path).unwrap().doc;
         let data = |id| back.layer(id).unwrap().data.clone();
         assert_eq!(data(1).as_deref(), Some(&*red));
         assert!(
@@ -600,7 +645,7 @@ mod tests {
         // Saving again over the same file works too.
         save(&back, &ExportSettings::default(), &path).unwrap();
         assert_eq!(
-            load(&path).unwrap().0.layer(3).unwrap().data.as_deref(),
+            load(&path).unwrap().doc.layer(3).unwrap().data.as_deref(),
             Some(&*blue)
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -620,7 +665,7 @@ mod tests {
         // An archive carries the files: the same fingerprint once read back.
         let path = dir.join("p.artwork");
         save(&doc, &ExportSettings::default(), &path).unwrap();
-        let back = load(&path).unwrap().0.template_copy.unwrap();
+        let back = load(&path).unwrap().doc.template_copy.unwrap();
         assert_eq!(back.fingerprint, copy.fingerprint);
         assert_eq!(back.files.fingerprint(), copy.fingerprint);
         assert_eq!(back.files.0.len(), copy.files.0.len());
@@ -652,7 +697,7 @@ mod tests {
         let doc = Document::default();
         let path = dir.join("e.artwork");
         save(&doc, &export, &path).unwrap();
-        let (_, back) = load(&path).unwrap();
+        let back = load(&path).unwrap().export;
         assert_eq!(back, choices);
         // Projects saved before export settings were get the defaults.
         assert_eq!(export_of(r#"{"layers":[]}"#), ExportSettings::default());
@@ -700,5 +745,50 @@ mod tests {
             "same data, same entry"
         );
         assert!(entry_name(b"???", Path::new("x.WEBP"), false).ends_with(".webp"));
+    }
+
+    #[test]
+    fn a_project_of_a_newer_format_says_which_app_saved_it() {
+        let path =
+            std::env::temp_dir().join(format!("artwork-format-{}.artwork", std::process::id()));
+        // Saved by this app: its version is in the file, and nothing is newer.
+        let json = contents(&Document::default(), &ExportSettings::default())
+            .unwrap()
+            .json;
+        let saved: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved["format"], FORMAT);
+        assert_eq!(saved["app_version"], env!("CARGO_PKG_VERSION"));
+        let newer = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = saved.clone();
+            change(&mut v);
+            write_archive(&path, &v.to_string(), &[], &[]).unwrap();
+            load(&path).map(|l| l.newer)
+        };
+        assert_eq!(newer(&|_| {}), Ok(None));
+        // A later app with the same format: nothing to say.
+        assert_eq!(newer(&|v| v["app_version"] = "99.0.0".into()), Ok(None));
+        // Before the format was saved.
+        let old = |v: &mut serde_json::Value| {
+            v.as_object_mut().unwrap().remove("format");
+        };
+        assert_eq!(newer(&old), Ok(None));
+        let next = |v: &mut serde_json::Value| {
+            v["format"] = (FORMAT + 1).into();
+            v["app_version"] = "99.0.0".into();
+        };
+        assert_eq!(newer(&next), Ok(Some("99.0.0".into())));
+        let untold = |v: &mut serde_json::Value| {
+            v["format"] = (FORMAT + 1).into();
+            v["app_version"] = 3.into();
+        };
+        assert_eq!(newer(&untold), Ok(Some("?".into())));
+        // One this app can't read says it too.
+        let unreadable = |v: &mut serde_json::Value| {
+            next(v);
+            v["layers"] = "elsewhere".into();
+        };
+        let err = newer(&unreadable).unwrap_err();
+        assert!(err.contains("99.0.0"), "{err}");
+        std::fs::remove_file(&path).ok();
     }
 }

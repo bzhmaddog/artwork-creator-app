@@ -105,6 +105,16 @@ pub fn probe(index_url: &str) -> Result<Target, String> {
     })
 }
 
+/// The address the templates of the repository at `index_url` are known by: for a local one
+/// that takes uploads, the one it is published at, so that a template installed from it is
+/// the same as one installed from there; else its own.
+pub fn published(index_url: &str) -> String {
+    if !is_loopback_http(index_url) {
+        return index_url.to_owned();
+    }
+    probe(index_url).map_or_else(|_| index_url.to_owned(), |t| t.published)
+}
+
 /// The port of a `http://` address.
 fn port(url: &str) -> &str {
     let authority = url
@@ -300,6 +310,22 @@ mod tests {
         assert_eq!(t.published, "https://example.com/templates.json");
         assert_eq!(t.templates, vec!["acme-pad"]);
         assert_eq!(seen.lock().unwrap()[0].1, "/api/upload");
+    }
+
+    #[test]
+    fn a_local_server_s_templates_are_those_of_the_repository_it_publishes() {
+        let (port, _) = stub(
+            200,
+            r#"{"format": 1, "published": "https://example.com/templates.json", "templates": []}"#,
+        );
+        let local = format!("http://127.0.0.1:{port}/templates.json");
+        assert_eq!(published(&local), "https://example.com/templates.json");
+        // One that doesn't say, and a remote one: their own address.
+        let (port, _) = stub(404, "");
+        let local = format!("http://127.0.0.1:{port}/templates.json");
+        assert_eq!(published(&local), local);
+        let remote = "https://example.org/templates.json";
+        assert_eq!(published(remote), remote);
     }
 
     #[test]

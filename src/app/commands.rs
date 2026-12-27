@@ -758,7 +758,8 @@ impl ArtworkApp {
                 target,
                 id,
                 record,
-            } => self.start_push(&folder, *target, id, record),
+                replace,
+            } => self.start_push(&folder, *target, id, (record, replace)),
         }
     }
 
@@ -832,8 +833,33 @@ pub(super) struct PushJob {
     folder: PathBuf,
     target: Target,
     id: String,
+    /// The version pushed.
+    version: Option<String>,
     record: bool,
-    handle: std::thread::JoinHandle<Result<Pushed, String>>,
+    handle: std::thread::JoinHandle<Result<PushResult, String>>,
+}
+
+/// How a push ended, when it didn't fail.
+enum PushResult {
+    Pushed(Pushed),
+    /// Not pushed: the repository has this version, the same or a later one, or one that
+    /// can't be read (`None`).
+    NotOlder(Option<String>),
+}
+
+/// The version of `id` that `target` has, when pushing `version` over it is asked about
+/// first: the same, a later one, or `Some(None)` when it can't be read. Read now: it may
+/// have changed since the template manager opened.
+fn replaced_version(target: &Target, id: &str, version: Option<&str>) -> Option<Option<String>> {
+    match template::repository::fetch(&target.index_url) {
+        Ok(index) => template::repository::not_older(&index, id, version).map(Some),
+        Err(e) => {
+            log::warn!("{}: {e}", target.index_url);
+            let listed = upload::probe(&target.index_url).map(|t| t.templates);
+            let held = listed.as_ref().unwrap_or(&target.templates);
+            held.iter().any(|t| t == id).then_some(None)
+        }
+    }
 }
 
 /// The result of a push: once pushed, where to is recorded in the template's
@@ -897,7 +923,7 @@ impl ArtworkApp {
         };
         match push_plan(entry, manager.push_targets()) {
             PushPlan::Refused(text) => self.push_failed(&text),
-            PushPlan::Now(target, as_id) => self.start_push(&id, target, as_id, false),
+            PushPlan::Now(target, as_id) => self.start_push(&id, target, as_id, (false, false)),
             PushPlan::Ask(targets, as_id) => {
                 if let Some(manager) = &mut self.template_manager {
                     manager.ask_push(id, targets, as_id);
@@ -907,8 +933,16 @@ impl ArtworkApp {
     }
 
     /// Pushes the user's template `name` (its folder name) to `target` as `id`, in the
-    /// background (see `template_push_done`); `record`: that becomes its source.
-    fn start_push(&mut self, name: &str, target: Target, id: String, record: bool) {
+    /// background (see `template_push_done`); `record`: that becomes its source. Unless
+    /// `replace`, not over the same or a later version, or one that can't be read: asked
+    /// first (see `Manager::ask_replace`).
+    fn start_push(
+        &mut self,
+        name: &str,
+        target: Target,
+        id: String,
+        (record, replace): (bool, bool),
+    ) {
         if self.template_push.is_some() {
             return;
         }
@@ -917,15 +951,22 @@ impl ArtworkApp {
         };
         let folder = entry.folder.clone();
         let (to, as_id) = (target.clone(), id.clone());
+        let version = entry.version.clone();
         let handle = std::thread::spawn(move || {
+            if !replace
+                && let Some(theirs) = replaced_version(&to, &as_id, entry.version.as_deref())
+            {
+                return Ok(PushResult::NotOlder(theirs));
+            }
             let zip = template::archive::export_bytes(&entry)?;
-            upload::push(&to, &as_id, zip)
+            upload::push(&to, &as_id, zip).map(PushResult::Pushed)
         });
         self.template_push = Some(PushJob {
             name: name.to_owned(),
             folder,
             target,
             id,
+            version,
             record,
             handle,
         });
@@ -950,6 +991,27 @@ impl ArtworkApp {
         }
         let job = self.template_push.take().unwrap();
         let result = (job.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
+        let result = match result {
+            Ok(PushResult::NotOlder(theirs)) => {
+                let yours = job.version.unwrap_or_else(|| "?".to_owned());
+                let push = crate::ui::template_manager::Replace {
+                    folder: job.name,
+                    target: job.target,
+                    id: job.id,
+                    record: job.record,
+                    theirs,
+                    yours,
+                };
+                match &mut self.template_manager {
+                    Some(manager) => manager.ask_replace(push),
+                    // Closed meanwhile: said, not asked over what the user does now.
+                    None => self.push_failed(&push.text()),
+                }
+                return;
+            }
+            Ok(PushResult::Pushed(pushed)) => Ok(pushed),
+            Err(e) => Err(e),
+        };
         match recorded(&job.folder, &job.target, &job.id, job.record, result) {
             Ok((pushed, error)) => {
                 let (title, text) = push_message(&pushed);
@@ -964,6 +1026,8 @@ impl ArtworkApp {
                 }
                 if let Some(manager) = &mut self.template_manager {
                     manager.pushed_to(&job.target);
+                    // It may be a version of the repository's template from now on.
+                    manager.set_installed(&self.templates);
                 }
             }
             Err(e) => self.push_failed(&e),
@@ -1140,6 +1204,16 @@ mod tests {
         assert!(recorded(&t.folder, &to, "acme-pad", false, Ok(pushed())).is_ok());
         assert_eq!(ImportedMarker::read(&t.folder), None);
         let _ = std::fs::remove_dir_all(&t.folder);
+    }
+
+    #[test]
+    fn a_push_over_a_version_that_cannot_be_read_is_asked_about() {
+        // Nothing answers at this port: neither the index nor the list of templates.
+        let mut to = target(1, PUBLISHED);
+        to.templates = vec!["acme-pad".into()];
+        assert_eq!(replaced_version(&to, "acme-pad", Some("1.2")), Some(None));
+        // Nothing to replace.
+        assert_eq!(replaced_version(&to, "acme-new", Some("1.2")), None);
     }
 
     #[test]

@@ -47,7 +47,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   `effects::regenerate_button`.
 - Every drawn icon of the interface is laid out on the icon grid (`ui::icon::Grid`), as
   Material's and Lucide's icons are: 24 units a side, scaled to its square, the drawing
-  kept 2 units from its edges. An icon in a widget's square with a hover fill
+  kept 2 units from its edges. Icons side by side look the same size: the drawing is
+  centered, its longer side 18 to 20 units and its shorter one at least 14, 18 for a
+  shape with slanted or open sides (the open folder), which looks smaller. Only a sign
+  that is thin by nature takes less (a plus, a chevron, a ruler, a dimension line). An
+  icon in a widget's square with a hover fill
   (`ICON_TOOL`, `ICON_PANEL`, `ICON_ROW`, a field's height) is `Grid::icon`, which
   leaves `icon::MARGIN` (a tenth of the side) around the grid for that fill; a mark,
   set in a line of text (a callout's or a status' sign, a check, the Ø of a diameter)
@@ -66,6 +70,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A card that is the one in use (the template manager's card of the project's template)
   has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
   thinner so it stays the size of the others, and says so on hover.
+- A badge in a line of text (the template manager's **Installed**) is a small button that
+  does nothing: small text after the marks that say more, filled as a button, no border,
+  its marks told on hover (`template_manager::installed_badge`).
 - Sizes: 24 pt for the layer toolbar (`TOOL`), 20 pt in panel title bars, 18 pt in the
   layer list rows, `interact_size.y` (a field's height) next to fields and menus.
 - Every icon button has a tooltip (`on_hover_text`) saying what it does; a command with
@@ -98,7 +105,8 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A position or size in mm is `mm_value` (one decimal, up to 5000 mm).
 - A setting that is on or off is a switch (`ui::switch::switch`) on a row whose label says
   what it turns on, or at the right of a section's header for the whole of it (the
-  Reference section's), a checkbox when its text follows it (View settings, dialogs).
+  Reference section's), or of a list's row for what the row names (the Template panel's
+  holes), a checkbox when its text follows it (View settings, dialogs).
 - A 0 to 100 % value is a slider, unless something else already sets it (a gradient
   stop is dragged on its bar, so its position is a plain field).
 - A slider is `ui::slider::add` (`add_with` for a logarithmic one or other settings),

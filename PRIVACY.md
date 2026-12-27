@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: November 25, 2026
+Last updated: December 27, 2026
 
 Artwork Creator is a desktop application made by bzhmaddog. This policy explains
 what the application does with your data.
@@ -35,6 +35,8 @@ The application keeps the following on your own computer only:
 - the projects, images and exports you create, where you choose to save them;
 - your settings (preferences, keyboard shortcuts, print settings);
 - recovery copies of open projects (autosave), so work can be restored after a crash;
+- crash reports: the error, the app's version and the plugins loaded, which may include
+  names of files and folders;
 - templates and plugins you add.
 
 These files never leave your computer unless you share them yourself. Uninstalling

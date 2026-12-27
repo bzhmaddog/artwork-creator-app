@@ -83,20 +83,34 @@ pub(super) fn all_names(doc: &Document) -> Vec<&str> {
     names
 }
 
+/// The language's adjectives and nouns random names are made of.
+fn random_words() -> [Vec<&'static str>; 2] {
+    [tr!("LAYER_NAME_ADJECTIVES"), tr!("LAYER_NAME_NOUNS")].map(|text| {
+        (text.split(',').map(str::trim))
+            .filter(|w| !w.is_empty())
+            .collect()
+    })
+}
+
+/// Whether `name` is one `random_name` can make, in the current language.
+pub fn is_random_name(name: &str) -> bool {
+    const MARK: &str = "\u{1}";
+    let [adjectives, nouns] = random_words();
+    adjectives.iter().any(|adjective| {
+        let made = tr!("LAYER_NAME_PATTERN", adjective = adjective, noun = MARK);
+        made.split_once(MARK)
+            .and_then(|(before, after)| name.strip_prefix(before)?.strip_suffix(after))
+            .is_some_and(|noun| nouns.contains(&noun))
+    })
+}
+
 /// Two words picked at random from the language's lists, an adjective and a noun put
 /// together by `LAYER_NAME_PATTERN` ("Swift Otter"), to name a new shape or canvas, or to
 /// be a new text's placeholder: a name no layer or group of `doc` has yet, unless many
 /// tries find none.
 pub fn random_name(doc: &Document) -> String {
     use std::hash::BuildHasher;
-    let list = |text: &'static str| -> Vec<&'static str> {
-        text.split(',')
-            .map(str::trim)
-            .filter(|w| !w.is_empty())
-            .collect()
-    };
-    let adjectives = list(tr!("LAYER_NAME_ADJECTIVES"));
-    let nouns = list(tr!("LAYER_NAME_NOUNS"));
+    let [adjectives, nouns] = random_words();
     if adjectives.is_empty() || nouns.is_empty() {
         return String::new();
     }
@@ -118,7 +132,7 @@ pub fn random_name(doc: &Document) -> String {
 }
 
 /// The original's name, for a name made by `name_copy`.
-pub(super) fn copy_base(name: &str) -> &str {
+pub fn copy_base(name: &str) -> &str {
     // The texts around the name in each pattern, found by filling it with a marker.
     const MARK: &str = "\u{1}";
     let plain = tr!("DUPLICATE_LAYER_NAME", name = MARK);
