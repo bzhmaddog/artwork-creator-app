@@ -643,6 +643,7 @@
   "REFRESH_TEMPLATES_HINT": "Download the list of templates again",
   "TEMPLATE_INSTALLED_MARK": "Installed",
   "TEMPLATE_VERSION_LABEL": "Version",
+  "TEMPLATE_VERSION_NOT_OFFERED_HINT": "This version is installed, but the repository doesn't offer it: there is nothing to install",
   "TEMPLATE_VERSIONS": "Versions",
   "INSTALL_TEMPLATE_HINT": "Download the template and add it to your templates",
   "TEMPLATE_INSTALL_FAILED": "{template} could not be installed: {error}",

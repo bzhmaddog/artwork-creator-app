@@ -643,6 +643,7 @@
   "REFRESH_TEMPLATES_HINT": "Télécharger à nouveau la liste des gabarits",
   "TEMPLATE_INSTALLED_MARK": "Installé",
   "TEMPLATE_VERSION_LABEL": "Version",
+  "TEMPLATE_VERSION_NOT_OFFERED_HINT": "Cette version est installée, mais le dépôt ne la propose pas : il n'y a rien à installer",
   "TEMPLATE_VERSIONS": "Versions",
   "INSTALL_TEMPLATE_HINT": "Télécharger le gabarit et l'ajouter à vos gabarits",
   "TEMPLATE_INSTALL_FAILED": "Impossible d'installer {template} : {error}",

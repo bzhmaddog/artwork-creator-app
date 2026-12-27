@@ -123,7 +123,8 @@ three tabs:
   app's cache folder, and decoded with `image`, which the app already has. Selecting a card
   downloads its zip (a few KB) and shows the thumbnail large, with its page, its elements
   (in the interface's language, from the zip's `texts`) and what changed in each
-  version. A version drop-down picks an earlier version. **Install** installs it.
+  version. A version drop-down picks an earlier version, or an installed one the repository
+  doesn't offer, shown by its preview. **Install** installs the one picked, if offered.
 - The **Installed** tab can show the same cards (a list / grid switch). Installed
   templates need no download: they show their own `thumbnail.jpg`. The Template panel's template list could use them later.
 - **Repositories**: the official one to begin with; **Add repository** and **Remove**,

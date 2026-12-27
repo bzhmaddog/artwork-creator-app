@@ -596,7 +596,9 @@ template** does.
   so, `"verified": true`), and "Installed" at the right of its name when any version of it
   is installed (its page tells which). A card opens the template's page: its thumbnail large, the
   version to install (the latest by default; a drop-down lists those that work in this
-  version of the app; **Verified** and an **Installed** badge beside it when the one picked
+  version of the app, and the installed ones that aren't offered, such as one of yours in the
+  works: picking one shows its preview in place of the thumbnail, to compare them, with
+  **Install** grayed out; **Verified** and an **Installed** badge beside it when the one picked
   is), what changed in each version (each verified or installed one marked so; the installed
   ones that aren't offered are listed too), and **Install**. The badge has the marks of
   where that version is installed, told on hover: a person (yours), a padlock (read-only)

@@ -123,6 +123,8 @@ struct Installed {
     origin: Origin,
     /// The template of a repository it is a version of (see `archive::repository_id`).
     of: Option<(String, String)>,
+    /// The template itself, to preview it.
+    template: TemplateEntry,
 }
 
 /// A template being downloaded, with its name. The app keeps it while the window is
@@ -218,8 +220,9 @@ pub struct Manager {
     model: String,
     /// The template whose page is shown, by id, in the repository shown.
     selected: Option<String>,
-    /// The version picked to install, by repository address and template id; the latest
-    /// that works here if none is.
+    /// The version picked on a template's page, by repository address and template id: one
+    /// offered, or one installed that isn't (see `picked_install`); the latest that works
+    /// here if none is.
     versions: BTreeMap<(String, String), String>,
     /// The thumbnails, by SHA-256.
     thumbs: HashMap<String, Thumb>,
@@ -446,6 +449,7 @@ impl Manager {
                 version: t.version.clone(),
                 origin: t.origin,
                 of: crate::template::archive::repository_id(t),
+                template: t.clone(),
             })
             .collect();
     }
@@ -895,11 +899,23 @@ impl Manager {
             .copied()
     }
 
-    /// The installed versions of `entry`, of the repository at `url`, the latest first (one
-    /// without a version last), each with where it is installed: yours, then read-only, then
-    /// provided. They are those installed or made from it, and the read-only and provided
-    /// ones of the same vendor and name; one of yours of that name may be anything.
-    fn installs(&self, url: &str, entry: &Entry) -> Vec<(Option<String>, Vec<Origin>)> {
+    /// The installed template to show for the version picked of `entry`, of the repository
+    /// at `url`, when that version is installed but not offered; yours before a read-only one.
+    fn picked_install(&self, url: &str, entry: &Entry) -> Option<TemplateEntry> {
+        let want = self.versions.get(&(url.to_owned(), entry.id.clone()))?;
+        if entry.offered().iter().any(|v| v.version == *want) {
+            return None;
+        }
+        (self.installed_of(url, entry).into_iter())
+            .filter(|i| i.version.as_ref() == Some(want))
+            .min_by_key(|i| origin_rank(i.origin))
+            .map(|i| i.template.clone())
+    }
+
+    /// The installed templates that are a version of `entry`, of the repository at `url`:
+    /// those installed or made from it, and the read-only and provided ones of the same
+    /// vendor and name; one of yours of that name may be anything.
+    fn installed_of(&self, url: &str, entry: &Entry) -> Vec<&Installed> {
         // A local one's templates are recorded with the address it is published at.
         let is_here = |repository: &str| {
             repository == url
@@ -911,12 +927,20 @@ impl Manager {
             lower(entry.vendor.as_deref().unwrap_or_default()),
             lower(&entry.name),
         );
+        (self.installed.iter())
+            .filter(|i| {
+                (i.of.as_ref()).is_some_and(|(r, id)| *id == entry.id && is_here(r))
+                    || (i.origin != Origin::User && i.key == key)
+            })
+            .collect()
+    }
+
+    /// The installed versions of `entry`, of the repository at `url` (see `installed_of`),
+    /// the latest first (one without a version last), each with where it is installed:
+    /// yours, then read-only, then provided.
+    fn installs(&self, url: &str, entry: &Entry) -> Vec<(Option<String>, Vec<Origin>)> {
         let mut found: Vec<(Option<String>, Vec<Origin>)> = Vec::new();
-        for i in &self.installed {
-            let from_here = (i.of.as_ref()).is_some_and(|(r, id)| *id == entry.id && is_here(r));
-            if !from_here && (i.origin == Origin::User || i.key != key) {
-                continue;
-            }
+        for i in self.installed_of(url, entry) {
             match found.iter_mut().find(|(v, _)| *v == i.version) {
                 Some((_, origins)) if origins.contains(&i.origin) => {}
                 Some((_, origins)) => origins.push(i.origin),
@@ -924,11 +948,7 @@ impl Manager {
             }
         }
         for (_, origins) in &mut found {
-            origins.sort_by_key(|o| match o {
-                Origin::User => 0,
-                Origin::Installed => 1,
-                _ => 2,
-            });
+            origins.sort_by_key(|o| origin_rank(*o));
         }
         found.sort_by_key(|(v, _)| std::cmp::Reverse(v.as_deref().and_then(version_parts)));
         found
@@ -1406,10 +1426,22 @@ impl Manager {
     }
 
     /// A template's page: its thumbnail large, what it is, the version to install, and
-    /// what changed in each version.
+    /// what changed in each version. A version installed but not offered can be picked too:
+    /// its preview is shown in place of the thumbnail, with nothing to install.
     fn page(&mut self, ui: &mut Ui, url: &str, t: &Entry) {
-        let picked = self.picked(url, t).cloned();
+        let local = self.picked_install(url, t);
+        let picked = (self.picked(url, t).cloned()).filter(|_| local.is_none());
         let installs = self.installs(url, t);
+        // The versions offered, and those installed that aren't, the latest first.
+        let mut rows: Vec<(Option<&str>, Option<&Version>)> = (t.offered().into_iter())
+            .map(|v| (Some(v.version.as_str()), Some(v)))
+            .collect();
+        for (version, _) in &installs {
+            if rows.iter().all(|(v, _)| *v != version.as_deref()) {
+                rows.push((version.as_deref(), None));
+            }
+        }
+        rows.sort_by_key(|(v, _)| std::cmp::Reverse(v.and_then(version_parts)));
         let thumb = (picked.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
             .map_or(Shown::Missing, |d| self.thumb(d));
@@ -1420,7 +1452,12 @@ impl Manager {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    picture(ui, &thumb, LARGE_WIDTH);
+                    match &local {
+                        Some(local) => {
+                            template_preview(ui, local, self.preview(local), LARGE_WIDTH);
+                        }
+                        None => picture(ui, &thumb, LARGE_WIDTH),
+                    }
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.heading(t.full_name());
@@ -1438,16 +1475,19 @@ impl Manager {
                                     ui.end_row();
                                 }
                                 ui.label(tr!("TEMPLATE_VERSION_LABEL"));
-                                let shown = picked.as_ref().map(|v| v.version.clone());
+                                let shown = match &local {
+                                    Some(local) => local.version.clone(),
+                                    None => picked.as_ref().map(|v| v.version.clone()),
+                                };
                                 ui.horizontal(|ui| {
                                     egui::ComboBox::from_id_salt("template_version")
                                         .width(VERSION_WIDTH)
                                         .selected_text(shown.clone().unwrap_or_default())
                                         .show_ui(ui, |ui| {
-                                            for v in t.offered() {
-                                                let on = shown.as_deref() == Some(&v.version);
-                                                if ui.selectable_label(on, &v.version).clicked() {
-                                                    pick = Some(v.version.clone());
+                                            for v in rows.iter().filter_map(|(v, _)| *v) {
+                                                let on = shown.as_deref() == Some(v);
+                                                if ui.selectable_label(on, v).clicked() {
+                                                    pick = Some(v.to_owned());
                                                 }
                                             }
                                         });
@@ -1472,6 +1512,7 @@ impl Manager {
                                     egui::Button::new(tr!("INSTALL_TEMPLATE")),
                                 )
                                 .on_hover_text(tr!("INSTALL_TEMPLATE_HINT"))
+                                .on_disabled_hover_text(tr!("TEMPLATE_VERSION_NOT_OFFERED_HINT"))
                                 .clicked();
                         }
                     });
@@ -1479,17 +1520,7 @@ impl Manager {
                 ui.add_space(12.0);
                 ui.strong(tr!("TEMPLATE_VERSIONS"));
                 ui.add_space(4.0);
-                // Those offered, and those installed that aren't, the latest first.
-                let mut rows: Vec<(Option<&str>, Option<&Version>)> = (t.offered().into_iter())
-                    .map(|v| (Some(v.version.as_str()), Some(v)))
-                    .collect();
-                for (version, _) in &installs {
-                    if rows.iter().all(|(v, _)| *v != version.as_deref()) {
-                        rows.push((version.as_deref(), None));
-                    }
-                }
-                rows.sort_by_key(|(v, _)| std::cmp::Reverse(v.and_then(version_parts)));
-                for (version, offered) in rows {
+                for &(version, offered) in &rows {
                     ui.horizontal(|ui| {
                         ui.strong(version.unwrap_or(tr!("TEMPLATE_VERSION_UNKNOWN")));
                         if let Some(v) = offered {
@@ -1962,6 +1993,15 @@ fn installed_badge(ui: &mut Ui, origins: &[Origin]) -> egui::Response {
             ui.label(origin_hint(*o));
         }
     })
+}
+
+/// The order the origins of a version are shown in: yours, read-only, provided.
+fn origin_rank(origin: Origin) -> u8 {
+    match origin {
+        Origin::User => 0,
+        Origin::Installed => 1,
+        _ => 2,
+    }
 }
 
 /// What an installed template's origin means, told on hover.
@@ -2902,6 +2942,7 @@ mod tests {
         let index = repository::parse(&index.to_string(), &target.index_url).unwrap();
         let entry = &index.templates[0];
         m.installed = vec![Installed {
+            template: crate::template::tests::t16(),
             key: ("acme".into(), "pad".into()),
             version: Some("1.0".into()),
             origin: Origin::Installed,
@@ -2937,12 +2978,61 @@ mod tests {
     }
 
     fn install_of(version: &str, origin: Origin, of: Option<&str>) -> Installed {
+        let mut template = crate::template::tests::t16();
+        template.version = Some(version.into());
+        template.origin = origin;
         Installed {
             key: ("acme".into(), "pad".into()),
             version: Some(version.into()),
             origin,
             of: of.map(|url| (url.to_owned(), "acme-pad".to_owned())),
+            template,
         }
+    }
+
+    #[test]
+    fn an_installed_version_not_offered_is_picked_to_see_its_preview() {
+        let (mut m, url) = available_scene();
+        let ctx = egui::Context::default();
+        m.installed = vec![
+            install_of("1.11", Origin::Installed, Some(url)),
+            install_of("1.11", Origin::User, Some(url)),
+        ];
+        m.selected = Some("acme-pad".into());
+        let entry = match &m.repos[0].index {
+            Fetch::Ready(index) => index.templates[0].clone(),
+            _ => unreachable!(),
+        };
+        // The latest offered by default, not the later one installed.
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(m.picked_install(url, &entry).is_none() && m.previews.is_empty());
+        // Both are in the drop-down.
+        let label = find(&texts, tr!("TEMPLATE_VERSION_LABEL")).unwrap();
+        let shown = (texts.iter())
+            .find(|(t, r)| t == "1.10" && (r.center().y - label.center().y).abs() < 4.0)
+            .expect("the version picked")
+            .1;
+        click(&ctx, &mut m, shown.center());
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let item = (texts.iter())
+            .find(|(t, r)| t == "1.11" && r.left() > label.right())
+            .expect("the installed version, in the list")
+            .1;
+        click(&ctx, &mut m, item.center());
+        // Yours is shown, by its preview, with nothing to install.
+        let local = m.picked_install(url, &entry).expect("the installed one");
+        assert_eq!(local.origin, Origin::User);
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(m.previews.contains_key(&local.folder));
+        let install = find(&texts, tr!("INSTALL_TEMPLATE")).unwrap();
+        click(&ctx, &mut m, install.center());
+        assert!(m.download.is_none());
+        // Not installed any more: the latest offered again.
+        m.installed.clear();
+        assert!(m.picked_install(url, &entry).is_none());
+        assert_eq!(m.picked(url, &entry).unwrap().version, "1.10");
     }
 
     #[test]
