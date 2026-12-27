@@ -9,6 +9,7 @@ use tiny_skia::{
     Stroke, Transform,
 };
 
+use crate::document::holes_off::HolesOff;
 use crate::document::text;
 use crate::document::{Affine, BlendMode, Document, Homography, Node, P2};
 use crate::export::marks;
@@ -612,8 +613,14 @@ pub fn trim_box<'a>(elements: impl Iterator<Item = &'a PlacedElement>) -> Option
     )
 }
 
-/// Template elements mapped onto the page, in mm.
+/// Template elements mapped onto the page, in mm, without the holes the project turned off.
 pub fn placed_elements(doc: &Document, template: &Template) -> Vec<PlacedElement> {
+    placed_without(doc, template, &doc.holes_off)
+}
+
+/// The same for a template that isn't the project's, shown to compare it: without the holes
+/// `off`, which are that template's own (see `HolesOff::follow`).
+pub fn placed_without(doc: &Document, template: &Template, off: &HolesOff) -> Vec<PlacedElement> {
     let m = doc.template_affine(template.size_mm);
     // An element left out of the project keeps its place, without shapes (or with those
     // not turned off): the elements'
@@ -622,7 +629,9 @@ pub fn placed_elements(doc: &Document, template: &Template) -> Vec<PlacedElement
         .elements
         .iter()
         .map(|e| {
-            let on: Vec<bool> = (0..e.polylines.len()).map(|i| doc.hole_on(e, i)).collect();
+            let on: Vec<bool> = (0..e.polylines.len())
+                .map(|i| doc.element_on(e) && !off.leaves_out_hole(e, i))
+                .collect();
             // The centers are those of the closed shapes, in their order.
             let closed = e.polylines.iter().zip(&on).filter(|(p, _)| p.closed);
             PlacedElement {

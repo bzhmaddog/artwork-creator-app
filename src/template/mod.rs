@@ -1038,9 +1038,13 @@ impl TemplateElement {
     }
 
     /// What a project that leaves out all its holes names it by (see
-    /// `Document::holes_off`).
+    /// `Document::holes_off`): its id, else (a DXF file's holes) its name and its first
+    /// hole, as several without a name have their kind's.
     pub fn group_key(&self) -> String {
-        format!("group:{}", self.id.as_deref().unwrap_or(&self.name))
+        match &self.id {
+            Some(id) => format!("group:{id}"),
+            None => format!("group:{}/{}", self.name, self.hole_key(0)),
+        }
     }
 
     /// What a project that leaves out its hole `i` (in the order of `polylines`) names it

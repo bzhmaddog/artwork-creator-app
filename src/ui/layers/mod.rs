@@ -15,9 +15,9 @@ pub use ops::copy_base;
 use ops::name_mut;
 pub use ops::{
     align, can_clip, can_step, delete, drop_allowed, drop_node, duplicate, flip_group,
-    give_fresh_ids, group, group_middle, insertion_path, layers_bounds, linked_axes,
-    movable_layers, move_step, move_to_end, name_copy, nudge, random_name, rotate_group,
-    step_selection, toggle_clip, turned_about, ungroup,
+    give_fresh_ids, group, group_middle, insertion_path, is_random_name, layers_bounds,
+    linked_axes, movable_layers, move_step, move_to_end, name_copy, nudge, random_name,
+    rotate_group, step_selection, toggle_clip, turned_about, ungroup,
 };
 use properties::{
     PROP_ROW_GAP, StyleIcon, choice, mm_field, mm_value, prop_grid, style_toggle, wide_row,

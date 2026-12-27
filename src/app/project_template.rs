@@ -752,11 +752,13 @@ impl ArtworkApp {
     }
 
     /// While comparing: the installed template's elements, placed on the page as it says,
-    /// and their colors.
+    /// and their colors. The holes off are those that would be with it.
     pub(super) fn compared_elements(&self) -> Option<(Vec<PlacedElement>, Vec<Color32>)> {
         let (_, t) = self.comparing.as_ref()?;
+        let mut off = self.doc.holes_off.clone();
+        off.follow(self.template.as_ref(), t);
         Some((
-            render::placed_elements(&self.doc, t),
+            render::placed_without(&self.doc, t, &off),
             canvas::element_colors(t),
         ))
     }

@@ -147,8 +147,10 @@ impl PendingImport {
         let installed = self.comparing.as_ref()?;
         let imported = &self.imported.template;
         let (installed_version, imported_version) = self.versions();
+        // All their holes: those the project turned off are its own template's.
+        let all = crate::document::holes_off::HolesOff::default();
         Some(canvas::Compare {
-            elements: render::placed_elements(doc, imported),
+            elements: render::placed_without(doc, imported, &all),
             colors: canvas::element_colors(imported),
             labels: [
                 tr!("COMPARE_INSTALLED_LABEL", version = installed_version),
@@ -156,7 +158,7 @@ impl PendingImport {
             ],
             on_left: false,
             own: Some((
-                render::placed_elements(doc, installed),
+                render::placed_without(doc, installed, &all),
                 canvas::element_colors(installed),
             )),
         })

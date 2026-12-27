@@ -165,8 +165,9 @@ pub fn new_document(config: TemplateConfig) -> Document {
     doc
 }
 
-/// Whether a shape's name is one the editor gives (its kind's, or a circle's with its
-/// diameter, which it may not have any more), or a copy's of one: not worth keeping.
+/// Whether a shape's name is one the editor gives (its kind's, a circle's with its
+/// diameter, which it may not have any more, or the random words of one drawn by hand), or
+/// a copy's of one: not worth keeping.
 fn made_up_name(name: &str) -> bool {
     let base = crate::ui::layers::copy_base(name);
     let circle = tr!("TEMPLATE_CIRCLE_NAME", d = "\u{1}");
@@ -176,6 +177,7 @@ fn made_up_name(name: &str) -> bool {
         d.parse::<f32>().ok()
     };
     is_circle().is_some()
+        || crate::ui::layers::is_random_name(base)
         || (ShapeKind::ALL.iter())
             .chain([&ShapeKind::Path])
             .any(|k| base == translate(k.name_key()))
@@ -2728,7 +2730,10 @@ pub(crate) mod tests {
         let g = (doc.layers.iter_mut().filter_map(Node::as_group_mut))
             .find(|g| g.element.is_some_and(|t| t.kind == ElementKind::Holes))
             .unwrap();
-        let names = ["Punch", "Circle 28.0 mm copy"];
+        // The third as a hole drawn by hand is named.
+        let random = crate::ui::layers::random_name(&Document::default());
+        let names = ["Punch", "Circle 28.0 mm copy", &random];
+        assert!(g.children.len() >= names.len());
         for (n, name) in g.children.iter_mut().zip(names) {
             let Node::Layer(l) = n else { panic!("a shape") };
             l.name = name.to_owned();

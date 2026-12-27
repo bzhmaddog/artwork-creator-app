@@ -1420,26 +1420,19 @@ impl Document {
     /// Whether the holes of the template's element `e` are in the project, but those
     /// turned off one by one (see `hole_on`). The trim line always is.
     pub fn holes_on(&self, e: &crate::template::TemplateElement) -> bool {
-        self.element_on(e) && !self.left_out(e, || e.group_key())
+        self.element_on(e) && !self.holes_off.leaves_out(e, || e.group_key())
     }
 
     /// Whether the shape `i` of the template's element `e` (in the order of its
     /// `polylines`) is in the project.
     pub fn hole_on(&self, e: &crate::template::TemplateElement, i: usize) -> bool {
-        self.holes_on(e) && !self.left_out(e, || e.hole_key(i))
+        self.element_on(e) && !self.holes_off.leaves_out_hole(e, i)
     }
 
     /// Whether the shape of the template's element `e` that has this id is in the project.
     pub fn point_on(&self, e: &crate::template::TemplateElement, id: &str) -> bool {
-        self.holes_on(e) && !self.left_out(e, || crate::template::TemplateElement::id_key(id))
-    }
-
-    /// `key`, of a hole of `e` or of all of them, is turned off. Asked for every shape in
-    /// every frame: the key is made only when there are some.
-    fn left_out(&self, e: &crate::template::TemplateElement, key: impl FnOnce() -> String) -> bool {
-        !self.holes_off.is_empty()
-            && e.kind == crate::template::ElementKind::Holes
-            && self.holes_off.contains(&key())
+        let key = || crate::template::TemplateElement::id_key(id);
+        self.holes_on(e) && !self.holes_off.leaves_out(e, key)
     }
 
     /// Every variable formulas can use: the project's, then its template's (those a

@@ -116,7 +116,8 @@ assets = [
 [profile.release]
 opt-level = 3
 lto = "thin"
-strip = true
+# The symbols stay: they name the functions in a crash report's backtrace.
+strip = "debuginfo"
 
 # Debug builds lightly optimized: effects and text are computed on the CPU while you
 # edit, and unoptimized they take seconds on large layers. Set 0 for the best debugging.

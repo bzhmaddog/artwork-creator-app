@@ -354,6 +354,26 @@ fn holes_stay_off_in_a_renamed_copy_of_the_template() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn a_compared_template_leaves_out_the_same_holes_whatever_their_ids() {
+    let (mut app, e) = app_with_t16();
+    let mut t = app.template.clone().unwrap();
+    let k = (t.elements.iter())
+        .position(|t| t.kind == ElementKind::Holes)
+        .unwrap();
+    // The first hole's id is now the second's: the one off is still where it was.
+    t.elements[k].ids.swap(0, 1);
+    app.doc.holes_off.set(&e, Some(0), false);
+    let points = |e: &PlacedElement| -> Vec<Vec<P2>> {
+        e.polylines.iter().map(|p| p.points.clone()).collect()
+    };
+    let shown = points(&app.elements()[k]);
+    app.comparing = Some((app.template_entry.clone().unwrap(), t));
+    let (compared, _) = app.compared_elements().unwrap();
+    assert_eq!(compared[k].polylines.len(), e.polylines.len() - 1);
+    assert_eq!(points(&compared[k]), shown);
+}
+
 /// Draws the Template panel with holes turned off, to look at it:
 /// `TEMPLATE_HOLES_PREVIEW=out.png cargo test template_holes_preview -- --ignored`.
 #[test]

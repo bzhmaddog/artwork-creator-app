@@ -132,6 +132,17 @@ impl HolesOff {
         self.0.iter().any(|o| o.key == key)
     }
 
+    /// `key`, of a hole of `e` or of all of them, is turned off; the trim line never is.
+    /// Asked for every shape in every frame: the key is made only when some are.
+    pub fn leaves_out(&self, e: &TemplateElement, key: impl FnOnce() -> String) -> bool {
+        !self.is_empty() && e.kind == ElementKind::Holes && self.contains(&key())
+    }
+
+    /// The hole `i` of `e` is turned off, or its group is.
+    pub fn leaves_out_hole(&self, e: &TemplateElement, i: usize) -> bool {
+        self.leaves_out(e, || e.group_key()) || self.leaves_out(e, || e.hole_key(i))
+    }
+
     /// Turns the hole `i` of `e`, or all of them as a group, on or off.
     pub fn set(&mut self, e: &TemplateElement, i: Option<usize>, on: bool) {
         let key = key(e, i);
@@ -144,19 +155,29 @@ impl HolesOff {
     /// Finds the holes turned off again in `new`, the project's template from now on, where
     /// they may have been renamed or moved a little; `old` is the one it had. Those not found
     /// are no longer off: returns them.
+    ///
+    /// Their places are tried as they were and moved as the shapes of `old` were (see
+    /// `shift`): the one that finds more of them under their own ids is right, as another
+    /// hole may now be where one was; else the one that finds more.
     pub fn follow(&mut self, old: Option<&Template>, new: &Template) -> Vec<Off> {
         if self.is_empty() {
             return Vec::new();
         }
         let found =
             |shift| -> Vec<Option<Off>> { self.0.iter().map(|o| o.find(new, shift)).collect() };
-        let count = |f: &[Option<Off>]| f.iter().flatten().count();
+        // A key made of a place says nothing of a hole that moved.
+        let same = |(before, now): (&Off, &Option<Off>)| {
+            let by_place = before.key.starts_with("at:") || before.key.contains("/at:");
+            !by_place && now.as_ref().is_some_and(|n| n.key == before.key)
+        };
+        let score = |f: &[Option<Off>]| {
+            let same = self.0.iter().zip(f).filter(|p| same(*p)).count();
+            (same, f.iter().flatten().count())
+        };
         let mut best = found([0.0; 2]);
-        if count(&best) < self.0.len()
-            && let Some(old) = old
-        {
+        if let Some(old) = old {
             let shifted = found(shift(old, new));
-            if count(&shifted) > count(&best) {
+            if score(&shifted) > score(&best) {
                 best = shifted;
             }
         }
@@ -291,6 +312,30 @@ mod tests {
             followed(&[None], &old, &template("buttons", &other)),
             (vec![], 1)
         );
+    }
+
+    #[test]
+    fn a_hole_moved_onto_another_s_place_is_not_taken_for_it() {
+        let old = template("buttons", &OLD);
+        // All moved by the space between two: b-1 is where b-2 was.
+        let moved = OLD.map(|(id, [x, y])| (id, [x + 40.0, y]));
+        let new = template("buttons", &moved);
+        assert_eq!(followed(&[Some(1)], &old, &new), (vec![2], 0));
+        assert_eq!(followed(&[Some(1), Some(2)], &old, &new), (vec![2, 3], 0));
+    }
+
+    #[test]
+    fn groups_without_an_id_are_told_apart() {
+        let group = |x: f32| {
+            let mut e = template("holes", &[("", [x, 20.0])]).elements.remove(1);
+            e.id = None;
+            e
+        };
+        let (a, b) = (group(20.0), group(60.0));
+        assert_eq!(a.name, b.name);
+        let mut holes = HolesOff::default();
+        holes.set(&a, None, false);
+        assert!(holes.contains(&a.group_key()) && !holes.contains(&b.group_key()));
     }
 
     #[test]
