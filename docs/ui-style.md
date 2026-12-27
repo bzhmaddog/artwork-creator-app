@@ -47,7 +47,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   `effects::regenerate_button`.
 - Every drawn icon of the interface is laid out on the icon grid (`ui::icon::Grid`), as
   Material's and Lucide's icons are: 24 units a side, scaled to its square, the drawing
-  kept 2 units from its edges. An icon in a widget's square with a hover fill
+  kept 2 units from its edges. Icons side by side look the same size: the drawing is
+  centered, its longer side 18 to 20 units and its shorter one at least 14, 18 for a
+  shape with slanted or open sides (the open folder), which looks smaller. Only a sign
+  that is thin by nature takes less (a plus, a chevron, a ruler, a dimension line). An
+  icon in a widget's square with a hover fill
   (`ICON_TOOL`, `ICON_PANEL`, `ICON_ROW`, a field's height) is `Grid::icon`, which
   leaves `icon::MARGIN` (a tenth of the side) around the grid for that fill; a mark,
   set in a line of text (a callout's or a status' sign, a check, the Ø of a diameter)

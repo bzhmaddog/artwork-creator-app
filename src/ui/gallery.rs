@@ -592,6 +592,7 @@ fn icon_gallery() {
                 (Perspective, "Perspective"),
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
+                (Push, "Push"),
                 (Paste, "Paste"),
                 (Refresh, "Refresh"),
             ] {

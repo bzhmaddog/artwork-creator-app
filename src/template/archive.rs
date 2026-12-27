@@ -314,10 +314,11 @@ pub fn install(
     // An editable copy from a repository: its files as installed, to know later whether
     // they were edited. Not for one picked by hand, nor one installed with its source.
     if imported.downloaded && imported.source.is_none() {
-        let (repository, id) = match &imported.copied_from {
-            Some((repository, id)) => (Some(repository.clone()), Some(id.clone())),
-            None => (None, None),
-        };
+        // Kept beside a version of the same template the user already has: a template of
+        // its own, as only one of the user's is the version in the works, pushed there.
+        let (repository, id) = (imported.copied_from.clone())
+            .filter(|(repository, id)| !has_version_of(dir, &folder, repository, id))
+            .unzip();
         ImportedMarker {
             fingerprint: Some(imported.files.fingerprint()),
             repository,
@@ -368,6 +369,36 @@ impl ImportedMarker {
     pub fn source(&self) -> Option<(&str, &str)> {
         Some((self.repository.as_deref()?, self.id.as_deref()?))
     }
+}
+
+/// Which template of which repository `entry` is a version of: the repository's index
+/// address and the template's id there, from its `imported.json` (one of the user's) or
+/// its `source.json` (installed read-only). The versions of a template share it. `None`
+/// for one never pushed nor installed from a repository, and for a provided one.
+pub fn repository_id(entry: &TemplateEntry) -> Option<(String, String)> {
+    let (repository, id) = match entry.origin {
+        template::Origin::User => {
+            let marker = ImportedMarker::read(&entry.folder)?;
+            let (repository, id) = marker.source()?;
+            (repository.to_owned(), id.to_owned())
+        }
+        template::Origin::Installed => {
+            let source = template::repository::Source::read(&entry.folder)?;
+            (source.repository, source.id)
+        }
+        _ => return None,
+    };
+    template::upload::is_valid_id(&id).then_some((repository, id))
+}
+
+/// Whether a template of the folder `dir` (the user's), other than the one in `but`, is a
+/// version of the template `id` of `repository`.
+fn has_version_of(dir: &Path, but: &Path, repository: &str, id: &str) -> bool {
+    (std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p != but)
+        .filter_map(|p| ImportedMarker::read(&p))
+        .any(|m| m.source() == Some((repository, id)))
 }
 
 /// Whether `entry` is an editable copy downloaded from a repository whose files are still
@@ -752,6 +783,28 @@ mod tests {
         assert!(m.fingerprint.is_some());
         // Renaming keeps where it was copied from.
         assert_eq!(renamed, Some((INDEX.to_owned(), "acme-pad".to_owned())));
+    }
+
+    #[test]
+    fn only_one_of_the_user_s_templates_is_the_version_in_the_works() {
+        let dir = temp("marker-one");
+        let first = install(&downloaded_copy(), &dir, None, &[]).unwrap();
+        // Kept beside it: a template of its own, still told unchanged or edited.
+        let second = install(&downloaded_copy(), &dir, None, &[]).unwrap();
+        let mark = |folder: &Path| ImportedMarker::read(folder).unwrap();
+        let (one, two) = (mark(&first), mark(&second));
+        // Replaced, it stays that one.
+        let mut entry = template::read_entry(&first).unwrap();
+        entry.origin = template::Origin::User;
+        std::fs::remove_dir_all(&second).unwrap();
+        install(&downloaded_copy(), &dir, Some(&entry), &[]).unwrap();
+        let again = mark(&first);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(first, second);
+        assert_eq!(one.source(), Some((INDEX, "acme-pad")));
+        assert_eq!(two.source(), None);
+        assert!(two.fingerprint.is_some());
+        assert_eq!(again.source(), Some((INDEX, "acme-pad")));
     }
 
     #[test]

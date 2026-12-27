@@ -260,8 +260,7 @@ pub enum Tool {
     OpenFolder,
     /// Exporting into a file: an arrow going up out of an open tray (Lucide's upload).
     Export,
-    /// Pushing to a template repository: an arrow going up into a tray turned upside
-    /// down at the top (Export's tray, the other way round).
+    /// Pushing to a template repository: Export's tray, an arrow going down into it.
     Push,
     /// Pasting: a clipboard, its clip at the top.
     Paste,
@@ -513,7 +512,7 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
         }
         Tool::Select => {
             // Lucide's mouse-pointer-2.
-            g.closed(&[(4.0, 4.0), (21.0, 11.0), (13.5, 13.5), (11.0, 21.0)], 1.0);
+            g.closed(&[(2.5, 2.5), (22.5, 10.7), (13.7, 13.7), (10.7, 22.5)], 1.0);
         }
         Tool::Pencil => {
             // Lucide's pencil: the body on the diagonal, the sharpened end at the bottom
@@ -681,19 +680,20 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
         }
         Tool::DetectShapes => wand(&g),
         Tool::OpenFolder => {
-            // Lucide's folder-open: the back, then the front tipped open.
+            // Lucide's folder-open, as tall as the closed one: the back, then the front
+            // tipped open.
             g.rounded(
                 &[
                     (20.0, 10.0),
-                    (20.0, 7.0),
-                    (11.0, 7.0),
-                    (9.0, 4.0),
-                    (2.0, 4.0),
-                    (2.0, 20.0),
-                    (18.5, 20.0),
+                    (20.0, 6.0),
+                    (11.0, 6.0),
+                    (9.0, 3.0),
+                    (2.0, 3.0),
+                    (2.0, 21.0),
+                    (18.5, 21.0),
                     (22.0, 10.0),
                     (8.5, 10.0),
-                    (6.0, 15.0),
+                    (6.0, 16.0),
                 ],
                 1.5,
             );
@@ -705,10 +705,10 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             g.line(&[(12.0, 3.0), (12.0, 15.0)]);
         }
         Tool::Push => {
-            // Export's tray turned upside down at the top, an arrow going up into it.
-            g.rounded(&[(3.0, 9.0), (3.0, 3.0), (21.0, 3.0), (21.0, 9.0)], 2.0);
-            g.line(&[(17.0, 12.0), (12.0, 7.0), (7.0, 12.0)]);
-            g.line(&[(12.0, 7.0), (12.0, 21.0)]);
+            // Export's tray, an arrow going down into it.
+            g.rounded(&[(21.0, 15.0), (21.0, 21.0), (3.0, 21.0), (3.0, 15.0)], 2.0);
+            g.line(&[(7.0, 12.0), (12.0, 17.0), (17.0, 12.0)]);
+            g.line(&[(12.0, 17.0), (12.0, 3.0)]);
         }
         Tool::Paste => {
             // Lucide's clipboard: the board, its clip at the top.
@@ -834,8 +834,9 @@ fn cap(g: &Grid, t: f32, w: f32) -> Vec<(f32, f32)> {
 /// A magic wand: the wand from the bottom left, a four-pointed star at its tip and two
 /// sparkles (Lucide's wand-sparkles). Detect shapes and a new random result.
 pub(crate) fn wand(g: &Grid) {
-    g.path(&[(3.0, 21.0), (13.0, 11.0)], false, 0.0, g.bold());
-    let (sx, sy) = (16.5, 7.5);
+    g.path(&[(2.0, 22.0), (12.0, 12.0)], false, 0.0, g.bold());
+    // The star's sharp tips stick out past its points: it is set in from the corner.
+    let (sx, sy) = (15.5, 8.5);
     let n = crate::ui::effects::WAND_STAR_POINTS;
     let star: Vec<(f32, f32)> = (0..n)
         .map(|i| {
@@ -845,7 +846,7 @@ pub(crate) fn wand(g: &Grid) {
         })
         .collect();
     g.closed(&star, 0.0);
-    for (x, y, r) in [(6.0, 6.0, 2.0), (19.0, 17.0, 2.0)] {
+    for (x, y, r) in [(5.0, 7.0, 2.0), (18.0, 18.0, 2.0)] {
         g.line(&[(x - r, y), (x + r, y)]);
         g.line(&[(x, y - r), (x, y + r)]);
     }

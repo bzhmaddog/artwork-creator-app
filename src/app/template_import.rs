@@ -59,14 +59,15 @@ pub(super) enum Step {
 impl PendingImport {
     /// The import waits for the user when an installed template (not the project's own
     /// copy) has its folder name, or else its vendor and name; otherwise it is given back.
-    /// One installed as the import will be, which it can replace, comes first.
+    /// One installed as the import will be, which it can replace, comes first. The user's
+    /// own version of a template installed read-only doesn't count (see `own_version`).
     pub(super) fn new(
         imported: Imported,
         templates: &[TemplateEntry],
     ) -> Result<Self, Box<Imported>> {
         let target = target_origin(&imported);
         let same = same_template(templates, &imported, |t| t.origin == target)
-            .or_else(|| same_template(templates, &imported, |_| true));
+            .or_else(|| same_template(templates, &imported, |t| !own_version(t, &imported)));
         match same {
             Some(t) => Ok(Self {
                 same_files: files_match(t, &imported),
@@ -224,6 +225,17 @@ fn same_template<'a>(
                     && t.name.trim().eq_ignore_ascii_case(imported.name.trim())
             })
         })
+}
+
+/// `installed` is the user's own version of the template `imported` is, from the same
+/// repository, and `imported` is installed read-only: they go side by side, under the same
+/// name, as the versions of one template.
+fn own_version(installed: &TemplateEntry, imported: &Imported) -> bool {
+    let of = (imported.source.as_ref()).map(|s| (s.repository.clone(), s.id.clone()));
+    imported.read_only
+        && installed.origin == template::Origin::User
+        && of.is_some()
+        && template::archive::repository_id(installed) == of
 }
 
 /// Makes `imported` an editable copy: the user's, no longer the template it was imported
@@ -850,6 +862,48 @@ mod tests {
             t.origin = template::Origin::Project;
         }
         assert!(PendingImport::new(imported, &templates).is_err());
+    }
+
+    #[test]
+    fn a_read_only_version_goes_beside_the_user_s_own_unasked() {
+        let (templates, mut imported) = setup("import-version");
+        let dir =
+            std::env::temp_dir().join(format!("artwork-import-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The user's own T16, a version of the repository's.
+        let mut mine = templates.iter().find(|t| t.name == "T16").unwrap().clone();
+        mine.id = "Cosmox - mine".into();
+        mine.origin = template::Origin::User;
+        mine.folder = dir.clone();
+        let of = |repository: &str| template::archive::ImportedMarker {
+            fingerprint: None,
+            repository: Some(repository.into()),
+            id: Some("cosmox-t16".into()),
+        };
+        of("https://example.com/templates.json")
+            .write(&dir)
+            .unwrap();
+        imported.id = "cosmox-t16".into();
+        imported.read_only = true;
+        imported.source = Some(template::repository::Source {
+            repository: "https://example.com/templates.json".into(),
+            id: "cosmox-t16".into(),
+            version: "1.2".into(),
+            fingerprint: String::new(),
+            verified: false,
+        });
+        let result = PendingImport::new(imported, std::slice::from_ref(&mine));
+        let Err(imported) = result else {
+            panic!("asked about the user's own version")
+        };
+        // One of the same name from another repository is another template: asked.
+        of("https://elsewhere.com/templates.json")
+            .write(&dir)
+            .unwrap();
+        let p = pending(std::slice::from_ref(&mine), *imported);
+        assert_eq!(p.installed.id, mine.id);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -758,7 +758,8 @@ impl ArtworkApp {
                 target,
                 id,
                 record,
-            } => self.start_push(&folder, *target, id, record),
+                replace,
+            } => self.start_push(&folder, *target, id, (record, replace)),
         }
     }
 
@@ -832,8 +833,17 @@ pub(super) struct PushJob {
     folder: PathBuf,
     target: Target,
     id: String,
+    /// The version pushed.
+    version: Option<String>,
     record: bool,
-    handle: std::thread::JoinHandle<Result<Pushed, String>>,
+    handle: std::thread::JoinHandle<Result<PushResult, String>>,
+}
+
+/// How a push ended, when it didn't fail.
+enum PushResult {
+    Pushed(Pushed),
+    /// Not pushed: the repository has this version, the same or a later one.
+    NotOlder(String),
 }
 
 /// The result of a push: once pushed, where to is recorded in the template's
@@ -897,7 +907,7 @@ impl ArtworkApp {
         };
         match push_plan(entry, manager.push_targets()) {
             PushPlan::Refused(text) => self.push_failed(&text),
-            PushPlan::Now(target, as_id) => self.start_push(&id, target, as_id, false),
+            PushPlan::Now(target, as_id) => self.start_push(&id, target, as_id, (false, false)),
             PushPlan::Ask(targets, as_id) => {
                 if let Some(manager) = &mut self.template_manager {
                     manager.ask_push(id, targets, as_id);
@@ -907,8 +917,16 @@ impl ArtworkApp {
     }
 
     /// Pushes the user's template `name` (its folder name) to `target` as `id`, in the
-    /// background (see `template_push_done`); `record`: that becomes its source.
-    fn start_push(&mut self, name: &str, target: Target, id: String, record: bool) {
+    /// background (see `template_push_done`); `record`: that becomes its source. Unless
+    /// `replace`, not over the same or a later version: asked first (see
+    /// `Manager::ask_replace`).
+    fn start_push(
+        &mut self,
+        name: &str,
+        target: Target,
+        id: String,
+        (record, replace): (bool, bool),
+    ) {
         if self.template_push.is_some() {
             return;
         }
@@ -917,15 +935,25 @@ impl ArtworkApp {
         };
         let folder = entry.folder.clone();
         let (to, as_id) = (target.clone(), id.clone());
+        let version = entry.version.clone();
         let handle = std::thread::spawn(move || {
+            // Read now: it may have changed since the template manager opened.
+            if !replace
+                && let Ok(index) = template::repository::fetch(&to.index_url)
+                && let Some(theirs) =
+                    template::repository::not_older(&index, &as_id, entry.version.as_deref())
+            {
+                return Ok(PushResult::NotOlder(theirs));
+            }
             let zip = template::archive::export_bytes(&entry)?;
-            upload::push(&to, &as_id, zip)
+            upload::push(&to, &as_id, zip).map(PushResult::Pushed)
         });
         self.template_push = Some(PushJob {
             name: name.to_owned(),
             folder,
             target,
             id,
+            version,
             record,
             handle,
         });
@@ -950,6 +978,34 @@ impl ArtworkApp {
         }
         let job = self.template_push.take().unwrap();
         let result = (job.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
+        let result = match result {
+            Ok(PushResult::NotOlder(theirs)) => {
+                let yours = job.version.unwrap_or_else(|| "?".to_owned());
+                match &mut self.template_manager {
+                    Some(manager) => {
+                        let push = crate::ui::template_manager::Replace {
+                            folder: job.name,
+                            target: job.target,
+                            id: job.id,
+                            record: job.record,
+                            theirs,
+                            yours,
+                        };
+                        manager.ask_replace(push);
+                    }
+                    // Closed meanwhile: said, not asked over what the user does now.
+                    None => self.push_failed(&tr!(
+                        "PUSH_TEMPLATE_NOT_NEWER",
+                        id = job.id,
+                        theirs = theirs,
+                        yours = yours
+                    )),
+                }
+                return;
+            }
+            Ok(PushResult::Pushed(pushed)) => Ok(pushed),
+            Err(e) => Err(e),
+        };
         match recorded(&job.folder, &job.target, &job.id, job.record, result) {
             Ok((pushed, error)) => {
                 let (title, text) = push_message(&pushed);

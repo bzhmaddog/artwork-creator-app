@@ -154,6 +154,22 @@ struct PushDialog {
     /// The id typed, or the source's when `fixed`.
     id: String,
     fixed: bool,
+    /// The user said this is a version of the template the repository has as `id`.
+    version_of: bool,
+}
+
+/// A push over the same or a later version, asked about first (see
+/// `Manager::ask_replace`).
+pub struct Replace {
+    /// The template's folder name, the repository, and the id there.
+    pub folder: String,
+    pub target: Target,
+    pub id: String,
+    /// That becomes its source once pushed (see `Outcome::PushTo`).
+    pub record: bool,
+    /// The repository's version, and the one pushed.
+    pub theirs: String,
+    pub yours: String,
 }
 
 /// Width of the push dialog's fields, and the narrowest the dialog gets: its messages,
@@ -206,6 +222,10 @@ pub struct Manager {
     /// The folders of the installed templates whose version is verified (see
     /// `TemplateEntry::verified`), read when they are listed.
     verified: std::collections::HashSet<std::path::PathBuf>,
+    /// Which template of which repository each installed template is a version of, by
+    /// folder (see `archive::repository_id`), read when they are listed: those of the same
+    /// one share a card.
+    ids: HashMap<PathBuf, (String, String)>,
     /// The button clicked on an installed template's card, with the template's folder.
     card: Option<(CardAction, String)>,
     /// The local repositories that take pushes (see `upload::targets`), and the
@@ -215,6 +235,7 @@ pub struct Manager {
     /// The repositories `probing` asks: asked again after it if they changed meanwhile.
     probed: Vec<String>,
     push_dialog: Option<PushDialog>,
+    replace: Option<Replace>,
     /// The push the dialog asked for, until a frame with no other outcome gives it.
     pending_push: Option<Outcome>,
     /// The template being pushed, by folder: its card shows a spinner, and no other
@@ -278,12 +299,14 @@ pub enum Outcome {
     /// open.
     Push(String),
     /// Push the user's template of `folder` to `target` as `id`, as the push dialog
-    /// asked; `record`: that target and id become its source once pushed, if it has none.
+    /// asked; `record`: that target and id become its source once pushed, if it has none;
+    /// `replace`: also over the same or a later version, else asked first.
     PushTo {
         folder: String,
         target: Box<Target>,
         id: String,
         record: bool,
+        replace: bool,
     },
 }
 
@@ -334,11 +357,13 @@ impl Manager {
             changed: HashMap::new(),
             previews: HashMap::new(),
             verified: Default::default(),
+            ids: HashMap::new(),
             card: None,
             push_targets: Vec::new(),
             probing: None,
             probed: Vec::new(),
             push_dialog: None,
+            replace: None,
             pending_push: None,
             pushing: None,
             import_key: None,
@@ -372,7 +397,18 @@ impl Manager {
             .filter(|t| t.verified())
             .map(|t| t.folder.clone())
             .collect();
+        self.read_ids();
         self.set_installed(templates);
+    }
+
+    /// Reads which template of a repository each installed one is a version of.
+    fn read_ids(&mut self) {
+        self.ids = (self.templates.iter())
+            .filter_map(|t| {
+                let of = crate::template::archive::repository_id(t)?;
+                Some((t.folder.clone(), of))
+            })
+            .collect();
     }
 
     /// The templates installed, for the Available tab to tell which are installed: all of
@@ -468,7 +504,7 @@ impl Manager {
             self.grip = resize_grip(ui, [width, body]);
         });
         // Above the window: shown after it.
-        if let Some(push) = self.push_dialog(ctx) {
+        if let Some(push) = self.push_dialog(ctx).or_else(|| self.replace_dialog(ctx)) {
             self.pending_push = Some(push);
         }
         // Kept inside the app's window, wherever it was dragged. Not a centered one, which
@@ -642,7 +678,47 @@ impl Manager {
             target: 0,
             id,
             fixed,
+            version_of: false,
         });
+    }
+
+    /// Asks whether to push over the same or a later version of the template.
+    pub fn ask_replace(&mut self, push: Replace) {
+        self.replace = Some(push);
+    }
+
+    /// The question of [Self::ask_replace], while open. Returns the push agreed to.
+    fn replace_dialog(&mut self, ctx: &egui::Context) -> Option<Outcome> {
+        let r = self.replace.as_ref()?;
+        let response = dialog(ctx, "push_template_replace").show(ctx, |ui| {
+            ui.set_max_width(PUSH_WIDTH);
+            ui.strong(tr!("PUSH_TEMPLATE_REPLACE_TITLE", theirs = r.theirs));
+            ui.add_space(4.0);
+            let text = tr!(
+                "PUSH_TEMPLATE_NOT_NEWER",
+                id = r.id,
+                theirs = r.theirs,
+                yours = r.yours
+            );
+            callout(ui, Tone::Warning, &text);
+            ui.add_space(8.0);
+            crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE_REPLACE"), true)
+        });
+        let (replace, cancel) = response.inner;
+        if replace {
+            let r = self.replace.take()?;
+            return Some(Outcome::PushTo {
+                folder: r.folder,
+                target: Box::new(r.target),
+                id: r.id,
+                record: r.record,
+                replace: true,
+            });
+        }
+        if cancel || response.should_close() {
+            self.replace = None;
+        }
+        None
     }
 
     /// After a push to `target`: its index downloaded again, as its templates changed, and
@@ -654,14 +730,30 @@ impl Manager {
             r.index = Fetch::start(&r.url);
         }
         self.probe();
+        // It may have its source from now on.
+        self.read_ids();
     }
 
     /// The push dialog, while open: the repository (a drop-down when there are several),
     /// the folder id (fixed to a source's, else typed in, checked against the
-    /// repository's rule), whether that replaces a template, then Push and Cancel.
+    /// repository's rule), then Push and Cancel. An id the repository has is only for a
+    /// version of that template: another of the user's that is one already refuses it, else
+    /// the user says so first.
     /// Returns the push asked for.
     fn push_dialog(&mut self, ctx: &egui::Context) -> Option<Outcome> {
         let d = self.push_dialog.as_mut()?;
+        let (templates, ids) = (&self.templates, &self.ids);
+        // The user's template that is that one already.
+        let mine = |target: &Target, id: &str, folder: &str| {
+            (templates.iter())
+                .filter(|t| t.origin == Origin::User && t.id != folder)
+                .find(|t| {
+                    ids.get(&t.folder).is_some_and(|(repository, i)| {
+                        i == id && [&target.published, &target.index_url].contains(&repository)
+                    })
+                })
+                .map(name_and_version)
+        };
         let response = dialog(ctx, "push_template").show(ctx, |ui| {
             ui.set_min_width(PUSH_WIDTH);
             ui.strong(tr!("PUSH_TEMPLATE_DIALOG_TITLE"));
@@ -691,19 +783,33 @@ impl Manager {
                     } else {
                         let field =
                             egui::TextEdit::singleline(&mut d.id).desired_width(PUSH_FIELD_WIDTH);
-                        ui.add(field);
+                        if ui.add(field).changed() {
+                            d.version_of = false;
+                        }
                     }
                     ui.end_row();
                 });
             let valid = upload::is_valid_id(&d.id);
             let target = d.targets.get(d.target);
+            let mut can = valid && target.is_some();
+            let error = ui.visuals().error_fg_color;
             if !valid {
-                ui.colored_label(ui.visuals().error_fg_color, tr!("PUSH_TEMPLATE_ID_INVALID"));
+                ui.colored_label(error, tr!("PUSH_TEMPLATE_ID_INVALID"));
             } else if target.is_some_and(|t| t.templates.contains(&d.id)) {
-                ui.weak(tr!("PUSH_TEMPLATE_REPLACES"));
+                let mine = target.and_then(|t| mine(t, &d.id, &d.folder));
+                if d.fixed {
+                    ui.weak(tr!("PUSH_TEMPLATE_REPLACES"));
+                } else if let Some(name) = mine {
+                    can = false;
+                    ui.colored_label(error, tr!("PUSH_TEMPLATE_ID_MINE", name = name));
+                } else {
+                    ui.weak(tr!("PUSH_TEMPLATE_ID_TAKEN"));
+                    ui.checkbox(&mut d.version_of, tr!("PUSH_TEMPLATE_VERSION_OF"));
+                    can = d.version_of;
+                }
             }
             ui.separator();
-            crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE"), valid && target.is_some())
+            crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE"), can)
         });
         let (push, cancel) = response.inner;
         if push {
@@ -714,6 +820,7 @@ impl Manager {
                 target: Box::new(target),
                 id: d.id,
                 record: !d.fixed,
+                replace: false,
             });
         }
         if cancel || response.should_close() {
@@ -782,7 +889,8 @@ impl Manager {
     }
 
     /// The Installed tab: the templates installed (provided, read-only and yours) that
-    /// match the search and the Vendor and Model fields, as cards (see `card_rows`), the
+    /// match the search and the Vendor and Model fields, as cards (see `card_rows`), one for
+    /// all the versions of a template of a repository (shown when any matches), the
     /// latest installed, updated or saved first, each with a preview of its page and
     /// elements, its origin and its version.
     fn installed_tab(&mut self, ui: &mut Ui) {
@@ -801,32 +909,32 @@ impl Manager {
         });
         ui.add_space(4.0);
         let filter = self.installed_filter.trim().to_lowercase();
-        let mut shown: Vec<TemplateEntry> = (self.templates.iter())
-            .filter(|t| {
-                let vendor = t.vendor.as_deref().unwrap_or_default();
-                let model = t.config.model.as_deref().unwrap_or_default();
-                let description = t.config.description.as_deref().unwrap_or_default();
-                [t.id.as_str(), &t.name, vendor, model, description]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&filter))
-            })
-            .filter(|t| {
-                let (vendor, model) = (t.vendor.as_deref(), t.config.model.as_deref());
-                picked_by(vendor, model, &self.installed_vendor, &self.installed_model)
-            })
-            .cloned()
-            .collect();
+        let matches = |t: &TemplateEntry| {
+            let (vendor, model) = (t.vendor.as_deref(), t.config.model.as_deref());
+            let description = t.config.description.as_deref();
+            let found = [
+                Some(t.id.as_str()),
+                Some(&t.name),
+                vendor,
+                model,
+                description,
+            ]
+            .iter()
+            .any(|s| s.unwrap_or_default().to_lowercase().contains(&filter));
+            found && picked_by(vendor, model, &self.installed_vendor, &self.installed_model)
+        };
+        let mut shown = self.groups();
+        shown.retain(|group| group.iter().any(matches));
         if shown.is_empty() {
             callout(ui, Tone::Info, tr!("NO_INSTALLED_TEMPLATES"));
             return;
         }
         // The latest first; those of the same time (or none) by name.
+        let latest =
+            |g: &[TemplateEntry]| g.iter().filter_map(|t| self.changed.get(&t.folder)).max();
         shown.sort_by(|a, b| {
-            (self
-                .changed
-                .get(&b.folder)
-                .cmp(&self.changed.get(&a.folder)))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            (latest(b).cmp(&latest(a)))
+                .then_with(|| a[0].name.to_lowercase().cmp(&b[0].name.to_lowercase()))
         });
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
@@ -835,9 +943,9 @@ impl Manager {
                 let (columns, width) = card_rows(ui);
                 for row in shown.chunks(columns) {
                     ui.horizontal_top(|ui| {
-                        for t in row {
-                            if let Some(action) = self.installed_card(ui, t, width) {
-                                self.card = Some((action, t.id.clone()));
+                        for versions in row {
+                            if let Some(clicked) = self.installed_card(ui, versions, width) {
+                                self.card = Some(clicked);
                             }
                         }
                     });
@@ -845,28 +953,47 @@ impl Manager {
             });
     }
 
-    /// An installed template's card, `width` wide inside: its preview, name (its origin
-    /// told in full on hover, and a mark after it when the template check finds problems,
-    /// listed on hover), vendor and model, description, and
-    /// its version with its icon buttons at its right: Edit, Open folder, Push to
-    /// repository (one of the user's, while a push target answers; a spinner while it is
-    /// pushed), Export and Delete, each told on hover. The template the project uses has
-    /// its border in the selection color, and says so on hover. Returns the one clicked.
-    fn installed_card(&mut self, ui: &mut Ui, t: &TemplateEntry, width: f32) -> Option<CardAction> {
-        let mut action = None;
-        let verified = self.verified.contains(&t.folder);
-        let in_use = self.in_use.as_deref() == Some(t.id.as_str());
-        let mut drawn = Vec::new();
-        // Push to repository: on one of the user's while a push target answers, enabled
-        // while no push goes on; `Some(None)`: this one is being pushed.
-        let push = (t.origin == Origin::User && !self.push_targets.is_empty()).then(|| match self
-            .pushing
-            .as_deref()
-        {
-            Some(id) if id == t.id => None,
-            other => Some(other.is_none()),
-        });
-        let preview = self.preview(t);
+    /// The installed templates, the versions of one template of a repository together, the
+    /// latest first (the user's before a read-only one of the same version).
+    fn groups(&self) -> Vec<Vec<TemplateEntry>> {
+        let mut groups: Vec<Vec<TemplateEntry>> = Vec::new();
+        for t in &self.templates {
+            let of = self.ids.get(&t.folder);
+            let same =
+                |g: &&mut Vec<TemplateEntry>| of.is_some() && self.ids.get(&g[0].folder) == of;
+            match groups.iter_mut().find(same) {
+                Some(group) => group.push(t.clone()),
+                None => groups.push(vec![t.clone()]),
+            }
+        }
+        for group in &mut groups {
+            group.sort_by_key(|t| {
+                let version = repository::version_parts_of(t);
+                (std::cmp::Reverse(version), t.origin != Origin::User)
+            });
+        }
+        groups
+    }
+
+    /// The card of an installed template, or of the `versions` of one, the latest first,
+    /// `width` wide inside: the preview, name, vendor and model, and description of the
+    /// latest, then a row for each version (see `version_row`). A template alone has the
+    /// mark of its origin before its name and that of its problems after it, all told on
+    /// hover; the versions of one have theirs in their rows. The border is in the selection
+    /// color when the project uses one of them. Returns the button clicked and its
+    /// template's folder.
+    fn installed_card(
+        &mut self,
+        ui: &mut Ui,
+        versions: &[TemplateEntry],
+        width: f32,
+    ) -> Option<(CardAction, String)> {
+        let mut clicked = None;
+        let t = versions.first()?;
+        let alone = versions.len() == 1;
+        let in_use = versions
+            .iter()
+            .any(|t| self.in_use.as_deref() == Some(t.id.as_str()));
         let mut frame =
             egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
         // The template the project uses: its border in the selection color, thicker, its
@@ -877,42 +1004,18 @@ impl Manager {
             frame = (frame.stroke(stroke))
                 .inner_margin(egui::Margin::same(CARD_MARGIN as i8 - thicker));
         }
-        let hint = match t.origin {
-            Origin::User => tr!("TEMPLATE_USER_HINT"),
-            Origin::Installed => tr!("TEMPLATE_READ_ONLY_HINT"),
-            _ => tr!("TEMPLATE_PROVIDED_HINT"),
-        };
         frame.show(ui, |ui| {
             ui.set_width(width);
             ui.vertical(|ui| {
-                template_preview(ui, t, preview, width);
+                template_preview(ui, t, self.preview(t), width);
                 ui.add_space(4.0);
-                // Its name after the mark of its origin, and the mark of its problems
-                // after it, as the template list shows them.
-                let mark = crate::app::origin_mark(ui, Some(t.origin));
                 let name = egui::RichText::new(&t.name).strong();
-                let problems = &t.problems;
-                let button = if problems.is_empty() {
-                    egui::Button::new((mark, name))
+                if alone {
+                    self.marked(ui, t, name);
                 } else {
-                    let worst = if crate::template::check::has_errors(problems) {
-                        Severity::Error
-                    } else {
-                        Severity::Warning
-                    };
-                    let color = crate::app::problem_color(ui, worst);
-                    let warning = crate::ui::callout::warning_mark(color);
-                    egui::Button::new((mark, name, warning))
-                };
-                ui.add(button.frame(false).truncate()).on_hover_ui(|ui| {
-                    ui.label(hint);
-                    if in_use {
-                        ui.label(tr!("TEMPLATE_IN_USE_HINT"));
-                    }
-                    if !problems.is_empty() {
-                        crate::app::problems_tooltip(ui, problems);
-                    }
-                });
+                    // As high as a name with its marks.
+                    ui.add(egui::Button::new(name).frame(false).truncate());
+                }
                 let description = t.config.description.as_deref().unwrap_or_default();
                 about(
                     ui,
@@ -920,67 +1023,137 @@ impl Manager {
                     t.config.model.as_deref(),
                     description,
                 );
-                // One icon high, its version centered beside its buttons.
-                let row = egui::vec2(ui.available_width(), crate::ui::tokens::ICON_TOOL);
-                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(row, layout, |ui| {
-                    if let Some(v) = &t.version {
-                        ui.weak(v);
+                for t in versions {
+                    if let Some(action) = self.version_row(ui, t, alone) {
+                        clicked = Some((action, t.id.clone()));
                     }
-                    if verified {
-                        verified_mark(ui);
+                }
+            });
+        });
+        clicked
+    }
+
+    /// `text` (the name of `t`, or its version among others) after the mark of its origin,
+    /// the mark of its problems after it, as the template list shows them. Told on hover:
+    /// its origin, whether the project uses it, and its problems.
+    fn marked(&self, ui: &mut Ui, t: &TemplateEntry, text: egui::RichText) {
+        let hint = match t.origin {
+            Origin::User => tr!("TEMPLATE_USER_HINT"),
+            Origin::Installed => tr!("TEMPLATE_READ_ONLY_HINT"),
+            _ => tr!("TEMPLATE_PROVIDED_HINT"),
+        };
+        let mark = crate::app::origin_mark(ui, Some(t.origin));
+        let problems = &t.problems;
+        let button = if problems.is_empty() {
+            egui::Button::new((mark, text))
+        } else {
+            let worst = if crate::template::check::has_errors(problems) {
+                Severity::Error
+            } else {
+                Severity::Warning
+            };
+            let color = crate::app::problem_color(ui, worst);
+            let warning = crate::ui::callout::warning_mark(color);
+            egui::Button::new((mark, text, warning))
+        };
+        ui.add(button.frame(false).truncate()).on_hover_ui(|ui| {
+            ui.label(hint);
+            if self.in_use.as_deref() == Some(t.id.as_str()) {
+                ui.label(tr!("TEMPLATE_IN_USE_HINT"));
+            }
+            if !problems.is_empty() {
+                crate::app::problems_tooltip(ui, problems);
+            }
+        });
+    }
+
+    /// A version's row on its card: its version (with its marks when it isn't `alone` on
+    /// the card, in bold for the one the project uses), and at the right its icon buttons:
+    /// Edit, Open folder, Push to repository (one of the user's, while a push target
+    /// answers; a spinner while it is pushed), Export and Delete, each told on hover.
+    /// Returns the one clicked.
+    fn version_row(&mut self, ui: &mut Ui, t: &TemplateEntry, alone: bool) -> Option<CardAction> {
+        let mut action = None;
+        let verified = self.verified.contains(&t.folder);
+        let mut drawn = Vec::new();
+        // Push to repository: on one of the user's while a push target answers, enabled
+        // while no push goes on; `Some(None)`: this one is being pushed.
+        let push = (t.origin == Origin::User && !self.push_targets.is_empty()).then(|| match self
+            .pushing
+            .as_deref()
+        {
+            Some(id) if id == t.id => None,
+            other => Some(other.is_none()),
+        });
+        // One icon high, its version centered beside its buttons.
+        let row = egui::vec2(ui.available_width(), crate::ui::tokens::ICON_TOOL);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, layout, |ui| {
+            let version = t.version.as_deref();
+            if alone {
+                if let Some(v) = version {
+                    ui.weak(v);
+                }
+            } else {
+                let mut text = egui::RichText::new(version.unwrap_or("?"));
+                if self.in_use.as_deref() == Some(t.id.as_str()) {
+                    text = text.strong();
+                }
+                self.marked(ui, t, text);
+            }
+            // Among other versions, after the marks: no room for its word.
+            if verified {
+                verified_check(ui, alone);
+            }
+            // Its buttons at the right, Delete... last.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                // Not one provided with the app: the app never changes those.
+                let deletable = t.can_be_deleted();
+                let tip = if deletable {
+                    tr!("DELETE_TEMPLATE_HINT")
+                } else {
+                    tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT")
+                };
+                let edit_tip = match t.origin {
+                    Origin::User => tr!("EDIT_TEMPLATE_HINT"),
+                    _ => tr!("EDIT_INSTALLED_TEMPLATE_COPY_HINT"),
+                };
+                let mut buttons = vec![
+                    Some((Tool::Delete, deletable, tip, CardAction::Delete)),
+                    Some((
+                        Tool::Export,
+                        true,
+                        tr!("EXPORT_TEMPLATE_HINT"),
+                        CardAction::Export,
+                    )),
+                ];
+                // None: the spinner of the push going on.
+                if let Some(push) = push {
+                    let tip = tr!("PUSH_TEMPLATE_HINT");
+                    buttons.push(push.map(|on| (Tool::Push, on, tip, CardAction::Push)));
+                }
+                buttons.extend([
+                    Some((
+                        Tool::OpenFolder,
+                        true,
+                        tr!("OPEN_TEMPLATE_FOLDER_HINT"),
+                        CardAction::OpenFolder,
+                    )),
+                    Some((edit_icon(t.origin), true, edit_tip, CardAction::Edit)),
+                ]);
+                for button in buttons {
+                    let Some((tool, enabled, tip, act)) = button else {
+                        let side = egui::Vec2::splat(crate::ui::tokens::ICON_TOOL);
+                        ui.add_sized(side, egui::Spinner::new());
+                        continue;
+                    };
+                    let r = crate::ui::layers::tool_icon(ui, tool, enabled, tip);
+                    drawn.push((act, r.rect));
+                    if enabled && r.clicked() {
+                        action = Some(act);
                     }
-                    // Its buttons at the right, Delete... last.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        // Not one provided with the app: the app never changes those.
-                        let deletable = t.can_be_deleted();
-                        let tip = if deletable {
-                            tr!("DELETE_TEMPLATE_HINT")
-                        } else {
-                            tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT")
-                        };
-                        let edit_tip = match t.origin {
-                            Origin::User => tr!("EDIT_TEMPLATE_HINT"),
-                            _ => tr!("EDIT_INSTALLED_TEMPLATE_COPY_HINT"),
-                        };
-                        let mut buttons = vec![
-                            Some((Tool::Delete, deletable, tip, CardAction::Delete)),
-                            Some((
-                                Tool::Export,
-                                true,
-                                tr!("EXPORT_TEMPLATE_HINT"),
-                                CardAction::Export,
-                            )),
-                        ];
-                        // None: the spinner of the push going on.
-                        if let Some(push) = push {
-                            let tip = tr!("PUSH_TEMPLATE_HINT");
-                            buttons.push(push.map(|on| (Tool::Push, on, tip, CardAction::Push)));
-                        }
-                        buttons.extend([
-                            Some((
-                                Tool::OpenFolder,
-                                true,
-                                tr!("OPEN_TEMPLATE_FOLDER_HINT"),
-                                CardAction::OpenFolder,
-                            )),
-                            Some((Tool::Pencil, true, edit_tip, CardAction::Edit)),
-                        ]);
-                        for button in buttons {
-                            let Some((tool, enabled, tip, act)) = button else {
-                                let side = egui::Vec2::splat(crate::ui::tokens::ICON_TOOL);
-                                ui.add_sized(side, egui::Spinner::new());
-                                continue;
-                            };
-                            let r = crate::ui::layers::tool_icon(ui, tool, enabled, tip);
-                            drawn.push((act, r.rect));
-                            if enabled && r.clicked() {
-                                action = Some(act);
-                            }
-                        }
-                    });
-                });
+                }
             });
         });
         (self.card_buttons).extend(drawn.into_iter().map(|(a, r)| (t.id.clone(), a, r)));
@@ -1520,6 +1693,23 @@ fn picked_by(
     same(vendor, want_vendor) && same(model, want_model)
 }
 
+/// The icon of the button editing a template: a pencil for one of the user's, two sheets
+/// for one that can't be changed, of which it edits a copy.
+pub fn edit_icon(origin: Origin) -> Tool {
+    match origin {
+        Origin::User => Tool::Pencil,
+        _ => Tool::Duplicate,
+    }
+}
+
+/// A template's name and version, to tell which of several it is ("T16 1.3").
+pub fn name_and_version(t: &TemplateEntry) -> String {
+    match &t.version {
+        Some(v) => format!("{} {v}", t.name),
+        None => t.name.clone(),
+    }
+}
+
 /// When the template in `folder` was last installed, updated or saved: the latest time
 /// a file in it (or in a folder in it) was written. Its preview is read again once it
 /// changes.
@@ -1684,16 +1874,28 @@ fn fit(image: egui::Vec2, room: egui::Vec2) -> egui::Vec2 {
 /// The mark of a version printed and checked on the controller: a check and "Verified",
 /// in the tip color, saying on hover what it means.
 pub fn verified_mark(ui: &mut Ui) -> egui::Response {
+    verified_check(ui, true)
+}
+
+/// [`verified_mark`], its word left out unless `word`: the check alone, told on hover.
+fn verified_check(ui: &mut Ui, word: bool) -> egui::Response {
     let color = crate::ui::tokens::tip(ui.visuals());
     let size = ui.text_style_height(&egui::TextStyle::Body);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
         crate::ui::icon::Grid::mark(ui.painter(), rect, color).line(&crate::ui::icon::CHECK);
-        ui.label(egui::RichText::new(tr!("TEMPLATE_VERIFIED")).color(color));
+        if word {
+            ui.label(egui::RichText::new(tr!("TEMPLATE_VERIFIED")).color(color));
+        }
     })
     .response
-    .on_hover_text(tr!("TEMPLATE_VERIFIED_HINT"))
+    .on_hover_ui(|ui| {
+        if !word {
+            ui.strong(tr!("TEMPLATE_VERIFIED"));
+        }
+        ui.label(tr!("TEMPLATE_VERIFIED_HINT"));
+    })
 }
 
 #[cfg(test)]
@@ -1857,8 +2059,8 @@ mod tests {
             }
             ui.horizontal_top(|ui| {
                 let mut m = m.borrow_mut();
-                m.installed_card(ui, &t16, CARD_WIDTH);
-                m.installed_card(ui, &mine, CARD_WIDTH);
+                m.installed_card(ui, std::slice::from_ref(&t16), CARD_WIDTH);
+                m.installed_card(ui, std::slice::from_ref(&mine), CARD_WIDTH);
             });
         });
     }
@@ -1946,7 +2148,28 @@ mod tests {
         let Ok(path) = std::env::var("TEMPLATE_TAB") else {
             return;
         };
-        let m = std::cell::RefCell::new(tab_scene());
+        let mut m = tab_scene();
+        // Three versions of a template, one of them verified and one with a problem.
+        for (i, (version, origin)) in [("1.3", Origin::User), ("1.2", Origin::Installed)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut t = m.templates[i].clone();
+            t.id = format!("version {version}");
+            t.name = "T16".into();
+            t.folder = format!("/nowhere/{version}").into();
+            t.origin = origin;
+            t.version = Some(version.into());
+            let template = crate::template::load(&m.templates[0]).unwrap();
+            (m.previews).insert(t.folder.clone(), Preview::Ready(template));
+            m.verified.insert(t.folder.clone());
+            (m.ids).insert(t.folder.clone(), ("a".into(), "cosmox-t16".into()));
+            m.templates.push(t);
+        }
+        let problems = m.templates[1].problems.clone();
+        m.templates.last_mut().unwrap().problems = problems;
+        m.push_targets = vec![push_target(1, &[])];
+        let m = std::cell::RefCell::new(m);
         // As wide as the window was, then narrower and wider.
         let widths = [860.0, 640.0, 1280.0, 380.0];
         crate::ui::preview::render(&path, egui::vec2(1300.0, 2000.0), |ui| {
@@ -2444,6 +2667,7 @@ mod tests {
             target,
             id,
             record,
+            replace,
         } = outcome
         else {
             panic!("not pushed");
@@ -2451,6 +2675,10 @@ mod tests {
         assert_eq!(
             (folder.as_str(), id.as_str(), record),
             ("acme pad", "acme-pad-2", true)
+        );
+        assert!(
+            !replace,
+            "an earlier version is never put over a later one unasked"
         );
         assert_eq!(target.index_url, push_target(1, &[]).index_url);
         assert!(m.push_dialog.is_none());
@@ -2502,13 +2730,118 @@ mod tests {
     }
 
     #[test]
+    fn an_id_the_repository_has_is_only_for_a_version_of_it() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        let target = push_target(1, &["acme-pad"]);
+        m.ask_push("acme pad".into(), vec![target.clone()], None);
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("PUSH_TEMPLATE_ID_TAKEN")).is_some());
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        assert!(matches!(click(&ctx, &mut m, push.center()), Outcome::Open));
+        // Said to be a version of it: pushed there.
+        let tick = find(&texts, tr!("PUSH_TEMPLATE_VERSION_OF")).unwrap();
+        click(&ctx, &mut m, tick.center());
+        let push = click(&ctx, &mut m, push.center());
+        assert!(matches!(push, Outcome::PushTo { id, .. } if id == "acme-pad"));
+        // Another of the user's is that one: refused, whatever is ticked.
+        let mut other = m.templates[0].clone();
+        other.id = "other".into();
+        other.name = "Other".into();
+        other.origin = Origin::User;
+        other.version = Some("1.3".into());
+        other.folder = "/nowhere/other".into();
+        (m.ids).insert(
+            other.folder.clone(),
+            (target.published.clone(), "acme-pad".into()),
+        );
+        m.templates.push(other);
+        m.ask_push("acme pad".into(), vec![target], None);
+        m.push_dialog.as_mut().unwrap().version_of = true;
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(
+            texts.iter().any(|(t, _)| t.contains("Other 1.3")),
+            "{texts:?}"
+        );
+        let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
+        assert!(matches!(click(&ctx, &mut m, push.center()), Outcome::Open));
+    }
+
+    #[test]
+    fn a_push_over_the_same_or_a_later_version_is_asked_about() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        let ask = |m: &mut Manager| {
+            m.ask_replace(Replace {
+                folder: "acme pad".into(),
+                target: push_target(1, &["acme-pad"]),
+                id: "acme-pad".into(),
+                record: false,
+                theirs: "1.3".into(),
+                yours: "1.2".into(),
+            });
+            frame(&ctx, m, Vec::new());
+            frame(&ctx, m, Vec::new()).1
+        };
+        let texts = ask(&mut m);
+        let cancel = find(&texts, tr!("CANCEL")).unwrap();
+        assert!(matches!(
+            click(&ctx, &mut m, cancel.center()),
+            Outcome::Open
+        ));
+        assert!(m.replace.is_none());
+        let texts = ask(&mut m);
+        let replace = find(&texts, tr!("PUSH_TEMPLATE_REPLACE")).unwrap();
+        let push = click(&ctx, &mut m, replace.center());
+        assert!(matches!(push, Outcome::PushTo { replace: true, .. }));
+    }
+
+    #[test]
+    fn the_versions_of_a_template_share_a_card() {
+        let t16 = crate::template::tests::t16();
+        let made = |id: &str, origin, version: &str| {
+            let mut t = t16.clone();
+            t.id = id.into();
+            t.folder = format!("/nowhere/{id}").into();
+            t.origin = origin;
+            t.version = Some(version.into());
+            t
+        };
+        let mut m = Manager::with(Repositories::read_from(None));
+        m.templates = vec![
+            made("installed", Origin::Installed, "1.9"),
+            made("alone", Origin::User, "1.2"),
+            made("mine", Origin::User, "1.10"),
+            made("elsewhere", Origin::User, "1.0"),
+        ];
+        for (id, repository) in [("installed", "a"), ("mine", "a"), ("elsewhere", "b")] {
+            let of = (repository.to_owned(), "cosmox-t16".to_owned());
+            m.ids.insert(format!("/nowhere/{id}").into(), of);
+        }
+        let ids: Vec<Vec<String>> = (m.groups().iter())
+            .map(|g| g.iter().map(|t| t.id.clone()).collect())
+            .collect();
+        // The latest first; one without an id, or of another repository, by itself.
+        assert_eq!(
+            ids,
+            [vec!["mine", "installed"], vec!["alone"], vec!["elsewhere"]]
+        );
+        // Each version has its buttons.
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut m, Vec::new());
+        let edits: Vec<&str> = (m.card_buttons.iter())
+            .filter(|(_, a, _)| *a == CardAction::Edit)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        assert!(edits.contains(&"mine") && edits.contains(&"installed"));
+    }
+
+    #[test]
     fn a_known_id_says_it_replaces() {
         let ctx = egui::Context::default();
         let mut m = push_scene(&ctx);
-        m.ask_push("acme pad".into(), vec![push_target(1, &["acme-pad"])], None);
-        frame(&ctx, &mut m, Vec::new());
-        let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, tr!("PUSH_TEMPLATE_REPLACES")).is_some());
         // The id of a source, fixed: pushed there, nothing recorded.
         m.ask_push(
             "acme pad".into(),

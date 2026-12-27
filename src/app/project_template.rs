@@ -956,8 +956,12 @@ impl ArtworkApp {
         let result = match outcome {
             Outcome::Open | Outcome::Canceled => Ok(()),
             Outcome::Delete { replacement } => self.delete_template(replacement),
-            Outcome::EditCopy { name } => {
-                self.edit_template(Some(name));
+            Outcome::EditCopy(copy) => {
+                self.edit_template(Some(copy));
+                Ok(())
+            }
+            Outcome::EditMine(id) => {
+                self.edit_mine_instead(id);
                 Ok(())
             }
         };

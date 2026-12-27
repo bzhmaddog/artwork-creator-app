@@ -450,7 +450,8 @@ does not fit on the page is flagged.
   of yours of the same folder name is used instead of it; it is used instead of a
   provided one.
 - Editing a provided or read-only template edits a copy, saved into your templates under a
-  new name; the project uses the copy from then on.
+  new name, or as the next version of a template of a repository (see
+  [Template editor](#template-editor)); the project uses the copy from then on.
 - The templates are listed at startup and again after the app changes them (an import, an
   install, a save, a delete), when the template manager opens, and when the app's window
   gets the focus back (not while a template is edited), so that templates added, changed
@@ -492,7 +493,9 @@ does not fit on the page is flagged.
   the read-only T16), its own for an editable copy of one of your templates.
 - When a template of the same folder name, or the same vendor and name, is installed
   (provided, read-only or yours; one installed the same way as the import first, which it
-  can replace), both are compared on the canvas at once: the installed
+  can replace), both are compared on the canvas at once (except a read-only install from a
+  repository when that one is your own version of the same template, by its repository and
+  id: it goes beside yours, unasked): the installed
   one left of a divider, the imported one right of it, each labeled with its version, every
   element of both (whatever the View panel hides). A bar at the bottom of the canvas says
   which template is installed and how, and asks: **Replace** (only for one installed the
@@ -501,7 +504,8 @@ does not fit on the page is flagged.
   it left as installed, so that an update never loses your edits; the imported template
   overwrites it; projects that use it are told it changed), **Keep
   both** (installed beside it, named as a copy: "Copy of T16", or "Copy (2) of T16" and so
-  on), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
+  on; an editable copy beside one of yours that is a version of the same template of a
+  repository is a template of its own, not tied to that repository), or **Cancel**. Esc leaves the comparison for a popup with both versions and the same
   choices, Cancel (Esc) there too, and **Compare** to go back to the canvas. The popup is
   shown at once when the installed template can't be read. When the installed template
   has the very same files, nothing is asked: a message says there is nothing to import.
@@ -534,13 +538,21 @@ template** does.
   the controller: see `verified` in [Template file format](#template-file-format)), with
   its icon buttons at its right, each told in its tooltip. The card of the template the
   open project uses has a thicker border in the selection color, and its name's tooltip
-  says so (the Template panel changes the project's template). The buttons:
-  - **Edit** (a pencil) closes the window and opens the template in the template editor,
+  says so (the Template panel changes the project's template).
+  The versions of one template of a repository (the same id in the same repository, as
+  their `source.json` or `imported.json` says) share a card: its preview, name and
+  description are the latest version's, and each version has a row, the latest first, with
+  its origin and problem marks before and after its version, a check alone when it is
+  verified, and its own buttons. The card
+  is shown when any of them matches the search. The version the project uses is in bold. The
+  buttons:
+  - **Edit** (a pencil, or two sheets for a provided or read-only template, of which it
+    edits a copy) closes the window and opens the template in the template editor,
     as **Edit template...** does for the project's: one of yours at once, a provided or
     read-only one as a copy, asked first. Saved, the project takes it only if it is the
     project's template.
   - **Open folder** (a folder) shows the template's folder in the file manager.
-  - **Push to repository** (an arrow going up into a tray turned upside down; only on
+  - **Push to repository** (an arrow going down into a tray; only on
     your templates, and only while a push target answers) writes the template into a
     local clone of a template repository, the folder `templates/<id>` of its working
     tree (see "Publishing" in [docs/template-repository.md](template-repository.md)). A
@@ -550,13 +562,16 @@ template** does.
     repository is added or removed and on the Available tab's refresh button, never at
     startup. A template with errors isn't
     pushed: an error toast lists them. One installed as an editable copy from a
-    repository, or pushed before, has a source (`imported.json`): when it matches one
-    target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (its
+    repository, made as a new version of one, or pushed before, has a source
+    (`imported.json`): when it matches one target it is pushed at once to its id. Otherwise a dialog asks the **Repository** (its
     address without `/templates.json`; a drop-down when there are several: those its
     source matches, the id then fixed to the source's) and the **Folder id**, suggested from its vendor and name
     (`cosmox-t16`), checked as it is typed (lowercase letters, digits and single
-    hyphens; **Push** grayed out otherwise), saying when it replaces a template the
-    repository has; **Push** and **Cancel**. The push runs in the background, a spinner
+    hyphens; **Push** grayed out otherwise); **Push** and **Cancel**. An id the repository
+    has already is only for a version of that template: **This is a new version of it** must
+    be ticked, and it is refused when another of your templates is that one already.
+    When the repository has the same version or a later one (its index is read again just
+    before), a question comes first: **Replace** or **Cancel**. The push runs in the background, a spinner
     in place of the button meanwhile; a toast then says where it went, created or
     replaced, with the repository's problems and warnings and the files it left out,
     if any, or an error toast why it failed. Once pushed, a template without a source
@@ -672,7 +687,7 @@ show the panel. What is checked:
 
 ## Template editor
 
-- **Edit** (a pencil) next to the Template panel's template field, or **Tools > Templates >
+- **Edit** (a pencil, or two sheets when it edits a copy) next to the Template panel's template field, or **Tools > Templates >
   Edit template...**, opens the project's template; **Tools > Templates > New template** a
   new one at once, without asking anything: untitled, with the Template properties panel
   open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
@@ -690,7 +705,11 @@ show the panel. What is checked:
   (**Edit a copy** or Cancel), then edits a copy, named "Copy of name" unless you change the
   name there, that saving puts into your templates; the project uses the copy from then
   on. A copy is named "Copy of name", or "Copy (2) of name" and so on when that name is
-  taken.
+  taken. For a read-only template installed from a repository, it asks what the copy is:
+  **New version** (the default: its name and its id in the repository kept, its version one
+  up, no longer verified) or **Different template** (named there, without an id). When one of
+  your templates is a version of it already, **Open yours** takes the place of New version:
+  one at most is the version in the works.
 - The template is shown centered on its page, as a project shows it.
 - A project that uses the template takes the saved version when editing ends (Undo goes
   back).

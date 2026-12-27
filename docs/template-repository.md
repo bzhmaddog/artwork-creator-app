@@ -193,10 +193,22 @@ editable template's card (Installed tab) writes the template's `template.json`,
 `template.svg` and reference into `templates/<id>/` of that working tree, never
 `thumbnail.jpg`, `imported.json` or `source.json`; the preview is rebuilt, and
 `git diff` shows what changed, to commit and release as usual. A template installed as an
-editable copy from a repository records that repository and id in its `imported.json`, so
+editable copy from a repository, or made as a new version of a read-only one, records that
+repository and id in its `imported.json`, so
 its push goes back to that id at once (the repository keeps its template's name); one
 without a source asks for the repository and id, which it records once pushed (see
-"Manage templates" in [specs.md](specs.md)).
+"Manage templates" in [specs.md](specs.md)). A push over the same or a later version asks
+first.
+
+**One editable version per template.** Of your templates, one at most is a version of a given
+template of a repository: the one in the works, pushed to its id. Editing a read-only
+template asks whether the copy is its next version (its name and id kept, its version one up)
+or a different template (another name, no id); when you have an editable version already, it
+is offered instead of a second. An editable copy imported with **Keep both** beside one takes
+no id. The template manager shows the versions of a template, yours and the read-only one, on
+one card. A read-only version is installed beside yours, unasked. A template installed
+from a local clone's server records the address that clone is published at, so it is the same
+template as one installed from there.
 
 Template indexes and their files on `http://127.0.0.1` or `http://localhost` are read in
 every build, the files only when their index is there too; other addresses must be

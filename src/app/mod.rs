@@ -353,6 +353,9 @@ struct TemplateEditing {
     /// The provided template it was opened from: never changed, it is copied into the
     /// user's templates when first saved.
     copy_of: Option<TemplateEntry>,
+    /// The copy is the next version of a template of a repository: that repository's index
+    /// address and its id there, recorded when it is first saved.
+    version_of: Option<(String, String)>,
     /// The project's template it was opened from: the project takes the saved version.
     from: Option<String>,
     /// Its settings when editing began (they are in the edited document).
