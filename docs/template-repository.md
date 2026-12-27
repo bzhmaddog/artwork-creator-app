@@ -149,8 +149,9 @@ be read, `engines`; the format is in the templates repository's design) is share
 the data folder, `Origin::Installed`), which only the app writes to: like a provided
 template, editing it makes a copy in your templates, so an update never meets local
 edits. **Editable copy** puts it into your templates, as before; it is yours from then on:
-named with " - imported" added ("T16 - imported"), without `source.json`, and not counted
-as installed by the manager, which counts only read-only and provided templates.
+named with " - imported" added ("T16 - imported"), without `source.json`. The manager
+counts it as installed when its `imported.json` says which template of a repository it is.
+**Read-only** is grayed out when that version is installed read-only already.
 
 **Recommended: install into one folder, not a folder per repository.**
 Plugins go into a folder named by a hash of the repository's address, because effect ids
@@ -197,8 +198,8 @@ editable copy from a repository, or made as a new version of a read-only one, re
 repository and id in its `imported.json`, so
 its push goes back to that id at once (the repository keeps its template's name); one
 without a source asks for the repository and id, which it records once pushed (see
-"Manage templates" in [specs.md](specs.md)). A push over the same or a later version asks
-first.
+"Manage templates" in [specs.md](specs.md)). A push over the same or a later version,
+or one that can't be read, asks first.
 
 **One editable version per template.** Of your templates, one at most is a version of a given
 template of a repository: the one in the works, pushed to its id. Editing a read-only

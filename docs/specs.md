@@ -377,11 +377,11 @@ does not fit on the page is flagged.
   shapes, or project variables are computed from its variables, asks first, saying how
   many: **Change template** or **Cancel**. With a template that has nothing to do with the
   one in use, or None, these links are removed: layers stay where they are, and the linked
-  fields and variables keep their value. With another version or a copy of the same
+  fields, colors, texts and variables keep their value. With another version or a copy of the same
   template, they stay, and those to what it lacks break (see
   [Renaming and removing](#renaming-and-removing)). It is the same template if its vendor
   and name, or those of the template it was copied from, are the same, or if it has more
-  than half of the holes at the same places. Undo goes back. The template manager doesn't
+  than half of the holes at the same places, or all moved by a larger trim line. Undo goes back. The template manager doesn't
   change the project's template: the Template panel does.
 - Taking the installed version of the project's template (see below) never removes links.
 - The template is centered on the page, as it is drawn: never turned or mirrored.
@@ -480,13 +480,14 @@ does not fit on the page is flagged.
 - A popup then asks how to import it: **Editable copy** (the default) puts it into your
   templates, to change as you like, named with " - imported" added ("T16 - imported"; one
   named so already keeps its name) and without its `source.json`: it is yours, not the
-  template it came from, so it can't replace a read-only one and the template manager
-  doesn't count it as installed. A zip of one of your own templates (the same folder
+  template it came from, so it can't replace a read-only one. A zip of one of your own templates (the same folder
   name, or the same vendor and name) keeps its name instead, so it can replace it. **Read-only** installs it into the
   installed templates folder (`installed-templates` in the app's data folder), marked
   with a padlock in the template list: like a provided template, it can't be changed, and
   editing it makes a copy in your templates; a template from a repository can be updated
-  from it. Cancel (Esc) imports nothing.
+  from it. It is grayed out, and says so, when that version of the template (of the same
+  repository and id, or of the same vendor and name when either has no repository) is
+  installed read-only already. Cancel (Esc) imports nothing.
 - Once the popup is answered, the template is checked against the installed ones under
   the name it is installed under: its own for a read-only import, "T16 - imported" for an
   editable copy (so an editable copy is compared with an earlier editable copy, not with
@@ -571,7 +572,8 @@ template** does.
     has already is only for a version of that template: **This is a new version of it** must
     be ticked, and it is refused when another of your templates is that one already.
     When the repository has the same version or a later one (its index is read again just
-    before), a question comes first: **Replace** or **Cancel**. The push runs in the background, a spinner
+    before), or has the template but its version can't be read, a question comes first:
+    **Replace** or **Cancel**. The push runs in the background, a spinner
     in place of the button meanwhile; a toast then says where it went, created or
     replaced, with the repository's problems and warnings and the files it left out,
     if any, or an error toast why it failed. Once pushed, a template without a source
@@ -591,12 +593,15 @@ template** does.
   to see templates released since the window opened), as cards (see below), the latest released first:
   thumbnail, name, vendor and model, description (cut short, as on an installed one),
   latest version (with **Verified** when the index marks it
-  so, `"verified": true`), and "Installed" when a template of the same
-  vendor and name, or this one, is installed read-only or provided (not one of yours, such
-  as an editable copy). A card opens the template's page: its thumbnail large, the version to
-  install (the latest by default; a drop-down lists those that work in this version of the
-  app; **Verified** beside it when the one picked is), the installed version, what changed
-  in each version (each verified one marked so), and **Install**.
+  so, `"verified": true`), and "Installed" at the right of its name when any version of it
+  is installed (its page tells which). A card opens the template's page: its thumbnail large, the
+  version to install (the latest by default; a drop-down lists those that work in this
+  version of the app; **Verified** and an **Installed** badge beside it when the one picked
+  is), what changed in each version (each verified or installed one marked so; the installed
+  ones that aren't offered are listed too), and **Install**. The badge has the marks of
+  where that version is installed, told on hover: a person (yours), a padlock (read-only)
+  or the app's icon (provided). The installed versions of a template are those installed or
+  made from it, and the read-only and provided ones of the same vendor and name.
 - Both tabs show their cards as many to a row as fit (four in a window 860 points wide,
   two at least), widened to fill it. The window is resized with the grip in its bottom right corner
   (from two cards wide, never larger than the app's window) and moved by dragging its

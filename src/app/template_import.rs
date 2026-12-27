@@ -21,6 +21,8 @@ pub(super) struct ImportMode {
     imported: Imported,
     /// Read-only, else an editable copy (the default).
     read_only: bool,
+    /// This version is installed read-only already: only an editable copy can be made.
+    installed: bool,
 }
 
 /// A checked import of a template already installed, waiting for the user's choice.
@@ -227,6 +229,23 @@ fn same_template<'a>(
         })
 }
 
+/// The version `imported` is of its template is installed read-only already: from the same
+/// repository, or under the same vendor and name when either has none.
+fn installed_read_only(templates: &[TemplateEntry], imported: &Imported) -> bool {
+    let of = (imported.source.as_ref()).map(|s| (s.repository.clone(), s.id.clone()));
+    let key = |vendor: Option<&str>, name: &str| {
+        [vendor.unwrap_or_default(), name].map(|s| s.trim().to_lowercase())
+    };
+    let name = key(imported.vendor.as_deref(), &imported.name);
+    (templates.iter())
+        .filter(|t| t.origin == template::Origin::Installed)
+        .filter(|t| t.version.is_some() && t.version == imported.version)
+        .any(|t| match (template::archive::repository_id(t), &of) {
+            (Some(theirs), Some(of)) => theirs == *of,
+            _ => key(t.vendor.as_deref(), &t.name) == name,
+        })
+}
+
 /// `installed` is the user's own version of the template `imported` is, from the same
 /// repository, and `imported` is installed read-only: they go side by side, under the same
 /// name, as the versions of one template.
@@ -283,11 +302,14 @@ fn target_origin(imported: &Imported) -> template::Origin {
 }
 
 /// The popup asking how a template is imported: read-only or as an editable copy, each
-/// with what it means; Cancel and Import at the right. Returns (import, cancel).
+/// with what it means; Cancel and Import at the right. `installed`: this version is
+/// installed read-only already, so that choice is grayed out and says so. Returns
+/// (import, cancel).
 pub(super) fn import_mode_body(
     ui: &mut egui::Ui,
     name: &str,
     version: &str,
+    installed: bool,
     read_only: &mut bool,
 ) -> (bool, bool) {
     ui.set_width(420.0);
@@ -297,19 +319,26 @@ pub(super) fn import_mode_body(
         version = version
     ));
     ui.add_space(6.0);
-    for (value, label, hint) in [
+    let read_only_hint = if installed {
+        tr!("IMPORT_TEMPLATE_READ_ONLY_INSTALLED", version = version)
+    } else {
+        tr!("IMPORT_TEMPLATE_READ_ONLY_HINT").to_owned()
+    };
+    for (value, enabled, label, hint) in [
         (
             true,
+            !installed,
             tr!("IMPORT_TEMPLATE_READ_ONLY"),
-            tr!("IMPORT_TEMPLATE_READ_ONLY_HINT"),
+            read_only_hint.as_str(),
         ),
         (
             false,
+            true,
             tr!("IMPORT_TEMPLATE_EDITABLE"),
             tr!("IMPORT_TEMPLATE_EDITABLE_HINT"),
         ),
     ] {
-        ui.radio_value(read_only, value, label);
+        ui.add_enabled_ui(enabled, |ui| ui.radio_value(read_only, value, label));
         ui.indent(label, |ui| ui.weak(hint));
         ui.add_space(4.0);
     }
@@ -542,6 +571,7 @@ impl ArtworkApp {
 
     fn ask_import_mode(&mut self, imported: Imported) {
         self.import_mode = Some(ImportMode {
+            installed: installed_read_only(&self.templates, &imported),
             imported,
             read_only: false,
         });
@@ -593,13 +623,14 @@ impl ArtworkApp {
         let name = mode.imported.full_name();
         let version = shown_version(mode.imported.version.as_ref());
         let response = dialog(ctx, "template_import_mode").show(ctx, |ui| {
-            import_mode_body(ui, &name, &version, &mut mode.read_only)
+            import_mode_body(ui, &name, &version, mode.installed, &mut mode.read_only)
         });
         let (import, cancel) = response.inner;
         if import {
             let ImportMode {
                 mut imported,
                 read_only,
+                ..
             } = self.import_mode.take().unwrap();
             imported.read_only = read_only;
             let renamed = match read_only {
@@ -865,6 +896,57 @@ mod tests {
     }
 
     #[test]
+    fn a_version_installed_read_only_is_only_imported_as_a_copy() {
+        let (templates, mut imported) = setup("import-installed");
+        let dir =
+            std::env::temp_dir().join(format!("artwork-import-installed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = |repository: &str| template::repository::Source {
+            repository: repository.into(),
+            id: "cosmox-t16".into(),
+            version: "1.2".into(),
+            fingerprint: String::new(),
+            verified: false,
+        };
+        let mut t = templates.iter().find(|t| t.name == "T16").unwrap().clone();
+        t.origin = template::Origin::Installed;
+        t.version = Some("1.2".into());
+        t.folder = dir.clone();
+        source("https://example.com/t.json").write(&dir).unwrap();
+        imported.version = Some("1.2".into());
+        imported.source = Some(source("https://example.com/t.json"));
+        let is = |t: &TemplateEntry, i: &Imported| installed_read_only(std::slice::from_ref(t), i);
+        assert!(is(&t, &imported));
+        // Another repository's, and a zip of it.
+        imported.source = Some(source("https://other.example/t.json"));
+        assert!(!is(&t, &imported));
+        imported.source = None;
+        assert!(is(&t, &imported));
+        // Another version, or the user's own.
+        imported.version = Some("1.3".into());
+        assert!(!is(&t, &imported));
+        imported.version = Some("1.2".into());
+        t.origin = template::Origin::User;
+        assert!(!is(&t, &imported));
+        std::fs::remove_dir_all(&dir).ok();
+        // The popup says so in place of what read-only means, and a click changes nothing.
+        let ctx = egui::Context::default();
+        let read_only = std::cell::Cell::new(false);
+        let popup = |ctx: &egui::Context| {
+            egui::Area::new(egui::Id::unique("popup")).show(ctx, |ui| {
+                let mut value = read_only.get();
+                import_mode_body(ui, "Cosmox - T16", "1.2", true, &mut value);
+                read_only.set(value);
+            });
+        };
+        let texts = testing::settle(&ctx, popup);
+        let said = tr!("IMPORT_TEMPLATE_READ_ONLY_INSTALLED", version = "1.2");
+        assert!(texts.iter().any(|(t, _)| *t == said), "{texts:?}");
+        testing::click(&ctx, tr!("IMPORT_TEMPLATE_READ_ONLY"), popup);
+        assert!(!read_only.get());
+    }
+
+    #[test]
     fn a_read_only_version_goes_beside_the_user_s_own_unasked() {
         let (templates, mut imported) = setup("import-version");
         let dir =
@@ -1092,7 +1174,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let popup = import_exists_body(ui, "Cosmox - T16", "1.0", "1.1", can_replace);
                 let mut read_only = true;
-                let mode = import_mode_body(ui, "Cosmox - T16", "1.1", &mut read_only);
+                let mode = import_mode_body(ui, "Cosmox - T16", "1.1", false, &mut read_only);
                 assert_eq!(mode, (false, false));
                 let bar = import_compare_bar_body(ui, "Cosmox - T16", can_replace);
                 assert_eq!(popup, ImportChoice::default());

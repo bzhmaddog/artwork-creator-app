@@ -70,6 +70,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - A card that is the one in use (the template manager's card of the project's template)
   has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
   thinner so it stays the size of the others, and says so on hover.
+- A badge in a line of text (the template manager's **Installed**) is a small button that
+  does nothing: small text after the marks that say more, filled as a button, no border,
+  its marks told on hover (`template_manager::installed_badge`).
 - Sizes: 24 pt for the layer toolbar (`TOOL`), 20 pt in panel title bars, 18 pt in the
   layer list rows, `interact_size.y` (a field's height) next to fields and menus.
 - Every icon button has a tooltip (`on_hover_text`) saying what it does; a command with

@@ -1010,6 +1010,16 @@ fn apply_corners(layer: &mut Layer, vars: &[Variable]) -> bool {
     }
 }
 
+/// The variables the colors of `layer` are linked to: its own, its effects' and its
+/// gradients' stops'.
+fn color_links(layer: &Layer) -> impl Iterator<Item = &String> {
+    let effects = layer.param_sets().flat_map(|fx| fx.links.values());
+    let stops = (layer.gradients().into_iter())
+        .flat_map(|g| &g.stops)
+        .filter_map(|s| s.link.as_ref());
+    layer.color_links.values().chain(effects).chain(stops)
+}
+
 /// The variables `layer` is linked to that `vars` no longer has (or that are no longer of
 /// the right kind), once each, in order: from its fields' formulas, its colors, its
 /// effects' colors and its text.
@@ -1031,14 +1041,7 @@ pub fn broken_links(layer: &Layer, vars: &[Variable]) -> Vec<String> {
         vars.iter()
             .any(|v| v.name == name && v.value.kind() == kind)
     };
-    let colors = layer.color_links.values();
-    let effects = layer.param_sets().flat_map(|fx| fx.links.values());
-    let gradients = layer.gradients();
-    let stops = gradients
-        .iter()
-        .flat_map(|g| &g.stops)
-        .filter_map(|s| s.link.as_ref());
-    for name in colors.chain(effects).chain(stops) {
+    for name in color_links(layer) {
         if !is(name, Kind::Color) {
             add(name);
         }
@@ -1248,15 +1251,18 @@ fn is_computed_from(var: &Variable, template: &[Variable]) -> bool {
     (var.formula.as_deref()).is_some_and(|f| template.iter().any(|t| uses(f, &t.name)))
 }
 
-/// How many layers have a field linked to the template, whose shapes have the ids
-/// `shapes`, and how many project variables are computed from its variables: those
+/// How many layers have a field, color or text linked to the template, whose shapes have the
+/// ids `shapes`, and how many project variables are computed from its variables: those
 /// `unlink_template` changes. Unlike `template_dependents`, a link to a shape left out of
 /// the project (a hole turned off) counts.
 pub fn template_links(doc: &mut Document, shapes: &[String]) -> (usize, usize) {
     let names = template_names(doc, shapes);
     let mut layers = 0;
     doc.for_each_layer_mut(|l| {
-        layers += usize::from(l.bindings.values().any(|f| uses_any(f, &names)));
+        let text = l.text.as_ref().and_then(|t| t.link.as_ref());
+        let linked = l.bindings.values().any(|f| uses_any(f, &names))
+            || color_links(l).chain(text).any(|name| names.contains(name));
+        layers += usize::from(linked);
     });
     let variables = (doc.variables.iter())
         .filter(|v| is_computed_from(v, &doc.template_variables))
@@ -1265,10 +1271,13 @@ pub fn template_links(doc: &mut Document, shapes: &[String]) -> (usize, usize) {
 }
 
 /// Removes what links the project to its template (see `template_links`), for one that has
-/// nothing to do with it to take its place: the fields and variables keep their value.
+/// nothing to do with it to take its place: the fields, colors, texts and variables keep
+/// their value.
 pub fn unlink_template(doc: &mut Document, shapes: &[String]) {
     let names = template_names(doc, shapes);
     doc.for_each_layer_mut(|l| l.bindings.retain(|_, f| !uses_any(f, &names)));
+    crate::document::colors::unlink(doc, &names);
+    crate::document::text_links::unlink(doc, &names);
     for v in &mut doc.variables {
         if is_computed_from(v, &doc.template_variables) {
             v.formula = None;
@@ -1394,6 +1403,63 @@ mod tests {
         doc.template_points.clear();
         doc.template_variables.clear();
         assert_eq!(template_dependents(&doc), (0, 0));
+    }
+
+    #[test]
+    fn color_and_text_links_to_the_template_are_counted_and_removed() {
+        use crate::document::colors::ColorField;
+        use crate::document::gradient::Gradient;
+        let ink = || Some("ink".to_owned());
+        let layer = |id| Layer::new(id, format!("{id}"), "".into());
+        let mut color = layer(1);
+        color.color_links.insert(ColorField::Fill, "ink".into());
+        // The project's own variables, one of a name the template has too.
+        color.color_links.insert(ColorField::Stroke, "own".into());
+        color.color_links.insert(ColorField::Text, "both".into());
+        let mut effect = layer(2);
+        let shadow = crate::render::effects::registry().get("builtin.drop_shadow");
+        let mut shadow = crate::render::effects::EffectInstance::new(shadow.unwrap());
+        shadow.links.insert("color".into(), "ink".into());
+        effect.effects.push(shadow);
+        let text = |id, link: Option<String>, gradient| {
+            let mut l = layer(id);
+            l.text = Some(Box::new(crate::document::text::Text {
+                link,
+                gradient,
+                ..Default::default()
+            }));
+            l
+        };
+        let mut gradient = Gradient::from_color([0, 0, 0, 255]);
+        gradient.stops[0].link = ink();
+        let layers = [
+            color,
+            effect,
+            text(3, None, Some(gradient)),
+            text(4, Some("title".into()), None),
+            text(5, Some("own".into()), None),
+        ];
+        let named = |name| var(name, Value::Color([1, 2, 3, 255]));
+        let mut doc = Document {
+            layers: layers.map(|l| Node::Layer(Box::new(l))).into(),
+            variables: vec![named("own"), named("both")],
+            template_variables: vec![
+                named("ink"),
+                named("both"),
+                var("title", Value::Text("T".into())),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(template_links(&mut doc, &[]), (4, 0));
+        unlink_template(&mut doc, &[]);
+        assert_eq!(template_links(&mut doc, &[]), (0, 0));
+        let l = |id| doc.layer(id).unwrap();
+        let kept: Vec<&String> = l(1).color_links.values().collect();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(l(2).effects[0].links.is_empty());
+        assert!(l(3).gradients()[0].stops[0].link.is_none());
+        assert!(l(4).text.as_ref().unwrap().link.is_none());
+        assert_eq!(l(5).text.as_ref().unwrap().link.as_deref(), Some("own"));
     }
 
     #[test]

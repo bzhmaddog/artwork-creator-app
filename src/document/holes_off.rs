@@ -121,6 +121,9 @@ fn shift(old: &Template, new: &Template) -> [f32; 2] {
 /// Whether `new` is drawn as `old` is: more than half of the holes of `old` are in it, of
 /// the same size at the same place, or all moved by a larger trim line. So a copy of a
 /// template is told from another one, whatever its name and its shapes' ids.
+///
+/// A move is believed when two holes agree on it, or when the trim line made it: a hole
+/// alone always fits the one of its id once moved onto it.
 pub fn same_holes(old: &Template, new: &Template) -> bool {
     let places = |t: &Template| -> Vec<Place> {
         (t.elements.iter())
@@ -128,14 +131,27 @@ pub fn same_holes(old: &Template, new: &Template) -> bool {
             .flat_map(|e| (0..e.polylines.len()).map(|i| e.place(i)))
             .collect()
     };
+    let trim = |t: &Template| {
+        (t.elements.iter())
+            .find(|e| e.kind == ElementKind::Outline)
+            .map(|e| e.place(0))
+    };
+    let trim_moved = |by: [f32; 2]| {
+        (trim(old).zip(trim(new)))
+            .is_some_and(|(a, b)| (0..2).all(|k| (b[k] - a[k] - by[k]).abs() <= SAME_MM))
+    };
     let (before, now) = (places(old), places(new));
-    [[0.0; 2], shift(old, new)].iter().any(|[dx, dy]| {
-        let found = (before.iter())
-            .map(|&[x, y, w, h]| [x + dx, y + dy, w, h])
-            .filter(|&p| now.iter().any(|&n| fit(p, n, false).is_some()))
-            .count();
-        found * 2 > before.len()
-    })
+    let moved = shift(old, new);
+    let alone = if trim_moved(moved) { 1 } else { 2 };
+    [([0.0; 2], 1), (moved, alone)]
+        .iter()
+        .any(|([dx, dy], least)| {
+            let found = (before.iter())
+                .map(|&[x, y, w, h]| [x + dx, y + dy, w, h])
+                .filter(|&p| now.iter().any(|&n| fit(p, n, false).is_some()))
+                .count();
+            found >= *least && found * 2 > before.len()
+        })
 }
 
 impl HolesOff {
@@ -364,6 +380,19 @@ mod tests {
             ("b-3", [150.0, 40.0]),
         ];
         assert!(!same_holes(&old, &template("buttons", &other)));
+    }
+
+    #[test]
+    fn a_hole_alone_is_not_taken_for_another_template_s() {
+        let old = template("holes", &[("holes-1", [20.0, 20.0])]);
+        // Another template with the same ids: its hole is elsewhere, its trim line is not.
+        let mut new = template("holes", &[("holes-1", [50.0, 28.0])]);
+        assert!(!same_holes(&old, &new));
+        // The trim line moved as the hole did: a larger one of the same template.
+        for p in &mut new.elements[0].polylines[0].points {
+            *p = [p[0] + 30.0, p[1] + 8.0];
+        }
+        assert!(same_holes(&old, &new));
     }
 
     #[test]
