@@ -228,6 +228,11 @@ pub struct TemplateConfig {
     /// `variables::saved_shape_bindings`). Before `extra`, which would keep them too.
     #[serde(flatten, with = "crate::document::variables::saved_shape_bindings")]
     pub bindings: std::collections::BTreeMap<String, crate::document::variables::Bindings>,
+    /// The names given to the shapes in the template editor, by their `id` in
+    /// `template.svg`; not those the editor makes up (see `edit::made_up_name`), nor the
+    /// trim line's, its element's.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shape_names: std::collections::BTreeMap<String, String>,
     /// Where the top-left corner of `template.svg` was on the editor's page when
     /// `bindings` were written, in mm: their X and Y formulas are page positions, moved
     /// along when the template opens elsewhere on its page.
@@ -990,6 +995,10 @@ pub struct Polyline {
     pub closed: bool,
 }
 
+/// Where a shape is on its template, in mm: the middle of its box (x, y), then its width
+/// and height.
+pub type Place = [f32; 4];
+
 /// One loaded element of a template.
 #[derive(Clone, Debug)]
 pub struct TemplateElement {
@@ -1001,6 +1010,12 @@ pub struct TemplateElement {
     pub color: Option<[u8; 3]>,
     /// Its shapes in template mm.
     pub polylines: Vec<Polyline>,
+    /// The id of each of its shapes in the template's SVG, if any, in the order of
+    /// `polylines`.
+    pub ids: Vec<Option<String>>,
+    /// The name given to each of its shapes, if any, in the order of `polylines` (see
+    /// [TemplateConfig::shape_names]).
+    pub names: Vec<Option<String>>,
     /// The center of each of its closed shapes (of its box: a circle's center), in
     /// template mm: images snap to them.
     pub centers: Vec<P2>,
@@ -1020,6 +1035,53 @@ impl TemplateElement {
     /// they are turned on.
     pub fn on_by_default(&self) -> bool {
         !(self.optional && self.off_by_default)
+    }
+
+    /// What a project that leaves out all its holes names it by (see
+    /// `Document::holes_off`).
+    pub fn group_key(&self) -> String {
+        format!("group:{}", self.id.as_deref().unwrap_or(&self.name))
+    }
+
+    /// What a project that leaves out its hole `i` (in the order of `polylines`) names it
+    /// by: its id, else its place and size (see `HolesOff::follow` for how it is found again
+    /// in another version of the template).
+    pub fn hole_key(&self, i: usize) -> String {
+        if let Some(Some(id)) = self.ids.get(i) {
+            return Self::id_key(id);
+        }
+        // In tenths of a mm, whole: no -0.0 beside 0.0.
+        let [x, y, w, h] = self.place(i).map(|v| (v * 10.0).round() as i64);
+        format!("at:{x},{y},{w},{h}")
+    }
+
+    /// The name of its hole `i`: the one it was given, else its number.
+    pub fn hole_name(&self, i: usize) -> String {
+        match self.names.get(i) {
+            Some(Some(name)) => name.clone(),
+            _ => tr!("HOLE_NUMBER", n = i + 1),
+        }
+    }
+
+    /// Where its hole `i` is.
+    pub fn place(&self, i: usize) -> Place {
+        let points = self.polylines.get(i).map_or(&[][..], |p| &p.points);
+        let Some(&first) = points.first() else {
+            return [0.0; 4];
+        };
+        let (min, max) = (points.iter()).fold((first, first), |(mn, mx), p| {
+            (
+                [mn[0].min(p[0]), mn[1].min(p[1])],
+                [mx[0].max(p[0]), mx[1].max(p[1])],
+            )
+        });
+        let middle = [0, 1].map(|k| (min[k] + max[k]) / 2.0);
+        [middle[0], middle[1], max[0] - min[0], max[1] - min[1]]
+    }
+
+    /// The key of the hole whose shape has this id (see [Self::hole_key]).
+    pub fn id_key(id: &str) -> String {
+        format!("hole:{id}")
     }
 }
 
@@ -1441,9 +1503,11 @@ pub fn load(entry: &TemplateEntry) -> Result<Template, String> {
         })?),
         None => None,
     };
-    // (source, paths, centers, named centers) in drawing mm.
+    // (source, paths, their ids, centers, named centers) in drawing mm.
     let mut elements = Vec::new();
     for src in &entry.sources {
+        // The paths of the shapes that have an id, with it.
+        let mut named: Vec<(String, Vec<RawPath>)> = Vec::new();
         let (raw, points) = if src.is_svg() {
             let items = crate::template::svg::read_with_ids(&src.path, src.group.as_deref())?;
             let points: Vec<(String, [f64; 2])> = items
@@ -1453,21 +1517,31 @@ pub fn load(entry: &TemplateEntry) -> Result<Template, String> {
                     Some((id.clone()?, c))
                 })
                 .collect();
+            named.extend(items.iter().filter_map(|(id, item)| {
+                Some((id.clone()?, item_paths(std::slice::from_ref(item))))
+            }));
             let items: Vec<_> = items.into_iter().map(|(_, i)| i).collect();
             (item_paths(&items), points)
         } else {
             (read_dxf(&src.path, units)?, Vec::new())
         };
         let paths = drop_duplicates(join_paths(raw));
+        // Closed paths come through as they were.
+        let ids: Vec<Option<String>> = (paths.iter())
+            .map(|p| {
+                let shape = named.iter().find(|(_, own)| own.contains(p))?;
+                Some(shape.0.clone())
+            })
+            .collect();
         let centers = centers(&paths);
-        elements.push((src, paths, centers, points));
+        elements.push((src, paths, ids, centers, points));
     }
 
     // One frame for all elements: the bounding box of their lines.
     let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in elements
         .iter()
-        .flat_map(|(_, paths, _, _)| paths)
+        .flat_map(|(_, paths, ..)| paths)
         .flat_map(|(pts, _)| pts)
     {
         min = [min[0].min(p[0]), min[1].min(p[1])];
@@ -1485,7 +1559,7 @@ pub fn load(entry: &TemplateEntry) -> Result<Template, String> {
     let to_frame = |p: &[f64; 2]| [(p[0] - min[0]) as f32, (max[1] - p[1]) as f32];
     let elements = elements
         .into_iter()
-        .map(|(src, paths, centers, points)| TemplateElement {
+        .map(|(src, paths, ids, centers, points)| TemplateElement {
             kind: src.kind,
             name: src.name.clone(),
             color: src.color,
@@ -1499,6 +1573,10 @@ pub fn load(entry: &TemplateEntry) -> Result<Template, String> {
                     closed,
                 })
                 .collect(),
+            names: (ids.iter())
+                .map(|id| entry.config.shape_names.get(id.as_ref()?).cloned())
+                .collect(),
+            ids,
             centers: centers.iter().map(to_frame).collect(),
             points: points
                 .iter()

@@ -118,7 +118,7 @@ pub fn random_name(doc: &Document) -> String {
 }
 
 /// The original's name, for a name made by `name_copy`.
-pub(super) fn copy_base(name: &str) -> &str {
+pub fn copy_base(name: &str) -> &str {
     // The texts around the name in each pattern, found by filling it with a marker.
     const MARK: &str = "\u{1}";
     let plain = tr!("DUPLICATE_LAYER_NAME", name = MARK);

@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod colors;
 pub mod gradient;
 pub mod history;
+pub mod holes_off;
 pub mod paint;
 pub mod pattern;
 pub mod shape;
@@ -1370,6 +1371,10 @@ pub struct Document {
     /// in its SVG; one not listed is as the template sets it (see `element_on`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub template_options: BTreeMap<String, bool>,
+    /// The template's holes turned off in the Template panel, one by one or by group (see
+    /// `hole_on`). The template itself doesn't change.
+    #[serde(default, skip_serializing_if = "holes_off::HolesOff::is_empty")]
+    pub holes_off: holes_off::HolesOff,
     /// Next id for a new layer or group.
     pub next_id: u64,
 }
@@ -1394,6 +1399,7 @@ impl Default for Document {
             template_points: Vec::new(),
             guides: Vec::new(),
             template_options: BTreeMap::new(),
+            holes_off: Default::default(),
             next_id: 1,
         }
     }
@@ -1409,6 +1415,31 @@ impl Document {
             }
             _ => true,
         }
+    }
+
+    /// Whether the holes of the template's element `e` are in the project, but those
+    /// turned off one by one (see `hole_on`). The trim line always is.
+    pub fn holes_on(&self, e: &crate::template::TemplateElement) -> bool {
+        self.element_on(e) && !self.left_out(e, || e.group_key())
+    }
+
+    /// Whether the shape `i` of the template's element `e` (in the order of its
+    /// `polylines`) is in the project.
+    pub fn hole_on(&self, e: &crate::template::TemplateElement, i: usize) -> bool {
+        self.holes_on(e) && !self.left_out(e, || e.hole_key(i))
+    }
+
+    /// Whether the shape of the template's element `e` that has this id is in the project.
+    pub fn point_on(&self, e: &crate::template::TemplateElement, id: &str) -> bool {
+        self.holes_on(e) && !self.left_out(e, || crate::template::TemplateElement::id_key(id))
+    }
+
+    /// `key`, of a hole of `e` or of all of them, is turned off. Asked for every shape in
+    /// every frame: the key is made only when there are some.
+    fn left_out(&self, e: &crate::template::TemplateElement, key: impl FnOnce() -> String) -> bool {
+        !self.holes_off.is_empty()
+            && e.kind == crate::template::ElementKind::Holes
+            && self.holes_off.contains(&key())
     }
 
     /// Every variable formulas can use: the project's, then its template's (those a

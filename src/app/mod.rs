@@ -991,8 +991,7 @@ impl eframe::App for ArtworkApp {
                 let m = self.doc.template_affine(t.size_mm);
                 t.elements
                     .iter()
-                    .filter(|e| self.doc.element_on(e))
-                    .flat_map(|e| &e.points)
+                    .flat_map(|e| e.points.iter().filter(|(id, _)| self.doc.point_on(e, id)))
                     .map(|(id, p)| (id.clone(), m.apply(*p)))
                     .collect()
             }

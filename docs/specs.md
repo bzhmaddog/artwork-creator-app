@@ -309,6 +309,12 @@ title closes the window.
 - It keeps the Export window's choices too (formats and lines printed); changing them
   counts as an unsaved change, but not as an undo step. The Print panel's settings are the
   app's, the same for every project.
+- It says which version of the app saved it (`app_version` in its `project.json`), and the
+  number of its format (`format`), raised only by changes an older app would lose or
+  misread. Opening a project of a newer format shows a message naming the version that
+  saved it: what this app doesn't know in it is left out, and saving would lose it. If it
+  can't be read at all, the error asks to update the app. Projects without a `format` were
+  saved by 0.36.1 or older.
 - **File > Open Recent** lists the last 10 projects; a missing one says so.
 - With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
   whether to save them (Save, Don't save or Cancel). A value still being typed counts, in
@@ -337,6 +343,13 @@ title closes the window.
   can be recovered, they are offered one after the other.
 - The copy is deleted once the project is saved, its changes let go, or the app closed
   normally. Several windows of the app each keep their own.
+- An internal error of the app (a Rust panic), or an error of the window or the graphics
+  that closes it, leaves a **crash report** in the `crashes`
+  folder of the app's data folder (`~/.local/share/artwork-creator` on Linux,
+  `%APPDATA%\artwork-creator\data` on Windows): a text file with the error, the
+  app's version and the plugins loaded, and for an internal error where it happened and a
+  backtrace. The 20 newest are kept, and none is sent. A crash in a plugin's native code or
+  in the graphics driver leaves none.
 
 ## Page
 
@@ -383,6 +396,29 @@ does not fit on the page is flagged.
 - The center of each closed shape of the template is a point layers snap to (see
   [Snapping](#snapping-rulers-and-guides)), drawn as a small cross in the element's color.
   Centers are not printed.
+
+### Turning holes off
+
+- Any hole can be left out of a project, whether its template makes it optional or not, for
+  a controller that doesn't use them all. In the Template panel, the switch at the right of
+  a holes element's row turns all its holes off or on; the arrow before its name unfolds its
+  holes, by the name they were given in the template editor (else "Hole 7"), each with a
+  switch of its own. The row says how many are on ("7 of 8").
+  Pointing at a hole's row draws it dotted on the canvas, even when it is off.
+- A hole that is off is neither drawn, left blank in the export (the artwork is printed over
+  it) nor printed with the template lines, and neither snapped to nor offered as a point to
+  link positions to (a position already linked to it stays where it is, its link shown
+  broken, and follows it again once it is on). The eye at the left of the row only shows or
+  hides the element's lines on the canvas.
+- Turning a group off then on leaves its holes as they were set one by one. The trim line
+  can't be turned off.
+- This is saved with the project and undone by Undo; the template doesn't change.
+- When the project takes another version of its template, or another template (a copy of it),
+  a hole that is off stays off if there is one of the same size at the same place (to half a
+  millimeter), whatever its name, or one of the same name (its shape's id in the template's
+  SVG) that still covers the middle of where it was; a group, if more than half of its holes
+  are found so in one group. Holes all moved by a larger trim line are followed. Those not
+  found are no longer off: a toast names them. Without a template, none is off.
 
 ### Where templates are found
 
@@ -1215,7 +1251,11 @@ CAD program).
 
 Saving writes `template.svg` (in mm, a layer per element: circles as circles, arcs as
 arcs, curves as Beziers) and `template.json`; an older template's DXF files are replaced by
-it. Every shape drawn in one piece gets an `id` in the SVG, kept from save to save.
+it. Every shape drawn in one piece gets an `id` in the SVG, kept from save to save. The
+names given to the holes are kept, but for those of a path of several outlines, which has no
+`id`; the names the editor makes up ("Circle 28.0 mm", "Rectangle") are made again. A holes
+group's `id` is made from its name the first time it is saved, then kept too: an `id` never
+changes with a name.
 
 ## Template file format
 
@@ -1313,13 +1353,15 @@ the `id` the editor gives that shape in `template.svg` (by field: `width`, `heig
 skipped). The corners of a polygon or path linked one by one are in `corner_bindings`, by
 shape too, then by point number, as the editor numbers its points (`{ "outline-1": { "3":
 "r" } }`): kept apart so that versions without them, which fail on a name they don't know
-in `bindings`, skip them and read the corners as they were rounded when saved. Projects save
+in `bindings`, skip them and read the corners as they were rounded when saved. `shape_names`
+has the names given to the holes, by shape too (`{ "action-buttons-1": "Punch" }`), which
+projects show in the Template panel. Projects save
 a layer's links the same way, its own `bindings` and `corner_bindings`. `bindings_origin` is where the
 SVG's top-left corner was on the editor's page, X and Y formulas being page positions
 (they are moved along when the template opens elsewhere on its page). `guides` are the
 editor's guides, each `at` mm from the SVG's top-left corner, so they stay on the
 template whatever its page; changing them doesn't count as a change of the template for
-the projects that use it. Projects only use the shapes as drawn:
+the projects that use it. Projects only use the shapes as drawn, and their names:
 
 ```json
 {

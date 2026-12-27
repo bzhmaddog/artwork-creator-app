@@ -243,6 +243,145 @@ fn a_reference_larger_than_the_gpu_takes_is_shown_smaller_and_smoothed() {
     assert_eq!(options, add::IMAGE_TEXTURE);
 }
 
+/// An app with the T16 as its project's template, and its first holes element.
+fn app_with_t16() -> (ArtworkApp, crate::template::TemplateElement) {
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&crate::template::tests::fixtures_dir());
+    app.change_template(Some("cosmox - T16".into()));
+    let t = app.template.as_ref().expect("loaded");
+    let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+    let e = t.elements.iter().find(holes).unwrap().clone();
+    (app, e)
+}
+
+#[test]
+fn the_template_panel_turns_holes_off() {
+    let (mut app, e) = app_with_t16();
+    let ctx = egui::Context::default();
+    let n = e.polylines.len();
+    let panel = |app: &mut ArtworkApp, ctx: &egui::Context| {
+        egui::Area::new(egui::Id::unique("panel"))
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(300.0);
+                app.template_panel(ui);
+            });
+    };
+    // The switch at the right end of the row `text` is on, clicked.
+    let click = |app: &mut ArtworkApp, text: &str, from_right: bool| {
+        let texts = testing::settle(&ctx, |ctx| panel(app, ctx));
+        let row = (texts.iter().find(|(t, _)| t == text))
+            .unwrap_or_else(|| panic!("no {text:?} in {texts:?}"))
+            .1;
+        let x = if from_right { 285.0 } else { row.left() - 12.0 };
+        let pos = egui::pos2(x, row.center().y);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            testing::frame(&ctx, vec![egui::Event::PointerMoved(pos), button], |ctx| {
+                panel(app, ctx)
+            });
+        }
+        // The fold opens over a few frames.
+        for _ in 0..30 {
+            testing::frame(&ctx, Vec::new(), |ctx| panel(app, ctx));
+        }
+    };
+    let hole = tr!("HOLE_NUMBER", n = 1);
+    let name = translate(&e.name).to_string();
+    // Folded at first; the arrow left of the name unfolds it.
+    let texts = testing::settle(&ctx, |ctx| panel(&mut app, ctx));
+    assert!(texts.iter().all(|(t, _)| *t != hole), "{texts:?}");
+    click(&mut app, &name, false);
+    // Hole 1 off: pointed at, it is drawn on the canvas all the same.
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.contains(&e.hole_key(0)));
+    assert!(app.canvas.pointed.is_some());
+    let count = tr!("HOLES_ON_COUNT", on = n - 1, n = n);
+    let texts = testing::settle(&ctx, |ctx| panel(&mut app, ctx));
+    assert!(texts.iter().any(|(t, _)| *t == count), "{texts:?}");
+    // The group off: its holes' switches do nothing, and keep what they were.
+    click(&mut app, &name, true);
+    assert!(app.doc.holes_off.contains(&e.group_key()));
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.contains(&e.hole_key(0)));
+    click(&mut app, &name, true);
+    click(&mut app, &hole, true);
+    assert!(app.doc.holes_off.is_empty());
+}
+
+#[test]
+fn holes_stay_off_in_a_renamed_copy_of_the_template() {
+    let (mut app, e) = app_with_t16();
+    let dir = std::env::temp_dir().join(format!("artwork-holes-copy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A copy in a folder of its own, its group and one of its holes renamed.
+    let source = app.installed("cosmox - T16").unwrap();
+    let copy = source.duplicate(&dir, "My T16", None, &[]).unwrap();
+    let group = e.id.clone().unwrap();
+    let hole = e.ids[0].clone().expect("an id");
+    for file in ["template.svg", "template.json"] {
+        let text = std::fs::read_to_string(copy.join(file)).unwrap();
+        let text = (text.replace(&format!("\"{hole}\""), "\"renamed-hole\""))
+            .replace(&format!("\"{group}\""), "\"renamed-group\"");
+        std::fs::write(copy.join(file), text).unwrap();
+    }
+    app.templates.extend(template::scan(&dir));
+    app.doc.holes_off.set(&e, Some(0), false);
+    app.doc.holes_off.set(&e, Some(1), false);
+    let id = copy.file_name().unwrap().to_string_lossy().into_owned();
+    app.select_template(Some(id));
+    let on = |app: &ArtworkApp| -> Vec<usize> {
+        let t = app.template.as_ref().expect("loaded");
+        let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+        let e = t.elements.iter().find(holes).unwrap();
+        (0..e.polylines.len())
+            .filter(|&i| !app.doc.hole_on(e, i))
+            .collect()
+    };
+    let t = app.template.as_ref().unwrap();
+    assert!((t.elements.iter()).any(|e| e.id.as_deref() == Some("renamed-group")));
+    assert_eq!(on(&app), [0, 1]);
+    assert!(!app.toasts.is_up("holes_back_on"));
+    // A template without them: said, and nothing is off.
+    app.select_template(Some("test-stick".into()));
+    assert!(app.doc.holes_off.is_empty());
+    assert!(app.toasts.is_up("holes_back_on"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Draws the Template panel with holes turned off, to look at it:
+/// `TEMPLATE_HOLES_PREVIEW=out.png cargo test template_holes_preview -- --ignored`.
+#[test]
+#[ignore]
+fn template_holes_preview() {
+    let Ok(path) = std::env::var("TEMPLATE_HOLES_PREVIEW") else {
+        return;
+    };
+    let (mut app, e) = app_with_t16();
+    app.doc.holes_off.set(&e, Some(1), false);
+    app.canvas.element_show[0] = false;
+    let t = app.template.as_mut().unwrap();
+    for e in &mut t.elements {
+        if let Some(name) = e.names.get_mut(2) {
+            *name = Some("Heavy punch, the one at the right of the panel".into());
+        }
+    }
+    let app = std::cell::RefCell::new(app);
+    crate::ui::preview::render(&path, egui::vec2(300.0, 420.0), |ui| {
+        let fold = ui.make_persistent_id(("template-holes", e.group_key()));
+        let mut fold =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), fold, true);
+        fold.set_open(true);
+        fold.store(ui.ctx());
+        app.borrow_mut().template_panel(ui);
+    });
+}
+
 /// Draws the template selector with its list open, to look at it:
 /// `TEMPLATE_SELECTOR_PREVIEW=out.png cargo test template_selector_preview -- --ignored`.
 #[test]

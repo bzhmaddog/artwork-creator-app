@@ -615,24 +615,30 @@ pub fn trim_box<'a>(elements: impl Iterator<Item = &'a PlacedElement>) -> Option
 /// Template elements mapped onto the page, in mm.
 pub fn placed_elements(doc: &Document, template: &Template) -> Vec<PlacedElement> {
     let m = doc.template_affine(template.size_mm);
-    // An element left out of the project keeps its place, without shapes: the elements'
+    // An element left out of the project keeps its place, without shapes (or with those
+    // not turned off): the elements'
     // shown lines and colors go by place.
     template
         .elements
         .iter()
-        .map(|e| PlacedElement {
-            kind: e.kind,
-            polylines: (e.polylines.iter())
-                .filter(|_| doc.element_on(e))
-                .map(|p| Polyline {
-                    points: p.points.iter().map(|&q| m.apply(q)).collect(),
-                    closed: p.closed,
-                })
-                .collect(),
-            centers: (e.centers.iter())
-                .filter(|_| doc.element_on(e))
-                .map(|&q| m.apply(q))
-                .collect(),
+        .map(|e| {
+            let on: Vec<bool> = (0..e.polylines.len()).map(|i| doc.hole_on(e, i)).collect();
+            // The centers are those of the closed shapes, in their order.
+            let closed = e.polylines.iter().zip(&on).filter(|(p, _)| p.closed);
+            PlacedElement {
+                kind: e.kind,
+                polylines: (e.polylines.iter().zip(&on))
+                    .filter(|(_, on)| **on)
+                    .map(|(p, _)| Polyline {
+                        points: p.points.iter().map(|&q| m.apply(q)).collect(),
+                        closed: p.closed,
+                    })
+                    .collect(),
+                centers: (e.centers.iter().zip(closed))
+                    .filter(|(_, (_, on))| **on)
+                    .map(|(&q, _)| m.apply(q))
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -2499,6 +2505,75 @@ pub(crate) mod tests {
             color: [0, 0, 0],
             print,
         }
+    }
+
+    #[test]
+    fn holes_turned_off_leave_the_project_not_the_template() {
+        let dir = std::env::temp_dir().join(format!("artwork-holes-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("template.json"),
+            r#"{ "name": "Pad", "version": "1.0", "description": "A pad",
+                 "elements": [ { "kind": "outline", "id": "outline" },
+                               { "kind": "holes", "id": "buttons" } ] }"#,
+        )
+        .unwrap();
+        // Two holes with the same center, and one without an id.
+        std::fs::write(
+            dir.join("template.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+                 <g id="outline"><rect id="edge" width="100" height="60"/></g>
+                 <g id="buttons"><circle id="b-1" cx="20" cy="30" r="5"/>
+                 <circle id="b-2" cx="20" cy="30" r="8"/><circle cx="80" cy="30" r="5"/></g></svg>"#,
+        )
+        .unwrap();
+        let entry = crate::template::read_entry(&dir).unwrap();
+        let t = crate::template::load(&entry).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let e = &t.elements[1];
+        assert_eq!(
+            e.ids,
+            [Some("b-1".to_owned()), Some("b-2".to_owned()), None]
+        );
+        // How many lines, centers, holes left blank and points to link to there are.
+        let holes = |doc: &Document| {
+            let placed = placed_elements(doc, &t);
+            assert_eq!(placed[0].polylines.len(), 1, "the trim line stays");
+            let blank = cut_rings(&placed[1..], Cuts::default()).1.len();
+            let points = e
+                .points
+                .iter()
+                .filter(|(id, _)| doc.point_on(e, id))
+                .count();
+            [
+                placed[1].polylines.len(),
+                placed[1].centers.len(),
+                blank,
+                points,
+            ]
+        };
+        let mut doc = Document::default();
+        assert_eq!(holes(&doc), [3, 3, 3, 2]);
+        doc.holes_off.set(e, Some(0), false);
+        assert_eq!(holes(&doc), [2, 2, 2, 1]);
+        assert!(!doc.point_on(e, "b-1") && doc.point_on(e, "b-2"));
+        // The one without an id, known by its place; saved and opened again.
+        doc.holes_off.set(e, Some(2), false);
+        let json = serde_json::to_string(&doc).unwrap();
+        let mut doc: Document = serde_json::from_str(&json).unwrap();
+        assert_eq!(holes(&doc), [1, 1, 1, 1]);
+        // The whole group, then back as its holes were.
+        doc.holes_off.set(e, None, false);
+        assert_eq!(holes(&doc), [0, 0, 0, 0]);
+        doc.holes_off.set(e, None, true);
+        assert_eq!(holes(&doc), [1, 1, 1, 1]);
+        // The trim line can't be turned off.
+        doc.holes_off.set(&t.elements[0], None, false);
+        doc.holes_off.set(&t.elements[0], Some(0), false);
+        assert_eq!(holes(&doc), [1, 1, 1, 1]);
+        // A project from before there was this choice has every hole.
+        let json = serde_json::to_string(&Document::default()).unwrap();
+        assert!(!json.contains("holes_off"));
     }
 
     #[test]

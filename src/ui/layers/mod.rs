@@ -11,6 +11,7 @@ use icons::{
     thumbnail,
 };
 pub use icons::{Tool, field_icon, flat_button, icon_entry, tool_button, tool_icon};
+pub use ops::copy_base;
 use ops::name_mut;
 pub use ops::{
     align, can_clip, can_step, delete, drop_allowed, drop_node, duplicate, flip_group,

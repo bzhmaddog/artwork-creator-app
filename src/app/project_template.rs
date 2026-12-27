@@ -1,6 +1,8 @@
 //! Choosing the project's template, comparing it with the installed one and
 //! linking layers to template points.
 
+use egui::collapsing_header::CollapsingState;
+
 use super::*;
 
 /// The key of the toast offering to install a project's template.
@@ -438,6 +440,9 @@ impl ArtworkApp {
     /// Picks an installed template by folder id: the project gets its own copy of it, then
     /// uses it.
     pub(super) fn select_template(&mut self, id: Option<String>) {
+        if id.is_none() {
+            self.doc.holes_off.clear();
+        }
         self.doc.template = id.clone();
         self.doc.template_copy = None;
         if let Some(id) = &id {
@@ -455,7 +460,7 @@ impl ArtworkApp {
     pub(super) fn load_template(&mut self) {
         // A change of template asked about was for the template replaced here.
         self.ask_template_change = None;
-        self.template = None;
+        let old = self.template.take();
         self.template_entry = None;
         self.doc.template_variables.clear();
         self.comparing = None;
@@ -507,6 +512,8 @@ impl ArtworkApp {
                 // Each element's lines shown, in its color.
                 self.canvas.element_show = vec![true; t.elements.len()];
                 self.canvas.element_color = canvas::element_colors(&t);
+                let lost = self.doc.holes_off.follow(old.as_ref(), &t);
+                self.tell_holes_back_on(&lost);
                 self.template = Some(t);
                 // Its variables, which the project's layers can use.
                 self.doc.template_variables = entry.config.variables.clone();
@@ -514,6 +521,30 @@ impl ArtworkApp {
             }
             Err(e) => self.messages.push(e),
         }
+    }
+
+    /// Says which holes turned off aren't in the project's template any more, or can't be
+    /// told: if they are, they are on again.
+    fn tell_holes_back_on(&mut self, lost: &[crate::document::holes_off::Off]) {
+        if lost.is_empty() {
+            return;
+        }
+        let names: Vec<String> = (lost.iter())
+            .map(|o| {
+                let group = translate(&o.group);
+                let Some(n) = o.number else {
+                    return group.to_owned();
+                };
+                let hole = (o.name.clone()).unwrap_or_else(|| tr!("HOLE_NUMBER", n = n));
+                tr!("HOLE_IN_GROUP", group = group, hole = hole)
+            })
+            .collect();
+        self.toasts.push(Toast::new(
+            "holes_back_on",
+            Intent::Warning,
+            tr!("HOLES_BACK_ON_TITLE"),
+            &tr!("HOLES_BACK_ON_TEXT", holes = names.join(", ")),
+        ));
     }
 
     /// The installed template of folder `id`.
@@ -1050,11 +1081,19 @@ impl ArtworkApp {
             {
                 continue;
             }
-            ui.horizontal(|ui| {
+            let holes = e.kind == ElementKind::Holes && !e.polylines.is_empty();
+            let fold = ui.make_persistent_id(("template-holes", e.group_key()));
+            let mut fold = CollapsingState::load_with_default_open(ui.ctx(), fold, false);
+            // Its holes are set in to where its color is.
+            let mut set_in = ui.spacing().indent;
+            let row = ui.horizontal(|ui| {
+                let left = ui.cursor().left();
                 ui.add_enabled_ui(self.canvas.show_template, |ui| {
-                    ui.checkbox(&mut self.canvas.element_show[k], "")
-                        .on_hover_text(tr!("SHOW_ELEMENT_LINES"));
+                    let shown = &mut self.canvas.element_show[k];
+                    let (show, hide) = (tr!("SHOW_ELEMENT_LINES"), tr!("HIDE_ELEMENT_LINES"));
+                    crate::ui::layers::icons::eye_toggle_with(ui, shown, false, show, hide);
                 });
+                set_in = ui.cursor().left() - left;
                 let line = &mut self.canvas.element_color[k];
                 let mut c = line.to_srgba_unmultiplied();
                 if crate::ui::colors::button(ui, &mut c, true, None)
@@ -1064,9 +1103,77 @@ impl ArtworkApp {
                     let [r, g, b, a] = c;
                     *line = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
                 }
-                ui.label(translate(&e.name));
-                ui.weak(tr_n!("SHAPE_COUNT", e.polylines.len()));
+                let name = translate(&e.name);
+                if holes {
+                    fold.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                } else {
+                    // The names line up.
+                    ui.add_space(ui.spacing().indent + ui.spacing().item_spacing.x);
+                }
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    let n = e.polylines.len();
+                    if holes {
+                        hole_switch(ui, &mut self.doc, e, None, name);
+                        match (0..n).filter(|&i| self.doc.hole_on(e, i)).count() {
+                            on if on == n => ui.weak(tr_n!("HOLE_COUNT", n)),
+                            on => ui.weak(tr!("HOLES_ON_COUNT", on = on, n = n)),
+                        };
+                    } else {
+                        ui.add_space(crate::ui::switch::WIDTH + ui.spacing().item_spacing.x);
+                        ui.weak(tr_n!("SHAPE_COUNT", n));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(name).truncate());
+                    });
+                });
             });
+            if !holes {
+                continue;
+            }
+            let indent = std::mem::replace(&mut ui.spacing_mut().indent, set_in);
+            fold.show_body_indented(&row.response, ui, |ui| {
+                let group_on = self.doc.holes_on(e);
+                for (i, hole) in e.polylines.iter().enumerate() {
+                    let row = ui.horizontal(|ui| {
+                        let name = e.hole_name(i);
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| {
+                            // Kept as set for when the group is on again.
+                            ui.add_enabled_ui(group_on, |ui| {
+                                hole_switch(ui, &mut self.doc, e, Some(i), &name);
+                            });
+                            let left = egui::Layout::left_to_right(egui::Align::Center);
+                            ui.with_layout(left, |ui| {
+                                ui.add(egui::Label::new(&*name).truncate());
+                            });
+                        });
+                    });
+                    if ui.rect_contains_pointer(row.response.rect) {
+                        let m = self.doc.template_affine(t.size_mm);
+                        let ring = hole.points.iter().map(|&p| m.apply(p)).collect();
+                        self.canvas.pointed = Some(ring);
+                    }
+                }
+            });
+            ui.spacing_mut().indent = indent;
         }
+    }
+}
+
+/// The switch turning the hole `i` of the element `e`, or all of them, on or off in the
+/// project; `name` says which to a screen reader.
+fn hole_switch(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    e: &template::TemplateElement,
+    i: Option<usize>,
+    name: &str,
+) {
+    let key = i.map_or_else(|| e.group_key(), |i| e.hole_key(i));
+    let mut on = !doc.holes_off.contains(&key);
+    let r = crate::ui::switch::switch(ui, &mut on, name).on_hover_text(tr!("HOLES_ON_HINT"));
+    if r.changed() {
+        doc.holes_off.set(e, i, on);
     }
 }

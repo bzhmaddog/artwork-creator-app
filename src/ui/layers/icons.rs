@@ -13,6 +13,17 @@ pub(super) fn icon_color(ui: &Ui, r: &Response, on: bool, dim: bool) -> Color32 
 
 /// An eye that toggles `visible`. `dim` grays it out when a parent group is hidden.
 pub(crate) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response {
+    eye_toggle_with(ui, visible, dim, tr!("SHOW_LAYER"), tr!("HIDE_LAYER"))
+}
+
+/// [`eye_toggle`] with its own tooltips: `show` while hidden, `hide` while visible.
+pub(crate) fn eye_toggle_with(
+    ui: &mut Ui,
+    visible: &mut bool,
+    dim: bool,
+    show: &str,
+    hide: &str,
+) -> Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(ICON, ICON), Sense::click());
     if r.clicked() {
         *visible = !*visible;
@@ -38,11 +49,7 @@ pub(crate) fn eye_toggle(ui: &mut Ui, visible: &mut bool, dim: bool) -> Response
             g.line(&[a, b]);
         }
     }
-    r.on_hover_text(if *visible {
-        tr!("HIDE_LAYER")
-    } else {
-        tr!("SHOW_LAYER")
-    })
+    r.on_hover_text(if *visible { hide } else { show })
 }
 
 /// A padlock that toggles `locked`.

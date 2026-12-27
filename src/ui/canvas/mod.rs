@@ -417,6 +417,9 @@ pub struct CanvasState {
     /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
     /// page in mm: drawn dotted over everything. Set by the app.
     pub proposed: Vec<Vec<P2>>,
+    /// The template's hole pointed at in the Template panel, drawn as `proposed` is. Set
+    /// by the panel in each frame, and drawn once.
+    pub pointed: Option<Vec<P2>>,
     /// The paint tool picked last and its settings; painting in the selected closed
     /// shape replaces selecting and moving. The tool is kept while no such shape is
     /// selected, and in hand again once one is (see [`active_tool`]).
@@ -496,6 +499,7 @@ impl Default for CanvasState {
             before_after: None,
             measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
+            pointed: None,
             group_previews: HashMap::new(),
             reference_tiles: Default::default(),
             background: None,
@@ -890,6 +894,7 @@ pub fn show(
     corners::paint(&painter, &state.corners, cam, rect);
     before_after::paint(ui, &painter, state, rect);
     paint_proposed(&painter, &state.proposed, cam, rect, &look);
+    paint_proposed(&painter, state.pointed.take().as_slice(), cam, rect, &look);
     // Outside the canvas, or over its tool bar, a window or a popup, even during a drag
     // that started on it: the cursor of what is there.
     if !ui.rect_contains_pointer(rect) {

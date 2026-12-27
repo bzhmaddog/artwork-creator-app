@@ -970,10 +970,11 @@ impl ArtworkApp {
                 // The reference read from the template's copy, not the file chosen.
                 crate::template::edit::use_saved_reference(&mut self.doc, &folder, &saved.config);
                 // The files it lists now: the next save deletes those it no longer does.
-                // Its shapes keep their ids.
+                // Its shapes and groups keep their ids.
                 if let Some(e) = &mut self.doc.edited_template {
                     e.config = saved.config;
                     e.shape_ids = saved.shape_ids;
+                    e.group_ids = saved.group_ids;
                 }
                 self.history.mark_saved(&self.doc);
                 self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
