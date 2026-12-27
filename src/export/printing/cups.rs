@@ -3,7 +3,7 @@
 use std::process::Command;
 
 use super::Paper;
-use crate::document::PageSize;
+use crate::document::{Orientation, PageSize};
 use crate::export::{self, ExportSettings, Progress};
 use crate::i18n::tr;
 use crate::render::Scene;
@@ -52,24 +52,19 @@ fn media(paper: &Paper) -> String {
 }
 
 /// Arguments for `lp`: printer, copies, paper, and no scaling, so it prints at true
-/// size. The PDF's pages are already the paper's size and orientation.
+/// size. A landscape page is said to be: with no scaling CUPS doesn't turn it to the
+/// paper, which is fed portrait, and it would print upright and cut off.
 fn lp_args(printer: &str, copies: u32, paper: &Paper, title: &str, file: &str) -> Vec<String> {
-    [
-        "-d",
-        printer,
-        "-n",
-        &copies.max(1).to_string(),
-        "-t",
-        title,
-        "-o",
-        &format!("media={}", media(paper)),
-        "-o",
-        "print-scaling=none",
-        "--",
-        file,
-    ]
-    .map(str::to_owned)
-    .into()
+    let copies = copies.max(1).to_string();
+    let media = format!("media={}", media(paper));
+    let mut args = vec!["-d", printer, "-n", &copies, "-t", title];
+    args.extend(["-o", &media, "-o", "print-scaling=none"]);
+    if paper.orientation() == Orientation::Landscape {
+        // IPP's number for landscape.
+        args.extend(["-o", "orientation-requested=4"]);
+    }
+    args.extend(["--", file]);
+    args.into_iter().map(str::to_owned).collect()
 }
 
 /// Writes the print as a PDF, the same as the export's, and hands it to `lp`.
@@ -134,10 +129,19 @@ mod tests {
                 "media=A4",
                 "-o",
                 "print-scaling=none",
+                "-o",
+                "orientation-requested=4",
                 "--",
                 "/tmp/print.pdf"
             ]
         );
+        // A portrait page is the paper's way up already.
+        let portrait = Paper {
+            size_mm: [210.0, 297.0],
+            ..a4
+        };
+        let args = lp_args("office", 1, &portrait, "stick", "f");
+        assert!(!args.iter().any(|a| a.starts_with("orientation-requested")));
         let custom = Paper {
             size_mm: [400.0, 250.0],
             preset: None,
