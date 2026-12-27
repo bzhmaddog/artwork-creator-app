@@ -122,6 +122,7 @@
   "CHANGE_TEMPLATE_LAYERS_ONE": "{n} calque est lié aux variables ou aux formes de ce gabarit.",
   "CHANGE_TEMPLATE_LAYERS_OTHER": "{n} calques sont liés aux variables ou aux formes de ce gabarit.",
   "CHANGE_TEMPLATE_TITLE": "Changer le gabarit pour {name} ?",
+  "CHANGE_TEMPLATE_UNLINK_INFO": "Les liens vers ce gabarit sont supprimés : les calques restent où ils sont, et ces champs et variables gardent leur valeur. Annuler revient en arrière.",
   "CHANGE_TEMPLATE_VARIABLES_ONE": "{n} variable est calculée à partir de celles de ce gabarit.",
   "CHANGE_TEMPLATE_VARIABLES_OTHER": "{n} variables sont calculées à partir de celles de ce gabarit.",
   "CHANGE_VARIABLE_LINK_HINT": "Lié : modifier la formule, ou délier",

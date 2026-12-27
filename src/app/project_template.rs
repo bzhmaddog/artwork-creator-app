@@ -437,12 +437,53 @@ pub(super) fn template_differs_body(
 }
 
 impl ArtworkApp {
-    /// Picks an installed template by folder id: the project gets its own copy of it, then
-    /// uses it.
-    pub(super) fn select_template(&mut self, id: Option<String>) {
-        if id.is_none() {
-            self.doc.holes_off.clear();
+    /// Whether making `id` the project's template removes the links to the one in use: no
+    /// template, or one that has nothing to do with it, neither another version nor a copy.
+    /// One that can't be read says nothing: the links stay.
+    fn unlinks_template(&self, id: Option<&str>) -> bool {
+        let Some(id) = id else {
+            return true;
+        };
+        if self.doc.template.as_deref() == Some(id) {
+            return false;
         }
+        let (Some(new), Some(entry), Some(old)) =
+            (self.installed(id), &self.template_entry, &self.template)
+        else {
+            return false;
+        };
+        !new.is_related_to(entry)
+            && template::load(new)
+                .is_ok_and(|new| !crate::document::holes_off::same_holes(old, &new))
+    }
+
+    /// The ids of the shapes of the project's template, those left out of the project too.
+    fn template_shape_ids(&self) -> Vec<String> {
+        (self.template.iter().flat_map(|t| &t.elements))
+            .flat_map(|e| e.points.iter().map(|(id, _)| id.clone()))
+            .collect()
+    }
+
+    /// Picks an installed template by folder id, as `take_template` does. For one that has
+    /// nothing to do with the template in use, removes the links to that one first: shapes
+    /// of the same id would take them. The holes turned off are on again, too.
+    pub(super) fn select_template(&mut self, id: Option<String>) {
+        if self.unlinks_template(id.as_deref()) {
+            let shapes = self.template_shape_ids();
+            variables::unlink_template(&mut self.doc, &shapes);
+            // The fields left linked were not changed by hand.
+            self.applied.clear();
+            let off = self.doc.holes_off.take();
+            if id.is_some() {
+                self.tell_holes_back_on(&off);
+            }
+        }
+        self.take_template(id);
+    }
+
+    /// Makes the installed template of folder `id` the project's: it gets its own copy of
+    /// it, then uses it. The links to the one in use stay.
+    pub(super) fn take_template(&mut self, id: Option<String>) {
         self.doc.template = id.clone();
         self.doc.template_copy = None;
         if let Some(id) = &id {
@@ -793,28 +834,44 @@ impl ArtworkApp {
     }
 
     /// Makes `id` the project's template (`None`: none) and takes its page, unless it is
-    /// already. When layers or variables follow the template in use (see
-    /// `variables::template_dependents`), asks first: the links to what the new one lacks
-    /// break.
+    /// already. When layers or variables follow the template in use, asks first: their links
+    /// are removed (see `unlinks_template`), or those to what the new one lacks break.
     pub(super) fn change_template(&mut self, id: Option<String>) {
         if id == self.doc.template {
             return;
         }
-        if variables::template_dependents(&self.doc) != (0, 0) {
+        let unlinks = self.unlinks_template(id.as_deref());
+        if self.template_followers(unlinks) != (0, 0) {
             self.ask_template_change = Some(id);
+            self.template_change_unlinks = unlinks;
             return;
         }
         self.select_template(id);
         self.use_template_page();
     }
 
+    /// How many layers and variables a change of template concerns: those linked to the one
+    /// in use, if it removes the links (`unlinks`), else those whose links work now.
+    fn template_followers(&mut self, unlinks: bool) -> (usize, usize) {
+        if unlinks {
+            let shapes = self.template_shape_ids();
+            variables::template_links(&mut self.doc, &shapes)
+        } else {
+            variables::template_dependents(&self.doc)
+        }
+    }
+
     /// Asks whether to change the template when layers or variables follow the one in use:
     /// says how many, and what happens to their links.
     pub(super) fn template_change_modal(&mut self, ctx: &egui::Context) {
+        if self.ask_template_change.is_none() {
+            return;
+        }
+        let unlinks = self.template_change_unlinks;
+        let (layers, vars) = self.template_followers(unlinks);
         let Some(id) = &self.ask_template_change else {
             return;
         };
-        let (layers, vars) = variables::template_dependents(&self.doc);
         let name = (id.as_ref())
             .and_then(|id| self.installed(id))
             .map_or_else(|| tr!("NO_TEMPLATE").to_string(), TemplateEntry::full_name);
@@ -829,7 +886,11 @@ impl ArtworkApp {
             if vars > 0 {
                 ui.label(tr_n!("CHANGE_TEMPLATE_VARIABLES", vars));
             }
-            ui.label(tr!("CHANGE_TEMPLATE_INFO"));
+            ui.label(if unlinks {
+                tr!("CHANGE_TEMPLATE_UNLINK_INFO")
+            } else {
+                tr!("CHANGE_TEMPLATE_INFO")
+            });
             ui.add_space(8.0);
             let (ok, cancel) = dialog_buttons(ui, tr!("CHANGE_TEMPLATE_BUTTON"), true);
             change = ok;

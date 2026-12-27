@@ -1126,7 +1126,8 @@ impl ArtworkApp {
             if editing.from == editing.id {
                 self.use_installed_template();
             } else {
-                self.select_template(editing.id.clone());
+                // A copy of the project's template, however much it was edited.
+                self.take_template(editing.id.clone());
             }
             if config.page != editing.config_before.page {
                 self.use_template_page();

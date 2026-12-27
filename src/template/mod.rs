@@ -516,6 +516,22 @@ impl TemplateEntry {
         }
     }
 
+    /// Whether it says it is the same template as `other` (a version of it), a copy of
+    /// it, or a copy of the same one: by their vendors and names, and their sources'.
+    pub fn is_related_to(&self, other: &Self) -> bool {
+        let names = |e: &Self| -> Vec<(String, String)> {
+            let key = |vendor: &Option<String>, name: &str| {
+                let vendor = vendor.as_deref().unwrap_or_default();
+                (vendor.trim().to_lowercase(), name.trim().to_lowercase())
+            };
+            std::iter::once(key(&e.vendor, &e.name))
+                .chain(e.config.source.iter().map(|s| key(&s.vendor, &s.name)))
+                .collect()
+        };
+        let others = names(other);
+        names(self).iter().any(|n| others.contains(n))
+    }
+
     /// Its version was printed and checked on the controller, as its `template.json`
     /// says or, for one installed from a repository, as the repository said when it was
     /// installed (its `source.json`: a version can be marked there after its release).

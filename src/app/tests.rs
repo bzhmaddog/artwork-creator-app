@@ -63,6 +63,7 @@ fn changing_the_template_asks_first_when_layers_follow_it() {
     testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
     assert!(app.ask_template_change.is_none());
     assert_eq!(app.doc.template, None);
+    assert!(app.doc.leaves()[0].layer.bindings.is_empty(), "unlinked");
     // Picking the template in use again asks nothing.
     app.change_template(None);
     assert!(app.ask_template_change.is_none());
@@ -351,6 +352,113 @@ fn holes_stay_off_in_a_renamed_copy_of_the_template() {
     app.select_template(Some("test-stick".into()));
     assert!(app.doc.holes_off.is_empty());
     assert!(app.toasts.is_up("holes_back_on"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A project of the T16 with a layer linked to one of its shapes and a variable computed
+/// from one of its variables, and the names both use.
+fn app_linked_to_t16() -> (ArtworkApp, [String; 2]) {
+    use crate::document::variables::{Field, Value, Variable, point_names};
+    let (mut app, e) = app_with_t16();
+    let [x, _] = point_names(&e.points[0].0);
+    let var = app.doc.template_variables[0].name.clone();
+    let mut layer = crate::document::shape::new_layer(
+        1,
+        crate::document::shape::ShapeKind::Ellipse,
+        [12.0, 34.0],
+    );
+    layer.bindings.insert(Field::X, x.clone());
+    // Linked to the project's own variable: no template's business.
+    layer.bindings.insert(Field::Width, "mine".into());
+    let layer = crate::document::Node::Layer(Box::new(layer));
+    app.doc.layers.push(layer);
+    app.doc.variables = vec![Variable {
+        name: "mine".into(),
+        value: Value::Length(7.0),
+        formula: Some(format!("{var} + 1")),
+    }];
+    (app, [x, var])
+}
+
+#[test]
+fn another_template_removes_the_links_to_the_one_before() {
+    use crate::document::variables::Field;
+    let (mut app, _) = app_linked_to_t16();
+    let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
+    let e = (app.template.as_ref().unwrap().elements.iter())
+        .find(holes)
+        .unwrap()
+        .clone();
+    // The linked hole turned off: its link, broken meanwhile, goes too, asked first.
+    app.doc.holes_off.set(&e, Some(0), false);
+    app.change_template(Some("test-stick".into()));
+    assert_eq!(app.ask_template_change, Some(Some("test-stick".into())));
+    let ctx = egui::Context::default();
+    let texts = testing::settle(&ctx, |ctx| app.template_change_modal(ctx));
+    let shown = |text: &str| texts.iter().any(|(t, _)| t == text);
+    assert!(shown(tr!("CHANGE_TEMPLATE_UNLINK_INFO")), "{texts:?}");
+    assert!(shown(&tr_n!("CHANGE_TEMPLATE_LAYERS", 1)), "{texts:?}");
+    let button = tr!("CHANGE_TEMPLATE_BUTTON");
+    testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
+    assert_eq!(app.doc.template.as_deref(), Some("test-stick"));
+    let layer = app.doc.leaves()[0].layer;
+    assert_eq!(layer.transform.center, [12.0, 34.0]);
+    let left: Vec<&Field> = layer.bindings.keys().collect();
+    assert_eq!(left, [&Field::Width]);
+    let var = &app.doc.variables[0];
+    assert_eq!(
+        (var.formula.as_deref(), var.value.number()),
+        (None, Some(7.0))
+    );
+    assert!(app.doc.holes_off.is_empty());
+    assert!(app.toasts.is_up("holes_back_on"));
+}
+
+#[test]
+fn a_version_or_a_copy_of_the_template_keeps_the_links() {
+    use crate::document::variables::Field;
+    let (mut app, [x, var]) = app_linked_to_t16();
+    let linked = |app: &ArtworkApp| {
+        let layer = app.doc.leaves()[0].layer;
+        assert_eq!(layer.bindings.get(&Field::X), Some(&x));
+        let formula = app.doc.variables[0].formula.clone();
+        assert_eq!(formula, Some(format!("{var} + 1")));
+    };
+    // The installed template is another version, all its shapes elsewhere.
+    let dir = std::env::temp_dir().join(format!("artwork-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = app.installed("cosmox - T16").unwrap().clone();
+    let stick = app.installed("test-stick").unwrap().clone();
+    let mut version = stick.clone();
+    version.id = source.id.clone();
+    (version.name, version.vendor) = (source.name.clone(), source.vendor.clone());
+    app.templates.retain(|t| t.id != source.id);
+    app.templates.push(version);
+    app.use_installed_template();
+    linked(&app);
+    // Back to it, then a copy that doesn't say what it was made from.
+    app.templates.retain(|t| t.id != source.id);
+    app.templates.push(source.clone());
+    app.use_installed_template();
+    let copy = source.duplicate(&dir, "Mine", None, &[]).unwrap();
+    let id = copy.file_name().unwrap().to_string_lossy().into_owned();
+    app.templates.extend(template::scan(&dir));
+    app.select_template(Some(id.clone()));
+    assert_eq!(app.doc.template, Some(id));
+    linked(&app);
+    // One drawn otherwise that says it was made from the T16.
+    let mut other = stick;
+    (other.id, other.name) = ("other".into(), "Other".into());
+    other.config.source = Some(template::TemplateSource {
+        name: "t16".into(),
+        vendor: source.vendor.clone(),
+        version: "1.0".into(),
+    });
+    assert!(other.is_related_to(&source) && source.is_related_to(&other));
+    app.select_template(Some("cosmox - T16".into()));
+    app.templates.push(other);
+    app.select_template(Some("other".into()));
+    linked(&app);
     std::fs::remove_dir_all(&dir).ok();
 }
 

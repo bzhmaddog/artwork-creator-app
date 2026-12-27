@@ -375,9 +375,15 @@ does not fit on the page is flagged.
   in the list (red for errors, amber for warnings), its tooltip listing them.
 - Changing the template (or picking None) when layers are linked to its variables or
   shapes, or project variables are computed from its variables, asks first, saying how
-  many: **Change template** or **Cancel**. With the new template, the links to what it
-  lacks break (see [Renaming and removing](#renaming-and-removing)); Undo goes back. The
-  template manager doesn't change the project's template: the Template panel does.
+  many: **Change template** or **Cancel**. With a template that has nothing to do with the
+  one in use, or None, these links are removed: layers stay where they are, and the linked
+  fields and variables keep their value. With another version or a copy of the same
+  template, they stay, and those to what it lacks break (see
+  [Renaming and removing](#renaming-and-removing)). It is the same template if its vendor
+  and name, or those of the template it was copied from, are the same, or if it has more
+  than half of the holes at the same places. Undo goes back. The template manager doesn't
+  change the project's template: the Template panel does.
+- Taking the installed version of the project's template (see below) never removes links.
 - The template is centered on the page, as it is drawn: never turned or mirrored.
 
 ### Optional holes
@@ -418,7 +424,9 @@ does not fit on the page is flagged.
   millimeter), whatever its name, or one of the same name (its shape's id in the template's
   SVG) that still covers the middle of where it was; a group, if more than half of its holes
   are found so in one group. Holes all moved by a larger trim line are followed. Those not
-  found are no longer off: a toast names them. Without a template, none is off.
+  found are no longer off: a toast names them. With a template that has nothing to do with
+  the one in use, all are on again, and the toast names them; without a template, none is
+  off.
 
 ### Where templates are found
 

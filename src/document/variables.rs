@@ -12,7 +12,7 @@
 //!
 //! Color buttons are linked to color variables by name (see `colors`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -1225,6 +1225,55 @@ pub fn template_dependents(doc: &Document) -> (usize, usize) {
         .count();
     let layers = walk(&doc.layers, &doc.all_variables(), &doc.variables);
     (layers, variables)
+}
+
+/// The names formulas know the template by: its variables, and the positions of its
+/// shapes, those of ids `shapes` and those on the page now. Not those a project variable
+/// has: formulas use that one.
+fn template_names(doc: &Document, shapes: &[String]) -> HashSet<String> {
+    let points = doc.template_points.iter().map(|(id, _)| id);
+    (points.chain(shapes).flat_map(|id| point_names(id)))
+        .chain(doc.template_variables.iter().map(|v| v.name.clone()))
+        .filter(|name| doc.variables.iter().all(|v| v.name != *name))
+        .collect()
+}
+
+fn uses_any(formula: &str, names: &HashSet<String>) -> bool {
+    tokenize(formula)
+        .is_ok_and(|t| (t.iter()).any(|t| matches!(t, Token::Name(n) if names.contains(n))))
+}
+
+/// A project variable's formula only knows the template's variables.
+fn is_computed_from(var: &Variable, template: &[Variable]) -> bool {
+    (var.formula.as_deref()).is_some_and(|f| template.iter().any(|t| uses(f, &t.name)))
+}
+
+/// How many layers have a field linked to the template, whose shapes have the ids
+/// `shapes`, and how many project variables are computed from its variables: those
+/// `unlink_template` changes. Unlike `template_dependents`, a link to a shape left out of
+/// the project (a hole turned off) counts.
+pub fn template_links(doc: &mut Document, shapes: &[String]) -> (usize, usize) {
+    let names = template_names(doc, shapes);
+    let mut layers = 0;
+    doc.for_each_layer_mut(|l| {
+        layers += usize::from(l.bindings.values().any(|f| uses_any(f, &names)));
+    });
+    let variables = (doc.variables.iter())
+        .filter(|v| is_computed_from(v, &doc.template_variables))
+        .count();
+    (layers, variables)
+}
+
+/// Removes what links the project to its template (see `template_links`), for one that has
+/// nothing to do with it to take its place: the fields and variables keep their value.
+pub fn unlink_template(doc: &mut Document, shapes: &[String]) {
+    let names = template_names(doc, shapes);
+    doc.for_each_layer_mut(|l| l.bindings.retain(|_, f| !uses_any(f, &names)));
+    for v in &mut doc.variables {
+        if is_computed_from(v, &doc.template_variables) {
+            v.formula = None;
+        }
+    }
 }
 
 /// How many fields and colors use the variable `name`.

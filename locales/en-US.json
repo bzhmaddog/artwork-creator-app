@@ -122,6 +122,7 @@
   "CHANGE_TEMPLATE_LAYERS_ONE": "{n} layer is linked to this template's variables or shapes.",
   "CHANGE_TEMPLATE_LAYERS_OTHER": "{n} layers are linked to this template's variables or shapes.",
   "CHANGE_TEMPLATE_TITLE": "Change the template to {name}?",
+  "CHANGE_TEMPLATE_UNLINK_INFO": "The links to this template are removed: layers stay where they are, and those fields and variables keep their value. Undo goes back.",
   "CHANGE_TEMPLATE_VARIABLES_ONE": "{n} variable is computed from this template's.",
   "CHANGE_TEMPLATE_VARIABLES_OTHER": "{n} variables are computed from this template's.",
   "CHANGE_VARIABLE_LINK_HINT": "Linked: edit the formula, or unlink",

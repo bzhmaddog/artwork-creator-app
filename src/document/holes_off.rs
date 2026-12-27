@@ -118,13 +118,34 @@ fn shift(old: &Template, new: &Template) -> [f32; 2] {
     })
 }
 
+/// Whether `new` is drawn as `old` is: more than half of the holes of `old` are in it, of
+/// the same size at the same place, or all moved by a larger trim line. So a copy of a
+/// template is told from another one, whatever its name and its shapes' ids.
+pub fn same_holes(old: &Template, new: &Template) -> bool {
+    let places = |t: &Template| -> Vec<Place> {
+        (t.elements.iter())
+            .filter(|e| e.kind == ElementKind::Holes)
+            .flat_map(|e| (0..e.polylines.len()).map(|i| e.place(i)))
+            .collect()
+    };
+    let (before, now) = (places(old), places(new));
+    [[0.0; 2], shift(old, new)].iter().any(|[dx, dy]| {
+        let found = (before.iter())
+            .map(|&[x, y, w, h]| [x + dx, y + dy, w, h])
+            .filter(|&p| now.iter().any(|&n| fit(p, n, false).is_some()))
+            .count();
+        found * 2 > before.len()
+    })
+}
+
 impl HolesOff {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub fn clear(&mut self) {
-        self.0.clear();
+    /// Turns them all back on, and returns them.
+    pub fn take(&mut self) -> Vec<Off> {
+        std::mem::take(&mut self.0)
     }
 
     /// Whether what has this key (a hole or a group) is turned off.
@@ -322,6 +343,27 @@ mod tests {
         let new = template("buttons", &moved);
         assert_eq!(followed(&[Some(1)], &old, &new), (vec![2], 0));
         assert_eq!(followed(&[Some(1), Some(2)], &old, &new), (vec![2, 3], 0));
+    }
+
+    #[test]
+    fn a_copy_is_told_from_another_template_by_its_holes() {
+        let old = template("buttons", &OLD);
+        // Renamed, one hole moved; then all moved by a larger trim line.
+        let copy = [
+            ("k", [20.0, 20.0]),
+            ("", [60.0, 20.0]),
+            ("m", [100.0, 50.0]),
+        ];
+        assert!(same_holes(&old, &template("keys", &copy)));
+        let moved = OLD.map(|(id, [x, y])| (id, [x + 30.0, y + 8.0]));
+        assert!(same_holes(&old, &template("buttons", &moved)));
+        // The same ids, other places.
+        let other = [
+            ("b-1", [20.0, 20.0]),
+            ("b-2", [70.0, 90.0]),
+            ("b-3", [150.0, 40.0]),
+        ];
+        assert!(!same_holes(&old, &template("buttons", &other)));
     }
 
     #[test]

@@ -246,6 +246,8 @@ pub struct ArtworkApp {
     /// The template picked (`None`: no template), waiting for the user to confirm, as
     /// layers or variables follow the one in use (see `change_template`).
     ask_template_change: Option<Option<String>>,
+    /// That change removes the links to the template in use (see `unlinks_template`).
+    template_change_unlinks: bool,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
     /// A template being downloaded to install, its manager closed: installed once
@@ -642,6 +644,7 @@ impl ArtworkApp {
             shortcuts_editor: None,
             plugin_manager: None,
             ask_template_change: None,
+            template_change_unlinks: false,
             template_manager: None,
             template_download: None,
             template_push: None,
