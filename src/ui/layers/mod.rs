@@ -19,9 +19,7 @@ pub use ops::{
     linked_axes, movable_layers, move_step, move_to_end, name_copy, nudge, random_name,
     rotate_group, step_selection, toggle_clip, turned_about, ungroup,
 };
-use properties::{
-    PROP_ROW_GAP, StyleIcon, choice, mm_field, mm_value, prop_grid, style_toggle, wide_row,
-};
+use properties::{StyleIcon, choice, mm_field, mm_value, prop_grid, style_toggle, wide_row};
 pub use properties::{field_frames, prefixed, prefixed_icon, properties_panel, section, unit};
 pub use reference::reference_section;
 use shape_properties::{shape_section, shape_size};
@@ -44,6 +42,7 @@ use crate::i18n::{tr, tr_noop, translate};
 use crate::template::ElementKind;
 use crate::ui::effects as effects_ui;
 use crate::ui::shortcuts::Command;
+use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, PANEL_ROW_GAP};
 use crate::ui::variables as variables_ui;
 
 /// Width of one nesting level in the layer list.

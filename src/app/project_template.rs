@@ -4,6 +4,7 @@
 use egui::collapsing_header::CollapsingState;
 
 use super::*;
+use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, DIALOG_MARGIN, DIALOG_ROW_GAP, TEXT_GAP};
 
 /// The key of the toast offering to install a project's template.
 pub(super) const TEMPLATE_INSTALL_TOAST: &str = "template_install";
@@ -144,7 +145,7 @@ pub(crate) fn template_selector(
             for t in templates {
                 let key = t.vendor.as_ref().map(|v| v.to_lowercase());
                 if key.is_some() && key != vendor {
-                    ui.add_space(2.0);
+                    ui.add_space(TEXT_GAP);
                     ui.weak(t.vendor.as_deref().unwrap_or_default());
                 }
                 vendor = key;
@@ -358,7 +359,7 @@ pub(super) fn problem_rows(
 pub(super) fn compare_bar_body(ui: &mut egui::Ui) -> (bool, bool) {
     let accent = ui.visuals().selection.bg_fill;
     let frame = egui::Frame::popup(ui.style())
-        .inner_margin(egui::Margin::same(10))
+        .inner_margin(egui::Margin::same(DIALOG_MARGIN))
         .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
         .shadow(egui::Shadow {
             offset: [0, 4],
@@ -405,10 +406,11 @@ pub(super) fn template_differs_body(
     let (mut compare, mut keep, mut use_installed) = (false, false, false);
     ui.set_width(420.0);
     ui.strong(tr!("TEMPLATE_DIFFERS_TITLE"));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("TEMPLATE_DIFFERS_TEXT", name = name));
-    ui.add_space(4.0);
-    egui::Grid::new("template_versions").show(ui, |ui| {
+    ui.add_space(BLOCK_GAP);
+    let grid = egui::Grid::new("template_versions").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
+    grid.show(ui, |ui| {
         ui.label(tr!("TEMPLATE_PROJECT_VERSION"));
         ui.strong(project);
         ui.end_row();
@@ -416,7 +418,6 @@ pub(super) fn template_differs_body(
         ui.strong(installed);
         ui.end_row();
     });
-    ui.add_space(8.0);
     dialog_button_row(ui, |ui| {
         use_installed = ui
             .button(tr!("USE_INSTALLED_TEMPLATE"))
@@ -644,12 +645,13 @@ impl ArtworkApp {
         if self.postponed_fingerprint.as_ref() != Some(&fp) || self.comparing.is_some() {
             return;
         }
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         crate::ui::callout::callout_small(
             ui,
             crate::ui::callout::Tone::Info,
             tr!("TEMPLATE_DIFFERS_TITLE"),
         );
+        ui.add_space(BLOCK_GAP);
         if ui.button(tr!("REVIEW_TEMPLATE_CHANGE")).clicked() {
             self.postponed_fingerprint = None;
         }
@@ -879,7 +881,7 @@ impl ArtworkApp {
         let response = dialog(ctx, "template_change").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("CHANGE_TEMPLATE_TITLE", name = name));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             if layers > 0 {
                 ui.label(tr_n!("CHANGE_TEMPLATE_LAYERS", layers));
             }
@@ -891,7 +893,6 @@ impl ArtworkApp {
             } else {
                 tr!("CHANGE_TEMPLATE_INFO")
             });
-            ui.add_space(8.0);
             let (ok, cancel) = dialog_buttons(ui, tr!("CHANGE_TEMPLATE_BUTTON"), true);
             change = ok;
             done = ok || cancel;
@@ -917,9 +918,8 @@ impl ArtworkApp {
         let response = dialog(ctx, "link_position").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("LINK_POSITION_TITLE"));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.label(tr!("LINK_POSITION_INFO"));
-            ui.add_space(8.0);
             let (ok, cancel) = dialog_buttons(ui, tr!("LINK_POSITION_BUTTON"), true);
             link = ok || ui.input(|i| i.key_pressed(egui::Key::Enter));
             done = link || cancel;
@@ -1119,7 +1119,7 @@ impl ArtworkApp {
         let Some(t) = &self.template else {
             return;
         };
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         // Its optional holes (a mod's, say), all in the project or all out.
         let optional: Vec<&String> = (t.elements.iter())
             .filter(|e| e.optional)
@@ -1138,7 +1138,7 @@ impl ArtworkApp {
                     self.doc.template_options.insert(id.clone(), on);
                 }
             }
-            ui.add_space(4.0);
+            ui.add_space(BLOCK_GAP);
         }
         for (k, e) in t.elements.iter().enumerate() {
             // Optional holes left out of the project aren't listed.

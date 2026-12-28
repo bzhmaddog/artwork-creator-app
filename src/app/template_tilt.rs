@@ -8,6 +8,7 @@ use crate::template::detect::ProblemText;
 use crate::template::perspective::{Lie, panel_lie};
 use crate::template::{edit, tilt};
 use crate::ui::canvas::BeforeAfter;
+use crate::ui::tokens::TEXT_GAP;
 
 /// How the panel on a reference just chosen lies, being measured on a thread of its own.
 pub(super) struct TiltJob {
@@ -40,11 +41,11 @@ fn tilt_bar(ui: &mut egui::Ui, tilt: f32) -> Option<bool> {
         .show(ui, |ui| {
             ui.set_max_width(520.0);
             ui.strong(tr!("STRAIGHTEN_REFERENCE_QUESTION"));
+            ui.add_space(TEXT_GAP);
             ui.label(tr!(
                 "STRAIGHTEN_REFERENCE_TEXT",
                 deg = format!("{:.1}", tilt.abs())
             ));
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 if ui.button(tr!("STRAIGHTEN_REFERENCE_BUTTON")).clicked() {
                     answer = Some(true);

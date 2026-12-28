@@ -7,6 +7,7 @@
 use super::*;
 use crate::template::dwg;
 use crate::ui::callout::{Tone, callout};
+use crate::ui::tokens::{BLOCK_GAP, TEXT_GAP};
 
 /// Where the DWG converter chosen is kept with the app's preferences: its path, or
 /// nothing to find one (see `template::dwg::find`).
@@ -222,7 +223,7 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
     let mut clicked = Clicked::default();
     ui.set_width(WIDTH);
     clicked.close = crate::ui::title_bar(ui, tr!("PREFERENCES_TITLE"));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.horizontal(|ui| {
         for (tab, name) in [
             (Tab::General, tr!("PREFERENCES_GENERAL_TAB")),
@@ -530,7 +531,7 @@ fn dwg_files(ui: &mut egui::Ui, dwg: &DwgStatus, clicked: &mut Clicked) {
         }
     });
     if let Some(chosen) = dwg.chosen.as_ref().filter(|_| !dwg.chosen_works) {
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         let path = chosen.display();
         callout(
             ui,
@@ -539,7 +540,7 @@ fn dwg_files(ui: &mut egui::Ui, dwg: &DwgStatus, clicked: &mut Clicked) {
         );
     }
     if dwg.using.is_none() {
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         callout(ui, Tone::Info, tr!("DWG_CONVERTER_NONE"));
     }
 }

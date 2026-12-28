@@ -44,6 +44,7 @@ pub fn reference_section(
             let id = crate::template::edit::reference(doc).map(|l| l.id);
             let page = doc.page_mm();
             let Some(layer) = id.and_then(|id| doc.layer_mut(id)) else {
+                ui.add_space(BLOCK_GAP);
                 crate::ui::callout::callout_with(
                     ui,
                     crate::ui::callout::Tone::Info,
@@ -64,7 +65,9 @@ pub fn reference_section(
             if layer.broken {
                 let path = layer.source.display().to_string();
                 let text = tr!("LAYER_FILE_MISSING", path = path);
+                ui.add_space(BLOCK_GAP);
                 crate::ui::callout::callout(ui, crate::ui::callout::Tone::Error, &text);
+                ui.add_space(BLOCK_GAP);
             }
             grid.show(ui, |ui| {
                 ui.label(tr!("OPACITY"));
@@ -249,7 +252,7 @@ pub fn reference_section(
                 });
                 ui.end_row();
             });
-            ui.add_space(4.0);
+            ui.add_space(BLOCK_GAP);
             // At the section's right edge, Remove last, as the panel's folder buttons.
             let mut remove = false;
             ui.allocate_ui_with_layout(

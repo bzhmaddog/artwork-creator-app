@@ -16,7 +16,7 @@ mod version_check;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
     at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
-    text_width,
+    separated_button_row, text_width,
 };
 use dialogs::{menu_entry, orientation_picker, padded, panel_grid};
 use file::modified_time;
@@ -961,6 +961,7 @@ impl eframe::App for ArtworkApp {
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
         // its, not the bars' on the canvas.
         let typing = ctx.egui_wants_keyboard_input();
+        self.cancel_output_on_escape(&ctx, typing);
         // The display and print settings are saved as soon as they change, once
         // the button is let go (not at each step of a slider's drag): written only
         // when one differs from what is stored.

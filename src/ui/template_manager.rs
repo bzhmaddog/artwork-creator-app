@@ -31,6 +31,9 @@ use crate::ui::callout::{Tone, callout};
 use crate::ui::layers::Tool;
 use crate::ui::repositories;
 use crate::ui::suggest::suggest_field;
+use crate::ui::tokens::{
+    BLOCK_GAP, DIALOG_MARGIN, DIALOG_ROW_GAP, HEADER_GAP, TABLE_COLUMN_GAP, TEXT_GAP,
+};
 
 /// Width of the window until resized, as a share of the app's window, within these
 /// bounds.
@@ -46,7 +49,7 @@ const MIN_BODY: f32 = 240.0;
 /// Room the window always leaves around it in the app's window; the height of what is
 /// above and below its tabs' contents (title, tabs, margins), at most.
 const WINDOW_ROOM: f32 = 16.0;
-const CHROME_HEIGHT: f32 = 160.0 + crate::ui::tokens::HEADER_GAP;
+const CHROME_HEIGHT: f32 = 160.0 + HEADER_GAP;
 /// The side of the resize grip, in the window's bottom right corner.
 const GRIP: f32 = 12.0;
 /// Where the size the window was resized to, and how far it was moved from the middle of
@@ -473,7 +476,7 @@ impl Manager {
             ui.set_width(width);
             close = repositories::title_bar(ui, tr!("TEMPLATES_TITLE"));
             moved = move_by_title(ui, offset);
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.horizontal(|ui| {
                 let installed = tr!("TEMPLATES_INSTALLED_TAB");
                 ui.selectable_value(&mut self.tab, Tab::Installed, installed);
@@ -522,7 +525,7 @@ impl Manager {
                 crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             }
             if let Some(text) = &self.download_error {
-                ui.add_space(4.0);
+                ui.add_space(BLOCK_GAP);
                 callout(ui, Tone::Warning, text);
             }
             self.grip = resize_grip(ui, [width, body]);
@@ -721,9 +724,8 @@ impl Manager {
                 Some(theirs) => tr!("PUSH_TEMPLATE_REPLACE_TITLE", theirs = theirs),
                 None => tr!("PUSH_TEMPLATE_REPLACE_UNKNOWN_TITLE", id = r.id),
             });
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             callout(ui, Tone::Warning, &r.text());
-            ui.add_space(8.0);
             crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE_REPLACE"), true)
         });
         let (replace, cancel) = response.inner;
@@ -779,10 +781,10 @@ impl Manager {
         let response = dialog(ctx, "push_template").show(ctx, |ui| {
             ui.set_min_width(PUSH_WIDTH);
             ui.strong(tr!("PUSH_TEMPLATE_DIALOG_TITLE"));
-            ui.add_space(8.0);
+            ui.add_space(BLOCK_GAP);
             egui::Grid::new("push_template")
                 .num_columns(2)
-                .spacing([12.0, 6.0])
+                .spacing([TABLE_COLUMN_GAP, DIALOG_ROW_GAP])
                 .show(ui, |ui| {
                     ui.label(tr!("PUSH_TEMPLATE_TARGET"));
                     if d.targets.len() > 1 {
@@ -819,6 +821,10 @@ impl Manager {
             let target = d.targets.get(d.target);
             let mut can = valid && target.is_some();
             let error = ui.visuals().error_fg_color;
+            // Its message, under the fields.
+            if !valid || target.is_some_and(|t| t.templates.contains(&d.id)) {
+                ui.add_space(BLOCK_GAP);
+            }
             if !valid {
                 ui.colored_label(error, tr!("PUSH_TEMPLATE_ID_INVALID"));
             } else if target.is_some_and(|t| t.templates.contains(&d.id)) {
@@ -834,7 +840,6 @@ impl Manager {
                     can = d.version_of;
                 }
             }
-            ui.separator();
             crate::app::dialog_buttons(ui, tr!("PUSH_TEMPLATE"), can)
         });
         let (push, cancel) = response.inner;
@@ -973,7 +978,7 @@ impl Manager {
                 &pairs,
             );
         });
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         let filter = self.installed_filter.trim().to_lowercase();
         let matches = |t: &TemplateEntry| {
             let (vendor, model) = (t.vendor.as_deref(), t.config.model.as_deref());
@@ -1074,7 +1079,7 @@ impl Manager {
             ui.set_width(width);
             ui.vertical(|ui| {
                 template_preview(ui, t, self.preview(t), width);
-                ui.add_space(4.0);
+                ui.add_space(TEXT_GAP);
                 let name = egui::RichText::new(&t.name).strong();
                 if alone {
                     self.marked(ui, t, name);
@@ -1275,7 +1280,7 @@ impl Manager {
         if self.selected.is_none() && !beside {
             ui.horizontal(|ui| self.available_filters(ui));
         }
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         let Some(r) = self.source() else { return };
         let index = match &r.index {
             Fetch::Loading(_) => {
@@ -1387,7 +1392,7 @@ impl Manager {
             ui.set_width(width);
             ui.vertical(|ui| {
                 picture(ui, &thumb, width);
-                ui.add_space(4.0);
+                ui.add_space(TEXT_GAP);
                 let name = egui::Label::new(egui::RichText::new(&t.name).strong()).truncate();
                 if installed {
                     let row = egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body));
@@ -1458,16 +1463,16 @@ impl Manager {
                         }
                         None => picture(ui, &thumb, LARGE_WIDTH),
                     }
-                    ui.add_space(12.0);
+                    ui.add_space(f32::from(DIALOG_MARGIN));
                     ui.vertical(|ui| {
                         ui.heading(t.full_name());
                         if !t.description.is_empty() {
                             ui.label(&t.description);
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(BLOCK_GAP);
                         egui::Grid::new("template_page")
                             .num_columns(2)
-                            .spacing([12.0, 6.0])
+                            .spacing([TABLE_COLUMN_GAP, DIALOG_ROW_GAP])
                             .show(ui, |ui| {
                                 if let Some(model) = &t.model {
                                     ui.label(tr!("TEMPLATE_MODEL"));
@@ -1502,7 +1507,7 @@ impl Manager {
                                 });
                                 ui.end_row();
                             });
-                        ui.add_space(8.0);
+                        ui.add_space(BLOCK_GAP);
                         if self.download.is_some() {
                             ui.spinner();
                         } else {
@@ -1517,9 +1522,9 @@ impl Manager {
                         }
                     });
                 });
-                ui.add_space(12.0);
+                ui.add_space(BLOCK_GAP);
                 ui.strong(tr!("TEMPLATE_VERSIONS"));
-                ui.add_space(4.0);
+                ui.add_space(TEXT_GAP);
                 for &(version, offered) in &rows {
                     ui.horizontal(|ui| {
                         ui.strong(version.unwrap_or(tr!("TEMPLATE_VERSION_UNKNOWN")));
@@ -1542,7 +1547,7 @@ impl Manager {
                     {
                         ui.label(&v.changes);
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(BLOCK_GAP);
                 }
             });
         if let Some(version) = pick {
@@ -1640,7 +1645,7 @@ fn window_size(ctx: &egui::Context) -> [f32; 2] {
             (app.y * BODY_SHARE).clamp(h_min, h_max),
         )
     });
-    let margin = 2.0 * f32::from(crate::ui::tokens::DIALOG_MARGIN);
+    let margin = 2.0 * f32::from(DIALOG_MARGIN);
     // The smallest wins over what the app's window holds: a tiny app window cuts it.
     let width = size.x.min(app.x - WINDOW_ROOM - margin).max(MIN_WIDTH);
     let body = (size.y.min(app.y - WINDOW_ROOM - CHROME_HEIGHT)).max(MIN_BODY);
@@ -1674,7 +1679,7 @@ fn move_by_title(ui: &mut Ui, offset: egui::Vec2) -> egui::Vec2 {
 /// time it opens. The window stays centered, so it grows by twice the drag. Returns
 /// where it is.
 fn resize_grip(ui: &mut Ui, size: [f32; 2]) -> egui::Rect {
-    let margin = f32::from(crate::ui::tokens::DIALOG_MARGIN);
+    let margin = f32::from(DIALOG_MARGIN);
     // The window frame's inner corner, a little in from its edge.
     let corner = ui.min_rect().right_bottom() + egui::vec2(margin, margin) - egui::vec2(3.0, 3.0);
     let rect = egui::Rect::from_min_max(corner - egui::vec2(GRIP, GRIP), corner);
@@ -2800,6 +2805,8 @@ mod tests {
         assert!(m.push_dialog.is_some());
         // A valid one: pushed there, its source to be recorded.
         m.push_dialog.as_mut().unwrap().id = "acme-pad-2".into();
+        // Centered again, once lower without the message.
+        frame(&ctx, &mut m, Vec::new());
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         let push = find(&texts, tr!("PUSH_TEMPLATE")).unwrap();
         let outcome = click(&ctx, &mut m, push.center());

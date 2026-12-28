@@ -41,14 +41,14 @@ pub fn window(
 ) -> bool {
     ui.set_width(320.0);
     ui.heading(title);
-    ui.add_space(4.0);
+    ui.add_space(tokens::TEXT_GAP);
     let stage = if canceling {
         tr!("EXPORT_CANCELING")
     } else {
         stage
     };
     show(ui, stage, fraction);
-    ui.add_space(4.0);
+    ui.add_space(tokens::BUTTONS_GAP);
     let mut cancel = false;
     ui.horizontal(|ui| {
         ui.weak(format!("{:.0} s", seconds.floor()));

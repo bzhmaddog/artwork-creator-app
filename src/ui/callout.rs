@@ -1,6 +1,6 @@
 //! Callouts: the app's helper texts (explanations, empty states, tips, warnings) in a
-//! rounded box tinted with their tone's color, with an accent bar along the left edge
-//! and a drawn icon, so they stand apart from the settings around them. Data shown
+//! rounded box, gray in the dark theme and tinted with their tone's color in the light
+//! one, with an accent bar in that color along the left edge and a drawn icon, so they stand apart from the settings around them. Data shown
 //! for information (sizes, counts, paths) stays plain weak text.
 
 use egui::{
@@ -9,7 +9,7 @@ use egui::{
 };
 
 use crate::ui::icon::Grid;
-use crate::ui::tokens::STROKE;
+use crate::ui::tokens::{CALLOUT_BORDER_DARK, CALLOUT_FILL_DARK, CALLOUT_TEXT_DARK, STROKE};
 
 /// What a callout says, which sets its color and icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,8 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// The tone's color, for the accent bar, the icon, the tint and the border.
+    /// The tone's color, for the accent bar and the icon, and in the light theme the tint
+    /// and the border.
     pub fn color(self, visuals: &Visuals) -> Color32 {
         match self {
             Tone::Info => visuals.hyperlink_color,
@@ -65,9 +66,15 @@ fn show(ui: &mut Ui, tone: Tone, text: RichText, compact: bool, right: Right) ->
     let color = tone.color(ui.visuals());
     let icon = if compact { 13.0 } else { 16.0 };
     let pad: i8 = if compact { 4 } else { 7 };
+    let (fill, border, ink) = if ui.visuals().dark_mode {
+        (CALLOUT_FILL_DARK, CALLOUT_BORDER_DARK, CALLOUT_TEXT_DARK)
+    } else {
+        let text = ui.visuals().text_color();
+        (color.gamma_multiply(0.08), color.gamma_multiply(0.35), text)
+    };
     let frame = Frame::new()
-        .fill(color.gamma_multiply(if ui.visuals().dark_mode { 0.12 } else { 0.08 }))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
         .corner_radius(RADIUS)
         .inner_margin(Margin {
             left: BAR as i8 + pad + 2,
@@ -88,7 +95,7 @@ fn show(ui: &mut Ui, tone: Tone, text: RichText, compact: bool, right: Right) ->
                 let (rect, _) = ui.allocate_exact_size(vec2(icon, height), Sense::hover());
                 let rect = Rect::from_center_size(rect.center(), vec2(icon, icon));
                 paint_icon(ui.painter(), rect, tone, color, ui.visuals());
-                let label = Label::new(text.color(ui.visuals().text_color())).wrap();
+                let label = Label::new(text.color(ink)).wrap();
                 match right {
                     None => {
                         ui.add(label);
@@ -341,6 +348,15 @@ mod tests {
             ui.add_space(10.0);
             ui.heading("Image");
             callout(ui, Tone::Warning, "Printed at 96 DPI: it may look blurry.");
+            ui.add_space(10.0);
+            callout_with(
+                ui,
+                Tone::Error,
+                "This effect's plugin isn't installed.",
+                |ui| {
+                    let _ = ui.button("Install");
+                },
+            );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label("Shape layer");

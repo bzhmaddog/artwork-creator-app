@@ -11,11 +11,12 @@ use std::collections::{BTreeMap, HashMap};
 use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::i18n::{tr, tr_noop, translate};
+use crate::ui::tokens::BLOCK_GAP;
 
 /// Key in eframe's storage.
 const STORAGE_KEY: &str = "shortcuts";
 /// Width of the window's contents.
-const WINDOW_WIDTH: f32 = 560.0;
+const WINDOW_WIDTH: f32 = 580.0;
 /// Width of the commands' names.
 const LABEL_WIDTH: f32 = 220.0;
 /// Height of a command's row.
@@ -823,25 +824,23 @@ impl Editor {
         let response = crate::app::dialog(ctx, "keyboard_shortcuts").show(ctx, |ui| {
             ui.set_width(WINDOW_WIDTH);
             ui.heading(tr!("KEYBOARD_SHORTCUTS_TITLE"));
-            ui.add_space(4.0);
+            crate::ui::header_line(ui);
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text(tr!("FILTER_SHORTCUTS_HINT"))
                     .desired_width(f32::INFINITY),
             );
-            ui.add_space(4.0);
+            ui.add_space(BLOCK_GAP);
             egui::ScrollArea::vertical()
                 .max_height(ctx.content_rect().height() * 0.6)
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.list(ui));
-            ui.add_space(4.0);
             if let Some(n) = &self.notice {
+                ui.add_space(BLOCK_GAP);
                 // A key refused: in use by another command.
                 crate::ui::callout::callout(ui, crate::ui::callout::Tone::Warning, n);
-                ui.add_space(4.0);
             }
-            ui.separator();
-            crate::app::dialog_button_row(ui, |ui| {
+            crate::app::separated_button_row(ui, |ui| {
                 ok = ui.button(tr!("OK")).clicked();
                 cancel = ui.button(tr!("CANCEL")).clicked();
                 crate::app::at_left_edge(ui, |ui| {
@@ -964,6 +963,7 @@ impl Editor {
             ui.weak(tr!("NO_MATCHING_SHORTCUTS"));
             return;
         }
+        let mut first = true;
         for group in Group::ALL {
             let rows: Vec<Command> = shown
                 .iter()
@@ -973,7 +973,9 @@ impl Editor {
             if rows.is_empty() {
                 continue;
             }
-            ui.add_space(4.0);
+            if !std::mem::take(&mut first) {
+                ui.add_space(BLOCK_GAP);
+            }
             ui.strong(group.title());
             // Rows one against the other, for the stripes.
             ui.scope(|ui| {

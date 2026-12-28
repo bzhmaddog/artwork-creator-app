@@ -64,7 +64,8 @@ pub(super) fn text_section(
                     layer.name = text::auto_name(&t.content);
                 }
             }
-            ui.add_space(4.0);
+            // As far as between the rows below.
+            ui.add_space(PANEL_ROW_GAP - ui.spacing().item_spacing.y);
 
             let mut font_changed = false;
             prop_grid(ui, "text_props").show(ui, |ui| {
@@ -108,7 +109,7 @@ pub(super) fn text_section(
                         t.italic ^= true;
                         font_changed = true;
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(COLUMN_GAP);
                     for (a, tip) in [
                         (TextAlign::Left, tr!("TEXT_ALIGN_LEFT")),
                         (TextAlign::Center, tr!("TEXT_ALIGN_CENTER")),
@@ -185,7 +186,7 @@ pub(super) fn text_section(
 
             // Size and outline width are in mm on the page, so they need the whole layer.
             // Same gap as between the rows above.
-            ui.add_space(PROP_ROW_GAP - ui.spacing().item_spacing.y);
+            ui.add_space(PANEL_ROW_GAP - ui.spacing().item_spacing.y);
             prop_grid(ui, "text_size").show(ui, |ui| {
                 ui.label(tr!("TEXT_FONT_SIZE"));
                 let mut pt = text::size_pt(layer);

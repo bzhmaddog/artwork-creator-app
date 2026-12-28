@@ -685,7 +685,6 @@ fn dialog_buttons_sit_right_without_widening_the_window() {
                         ui.vertical(|ui| {
                             ui.set_min_width(250.0);
                             ui.label("A row of settings, longer than the minimum width");
-                            ui.add_space(10.0);
                             dialog_buttons(ui, "Export…", true);
                         })
                     })
@@ -712,6 +711,62 @@ fn dialog_buttons_sit_right_without_widening_the_window() {
         .unwrap()
         .1;
     assert!((x("Export…") - content_right).abs() < 12.0, "{texts:?}");
+}
+
+#[test]
+fn every_dialog_has_the_same_room_above_its_buttons() {
+    type Body = fn(&mut egui::Ui);
+    // A dialog's contents, the last text above its buttons and one of them.
+    let dialogs: [(Body, &str, &str); 3] = [
+        (
+            |ui| {
+                ui.label("Some text");
+                dialog_buttons(ui, "Go", true);
+            },
+            "Some text",
+            "Go",
+        ),
+        (
+            |ui| {
+                template_differs_body(ui, "Cosmox - T16", "1.0", "1.1");
+            },
+            "1.1",
+            tr!("KEEP_PROJECT_TEMPLATE"),
+        ),
+        (
+            |ui| {
+                template_import::save_before_export_body(ui, "T16");
+            },
+            tr!("TEMPLATE_EXPORT_SAVED_ONLY"),
+            tr!("SAVE_AND_EXPORT"),
+        ),
+    ];
+    let gaps = dialogs.map(|(body, last, button)| {
+        let ctx = egui::Context::default();
+        let mut gap = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(ui.ctx(), "t").show(ui.ctx(), body);
+            });
+            out.textures_delta.clear();
+            let at = |name: &str| {
+                (out.shapes.iter()).find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+            };
+            // Not drawn while it is first laid out.
+            gap = at(button).zip(at(last)).map(|(b, l)| b.top() - l.bottom());
+        }
+        gap.expect(button)
+    });
+    // To the pixel, rounded; a grid's row is a little taller than its text.
+    for gap in gaps {
+        assert!((gap - gaps[0]).abs() < 4.0, "{gaps:?}");
+        assert!(gap >= crate::ui::tokens::BUTTONS_GAP, "{gaps:?}");
+    }
 }
 
 #[test]
@@ -2093,4 +2148,58 @@ fn the_checklist_is_not_in_the_panels_menu() {
     let has = |id: PanelId| texts.iter().any(|(t, _)| t == id.title());
     assert!(has(PanelId::Variables) && has(PanelId::TemplateSettings));
     assert!(!has(PanelId::TemplateCheck), "{texts:?}");
+}
+
+#[test]
+fn esc_cancels_the_export_and_print_windows_but_not_from_a_field_or_a_dialog() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.open_export();
+    testing::escape(&ctx, |ctx| app.cancel_output_on_escape(ctx, true));
+    assert!(app.export_open, "the field's");
+    let modal = |ctx: &egui::Context| {
+        dialog(ctx, "over").show(ctx, |ui| ui.label("Over it"));
+    };
+    for _ in 0..2 {
+        testing::frame(&ctx, Vec::new(), modal);
+    }
+    testing::escape(&ctx, |ctx| {
+        app.cancel_output_on_escape(ctx, false);
+        modal(ctx);
+    });
+    assert!(app.export_open, "the dialog's");
+    for _ in 0..2 {
+        testing::frame(&ctx, Vec::new(), |_| {});
+    }
+    testing::escape(&ctx, |ctx| {
+        app.cancel_output_on_escape(ctx, false);
+        assert!(!ctx.input(|i| i.key_pressed(egui::Key::Escape)), "taken");
+    });
+    assert!(!app.export_open);
+    app.open_print();
+    testing::escape(&ctx, |ctx| app.cancel_output_on_escape(ctx, false));
+    assert!(!app.print_open);
+}
+
+#[test]
+fn the_export_window_s_buttons_are_level_with_the_preview_s_bottom() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.open_export();
+    let mut texts = Vec::new();
+    for _ in 0..4 {
+        texts = testing::frame(&ctx, Vec::new(), |ctx| {
+            app.update_export_preview(ctx);
+            app.export_window(ctx);
+        });
+    }
+    let window = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("export_window")))
+        .unwrap();
+    let button = (texts.iter().find(|(t, _)| t == tr!("START_EXPORT")))
+        .unwrap()
+        .1;
+    let below = window.bottom() - button.bottom();
+    let margin = f32::from(DIALOG_MARGIN);
+    assert!((margin..margin + 8.0).contains(&below), "{below}");
 }

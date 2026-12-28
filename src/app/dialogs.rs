@@ -1,6 +1,7 @@
 //! Dialogs and menu entries shared by the whole app.
 
 use super::*;
+use crate::ui::tokens::TEXT_GAP;
 
 /// A two-column grid of labels and fields in the Page or Template panel, its
 /// labels' column as wide as the widest of `PANEL_LABELS`.
@@ -106,11 +107,28 @@ pub(crate) fn dialog_buttons(ui: &mut egui::Ui, ok: &str, can: bool) -> (bool, b
     })
 }
 
-/// The bottom row of a window or dialog, as wide as what is above it: `add` lays its
-/// buttons out from the right edge, the main one first (the rightmost), then Cancel. A
-/// button that should sit at the left edge (such as "Close without saving") goes last, in
-/// [`at_left_edge`].
+/// The bottom row of a window or dialog, `BUTTONS_GAP` below what is above it and as wide:
+/// `add` lays its buttons out from the right edge, the main one first (the rightmost),
+/// then Cancel. A button that should sit at the left edge (such as "Close without saving")
+/// goes last, in [`at_left_edge`].
 pub(crate) fn dialog_button_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(crate::ui::tokens::BUTTONS_GAP);
+    button_row(ui, add)
+}
+
+/// A [`dialog_button_row`] with a line above it, setting it apart from what its buttons
+/// act on (a list that scrolls, a popup's fields).
+pub(crate) fn separated_button_row<R>(
+    ui: &mut egui::Ui,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.add_space(crate::ui::tokens::BLOCK_GAP);
+    ui.separator();
+    ui.add_space(crate::ui::tokens::TEXT_GAP);
+    button_row(ui, add)
+}
+
+fn button_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     // As wide as the rows above, not more: the window sizes itself to its contents.
     let width = ui.min_rect().width();
     let height = ui.spacing().interact_size.y;
@@ -147,10 +165,9 @@ impl ArtworkApp {
         let response = dialog(ctx, "about").show(ctx, |ui| {
             ui.set_min_width(260.0);
             ui.heading("Artwork Creator");
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.label(tr!("ABOUT_VERSION", version = env!("CARGO_PKG_VERSION")));
             ui.label(tr!("ABOUT_BUILD_DATE", date = env!("BUILD_DATE")));
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| ui.button(tr!("OK")).clicked())
         });
         if response.inner || response.should_close() {
@@ -166,7 +183,6 @@ impl ArtworkApp {
         let response = dialog(ctx, "message").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(msg);
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| ui.button(tr!("OK")).clicked())
         });
         if response.inner || response.should_close() {

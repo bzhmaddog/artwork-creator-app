@@ -24,7 +24,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   `'` and `"..."`, not `’` or `« »`, also in French.
 - A helper text (an explanation, an empty state, a tip, a warning, an error) is a callout:
   `callout::callout`, or `callout_small` in tight places (a menu, a table cell, a bar),
-  in the tone that fits: `Info`, `Tip`, `Warning` or `Error`. A button acting on what it
+  in the tone that fits: `Info`, `Tip`, `Warning` or `Error`. Its bar and icon are in the
+  tone's color; its box is gray in the dark theme (`CALLOUT_FILL_DARK`), tinted with that
+  color in the light one. A button acting on what it
   says goes inside it, at its right end (`callout_with`). Data shown for information
   (sizes, counts, paths) stays plain weak text (`ui.weak`).
 - A field whose value is wrong (required and empty, or invalid) is outlined in the error
@@ -126,14 +128,31 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 
 ## Layout
 
+- The room between things comes from the tokens, not from a number typed in:
+  `TEXT_GAP` (4 pt) between a title or question and the text or callout explaining it,
+  `BLOCK_GAP` (8 pt) between two blocks (a text, a list, fields, a callout, each choice
+  of a list of radio buttons), `BUTTONS_GAP` (12 pt) above a dialog's buttons, which
+  `dialog_button_row` adds itself. The questions in a bar at the bottom of the canvas
+  follow the same rules as dialogs, and so do the panels, whose contents start 8 pt
+  (`HEADER_GAP`) under their title. A callout first in a section is `BLOCK_GAP` below its
+  header, clear of the header's buttons, and as far from a button under it. A gap typed as a number fails a test
+  (`gaps_are_tokens` in `ui/tokens.rs`), but for the few inside small widgets it lists.
+- The Export and Print windows' buttons are at the window's bottom right, level with the
+  bottom of the preview beside them, or under settings taller than it
+  (`output::output_buttons`). Esc cancels these windows, as it does a dialog.
+- What a radio button means, when it needs saying, is weak text under it, in
+  `ui.indent`.
 - Settings sit in a two-column grid of labels and controls: `prop_grid` in Properties
   (labels as wide as the widest of `PROP_LABELS`, rows 6 pt apart), `panel_grid` in the
-  Page and Template panels (`PANEL_LABELS`, rows 4 pt apart), so controls line up
-  from one section to the next in every language. A new label goes in the list.
+  Page and Template panels (`PANEL_LABELS`, rows 6 pt apart too, `PANEL_ROW_GAP`), so
+  controls line up from one section to the next in every language. A new label goes in the list.
 - Settings under a row, shown when what is picked there has some (a fill's, a split
   page's), are not folded away. They go 8 pt in: across the whole row in Properties
   (`wide_row`), in `ui.indent` in a panel or Preferences, a grid's labels' column narrower
   by the indent so its controls still line up (`preferences::grid_in`).
+- A window's table (the managers' lists) has its columns 12 pt apart
+  (`TABLE_COLUMN_GAP`) and its rows 8 pt (`DIALOG_ROW_GAP`). A search row, a warning or
+  the like above a table or cards is a block of its own, `BLOCK_GAP` above them.
 - A table whose rows come in groups (the plugin manager's Installed tab, by repository)
   has a row above each group with its name in the strong text color (as `ui.strong`), drawn across the row from the first
   column without widening it.
@@ -206,8 +225,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   rows 8 pt apart (`DIALOG_ROW_GAP`: a window has more room than a panel), its
   drop-downs 260 pt wide. A setting shared by all projects goes there, not in a panel;
   a panel holds what is the project's, or how the canvas shows it.
-- A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK) has a
-  separator above their row, apart from what they act on.
+- A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK), and a
+  window whose list scrolls above them (Keyboard shortcuts, its title over a
+  `ui::header_line` as with tabs), has a separator above their
+  row, apart from what they act on (`separated_button_row`). Other dialogs have none.
 - A popup with text fields has a fixed width: a field with `desired_width(f32::INFINITY)`
   would stretch it across the screen.
 - A button or menu entry that runs a command (`ui::shortcuts::Command`) shows its

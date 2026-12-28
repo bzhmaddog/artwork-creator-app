@@ -5,6 +5,7 @@
 use super::*;
 use crate::template::{edit, perspective};
 use crate::ui::canvas::{BeforeAfter, Corners, parse_length};
+use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, TEXT_GAP};
 
 /// The room the bar takes at the bottom of the canvas, in screen points.
 const BAR_ROOM: f32 = 210.0;
@@ -234,14 +235,14 @@ fn perspective_bar(ui: &mut egui::Ui, bar: &mut Bar, look: &Look) -> Option<Answ
                     });
                 }
             });
+            ui.add_space(TEXT_GAP);
             ui.label(text);
             if look.step == Step::Size {
-                ui.add_space(6.0);
+                ui.add_space(BLOCK_GAP);
                 if size_fields(ui, bar, look.measured) && look.ready {
                     answer = Some(Answer::Next);
                 }
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 let next = ui.add_enabled(look.ready, egui::Button::new(next));
                 let next = match look.step {
@@ -310,7 +311,7 @@ fn size_fields(ui: &mut egui::Ui, bar: &mut Bar, measured: P2) -> bool {
             }
             entered |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.label("mm");
-            ui.add_space(8.0);
+            ui.add_space(COLUMN_GAP);
         }
     });
     // Its line is kept once something is typed, for the bar not to jump.
