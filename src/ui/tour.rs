@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::{tr, tr_noop, translate};
 use crate::ui::panels::PanelId;
 use crate::ui::shortcuts::Command;
-use crate::ui::tokens::DIALOG_MARGIN;
+use crate::ui::tokens::{DIALOG_MARGIN, TEXT_GAP};
 
 /// Where the tours already taken are kept with the app's preferences.
 pub const STORAGE_KEY: &str = "tours_seen";
@@ -1041,13 +1041,12 @@ fn card(ui: &mut egui::Ui, step: &Step, running: Running) -> Option<Clicked> {
             .weak(),
     );
     ui.label(RichText::new(translate(step.title)).strong().size(15.0));
-    ui.add_space(2.0);
+    ui.add_space(TEXT_GAP);
     if step.goal == Some(Goal::Named) {
         clicked = asked_text(ui, translate(step.text)).map(Clicked::FillIn);
     } else {
         ui.add(Label::new(card_job(ui.style(), translate(step.text))).wrap());
     }
-    ui.add_space(10.0);
     let last = n == count;
     // The step before a last card that only closes the tour (not a question): its button
     // finishes the tour, there being nothing left to skip to, and it has no End tour.

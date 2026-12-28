@@ -7,6 +7,7 @@ use crate::document::variables::{
     point_family, rename_in, use_count, uses_variables,
 };
 use crate::i18n::{tr, tr_n};
+use crate::ui::tokens::{BLOCK_GAP, PANEL_ROW_GAP, TEXT_GAP};
 use egui::{DragValue, Id, Response, RichText, Ui};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -275,7 +276,7 @@ fn formula_editor(
                 .iter()
                 .filter(|v| matches!(v.value.kind(), k if k == kind || k == Kind::Number))
                 .collect();
-            ui.add_space(4.0);
+            ui.add_space(BLOCK_GAP);
             ui.label(RichText::new(tr!("FORMULA_VARIABLES")).small().weak());
             if compatible.is_empty() {
                 crate::ui::callout::callout(
@@ -353,13 +354,10 @@ fn formula_editor(
                     });
                 ui.data_mut(|d| d.insert_temp(filter_id, filter));
             }
-            // The buttons apart from what they act on.
-            ui.add_space(2.0);
-            ui.separator();
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             // As in the app's dialogs: OK at the right edge, Cancel on its left; Unlink,
-            // when linked, apart at the left edge.
-            crate::app::dialog_button_row(ui, |ui| {
+            // when linked, apart at the left edge; a line apart from what they act on.
+            crate::app::separated_button_row(ui, |ui| {
                 let ok = ui
                     .add_enabled(result.is_ok(), egui::Button::new(tr!("OK")))
                     .clicked();
@@ -598,7 +596,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
     let mut changed = false;
     if doc.variables.is_empty() && doc.template_variables.is_empty() {
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("VARIABLES_EMPTY"));
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
     }
     // Names the template's variables have: not given to the project's.
     let template_names: Vec<String> = doc
@@ -609,7 +607,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
     // With a template that has variables: two sections, the template's first.
     let sections = template_variables_ui(ui, doc);
     if sections {
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         ui.label(RichText::new(tr!("PROJECT_VARIABLES")).strong());
         if doc.variables.is_empty() {
             ui.weak(tr!("NO_PROJECT_VARIABLES"));
@@ -764,7 +762,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                 crate::ui::callout::field_error_text(ui, text, left, width);
             }
             if name_error.is_some() || formula_error.is_some() {
-                ui.add_space(2.0);
+                ui.add_space(TEXT_GAP);
             }
         }
     }
@@ -794,13 +792,12 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
             crate::app::dialog(ui.ctx(), "confirm_remove_variable").show(ui.ctx(), |ui| {
                 ui.set_max_width(420.0);
                 ui.strong(tr!("CONFIRM_REMOVE_VARIABLE", name = name));
-                ui.add_space(4.0);
+                ui.add_space(TEXT_GAP);
                 crate::ui::callout::callout(
                     ui,
                     crate::ui::callout::Tone::Warning,
                     &tr_n!("REMOVED_VARIABLE_USERS", n),
                 );
-                ui.add_space(8.0);
                 answer = crate::app::dialog_buttons(ui, tr!("REMOVE_VARIABLE_OK"), true);
             });
         let (remove, cancel) = answer;
@@ -813,7 +810,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
             changed = true;
         }
     }
-    ui.add_space(6.0);
+    ui.add_space(BLOCK_GAP);
     // At the panel's right edge.
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
@@ -843,7 +840,6 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
             crate::ui::tour::mark_scrolled(ui, anchor, add.response.rect);
         },
     );
-    ui.add_space(6.0);
     changed
 }
 
@@ -896,7 +892,7 @@ fn template_variables_ui(ui: &mut Ui, doc: &mut Document) -> bool {
             tr!("TEMPLATE_VARIABLE_HINT"),
             tr_n!("VARIABLE_USE_COUNT", used)
         ));
-        ui.add_space(2.0);
+        ui.add_space(PANEL_ROW_GAP - ui.spacing().item_spacing.y);
     }
     true
 }

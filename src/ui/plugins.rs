@@ -21,6 +21,7 @@ use crate::render::effects::repository::{
 use crate::render::effects::{PluginRef, python, registry};
 use crate::ui::callout::{Tone, callout};
 use crate::ui::repositories;
+use crate::ui::tokens::{BLOCK_GAP, DIALOG_ROW_GAP, TABLE_COLUMN_GAP, TEXT_GAP};
 
 /// Width of the window.
 const WINDOW_WIDTH: f32 = 860.0;
@@ -221,7 +222,7 @@ impl Manager {
         let response = dialog(ctx, "plugins").show(ctx, |ui| {
             ui.set_width(WINDOW_WIDTH);
             close = repositories::title_bar(ui, tr!("PLUGINS_TITLE"));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.horizontal(|ui| {
                 let installed = tr!("PLUGINS_INSTALLED_TAB");
                 ui.selectable_value(&mut self.tab, Tab::Installed, installed);
@@ -263,7 +264,7 @@ impl Manager {
                 } else {
                     if self.files.iter().any(|f| f.status == Status::Waiting) {
                         callout(ui, Tone::Warning, tr!("PLUGINS_WAITING"));
-                        ui.add_space(4.0);
+                        ui.add_space(BLOCK_GAP);
                     }
                     egui::ScrollArea::vertical()
                         .max_height(ui.available_height())
@@ -282,7 +283,7 @@ impl Manager {
                 crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             }
             if let Some((plugin, e)) = &self.install_error {
-                ui.add_space(4.0);
+                ui.add_space(BLOCK_GAP);
                 callout(
                     ui,
                     Tone::Warning,
@@ -290,7 +291,7 @@ impl Manager {
                 );
             }
             if let Some((plugin, e)) = &self.download_error {
-                ui.add_space(4.0);
+                ui.add_space(BLOCK_GAP);
                 callout(
                     ui,
                     Tone::Warning,
@@ -298,9 +299,8 @@ impl Manager {
                 );
             }
             if self.changed {
-                ui.add_space(4.0);
+                ui.add_space(BLOCK_GAP);
                 callout(ui, Tone::Info, tr!("PLUGINS_RESTART"));
-                ui.add_space(8.0);
                 dialog_button_row(ui, |ui| {
                     restart = ui
                         .button(tr!("RESTART_APP"))
@@ -512,7 +512,7 @@ impl Manager {
     /// The Available tab: the plugins of the repository picked.
     fn available(&mut self, ui: &mut Ui) {
         callout(ui, Tone::Warning, tr!("PLUGINS_TRUST"));
-        ui.add_space(8.0);
+        ui.add_space(BLOCK_GAP);
         let Some(current) = self.source().map(|r| r.url.clone()) else {
             callout(ui, Tone::Info, tr!("NO_REPOSITORIES"));
             return;
@@ -528,7 +528,7 @@ impl Manager {
                     .desired_width(f32::INFINITY),
             );
         });
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
         let Some(r) = self.source() else { return };
         let list = match &r.list {
             Fetch::Loading(_) => {
@@ -577,7 +577,7 @@ impl Manager {
                 let right = ui.max_rect().right();
                 egui::Grid::new("available_plugins")
                     .num_columns(5)
-                    .spacing([12.0, 6.0])
+                    .spacing([TABLE_COLUMN_GAP, DIALOG_ROW_GAP])
                     .striped(true)
                     .show(ui, |ui| {
                         let headers = [
@@ -817,7 +817,7 @@ impl Manager {
         let right = ui.max_rect().right();
         egui::Grid::new("plugin_list")
             .num_columns(8)
-            .spacing([12.0, 6.0])
+            .spacing([TABLE_COLUMN_GAP, DIALOG_ROW_GAP])
             .striped(true)
             .show(ui, |ui| {
                 let headers = [

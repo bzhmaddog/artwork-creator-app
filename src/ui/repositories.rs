@@ -11,6 +11,7 @@ use crate::i18n::{tr, tr_n};
 use crate::render::effects::repository::{self as plugins, Repository, Saved};
 use crate::template::repository::{self as templates, Index};
 use crate::ui::callout::{Tone, callout};
+use crate::ui::tokens::{BLOCK_GAP, DIALOG_ROW_GAP, TABLE_COLUMN_GAP};
 
 /// Width of the field taking a repository's address.
 const URL_WIDTH: f32 = 420.0;
@@ -175,7 +176,7 @@ pub fn tab<T: Listing>(
     let mut action = Action::None;
     if !texts.intro.is_empty() {
         callout(ui, Tone::Info, texts.intro);
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
     }
     ui.horizontal(|ui| {
         let field = ui.add_enabled(
@@ -192,9 +193,10 @@ pub fn tab<T: Listing>(
         }
     });
     if let Some(e) = error {
+        ui.add_space(BLOCK_GAP);
         callout(ui, Tone::Warning, e);
     }
-    ui.add_space(8.0);
+    ui.add_space(BLOCK_GAP);
     if repos.is_empty() {
         callout(ui, Tone::Info, texts.empty);
         return action;
@@ -203,7 +205,7 @@ pub fn tab<T: Listing>(
         .max_height(ui.available_height())
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            const GAP: f32 = 12.0;
+            const GAP: f32 = TABLE_COLUMN_GAP;
             let right = ui.max_rect().right();
             let height = ui.spacing().interact_size.y;
             // The status column is as wide as its widest text, Remove sits at the right
@@ -218,7 +220,7 @@ pub fn tab<T: Listing>(
             let mut address = 0.0;
             egui::Grid::new(id)
                 .num_columns(4)
-                .spacing([GAP, 6.0])
+                .spacing([GAP, DIALOG_ROW_GAP])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.strong(texts.name);
@@ -285,7 +287,7 @@ pub fn saved_note(ui: &mut Ui, saved: &Saved, text: &str, url: &str) {
         ],
     );
     callout(ui, Tone::Warning, &text);
-    ui.add_space(4.0);
+    ui.add_space(BLOCK_GAP);
 }
 
 /// The drop-down of the repositories (`repos`: their addresses and indexes), `current`

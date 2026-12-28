@@ -411,7 +411,6 @@
   "EXPORT_MIRROR_HORIZONTALLY": "Horizontally",
   "EXPORT_MIRROR_VERTICALLY": "Vertically",
   "EXPORT_PIXEL_SIZE": "{page} at {w} x {h} px",
-  "EXPORT_PREVIEW": "Preview",
   "EXPORT_PRINT_LINES": "Print lines",
   "EXPORT_PROGRESS_TITLE": "Exporting",
   "EXPORT_REGISTRATION_MARKS": "Registration",

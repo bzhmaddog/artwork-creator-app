@@ -94,7 +94,7 @@ fn length_row(ui: &mut Ui, name: &str, len: f32) {
 #[ignore = "draws docs/tokens.png"]
 fn ui_tokens() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/tokens.png");
-    crate::ui::preview::render(path, vec2(400.0, 1070.0), |ui| {
+    crate::ui::preview::render(path, vec2(400.0, 1216.0), |ui| {
         section(ui, "Theme colors (egui Visuals)");
         block(ui, |ui| {
             for (name, c) in theme_colors(ui.visuals()) {
@@ -110,6 +110,9 @@ fn ui_tokens() {
             color_row(ui, "SAFE_AREA", tokens::SAFE_AREA);
             color_row(ui, "BLEED_LINE", tokens::BLEED_LINE);
             color_row(ui, "tip (TIP_DARK / TIP_LIGHT)", tokens::tip(ui.visuals()));
+            color_row(ui, "CALLOUT_FILL_DARK", tokens::CALLOUT_FILL_DARK);
+            color_row(ui, "CALLOUT_BORDER_DARK", tokens::CALLOUT_BORDER_DARK);
+            color_row(ui, "CALLOUT_TEXT_DARK", tokens::CALLOUT_TEXT_DARK);
         });
 
         section(ui, "Sizes");
@@ -154,9 +157,12 @@ fn ui_tokens() {
             length_row(ui, "HEADER_GAP", tokens::HEADER_GAP);
             length_row(ui, "DIALOG_ROW_GAP", tokens::DIALOG_ROW_GAP);
             length_row(ui, "COLUMN_GAP", tokens::COLUMN_GAP);
+            length_row(ui, "TABLE_COLUMN_GAP", tokens::TABLE_COLUMN_GAP);
             length_row(ui, "INDENT", tokens::INDENT);
-            length_row(ui, "PROP_ROW_GAP", tokens::PROP_ROW_GAP);
             length_row(ui, "PANEL_ROW_GAP", tokens::PANEL_ROW_GAP);
+            length_row(ui, "BUTTONS_GAP", tokens::BUTTONS_GAP);
+            length_row(ui, "BLOCK_GAP", tokens::BLOCK_GAP);
+            length_row(ui, "TEXT_GAP", tokens::TEXT_GAP);
         });
 
         section(ui, "Strokes");

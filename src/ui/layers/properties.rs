@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// Gap between the rows of the property grids.
-pub(super) const PROP_ROW_GAP: f32 = crate::ui::tokens::PROP_ROW_GAP;
-
 /// Labels on the left of the property grids: the label column is as wide as the longest,
 /// so the controls line up from one section to the next, in every language.
 pub(super) const PROP_LABELS: [&str; 29] = [
@@ -200,7 +197,7 @@ pub(super) fn prop_grid(ui: &Ui, id: &str) -> egui::Grid {
         .fold(0.0, f32::max);
     egui::Grid::new(id)
         .num_columns(2)
-        .spacing([crate::ui::tokens::COLUMN_GAP, PROP_ROW_GAP])
+        .spacing([COLUMN_GAP, PANEL_ROW_GAP])
         .min_col_width(label_width.ceil())
 }
 
@@ -390,6 +387,7 @@ pub(super) fn image_section(ui: &mut Ui, layer: &Layer) {
             let dpi = layer.print_dpi().unwrap_or(f32::INFINITY);
             let shown = format!("{dpi:.0}");
             if dpi < MIN_PRINT_DPI {
+                ui.add_space(BLOCK_GAP);
                 crate::ui::callout::callout(
                     ui,
                     crate::ui::callout::Tone::Warning,
@@ -439,8 +437,9 @@ pub(super) fn properties(
     let locked = doc.effectively_locked(id) || fixed;
     // Align the selection with the page or the template outline.
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
         ui.label(tr!("ALIGN_TO"));
+        // The icons close together, after the drop-down.
+        ui.spacing_mut().item_spacing.x = 2.0;
         if template_bounds.is_none() {
             state.align_to = AlignTo::Page;
         }
@@ -477,14 +476,14 @@ pub(super) fn properties(
             }
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(BLOCK_GAP);
     if fixed {
         crate::ui::callout::callout(
             ui,
             crate::ui::callout::Tone::Info,
             tr!("BACKGROUND_LAYER_NOTE"),
         );
-        ui.add_space(4.0);
+        ui.add_space(BLOCK_GAP);
     }
 
     // Shape layers a text can follow, by name.
@@ -609,7 +608,7 @@ pub(super) fn properties(
                     if plain {
                         return;
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(BLOCK_GAP);
                     ui.add_enabled_ui(!locked, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -915,7 +914,7 @@ pub(super) fn properties(
                         }
                     });
 
-                    ui.add_space(4.0);
+                    ui.add_space(BLOCK_GAP);
                     ui.add_enabled_ui(!locked, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -1013,7 +1012,8 @@ pub(super) fn properties(
                     if plain || reference {
                         return;
                     }
-                    ui.add_space(4.0);
+                    // Another row of the same buttons.
+                    ui.add_space(PANEL_ROW_GAP - ui.spacing().item_spacing.y);
                     ui.add_enabled_ui(!locked, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);

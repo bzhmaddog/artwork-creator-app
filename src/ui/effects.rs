@@ -13,6 +13,7 @@ use crate::render::effects::{
 };
 use crate::ui::layers::{self, Tool};
 use crate::ui::plugins::missing_name;
+use crate::ui::tokens::BLOCK_GAP;
 
 /// Drag-and-drop payload: the index of the dragged effect in the layer's stack.
 struct DraggedEffect {
@@ -237,15 +238,19 @@ fn stack_ui(
     let mut copy = None;
     let mut paste = false;
     if stack.is_empty() {
+        // Clear of the buttons in the section's header.
+        ui.add_space(BLOCK_GAP);
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, tr!("EFFECTS_INTRO"));
         return Shown::default();
     }
     if stack.len() > 1 {
+        ui.add_space(BLOCK_GAP);
         crate::ui::callout::callout(
             ui,
             crate::ui::callout::Tone::Info,
             tr!("EFFECTS_ORDER_HINT"),
         );
+        ui.add_space(BLOCK_GAP);
     }
 
     let mut remove = None;
@@ -367,6 +372,7 @@ fn stack_ui(
                             let tone = crate::ui::callout::Tone::Error;
                             let mut note = None;
                             let text = tr!("MISSING_EFFECT");
+                            ui.add_space(BLOCK_GAP);
                             crate::ui::callout::callout_with(ui, tone, text, |ui| {
                                 if let Some(entry) = &inst.plugin {
                                     note = crate::ui::plugins::install_missing(
@@ -478,7 +484,6 @@ fn confirm_remove_dialog(
     let response = modal.show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("CONFIRM_REMOVE_EFFECT", name = name));
-        ui.add_space(8.0);
         answer = crate::app::dialog_button_row(ui, |ui| {
             let ok = ui
                 .add(crate::app::danger_button(tr!("REMOVE_EFFECT_OK")))
@@ -599,7 +604,10 @@ fn param_rows(
     // Built-in labels are translated; plugins' are shown as they give them.
     egui::Grid::new(("effect_params", grid_key))
         .num_columns(2)
-        .spacing([8.0, 4.0])
+        .spacing([
+            crate::ui::tokens::COLUMN_GAP,
+            crate::ui::tokens::PANEL_ROW_GAP,
+        ])
         .min_col_width(label_w.max(0.0))
         .show(ui, |ui| {
             for &spec in rows {

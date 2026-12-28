@@ -2,6 +2,7 @@
 //! projects, file dialogs, and leaving a modified project.
 
 use super::*;
+use crate::ui::tokens::{BLOCK_GAP, TEXT_GAP};
 
 /// When a file was last written, if it can be told.
 pub(super) fn modified_time(path: &Path) -> Option<SystemTime> {
@@ -190,16 +191,16 @@ impl ArtworkApp {
             } else {
                 tr!("CONFIRM_REPLACE_FILES")
             });
-            ui.add_space(6.0);
+            ui.add_space(TEXT_GAP);
             for name in &names {
                 ui.label(name);
             }
+            ui.add_space(BLOCK_GAP);
             crate::ui::callout::callout(
                 ui,
                 crate::ui::callout::Tone::Warning,
                 &tr_n!("FILES_ALREADY_EXIST", names.len(), folder = folder),
             );
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 replace |= ui.button(tr!("REPLACE")).clicked();
                 cancel |= ui.button(tr!("CANCEL")).clicked();
@@ -283,7 +284,7 @@ impl ArtworkApp {
         let response = dialog(ctx, "recovery").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("RECOVERY_TITLE"));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.label(tr!(
                 "RECOVERY_TEXT",
                 name = orphan.info.name,
@@ -295,7 +296,6 @@ impl ArtworkApp {
             if more > 0 {
                 ui.weak(tr_n!("RECOVERY_MORE", more));
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 recover |= ui.button(tr!("RECOVER")).clicked();
                 later |= ui
@@ -577,13 +577,12 @@ impl ArtworkApp {
                 } else {
                     tr!("CONFIRM_SAVE_BEFORE_REPLACING", name = name)
                 });
-                ui.add_space(4.0);
+                ui.add_space(TEXT_GAP);
                 crate::ui::callout::callout(
                     ui,
                     crate::ui::callout::Tone::Warning,
                     tr!("UNSAVED_CHANGES_WARNING"),
                 );
-                ui.add_space(8.0);
                 // Save (and close) at the right edge, Cancel (back to the project) on its
                 // left, the one that loses work apart at the left. Closing, both buttons
                 // that close the app say so.

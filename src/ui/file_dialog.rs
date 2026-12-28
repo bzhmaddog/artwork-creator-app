@@ -438,7 +438,7 @@ impl FileBrowser {
 
         // Buttons pinned to the bottom; the file list takes the rest.
         egui::Panel::bottom("file_browser_buttons").show(ui, |ui| {
-            ui.add_space(4.0);
+            ui.add_space(crate::ui::tokens::BLOCK_GAP);
             ui.horizontal(|ui| {
                 if save {
                     ui.label(tr!("FILE_NAME"));

@@ -4,6 +4,7 @@
 use super::*;
 use crate::template::detect::ProblemText;
 use crate::ui::template::CopyAs;
+use crate::ui::tokens::{BLOCK_GAP, DIALOG_MARGIN, TEXT_GAP};
 
 /// What follows a save held by the question about the template's version.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,13 +68,12 @@ pub(super) fn reference_size_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
         crate::ui::callout::warning_icon(ui, ui.visuals().warn_fg_color);
         ui.strong(tr!("TEMPLATE_REFERENCE_SIZE_QUESTION"));
     });
-    ui.add_space(8.0);
+    ui.add_space(TEXT_GAP);
     crate::ui::callout::callout(
         ui,
         crate::ui::callout::Tone::Warning,
         &tr!("TEMPLATE_REFERENCE_SIZE_QUESTION_TEXT", file = file),
     );
-    ui.add_space(8.0);
     // From the right: Import (the main choice), Cancel on its left.
     dialog_button_row(ui, |ui| {
         let import = ui.button(tr!("TEMPLATE_REFERENCE_IMPORT")).clicked();
@@ -88,9 +88,8 @@ pub(super) fn reference_size_body(ui: &mut egui::Ui, file: &str) -> (bool, bool)
 pub(super) fn keep_reference_body(ui: &mut egui::Ui, file: &str) -> (bool, bool) {
     ui.set_max_width(420.0);
     ui.strong(tr!("KEEP_IMPORT_REFERENCE_QUESTION", file = file));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("KEEP_IMPORT_REFERENCE_TEXT"));
-    ui.add_space(8.0);
     // From the right: Keep (the main choice), Remove on its left.
     dialog_button_row(ui, |ui| {
         let keep = ui.button(tr!("KEEP_IMPORT_REFERENCE")).clicked();
@@ -116,15 +115,15 @@ pub(super) fn units_body(
     ui.set_max_width(420.0);
     if says_inches {
         ui.strong(tr!("DXF_UNITS_SAY_INCHES", file = file));
-        ui.add_space(4.0);
+        ui.add_space(TEXT_GAP);
         ui.label(tr!("DXF_UNITS_SAY_INCHES_WHY"));
     } else {
         ui.strong(tr!("DXF_UNITS_QUESTION", file = file));
     }
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("DXF_UNITS_TEXT"));
-    ui.add_space(6.0);
     for (k, label) in [(1.0, tr!("DXF_UNITS_MM")), (25.4, tr!("DXF_UNITS_INCHES"))] {
+        ui.add_space(BLOCK_GAP);
         ui.radio_value(pick, k, label);
         let size = size_text(size.map(|mm| mm * k / 25.4));
         ui.indent(label, |ui| {
@@ -134,9 +133,7 @@ pub(super) fn units_body(
                 tr!("DXF_UNITS_SIZE", size = size)
             })
         });
-        ui.add_space(4.0);
     }
-    ui.add_space(4.0);
     crate::app::dialog_buttons(ui, tr!("DXF_UNITS_IMPORT"), true)
 }
 
@@ -152,19 +149,18 @@ pub(super) fn converter_body(
 ) -> (bool, bool) {
     ui.set_max_width(420.0);
     ui.strong(tr!("DWG_CONVERTER_QUESTION", file = file));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("DWG_CONVERSION_WHY"));
-    ui.add_space(6.0);
     for (i, c) in choices.iter().enumerate() {
+        ui.add_space(BLOCK_GAP);
         ui.radio_value(pick, i, c.name());
         ui.indent(("dwg_converter_path", i), |ui| {
             ui.weak(c.path().display().to_string())
         });
-        ui.add_space(4.0);
     }
+    ui.add_space(BLOCK_GAP);
     ui.checkbox(remember, tr!("DWG_CONVERTER_REMEMBER"))
         .on_hover_text(tr!("DWG_CONVERTER_REMEMBER_HINT"));
-    ui.add_space(8.0);
     crate::app::dialog_buttons(ui, tr!("DWG_CONVERT"), true)
 }
 
@@ -234,9 +230,8 @@ pub(super) fn template_version_body(
 ) -> (bool, bool, bool) {
     ui.set_max_width(420.0);
     ui.strong(tr!("TEMPLATE_CHANGED_NEW_VERSION", name = name));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("TEMPLATE_NEW_VERSION_HINT"));
-    ui.add_space(8.0);
     // From the right: Increase (the main choice), Cancel on its left, then Keep.
     dialog_button_row(ui, |ui| {
         let increase = ui
@@ -354,7 +349,7 @@ impl ArtworkApp {
         let can_delete = self.edited_user_template().is_some();
         let can_open = self.edited_template_folder().is_some();
         let (mut open, mut delete) = (false, false);
-        ui.add_space(8.0);
+        ui.add_space(BLOCK_GAP);
         // At the panel's right edge, Delete last.
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
@@ -481,7 +476,7 @@ impl ArtworkApp {
             .show(ctx, |ui| {
                 let accent = ui.visuals().selection.bg_fill;
                 egui::Frame::popup(ui.style())
-                    .inner_margin(egui::Margin::same(10))
+                    .inner_margin(egui::Margin::same(DIALOG_MARGIN))
                     .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
                     .show(ui, |ui| {
                         ui.spacing_mut().button_padding = egui::vec2(16.0, 8.0);
@@ -774,9 +769,8 @@ impl ArtworkApp {
         let response = dialog(ctx, "offer_simplify_shapes").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("SIMPLIFY_SHAPES_QUESTION"));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.label(tr_n!("SIMPLIFY_SHAPES_QUESTION_TEXT", n));
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 accept |= ui.button(tr!("SIMPLIFY_SHAPES_ACCEPT")).clicked();
                 decline |= ui.button(tr!("SIMPLIFY_SHAPES_DECLINE")).clicked();
@@ -1248,9 +1242,8 @@ impl ArtworkApp {
         let response = dialog(ctx, "confirm_detect_shapes").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("DETECT_SHAPES_QUESTION"));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             ui.label(tr!("DETECT_SHAPES_QUESTION_TEXT"));
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 add |= ui.button(tr!("DETECT_SHAPES_ADD")).clicked();
                 cancel |= ui.button(tr!("CANCEL")).clicked();
@@ -1297,13 +1290,12 @@ impl ArtworkApp {
         let response = dialog(ctx, "confirm_end_template").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.strong(tr!("CONFIRM_SAVE_TEMPLATE", name = name));
-            ui.add_space(4.0);
+            ui.add_space(TEXT_GAP);
             crate::ui::callout::callout(
                 ui,
                 crate::ui::callout::Tone::Warning,
                 tr!("UNSAVED_TEMPLATE_WARNING"),
             );
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 save |= ui
                     .add_enabled(can_save, egui::Button::new(tr!("SAVE")))
@@ -2588,13 +2580,14 @@ pub(super) fn choice_bar(
                     ui.weak(tr!("DETECTED_CHOICE_HOLE"));
                 }
             });
+            ui.add_space(TEXT_GAP);
             ui.label(if reshaping {
                 tr!("POLYGON_RECT_CHOICE_TEXT")
             } else {
                 tr!("DETECT_SHAPES_CHOICE_TEXT")
             });
             ui.weak(tr!("DETECT_SHAPES_CHOICE_NUDGE"));
-            ui.add_space(6.0);
+            ui.add_space(BLOCK_GAP);
             for (i, option) in choice.options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
                 if ui.radio_value(pick, Some(i), text).hovered() {
@@ -2605,7 +2598,6 @@ pub(super) fn choice_bar(
             if !reshaping && pick.is_none() {
                 ui.weak(tr!("DETECT_SHAPES_DISMISSED"));
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 let main = if step + 1 == n && reshaping {
                     tr!("POLYGON_RECT_FINISH")
@@ -2878,18 +2870,18 @@ fn shape_outline_bar(
         .show(ui, |ui| {
             ui.set_max_width(520.0);
             ui.strong(tr!("OUTLINE_PICK_QUESTION"));
+            ui.add_space(TEXT_GAP);
             if cancelable {
                 ui.label(tr!("OUTLINE_PICK_SVG_TEXT", n = n));
             } else {
                 ui.label(tr!("OUTLINE_PICK_TEXT", n = n));
             }
-            ui.add_space(6.0);
+            ui.add_space(BLOCK_GAP);
             for (i, label) in labels.iter().enumerate() {
                 if ui.radio_value(pick, i, label).hovered() {
                     hovered = Some(i);
                 }
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 let hint = crate::ui::shortcuts::with_key(
                     tr!("OUTLINE_PICK_DONE"),
@@ -3060,15 +3052,15 @@ pub(super) fn outline_bar(
         .show(ui, |ui| {
             ui.set_max_width(520.0);
             ui.strong(question);
+            ui.add_space(TEXT_GAP);
             ui.label(text);
-            ui.add_space(6.0);
+            ui.add_space(BLOCK_GAP);
             for (i, (_, option)) in options.iter().enumerate() {
                 let text = crate::template::edit::describe_detected(option);
                 if ui.radio_value(pick, i, text).hovered() {
                     hovered = Some(i);
                 }
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 if ui.button(next).clicked() {
                     act = Some(ChoiceAct::Next);

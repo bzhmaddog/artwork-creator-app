@@ -11,6 +11,7 @@ use crate::i18n::tr;
 use crate::template::controllers::Database;
 use crate::template::{PageConfig, PageSizeConfig, TemplateConfig, TemplateEntry};
 use crate::ui::suggest::suggest_field;
+use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, PANEL_ROW_GAP, TEXT_GAP};
 
 /// Width of the dialogs' fields.
 const FIELD_WIDTH: f32 = 220.0;
@@ -197,14 +198,14 @@ fn delete_dialog(
     let response = dialog(ctx, "delete_template").show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("CONFIRM_DELETE_TEMPLATE", name = name));
-        ui.add_space(4.0);
+        ui.add_space(TEXT_GAP);
         crate::ui::callout::callout(
             ui,
             crate::ui::callout::Tone::Warning,
             tr!("DELETE_TEMPLATE_WARNING"),
         );
         if let Some(others) = others {
-            ui.add_space(8.0);
+            ui.add_space(BLOCK_GAP);
             ui.label(tr!("DELETE_TEMPLATE_IN_USE"));
             let current = replacement
                 .as_deref()
@@ -212,7 +213,6 @@ fn delete_dialog(
                 .map_or_else(|| tr!("NO_TEMPLATE").to_owned(), |t| t.full_name());
             *replacement = crate::app::template_selector(ui, &current, others, replacement).0;
         }
-        ui.add_space(8.0);
         dialog_button_row(ui, |ui| {
             if ui
                 .add(crate::app::danger_button(tr!("DELETE_TEMPLATE_BUTTON")))
@@ -249,7 +249,7 @@ fn edit_copy_dialog(
     let response = dialog(ctx, "edit_template_copy").show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.strong(tr!("EDIT_TEMPLATE_COPY_TITLE", name = name));
-        ui.add_space(4.0);
+        ui.add_space(TEXT_GAP);
         let why = match origin {
             crate::template::Origin::Provided => tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name),
             crate::template::Origin::Installed => {
@@ -258,13 +258,12 @@ fn edit_copy_dialog(
             _ => tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name),
         };
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
-        ui.add_space(4.0);
         let next = version.filter(|_| *as_version);
         let mine = version.and_then(|v| v.mine.as_ref());
         if mine.is_none() || next.is_none() {
+            ui.add_space(BLOCK_GAP);
             ui.label(tr!("EDIT_TEMPLATE_COPY_INFO"));
         }
-        ui.add_space(6.0);
         if let Some(v) = version {
             let (label, about) = match &v.mine {
                 Some((_, mine)) => (
@@ -276,12 +275,14 @@ fn edit_copy_dialog(
                     tr!("EDIT_TEMPLATE_COPY_VERSION_INFO", id = v.id),
                 ),
             };
+            ui.add_space(BLOCK_GAP);
             ui.radio_value(as_version, true, label);
-            ui.weak(about);
-            ui.add_space(4.0);
+            ui.indent("as_version", |ui| ui.weak(about));
+            ui.add_space(BLOCK_GAP);
             ui.radio_value(as_version, false, tr!("EDIT_TEMPLATE_COPY_OTHER"));
-            ui.weak(tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"));
-            ui.add_space(4.0);
+            ui.indent("as_other", |ui| {
+                ui.weak(tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"))
+            });
         }
         let mut enter = false;
         let name_row = |ui: &mut Ui| {
@@ -297,9 +298,9 @@ fn edit_copy_dialog(
         };
         // The next version keeps its name.
         if next.is_none() {
+            ui.add_space(BLOCK_GAP);
             ui.horizontal(name_row);
         }
-        ui.add_space(8.0);
         let can = next.is_some() || non_empty(copy).is_some();
         let button = match mine {
             Some(_) if next.is_some() => tr!("EDIT_TEMPLATE_COPY_MINE_BUTTON"),
@@ -450,7 +451,13 @@ impl PropertiesForm {
     /// The page rows of the grid: the page size and orientation, and **Fit to trim line**
     /// right of them, centered on both rows.
     fn page_rows(&mut self, ui: &mut Ui) {
-        ui.label(tr!("PAGE_SECTION"));
+        // Level with the drop-down, the first of its lines.
+        let line = ui.spacing().interact_size.y;
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_height(line);
+            ui.add_space((line - ui.text_style_height(&egui::TextStyle::Body)) / 2.0);
+            ui.add(egui::Label::new(tr!("PAGE_SECTION")).extend());
+        });
         if let Some(value) = self.page_error.clone() {
             ui.vertical(|ui| {
                 crate::ui::callout::callout_small(
@@ -458,6 +465,7 @@ impl PropertiesForm {
                     crate::ui::callout::Tone::Warning,
                     &tr!("TEMPLATE_PAGE_NOT_UNDERSTOOD", value = value),
                 );
+                ui.add_space(BLOCK_GAP);
                 if ui.button(tr!("TEMPLATE_PAGE_RESET")).clicked() {
                     self.page_error = None;
                 }
@@ -465,60 +473,64 @@ impl PropertiesForm {
             ui.end_row();
             return;
         }
-        ui.horizontal(|ui| {
-            // Room left for the button after the field.
-            let reserved = crate::ui::tokens::ICON_TOOL + ui.spacing().item_spacing.x;
-            let width = FIELD_WIDTH.min(ui.available_width() - reserved).max(0.0);
-            ui.vertical(|ui| {
-                let custom = self.custom_mm;
-                let label = |p: Option<PageSize>| match p {
-                    Some(p) => p.label(custom),
-                    None => tr!("TEMPLATE_PAGE_NOT_SET").to_owned(),
-                };
-                egui::ComboBox::from_id_salt("template_page")
-                    .width(width)
-                    .selected_text(label(self.page))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.page, None, label(None));
-                        let presets = crate::document::PagePresets::of(ui.ctx());
-                        let current = self.page.unwrap_or(PageSize::Custom);
-                        for p in PageSize::offered(presets, current) {
-                            ui.selectable_value(&mut self.page, Some(p), label(Some(p)));
-                        }
-                    });
-                if self.page == Some(PageSize::Custom) {
+        // From the top of its cell: the grid would center the first line in the rows' height,
+        // leaving a gap above.
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                // Room left for the button after the field.
+                let reserved = crate::ui::tokens::ICON_TOOL + ui.spacing().item_spacing.x;
+                let width = FIELD_WIDTH.min(ui.available_width() - reserved).max(0.0);
+                ui.vertical(|ui| {
+                    let custom = self.custom_mm;
+                    let label = |p: Option<PageSize>| match p {
+                        Some(p) => p.label(custom),
+                        None => tr!("TEMPLATE_PAGE_NOT_SET").to_owned(),
+                    };
+                    egui::ComboBox::from_id_salt("template_page")
+                        .width(width)
+                        .selected_text(label(self.page))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.page, None, label(None));
+                            let presets = crate::document::PagePresets::of(ui.ctx());
+                            let current = self.page.unwrap_or(PageSize::Custom);
+                            for p in PageSize::offered(presets, current) {
+                                ui.selectable_value(&mut self.page, Some(p), label(Some(p)));
+                            }
+                        });
+                    if self.page == Some(PageSize::Custom) {
+                        ui.horizontal(|ui| {
+                            for (i, prefix) in [tr!("PAGE_CUSTOM_WIDTH"), tr!("PAGE_CUSTOM_HEIGHT")]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                crate::ui::layers::prefixed(ui, prefix, |ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.custom_mm[i])
+                                            .range(CUSTOM_PAGE_RANGE_MM)
+                                            .speed(1.0)
+                                            .fixed_decimals(1),
+                                    )
+                                });
+                            }
+                            crate::ui::layers::unit(ui, "mm");
+                        });
+                    }
                     ui.horizontal(|ui| {
-                        for (i, prefix) in [tr!("PAGE_CUSTOM_WIDTH"), tr!("PAGE_CUSTOM_HEIGHT")]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            crate::ui::layers::prefixed(ui, prefix, |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut self.custom_mm[i])
-                                        .range(CUSTOM_PAGE_RANGE_MM)
-                                        .speed(1.0)
-                                        .fixed_decimals(1),
-                                )
-                            });
-                        }
-                        crate::ui::layers::unit(ui, "mm");
+                        ui.radio_value(&mut self.orientation, None, tr!("TEMPLATE_PAGE_NOT_SET"));
+                        ui.radio_value(
+                            &mut self.orientation,
+                            Some(Orientation::Landscape),
+                            tr!("PAGE_LANDSCAPE"),
+                        );
+                        ui.radio_value(
+                            &mut self.orientation,
+                            Some(Orientation::Portrait),
+                            tr!("PAGE_PORTRAIT"),
+                        );
                     });
-                }
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.orientation, None, tr!("TEMPLATE_PAGE_NOT_SET"));
-                    ui.radio_value(
-                        &mut self.orientation,
-                        Some(Orientation::Landscape),
-                        tr!("PAGE_LANDSCAPE"),
-                    );
-                    ui.radio_value(
-                        &mut self.orientation,
-                        Some(Orientation::Portrait),
-                        tr!("PAGE_PORTRAIT"),
-                    );
                 });
+                self.fit_to_trim_line_button(ui);
             });
-            self.fit_to_trim_line_button(ui);
         });
         ui.end_row();
     }
@@ -554,11 +566,9 @@ impl PropertiesForm {
             }
             Some(_) => None,
         };
-        // Room above the first field for its outline when it is wrong.
-        ui.add_space(4.0);
         egui::Grid::new("template_properties_grid")
             .num_columns(2)
-            .spacing([8.0, 6.0])
+            .spacing([COLUMN_GAP, PANEL_ROW_GAP])
             .show(ui, |ui| {
                 // A field's width, taken in its own cell (the label's is narrower).
                 let width = |ui: &Ui| FIELD_WIDTH.min(ui.available_width());
@@ -715,6 +725,104 @@ mod tests {
             assert!(texts.iter().any(|t| t == button), "{texts:?}");
             assert!(texts.iter().any(|t| t == "Copy of T16"), "{texts:?}");
         }
+    }
+
+    /// The dialog's texts and where they are drawn, once `events` are handled, and what
+    /// was decided.
+    fn frame(
+        ctx: &egui::Context,
+        dialog: &mut Dialog,
+        events: Vec<egui::Event>,
+    ) -> (Outcome, Vec<(String, Rect)>) {
+        let mut outcome = Outcome::Open;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| outcome = dialog.show(ui.ctx()));
+        out.textures_delta.clear();
+        let texts = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect();
+        (outcome, texts)
+    }
+
+    /// Where `text` is drawn in `dialog`, once laid out.
+    fn find(ctx: &egui::Context, dialog: &mut Dialog, text: &str) -> Option<Rect> {
+        frame(ctx, dialog, Vec::new());
+        let (_, texts) = frame(ctx, dialog, Vec::new());
+        texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+    }
+
+    /// Clicks `text` in `dialog`.
+    fn click(ctx: &egui::Context, dialog: &mut Dialog, text: &str) -> Outcome {
+        let pos = find(ctx, dialog, text).expect(text).center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(ctx, dialog, vec![egui::Event::PointerMoved(pos)]);
+        frame(ctx, dialog, vec![press(true)]);
+        frame(ctx, dialog, vec![press(false)]).0
+    }
+
+    #[test]
+    fn a_repository_s_template_is_copied_as_its_next_version_or_another_template() {
+        let ctx = egui::Context::default();
+        let mut dialog = Dialog::EditCopy {
+            name: "Cosmox - T16".into(),
+            copy: "Copy of T16".into(),
+            origin: crate::template::Origin::Installed,
+            version: Some(NextVersion {
+                name: "T16 1.3".into(),
+                id: "cosmox-t16".into(),
+                mine: None,
+            }),
+            as_version: true,
+        };
+        let button = tr!("EDIT_TEMPLATE_COPY_BUTTON");
+        // What a choice means is under it, set in.
+        let other = find(&ctx, &mut dialog, tr!("EDIT_TEMPLATE_COPY_OTHER")).unwrap();
+        let info = find(&ctx, &mut dialog, tr!("EDIT_TEMPLATE_COPY_OTHER_INFO")).unwrap();
+        assert!(info.top() >= other.bottom(), "{other:?} {info:?}");
+        // The next version keeps its name: none is asked.
+        assert!(find(&ctx, &mut dialog, tr!("TEMPLATE_NAME")).is_none());
+        let outcome = click(&ctx, &mut dialog, button);
+        assert!(matches!(outcome, Outcome::EditCopy(CopyAs::NextVersion)));
+        // Another template needs one.
+        click(&ctx, &mut dialog, tr!("EDIT_TEMPLATE_COPY_OTHER"));
+        assert!(find(&ctx, &mut dialog, tr!("TEMPLATE_NAME")).is_some());
+        let outcome = click(&ctx, &mut dialog, button);
+        assert!(
+            matches!(&outcome, Outcome::EditCopy(CopyAs::Other(name)) if name == "Copy of T16")
+        );
+    }
+
+    #[test]
+    fn deleting_the_project_s_template_asks_what_replaces_it() {
+        let ctx = egui::Context::default();
+        let mut dialog = Dialog::Delete {
+            name: "Cosmox - T16".into(),
+            others: Some(Vec::new()),
+            replacement: None,
+        };
+        assert!(find(&ctx, &mut dialog, tr!("DELETE_TEMPLATE_IN_USE")).is_some());
+        let outcome = click(&ctx, &mut dialog, tr!("CANCEL"));
+        assert!(matches!(outcome, Outcome::Canceled));
+        let outcome = click(&ctx, &mut dialog, tr!("DELETE_TEMPLATE_BUTTON"));
+        assert!(matches!(outcome, Outcome::Delete { replacement: None }));
     }
 
     fn config(json: &str) -> TemplateConfig {

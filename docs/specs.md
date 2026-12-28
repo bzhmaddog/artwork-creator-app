@@ -2353,6 +2353,7 @@ per sheet.
 for the **formats**, saved with the project, with a preview; the rest is set
 in [Preferences](#preferences).
 
+- **Cancel** or Esc closes the window without exporting.
 - The export runs in the background with a progress window (rendering, saving PNG, PDF,
   SVG) and can be canceled. Replacing existing files asks first.
 - **PNG**: the page (or each sheet) at the resolution set in Preferences.
@@ -2370,7 +2371,8 @@ in [Preferences](#preferences).
 **File > Print…** (Ctrl+P) prints straight from the app, at true size, with the
 settings in **Edit > Preferences > Printing**.
 
-- The Print window shows the same preview as the Export window.
+- The Print window shows the same preview as the Export window; **Cancel** or Esc closes
+  it without printing.
 - On Windows, the printer, copies and paper are chosen in the system print dialog, its
   paper preset to the page's or the sheets'; keep its scale at 100%.
 - On Linux, printing goes through CUPS (`lp`): pick the printer and copies in the Print

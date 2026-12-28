@@ -33,7 +33,7 @@ const SEPARATOR: f32 = 9.0;
 const DRAG_SCROLL_ZONE: f32 = 24.0;
 const DRAG_SCROLL_STEP: f32 = 8.0;
 /// Room between a docked panel's title and its contents.
-const BODY_GAP: f32 = 6.0;
+const BODY_GAP: f32 = crate::ui::tokens::HEADER_GAP;
 /// Width of the zone at an empty side that a panel is dropped on to dock it there.
 const EDGE_ZONE: f32 = 48.0;
 /// Size of a panel floated for the first time.

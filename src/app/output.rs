@@ -2,6 +2,7 @@
 //! and Print windows and panel.
 
 use super::*;
+use crate::ui::tokens::{BLOCK_GAP, DIALOG_MARGIN};
 
 /// The Export or Print window, titled `title`: neither collapsed nor resized, put in the
 /// middle of the app's window each time it opens (`opened`, then cleared), and movable
@@ -31,6 +32,14 @@ fn output_window<'a>(
         // Placed by its middle: egui keeps that point where the window was put or moved.
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(middle)
+}
+
+/// The Export and Print windows' [`dialog_buttons`], at the bottom of the window: level
+/// with the preview's `bottom` edge beside them, or lower under settings taller than it.
+fn output_buttons(ui: &mut egui::Ui, bottom: f32, ok: &str, can: bool) -> (bool, bool) {
+    let row = crate::ui::tokens::BUTTONS_GAP + ui.spacing().interact_size.y;
+    ui.add_space((bottom - row - ui.cursor().top()).max(0.0));
+    dialog_buttons(ui, ok, can)
 }
 
 impl ArtworkApp {
@@ -242,61 +251,82 @@ impl ArtworkApp {
     }
 
     /// The export preview, with the sheets over it when the page is split; they are
-    /// dragged on it to move them. Shared by the Export and Print windows.
-    pub(super) fn output_preview(&mut self, ui: &mut egui::Ui) {
+    /// dragged on it to move them. Shared by the Export and Print windows. Returns where
+    /// its bottom edge is, for [`output_buttons`].
+    pub(super) fn output_preview(&mut self, ui: &mut egui::Ui) -> f32 {
         let Some((tex, size)) = self
             .export_preview
             .as_ref()
             .map(|(_, t)| (t.id(), t.size_vec2()))
         else {
-            return;
+            return ui.cursor().top();
         };
         let page_mm = self.doc.page_mm();
         let tiling = self.export_settings.tiling();
-        let size = size * (EXPORT_PREVIEW_WIDTH / size.x);
-        ui.vertical(|ui| {
-            // When tiled, the sheets are dragged around on the preview.
-            let sense = if tiling.is_some() {
-                egui::Sense::drag()
-            } else {
-                egui::Sense::hover()
-            };
-            let image = egui::Frame::new()
-                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                .show(ui, |ui| ui.add(egui::Image::new((tex, size)).sense(sense)))
-                .inner;
-            let shown = image.rect;
-            if let Some(t) = tiling {
-                let k = shown.width() / page_mm[0];
-                let offset = &mut self.export_settings.tile_offset_mm;
-                if image.dragged() {
-                    let d = image.drag_delta() / k;
-                    *offset = [offset[0] + d.x, offset[1] + d.y];
-                }
-                image
-                    .on_hover_cursor(egui::CursorIcon::Grab)
-                    .on_hover_text(tr!("EXPORT_TILE_DRAG_HINT"));
-                // Each sheet's artwork, where the overlaps show as
-                // bands between double lines.
-                let [cw, ch] = t.content_mm();
-                let painter = ui.painter_at(shown);
-                for tile in t.tiles(page_mm) {
-                    let [x, y] = tile.origin_mm;
-                    let r = egui::Rect::from_min_size(
-                        shown.min + egui::vec2(x * k, y * k),
-                        egui::vec2(cw * k, ch * k),
-                    );
-                    painter.rect_stroke(
-                        r,
-                        0.0,
-                        egui::Stroke::new(crate::ui::tokens::STROKE, TILE_COLOR),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+        // A tall page is shown narrower, so that the buttons under it stay on the screen.
+        let height = (ui.ctx().content_rect().height() - EXPORT_PREVIEW_CLEARANCE).max(1.0);
+        let size = size * (EXPORT_PREVIEW_WIDTH / size.x).min(height / size.y);
+        // When tiled, the sheets are dragged around on the preview.
+        let sense = if tiling.is_some() {
+            egui::Sense::drag()
+        } else {
+            egui::Sense::hover()
+        };
+        let framed = egui::Frame::new()
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .show(ui, |ui| ui.add(egui::Image::new((tex, size)).sense(sense)));
+        let bottom = framed.response.rect.bottom();
+        let image = framed.inner;
+        let shown = image.rect;
+        if let Some(t) = tiling {
+            let k = shown.width() / page_mm[0];
+            let offset = &mut self.export_settings.tile_offset_mm;
+            if image.dragged() {
+                let d = image.drag_delta() / k;
+                *offset = [offset[0] + d.x, offset[1] + d.y];
             }
-            ui.weak(tr!("EXPORT_PREVIEW"));
-        });
-        ui.add_space(8.0);
+            image
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(tr!("EXPORT_TILE_DRAG_HINT"));
+            // Each sheet's artwork, where the overlaps show as
+            // bands between double lines.
+            let [cw, ch] = t.content_mm();
+            let painter = ui.painter_at(shown);
+            for tile in t.tiles(page_mm) {
+                let [x, y] = tile.origin_mm;
+                let r = egui::Rect::from_min_size(
+                    shown.min + egui::vec2(x * k, y * k),
+                    egui::vec2(cw * k, ch * k),
+                );
+                painter.rect_stroke(
+                    r,
+                    0.0,
+                    egui::Stroke::new(crate::ui::tokens::STROKE, TILE_COLOR),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        // As far from the settings beside it as from the window's edges.
+        ui.add_space(f32::from(DIALOG_MARGIN));
+        bottom
+    }
+
+    /// Esc closes the Export or Print window, as Cancel does: not when it is for what has
+    /// the keyboard (`typing`), an open list or menu, or a dialog over the window. Taken
+    /// before the canvas is shown, so that it isn't also the canvas'.
+    pub(super) fn cancel_output_on_escape(&mut self, ctx: &egui::Context, typing: bool) {
+        if !(self.export_open || self.print_open)
+            || typing
+            || self.browser.is_open()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer()).is_some()
+        {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.export_open = false;
+            self.print_open = false;
+        }
     }
 
     /// The formats to export, in the Export window. The rest is in Preferences.
@@ -350,6 +380,7 @@ impl ArtworkApp {
                 mn[0] < lo[0] || mn[1] < lo[1] || mx[0] > hi[0] || mx[1] > hi[1]
             });
         if off {
+            ui.add_space(BLOCK_GAP);
             crate::ui::callout::callout(
                 ui,
                 crate::ui::callout::Tone::Warning,
@@ -381,8 +412,7 @@ impl ArtworkApp {
         .show(ctx, |ui| {
             padded(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    self.output_preview(ui);
-                    ui.add_space(8.0);
+                    let bottom = self.output_preview(ui);
                     ui.vertical(|ui| {
                         // At least wide enough that the checkbox labels don't wrap; rows
                         // that need more widen the column.
@@ -410,9 +440,8 @@ impl ArtworkApp {
                                 h = h
                             ));
                         }
-                        ui.add_space(10.0);
                         let can = s.any_format() && self.export_job.is_none();
-                        let (ok, cancel) = dialog_buttons(ui, tr!("START_EXPORT"), can);
+                        let (ok, cancel) = output_buttons(ui, bottom, tr!("START_EXPORT"), can);
                         go = ok;
                         close = cancel;
                     });
@@ -534,6 +563,7 @@ impl ArtworkApp {
     pub(super) fn print_controls(&mut self, ui: &mut egui::Ui) -> bool {
         #[cfg(not(windows))]
         {
+            use crate::ui::tokens::{COLUMN_GAP, DIALOG_ROW_GAP};
             let printers = self.printers.clone().unwrap_or_default();
             let mut ready = true;
             if printers.names.is_empty() {
@@ -543,7 +573,8 @@ impl ArtworkApp {
                     tr!("PRINT_NO_PRINTERS"),
                 );
             } else {
-                egui::Grid::new("print-to").show(ui, |ui| {
+                let grid = egui::Grid::new("print-to").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
+                grid.show(ui, |ui| {
                     ui.label(tr!("PRINT_PRINTER"));
                     egui::ComboBox::from_id_salt("printer")
                         .selected_text(self.print_to.printer.as_str())
@@ -562,6 +593,8 @@ impl ArtworkApp {
                     ui.end_row();
                 });
                 let paper = crate::export::printing::Paper::of(&self.doc, &self.export_settings);
+                // As far below the grid as its rows are apart.
+                ui.add_space(DIALOG_ROW_GAP - ui.spacing().item_spacing.y);
                 ready = self.borderless_checkbox(ui, &paper);
             }
             ready && !self.print_to.printer.is_empty() && self.export_job.is_none()
@@ -595,14 +628,12 @@ impl ArtworkApp {
         .show(ctx, |ui| {
             padded(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    self.output_preview(ui);
-                    ui.add_space(8.0);
+                    let bottom = self.output_preview(ui);
                     ui.vertical(|ui| {
                         ui.set_min_width(250.0);
                         let can = self.print_controls(ui);
                         self.marks_warning(ui);
-                        ui.add_space(10.0);
-                        let (ok, cancel) = dialog_buttons(ui, tr!("START_PRINT"), can);
+                        let (ok, cancel) = output_buttons(ui, bottom, tr!("START_PRINT"), can);
                         go = ok;
                         close = cancel;
                     });

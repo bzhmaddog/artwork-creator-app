@@ -253,7 +253,7 @@ pub(super) fn guide_dialog(
         } else {
             tr!("HORIZONTAL_GUIDE")
         });
-        ui.add_space(4.0);
+        ui.add_space(crate::ui::tokens::BLOCK_GAP);
         ui.horizontal(|ui| {
             ui.label(if guide.vertical {
                 tr!("GUIDE_FROM_LEFT")
@@ -271,7 +271,6 @@ pub(super) fn guide_dialog(
             }
             entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         });
-        ui.add_space(8.0);
         dialog_button_row(ui, |ui| {
             let ok = ui.button(tr!("OK")).clicked();
             let cancel = ui.button(tr!("CANCEL")).clicked();

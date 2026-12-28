@@ -6,6 +6,7 @@ use super::*;
 use crate::document::Transform;
 use crate::template::edit::DetectMode;
 use crate::template::import::{Imported, Turn};
+use crate::ui::tokens::{BLOCK_GAP, TEXT_GAP};
 use template_edit::ChoiceAct;
 
 /// **Import shapes** waiting for the user to say how to turn the drawing, its trim line
@@ -108,18 +109,18 @@ fn turn_bar(
         .show(ui, |ui| {
             ui.set_max_width(520.0);
             ui.strong(tr!("IMPORT_SHAPES_TURN_QUESTION"));
+            ui.add_space(TEXT_GAP);
             ui.label(if portrait {
                 tr!("IMPORT_SHAPES_TURN_TEXT_PORTRAIT")
             } else {
                 tr!("IMPORT_SHAPES_TURN_TEXT_LANDSCAPE")
             });
-            ui.add_space(6.0);
+            ui.add_space(BLOCK_GAP);
             for t in Turn::ALL {
                 if ui.radio_value(pick, t, turn_label(t)).hovered() {
                     hovered = Some(t);
                 }
             }
-            ui.add_space(8.0);
             dialog_button_row(ui, |ui| {
                 if ui.button(tr!("DETECT_SHAPES_NEXT")).clicked() {
                     act = Some(ChoiceAct::Next);

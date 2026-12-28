@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::template::archive::Imported;
+use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, DIALOG_MARGIN, DIALOG_ROW_GAP, TEXT_GAP};
 
 /// A template to import: a zip the user picked, or one downloaded from a repository
 /// (already read and checked).
@@ -318,7 +319,6 @@ pub(super) fn import_mode_body(
         name = name,
         version = version
     ));
-    ui.add_space(6.0);
     let read_only_hint = if installed {
         tr!("IMPORT_TEMPLATE_READ_ONLY_INSTALLED", version = version)
     } else {
@@ -338,11 +338,10 @@ pub(super) fn import_mode_body(
             tr!("IMPORT_TEMPLATE_EDITABLE_HINT"),
         ),
     ] {
+        ui.add_space(BLOCK_GAP);
         ui.add_enabled_ui(enabled, |ui| ui.radio_value(read_only, value, label));
         ui.indent(label, |ui| ui.weak(hint));
-        ui.add_space(4.0);
     }
-    ui.add_space(4.0);
     crate::app::dialog_buttons(ui, tr!("IMPORT_TEMPLATE_BUTTON"), true)
 }
 
@@ -351,9 +350,8 @@ pub(super) fn import_mode_body(
 pub(super) fn save_before_export_body(ui: &mut egui::Ui, name: &str) -> (bool, bool) {
     ui.set_max_width(420.0);
     ui.strong(tr!("CONFIRM_SAVE_BEFORE_EXPORT", name = name));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(tr!("TEMPLATE_EXPORT_SAVED_ONLY"));
-    ui.add_space(8.0);
     crate::app::dialog_buttons(ui, tr!("SAVE_AND_EXPORT"), true)
 }
 
@@ -369,10 +367,11 @@ pub(super) fn import_exists_body(
     let mut choice = ImportChoice::default();
     ui.set_width(420.0);
     ui.strong(tr!("TEMPLATE_ALREADY_INSTALLED_TITLE"));
-    ui.add_space(4.0);
+    ui.add_space(TEXT_GAP);
     ui.label(text);
-    ui.add_space(4.0);
-    egui::Grid::new("import_versions").show(ui, |ui| {
+    ui.add_space(BLOCK_GAP);
+    let grid = egui::Grid::new("import_versions").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
+    grid.show(ui, |ui| {
         ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
         ui.strong(installed);
         ui.end_row();
@@ -380,7 +379,6 @@ pub(super) fn import_exists_body(
         ui.strong(imported);
         ui.end_row();
     });
-    ui.add_space(8.0);
     dialog_button_row(ui, |ui| {
         let keep_both = |ui: &mut egui::Ui| {
             ui.button(tr!("KEEP_BOTH_TEMPLATES"))
@@ -420,12 +418,12 @@ pub(super) fn import_compare_bar_body(
     let mut choice = ImportChoice::default();
     let accent = ui.visuals().selection.bg_fill;
     egui::Frame::popup(ui.style())
-        .inner_margin(egui::Margin::same(10))
+        .inner_margin(egui::Margin::same(DIALOG_MARGIN))
         .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
         .show(ui, |ui| {
             ui.set_max_width(560.0);
             ui.label(text);
-            ui.add_space(6.0);
+            ui.add_space(BLOCK_GAP);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.spacing_mut().button_padding = egui::vec2(16.0, 8.0);
