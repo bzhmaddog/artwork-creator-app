@@ -804,13 +804,23 @@ fn store(ctx: &Context, anchor: Anchor, rect: Rect, layer: Option<LayerId>) {
 /// As [mark], for a part of a panel that scrolls (a section of Properties): cut to what
 /// is in sight, and scrolled into view (to the middle) once, when a step about it begins.
 pub fn mark_scrolled(ui: &egui::Ui, anchor: Anchor, rect: Rect) {
+    mark_scrolled_to(ui, anchor, rect, egui::Align::Center);
+}
+
+/// As [mark_scrolled], for a whole docked panel, whose side scrolls: its title goes to the
+/// top.
+pub fn mark_panel(ui: &egui::Ui, id: PanelId, rect: Rect) {
+    mark_scrolled_to(ui, Anchor::Panel(id), rect, egui::Align::Min);
+}
+
+fn mark_scrolled_to(ui: &egui::Ui, anchor: Anchor, rect: Rect, align: egui::Align) {
     let ctx = ui.ctx();
     let id = current_id();
     if let Some(current) = ctx.data(|d| d.get_temp::<Current>(id))
         && current.anchor == Some(anchor)
         && !current.scrolled
     {
-        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        ui.scroll_to_rect(rect, Some(align));
         ctx.data_mut(|d| {
             d.insert_temp(
                 id,

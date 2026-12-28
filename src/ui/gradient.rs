@@ -280,18 +280,10 @@ pub fn inline(ui: &mut Ui, ui_key: impl std::hash::Hash + std::fmt::Debug, f: &m
 /// A gradient's settings, under [`inline`]; nothing for one color. Returns whether
 /// anything changed.
 pub fn rows(ui: &mut Ui, ui_key: impl std::hash::Hash + std::fmt::Debug, f: &mut Fill) -> bool {
-    // Under a header that folds them away, open at first.
-    let id = ui.make_persistent_id(("fill_rows", &ui_key));
-    let mut changed = false;
-    ui.vertical(|ui| {
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| ui.weak(tr!("FILL_SETTINGS")))
-            .body(|ui| changed = settings_rows(ui, &ui_key, f));
-    });
-    changed
+    ui.vertical(|ui| settings_rows(ui, &ui_key, f)).inner
 }
 
-/// The settings [`rows`] shows, when unfolded.
+/// The settings [`rows`] shows.
 fn settings_rows(
     ui: &mut Ui,
     ui_key: impl std::hash::Hash + std::fmt::Debug,

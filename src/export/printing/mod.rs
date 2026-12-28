@@ -57,7 +57,7 @@ pub use self::windows::{choose, print};
 #[cfg(not(windows))]
 mod cups;
 #[cfg(not(windows))]
-pub use self::cups::{Printers, print, printers};
+pub use self::cups::{BorderlessPapers, PrintTo, Printers, print, printers};
 
 #[cfg(test)]
 mod tests {

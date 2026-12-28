@@ -242,7 +242,7 @@ impl Manager {
             {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
-            ui.separator();
+            repositories::header_line(ui);
             let (min, max) = BODY_HEIGHT.into_inner();
             let body = (ctx.content_rect().height() * BODY_SHARE).clamp(min, max);
             // The tab drawn, for the tour (the window's contents may change it).

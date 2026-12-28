@@ -128,9 +128,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 
 - Settings sit in a two-column grid of labels and controls: `prop_grid` in Properties
   (labels as wide as the widest of `PROP_LABELS`, rows 6 pt apart), `panel_grid` in the
-  Page, Template and Print panels (`PANEL_LABELS`, rows 4 pt apart), so controls line up
+  Page and Template panels (`PANEL_LABELS`, rows 4 pt apart), so controls line up
   from one section to the next in every language. A new label goes in the list.
-- Settings under a row (a fill's) go across the whole row, 8 pt in: `wide_row`.
+- Settings under a row, shown when what is picked there has some (a fill's, a split
+  page's), are not folded away. They go 8 pt in: across the whole row in Properties
+  (`wide_row`), in `ui.indent` in a panel or Preferences, a grid's labels' column narrower
+  by the indent so its controls still line up (`preferences::grid_in`).
 - A table whose rows come in groups (the plugin manager's Installed tab, by repository)
   has a row above each group with its name in the strong text color (as `ui.strong`), drawn across the row from the first
   column without widening it.
@@ -138,14 +141,20 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   the window: the button is the last column, at the right edge, and a column that can be
   cut short (the address, truncated, whole in its tooltip) takes the width left.
 - A Properties section is `properties::section`: a line above, the fold arrow and title,
-  extra buttons at its right, its body not indented. Folding sections inside it (a fill's
-  Settings, each effect) indent their body by `spacing.indent`, 8 pt, set app-wide in
+  extra buttons at its right, its body not indented. Folding sections inside it (each
+  effect) indent their body by `spacing.indent`, 8 pt, set app-wide in
   `app::set_interaction`.
-- A scroll bar in a panel (its contents, the layer list) takes room beside what scrolls,
+- Each side of the window has one scroll bar, for all the panels docked there: a docked
+  panel is folded or as high as its contents, and nothing in it scrolls on its own (the
+  layer list does only in a floating Layers panel). The exceptions are the panels that must
+  stay in sight while working elsewhere, Properties and the Checklist
+  (`PanelId::is_static`): they stay in place (the Checklist always shown at the top of the left side,
+  `PanelId::is_fixed`), take half the side's height at
+  most, and scroll their own contents.
+- A scroll bar of a side or a floating panel takes room beside what scrolls,
   only while it is shown, rather than floating over its right edge, where the buttons at
-  the right of the headers and rows are (set for every panel in `Layout::contents`).
-- A plugin's group of effect settings folds under its name in the weak text color, as a
-  fill's Settings does; its labels' column is narrower by the indent, so its controls
+  the right of the headers and rows are (`panels::solid_scroll_bars`).
+- A plugin's group of effect settings folds under its name in the weak text color; its labels' column is narrower by the indent, so its controls
   line up with the effect's other ones (`params_grid`).
 - A button acting on a whole effect (a plugin effect's magic wand, for a new random result) goes in the
   effect's header, at the right, left of its trash, not among its settings.
@@ -187,13 +196,16 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   triangle (`callout::warning_icon`, warning color) before its bold question, and its
   explanation in a `Warning` callout under it.
 - A dialog with tabs (the plugin manager) shows them as a row of `selectable_value`
-  buttons under its title, a separator below; the dialog keeps one width for all tabs.
+  buttons under its title, a separator below and 8 pt of room before the contents
+  (`ui::header_line`); the dialog keeps one width for all tabs.
   It closes with a cross at the right end of its title's row (`panels::cross_button`),
   not a Close button.
 - A window whose changes take effect at once (Preferences) has no OK or Cancel: it closes
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
-  tabs does. Its settings sit in a two-column grid of labels and controls, its drop-downs
-  260 pt wide.
+  tabs does. Its settings sit, in tabs, in two-column grids of labels and controls, its
+  rows 8 pt apart (`DIALOG_ROW_GAP`: a window has more room than a panel), its
+  drop-downs 260 pt wide. A setting shared by all projects goes there, not in a panel;
+  a panel holds what is the project's, or how the canvas shows it.
 - A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK) has a
   separator above their row, apart from what they act on.
 - A popup with text fields has a fixed width: a field with `desired_width(f32::INFINITY)`

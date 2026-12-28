@@ -1285,6 +1285,8 @@ fn text_layer_shows_its_text_settings() {
 #[test]
 fn panel_eye_toggles_visibility() {
     let mut h = Harness::new(doc_with(vec![named(1, "alpha")]));
+    // 1000 DPI: no low resolution mark before the name.
+    h.doc.layer_mut(1).unwrap().transform.scale = [0.0254; 2];
     let name = h.label("alpha");
     // The eye sits left of the lock and the thumbnail space.
     let eye = name - vec2(3.0 + THUMB + 3.0 + ICON + 3.0 + ICON / 2.0 + 4.0, 0.0);

@@ -1847,6 +1847,85 @@ fn the_export_and_print_windows_open_in_the_middle_of_the_window() {
 }
 
 #[test]
+fn the_page_shows_the_settings_its_fill_has() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    let shown = |app: &mut ArtworkApp| {
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            texts = testing::frame(&ctx, Vec::new(), |ctx| {
+                egui::Window::new("page").show(ctx, |ui| app.page_panel(ui));
+            });
+        }
+        texts.iter().any(|(t, _)| t == tr!("GRADIENT_ANGLE"))
+    };
+    assert!(!shown(&mut app), "one color has none");
+    app.doc.background_gradient = Some(crate::document::gradient::Gradient::from_color([
+        0, 0, 0, 255,
+    ]));
+    assert!(shown(&mut app));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn borderless_is_picked_only_where_the_printer_offers_it() {
+    use crate::export::printing::{BorderlessPapers, Paper, Printers};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.doc.page = crate::document::PageSize::A4;
+    app.print_open = true;
+    app.output_opened = true;
+    app.printers = Some(Printers {
+        names: vec!["office".into()],
+        default: None,
+    });
+    app.print_to.printer = "office".into();
+    let papers = "PageSize/Media Size: *A4 A4.Borderless A5";
+    app.borderless_papers = Some(BorderlessPapers::known("office", papers));
+    let click = |app: &mut ArtworkApp| {
+        for _ in 0..3 {
+            testing::frame(&ctx, Vec::new(), |ctx| app.print_window(ctx));
+        }
+        let texts = testing::frame(&ctx, Vec::new(), |ctx| app.print_window(ctx));
+        let pos = (texts.iter().find(|(t, _)| t == tr!("PRINT_BORDERLESS")))
+            .unwrap()
+            .1
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            testing::frame(&ctx, events, |ctx| app.print_window(ctx));
+        }
+    };
+    let borderless = |app: &ArtworkApp| {
+        let paper = Paper::of(&app.doc, &app.export_settings);
+        app.print_destination(&paper).borderless
+    };
+    assert!(!borderless(&app), "off by default");
+    click(&mut app);
+    assert!(borderless(&app));
+
+    // On a paper without it: not sent, and a click changes nothing.
+    app.doc.page = crate::document::PageSize::A5;
+    assert!(!borderless(&app));
+    click(&mut app);
+    app.doc.page = crate::document::PageSize::A4;
+    assert!(borderless(&app), "kept for a paper that has it");
+
+    // Another printer's papers don't count.
+    app.print_to.printer = "home".into();
+    assert!(!borderless(&app));
+}
+
+#[test]
 fn a_new_template_unfolds_template_properties_for_its_name() {
     let mut app = ArtworkApp::for_tests();
     app.panels = crate::ui::panels::Layout::default();
@@ -1982,4 +2061,17 @@ fn closing_a_template_while_a_variable_is_typed_asks_to_save_it() {
         app.editing.as_ref().is_some_and(|e| e.confirm_end),
         "asked whether to save"
     );
+}
+
+#[test]
+fn the_checklist_is_not_in_the_panels_menu() {
+    let mut app = app_with_t16().0;
+    app.start_template_editing(None, None, None, Document::default());
+    let ctx = egui::Context::default();
+    let texts = testing::settle(&ctx, |ctx| {
+        egui::Area::new(egui::Id::unique("menu")).show(ctx, |ui| app.panels_menu(ui));
+    });
+    let has = |id: PanelId| texts.iter().any(|(t, _)| t == id.title());
+    assert!(has(PanelId::Variables) && has(PanelId::TemplateSettings));
+    assert!(!has(PanelId::TemplateCheck), "{texts:?}");
 }

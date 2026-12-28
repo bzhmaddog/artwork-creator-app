@@ -162,17 +162,15 @@ fn export_of(json: &str) -> ExportSettings {
 /// project's.
 fn with_file_fields(json: &str, export: &ExportSettings) -> Result<String, String> {
     #[derive(serde::Serialize)]
-    struct Choices<'a> {
+    struct Choices {
         png: bool,
         pdf: bool,
         svg: bool,
-        print_lines: &'a [bool],
     }
     let choices = Choices {
         png: export.png,
         pdf: export.pdf,
         svg: export.svg,
-        print_lines: &export.print_lines,
     };
     let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(map) = value.as_object_mut() {
@@ -677,16 +675,14 @@ mod tests {
         use crate::document::PageSize;
         let dir = std::env::temp_dir().join(format!("artwork-export-set-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut print_lines = ExportSettings::default().print_lines;
-        print_lines[0] = false;
         let choices = ExportSettings {
             png: false,
-            print_lines,
             ..Default::default()
         };
         // The print settings are the app's: not saved, the defaults once read back.
         let export = ExportSettings {
             dpi: 600,
+            print_lines: [false, true],
             crop_marks: true,
             bleed_mm: 3.0,
             tile: true,

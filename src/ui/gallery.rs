@@ -94,7 +94,7 @@ fn length_row(ui: &mut Ui, name: &str, len: f32) {
 #[ignore = "draws docs/tokens.png"]
 fn ui_tokens() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/tokens.png");
-    crate::ui::preview::render(path, vec2(400.0, 1000.0), |ui| {
+    crate::ui::preview::render(path, vec2(400.0, 1070.0), |ui| {
         section(ui, "Theme colors (egui Visuals)");
         block(ui, |ui| {
             for (name, c) in theme_colors(ui.visuals()) {
@@ -151,6 +151,8 @@ fn ui_tokens() {
         block(ui, |ui| {
             length_row(ui, "DIALOG_MARGIN", f32::from(tokens::DIALOG_MARGIN));
             length_row(ui, "LAYER_INDENT", tokens::LAYER_INDENT);
+            length_row(ui, "HEADER_GAP", tokens::HEADER_GAP);
+            length_row(ui, "DIALOG_ROW_GAP", tokens::DIALOG_ROW_GAP);
             length_row(ui, "COLUMN_GAP", tokens::COLUMN_GAP);
             length_row(ui, "INDENT", tokens::INDENT);
             length_row(ui, "PROP_ROW_GAP", tokens::PROP_ROW_GAP);

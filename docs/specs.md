@@ -83,8 +83,7 @@ Menu entries show their current keyboard shortcut.
 
 ### Panels
 
-Template, Page, View, Print, Variables, Colors in use, Layers and Properties are each a
-panel (the template editor adds Template properties and Checklist).
+Template, Page, View, Variables, Colors in use, Layers and Properties are each a panel (the template editor adds Template properties and Checklist).
 
 - Drag a panel by its title onto the left or right side of the window to dock it there,
   above or below the other panels of that side (a line shows where it goes), or anywhere
@@ -95,15 +94,22 @@ panel (the template editor adds Template properties and Checklist).
   hides it.
 - A click on a docked panel's title folds it; the Checklist doesn't fold (no arrow), so
   its checks stay in sight while a template is edited.
-- Panels on the same side share its height: small ones get what they need, the others
-  share the rest and scroll. Drag the edge of a side to widen it (up to 40% of the
-  window), or the line between two docked panels to give the one above more or less height
-  (double-click the line to give it the height it needs again).
-- The default layout: on the left, Template, Page, View, Print, Colors in use and Variables
+- A docked panel is folded or shown whole; when the panels of a side don't fit, the side
+  scrolls as a whole, titles included, and by itself while a panel is dragged near its top
+  or bottom. Properties and the Checklist don't scroll with the others. Properties stays at
+  the bottom of its side, or at its top when dropped above the others. The Checklist is
+  always at the top of the left side: it can't be moved nor hidden, and its title has no menu. Each
+  takes the height it needs, up to half the side's (all of it when no other panel is there);
+  its contents then scroll under its title. A floating panel, or one in its own window,
+  scrolls on its own. Drag the edge of a side to widen it (up to 40% of the window).
+- In the template editor, Properties can't be docked on the left side. Docked there in the
+  artwork editor, it is on the right while a template is edited, then on the left again.
+- The default layout: on the left, Template, Page, View, Colors in use and Variables
   (the template editor: Checklist, Template properties and Variables); on the right,
-  Layers (Elements) and Properties, in both editors. Template properties, View, Print and
-  Colors in use start folded.
-- **View > Panels** shows hidden panels again and resets the layout. The layout is kept
+  Layers (Elements) and Properties, in both editors. Template properties, View and Colors in
+  use start folded.
+- **View > Panels** shows and hides the panels, but for the Checklist, which is always
+  shown while a template is edited, and resets the layout. The layout is kept
   between sessions.
 - **Sliders**: the mouse wheel over one steps its value by 5% of its range a notch,
   0.5% with Ctrl (never less than the last decimal shown, nor than 1 for a whole number;
@@ -269,8 +275,11 @@ template).
 ## Preferences
 
 **Edit > Preferences…** (Ctrl+,) holds the app's own settings, the same for every project
-and kept between sessions. A change takes effect at once; the cross at the right of the
-title closes the window.
+and kept between sessions, in three tabs: **General**, **Printing** (see
+[Print settings](#print-settings)) and **DWG files**. A change takes effect at once; the
+cross at the right of the title closes the window.
+
+**General**:
 
 - **Theme**: System, Light or Dark (see [Theme](#theme)).
 - **Language**: System, or a language (see [Languages](#languages)).
@@ -289,6 +298,9 @@ title closes the window.
   Microsoft Store package, which the Store updates.
 - **Keyboard shortcuts**: **Change...** opens the Keyboard shortcuts window (see
   [Keyboard shortcuts](#keyboard-shortcuts)), closing Preferences.
+
+**DWG files**:
+
 - **DWG converter**: the converter DWG files are opened with (see [DWG files](#dwg-files)),
   its label's tooltip saying why one is needed: its name, "(chosen)" or "(found automatically)", and where it is. **Choose...** picks its
   program (on Windows an `.exe`; on macOS the ODA File Converter's app will do), told by
@@ -306,9 +318,9 @@ title closes the window.
   its images and fonts and its own copy of its template, so it can be moved or shared on
   its own and opens the same where that template isn't installed. Fonts whose license
   forbids embedding are left out.
-- It keeps the Export window's choices too (formats and lines printed); changing them
-  counts as an unsaved change, but not as an undo step. The Print panel's settings are the
-  app's, the same for every project.
+- It keeps the formats exported too; changing them counts as an unsaved change, but not as
+  an undo step. How it is printed is set in [Preferences](#preferences), the same for
+  every project.
 - It says which version of the app saved it (`app_version` in its `project.json`), and the
   number of its format (`format`), raised only by changes an older app would lose or
   misread. Opening a project of a newer format shows a message naming the version that
@@ -368,7 +380,7 @@ does not fit on the page is flagged.
 - A template is made of several **elements**, each a layer of the template's SVG, with its
   own color and visibility: one **trim line** (clips the artwork) and any number of **holes**
   elements (buttons, cutouts, fastener holes: left blank in the export unless turned off
-  in the Print panel).
+  in [Preferences](#preferences)).
 - The **Template** panel picks the template (listed by vendor, each vendor's models under
   its name, those without one first; shown as "Cosmox - T16" once picked), shows or hides
   each element's lines and sets their color. A template with problems has a warning mark
@@ -675,11 +687,11 @@ doesn't have). An item is checked in green when nothing fails it; otherwise it h
 error or warning mark, with its problems under it, errors first (click one about a shape
 to select it). The properties' problems are shown under their fields in Template
 properties (outlined in red, the message right under each), so Properties only says to
-look there. **View > Panels** shows the panel again after it was closed. A
+look there. The panel can't be hidden. A
 template with errors can't be saved or exported: **File > Save** and **File > Export
 template…** are disabled (their tooltips say why), and so is Save in the dialog asked
-when editing ends with unsaved changes; their shortcuts show an error toast instead and
-show the panel. What is checked:
+when editing ends with unsaved changes; their shortcuts show an error toast
+instead. What is checked:
 
 - Files and settings: `template.json` can be read, its colors, page and units are
   understood, it has a version of the form x.y, each element names a group that
@@ -883,7 +895,7 @@ shapes are there too.
   `template.svg` keeps its 0.3 mm), and never tilted in 3D or distorted (Properties has no 3D tilt, Perspective or
   their reset buttons, and Ctrl doesn't tilt or distort them on the canvas); images, texts
   and canvases can't be added, and the
-  Template, Page, View, Print and Colors in use panels are hidden meanwhile.
+  Template, Page, View and Colors in use panels are hidden meanwhile.
 - Circles come in as circles (with their size), rectangles as rectangles (rounded or not),
   other outlines as paths whose points can be edited. A closed polygon or path that a
   rounded rectangle follows closely (within 2 % of its shorter side, 0.1 mm at least,
@@ -1491,9 +1503,8 @@ Shows the selected layer or group (or says to select one):
   files on the window. Images that can't be loaded are named in a message.
 - The image file is never changed: effects, crops and transforms are applied when drawing.
 - Properties show its source size in pixels and the resolution it prints at.
-- **Low resolution warning**: image layers that would print below a chosen resolution (150
-  DPI by default, set in the Print panel) are flagged with a ⚠ in the layer list, in
-  Properties, in the Print panel and in the Export window. The resolution is measured where
+- **Low resolution warning**: image layers that would print below 150 DPI are flagged with a
+  ⚠ in the layer list and in Properties. The resolution is measured where
   the image is stretched most, distortion included.
 
 ## Text layers
@@ -1704,8 +1715,7 @@ its shortcut (I).
 A shape's fill and stroke, a text's letters and the page background can each be **Solid**
 (one color), a **Linear gradient**, a **Radial gradient**, or (fills, texts and page) a
 **Pattern**, or (a shape's fill) **Generated**, chosen with the switch next to its color.
-A gradient's, pattern's or generator's settings show below it, under a **Settings** header
-that folds them away.
+A gradient's, pattern's or generator's settings show below it.
 
 ### Color pickers
 
@@ -2292,7 +2302,7 @@ change, and back at the next start.
 - **Preview cuts** covers what is cut out of the panel (outside the trim line, inside the
   holes) on the canvas, at the **Cut opacity** set there, and hatches it, whatever the
   export prints: the panel is cut there anyway.
-- **Preview bleed** shows the cut preview with the bleed set in the Print panel (the holes
+- **Preview bleed** shows the cut preview with the bleed set in Preferences (the holes
   smaller and the trim line larger by it), or, turned off, the cut lines themselves. On,
   with a bleed and the template lines shown, a dashed red line marks the bleed's outer
   edge, where the printed artwork ends. Never printed.
@@ -2305,11 +2315,12 @@ change, and back at the next start.
 
 ## Print settings
 
-How the artwork is printed is set once for all projects in the **Print** panel, saved as
-soon as it changes:
+How the artwork is printed is set once for all projects, in the **Printing** tab of
+[Preferences](#preferences), and saved as soon as it changes:
 
 - **Resolution**: 72 to 1200 DPI, for the PNG and the images in the PDF and SVG (a printer
   on Windows prints at its own resolution). The page's pixel size is shown.
+- **Print lines**: which of the template's lines are printed (the trim line, the holes).
 - **Leave blank**: the outside of the trim line and the inside of the holes, each left blank
   or printed over.
 - **Bleed**: the artwork printed a few mm past the trim line and into the holes, so a cut
@@ -2321,9 +2332,7 @@ soon as it changes:
 - **Mirror**: flips the whole print **Horizontally** (left to right) and / or
   **Vertically** (top to bottom), template lines and marks included, to print on the back
   of clear film or plexi and see it the right way through it.
-- **Warn below**: the resolution under which image layers are flagged (150 DPI by
-  default; see [Image layers](#image-layers)).
-- **Split over several sheets** (tiled printing), below.
+- **Split** the page **Over several sheets** (tiled printing), below.
 
 ### Tiled printing
 
@@ -2340,14 +2349,13 @@ per sheet.
 
 ## Export
 
-**File > Export…** (Ctrl+E) exports PNG, PDF and/or SVG. The Export window only asks what
-to export: the **formats** and which template lines are **printed**, saved with the project,
-with a preview. It shows the low-resolution warning and, for the rest, points to the Print
-panel.
+**File > Export…** (Ctrl+E) exports PNG, PDF and/or SVG. The Export window only asks
+for the **formats**, saved with the project, with a preview; the rest is set
+in [Preferences](#preferences).
 
 - The export runs in the background with a progress window (rendering, saving PNG, PDF,
   SVG) and can be canceled. Replacing existing files asks first.
-- **PNG**: the page (or each sheet) at the Print panel's resolution.
+- **PNG**: the page (or each sheet) at the resolution set in Preferences.
 - **PDF**: template lines, text and shapes stay sharp vectors (text as outlines, so no font
   is needed to print it), gradients included. Text and shape layers with effects, inside a
   semi-transparent group, distorted with a gradient, or with a gradient whose colors are
@@ -2362,12 +2370,14 @@ panel.
 **File > Print…** (Ctrl+P) prints straight from the app, at true size, with the Print
 panel's settings.
 
-- The Print window shows the same preview and choice of lines as the Export window, shared
-  between the two.
+- The Print window shows the same preview as the Export window.
 - On Windows, the printer, copies and paper are chosen in the system print dialog, its
   paper preset to the page's or the sheets'; keep its scale at 100%.
 - On Linux, printing goes through CUPS (`lp`): pick the printer and copies in the Print
-  window.
+  window. **Borderless** prints up to the edges of the paper instead of leaving the
+  printer's margins blank; it is off by default, and grayed out when the printer doesn't
+  offer it for the page's paper or the sheets'. The page is still sent at true size, but
+  some printers enlarge borderless prints slightly: its tooltip says to measure a first one.
 - Printing runs with a progress window (rendering, sending to the printer) and can be
   canceled.
 

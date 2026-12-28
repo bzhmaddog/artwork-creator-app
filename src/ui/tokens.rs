@@ -60,11 +60,15 @@ pub const RADIUS_PROGRESS: f32 = 1.0;
 
 /// Room around a dialog's or window's contents (egui's is 6).
 pub const DIALOG_MARGIN: i8 = 14;
+/// Below the line under a window's title and tabs, before its contents.
+pub const HEADER_GAP: f32 = 8.0;
+/// Between the rows of a window's settings grid, roomier than a panel's.
+pub const DIALOG_ROW_GAP: f32 = 8.0;
 /// Between the label and control columns of a settings grid.
 pub const COLUMN_GAP: f32 = 8.0;
 /// Between the rows of the Properties grids.
 pub const PROP_ROW_GAP: f32 = 6.0;
-/// Between the rows of the Page, Template and Print panels' grids.
+/// Between the rows of the Page and Template panels' grids.
 pub const PANEL_ROW_GAP: f32 = 4.0;
 /// Indent of a folding section's contents inside another, and of a fill's settings.
 pub const INDENT: f32 = 8.0;

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// A two-column grid of labels and fields in the Page, Template or Print panel, its
+/// A two-column grid of labels and fields in the Page or Template panel, its
 /// labels' column as wide as the widest of `PANEL_LABELS`.
 pub(super) fn panel_grid(ui: &egui::Ui, id: &str) -> egui::Grid {
     let width = PANEL_LABELS
@@ -21,6 +21,21 @@ pub(super) fn panel_grid(ui: &egui::Ui, id: &str) -> egui::Grid {
             crate::ui::tokens::PANEL_ROW_GAP,
         ])
         .min_col_width(width.ceil())
+}
+
+/// A drop-down for a page's or a sheet's orientation.
+pub(super) fn orientation_picker(ui: &mut egui::Ui, id: &str, orientation: &mut Orientation) {
+    let name = |o| match o {
+        Orientation::Landscape => tr!("PAGE_LANDSCAPE"),
+        Orientation::Portrait => tr!("PAGE_PORTRAIT"),
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(name(*orientation))
+        .show_ui(ui, |ui| {
+            for o in [Orientation::Landscape, Orientation::Portrait] {
+                ui.selectable_value(orientation, o, name(o));
+            }
+        });
 }
 
 /// How the UI reacts to the mouse and how far folding sections indent, for the app and

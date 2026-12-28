@@ -46,7 +46,7 @@ const MIN_BODY: f32 = 240.0;
 /// Room the window always leaves around it in the app's window; the height of what is
 /// above and below its tabs' contents (title, tabs, margins), at most.
 const WINDOW_ROOM: f32 = 16.0;
-const CHROME_HEIGHT: f32 = 160.0;
+const CHROME_HEIGHT: f32 = 160.0 + crate::ui::tokens::HEADER_GAP;
 /// The side of the resize grip, in the window's bottom right corner.
 const GRIP: f32 = 12.0;
 /// Where the size the window was resized to, and how far it was moved from the middle of
@@ -502,7 +502,7 @@ impl Manager {
                     }
                 });
             });
-            ui.separator();
+            repositories::header_line(ui);
             let shown = ui.allocate_ui(egui::vec2(width, body), |ui| {
                 ui.set_min_size(egui::vec2(width, body));
                 match self.tab {

@@ -52,6 +52,8 @@ const INDENT: f32 = crate::ui::tokens::LAYER_INDENT;
 const CLIP_BAND: f32 = 4.0;
 const THUMB: f32 = crate::ui::tokens::THUMB;
 const ICON: f32 = crate::ui::tokens::ICON_ROW;
+/// Image layers printed below this resolution, in DPI, are flagged: they may look blurry.
+const MIN_PRINT_DPI: f32 = 150.0;
 
 /// State of the layers panel that lasts across frames.
 #[derive(Default)]
@@ -80,9 +82,6 @@ pub struct LayersPanel {
     /// The point the canvas should pick, once Properties changed its corner (and with it
     /// the points' numbers); taken by the app.
     pub repick_point: Option<usize>,
-    /// Image layers printed below this resolution (DPI) are flagged; set by the app from
-    /// the export settings.
-    pub min_dpi: f32,
     /// Something was cut or copied, for the rows' Paste entry; set by the app.
     pub can_paste: bool,
     /// Effects were copied, for Paste effects; set by the app.
@@ -99,6 +98,8 @@ pub struct LayersPanel {
     pub list_focused: bool,
     /// Scroll the list to the selected row, chosen with the keyboard.
     pub scroll_to_selected: bool,
+    /// The list was scrolled out of sight with the side it is docked on, when last drawn.
+    pub list_out_of_sight: bool,
     /// The selection the list last showed: in the template editor, a new one (picked on
     /// the canvas, say) opens the groups around it and scrolls to it.
     pub shown_selection: Option<u64>,
@@ -272,8 +273,6 @@ pub struct LayersOutput {
     /// Fix perspective was clicked in the Reference section: correct a photo taken at an
     /// angle by its panel's corners.
     pub fix_perspective: bool,
-    /// The height the layer list and its toolbar would take without a limit.
-    pub natural_height: f32,
     /// A row was clicked in the list, selecting it: the template editor brings its
     /// element into view (as when the arrow keys reach it, see `step_selection`).
     pub picked: Option<u64>,
@@ -425,14 +424,15 @@ pub fn show(
         state.shown_selection = *selected;
         // Not a change to the document: as when a group is opened by hand.
         reveal(doc, *selected);
-        state.scroll_to_selected |= selected.is_some();
+        // Not from another panel of the side, scrolled past the list.
+        state.scroll_to_selected |= selected.is_some() && !state.list_out_of_sight;
     }
     let sel = selected.filter(|&id| doc.path_of(id).is_some());
     let has = sel.is_some();
     let is_group = sel.and_then(|id| doc.node(id)?.as_group()).is_some();
 
-    // Toolbar above the list, always in sight however long the list.
-    let top = ui.cursor().top();
+    // Toolbar above the list, always in sight however long the list, unless the side the
+    // panel is docked on scrolls.
     let tools = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let id = sel.unwrap_or(0);
@@ -503,7 +503,7 @@ pub fn show(
             };
             let detect = tool_icon(ui, Tool::DetectShapes, can_detect, &tip);
             // The template tour's step detecting the shapes points here.
-            crate::ui::tour::mark(ui.ctx(), crate::ui::tour::Anchor::DetectShapes, detect.rect);
+            crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::DetectShapes, detect.rect);
             out.detect_shapes |= can_detect && detect.clicked();
             // Shapes read from a drawing: needs no reference.
             let tip = state.hint(tr!("IMPORT_TEMPLATE_SHAPES"), Command::ImportShapes)
@@ -528,7 +528,7 @@ pub fn show(
             };
             let button = tool_icon(ui, Tool::AddShape, true, &hint);
             // The guided tour's step adding a shape points here.
-            crate::ui::tour::mark(ui.ctx(), crate::ui::tour::Anchor::AddShape, button.rect);
+            crate::ui::tour::mark_scrolled(ui, crate::ui::tour::Anchor::AddShape, button.rect);
             egui::Popup::menu(&button).show(|ui| {
                 let key = state.keys.get(&Command::AddShape);
                 if let Some(kind) = shape_entries(ui, &ShapeKind::ALL, state.shape_kind, key) {
@@ -616,10 +616,9 @@ pub fn show(
             }
         });
     });
-    use crate::ui::tour::{Anchor, mark};
-    mark(ui.ctx(), Anchor::LayerTools, tools.response.rect);
+    use crate::ui::tour::{Anchor, mark_scrolled};
+    mark_scrolled(ui, Anchor::LayerTools, tools.response.rect);
     ui.separator();
-    let toolbar = ui.cursor().top() - top;
 
     // Layer list, top of the stack first.
     let mut pending_drop = None;
@@ -628,9 +627,11 @@ pub fn show(
     let mut stop_renaming = false;
     let mut pending_edit = None;
     let mut pending_clip = None;
-    // The list takes the rest of the panel's height.
+    // The list takes the rest of the panel's height; docked, it has no limit, and scrolls
+    // with its side.
     let list = egui::ScrollArea::vertical()
         .id_salt("layer_list")
+        .vscroll(ui.available_height().is_finite())
         .max_height(ui.available_height().max(TOOL))
         .show(ui, |ui| {
             let all_rows = rows(doc);
@@ -694,18 +695,18 @@ pub fn show(
                             thumbnail(ui, tex, l.size_px, l.image_uv())
                         }
                     };
-                    // Visible image layers that will print below the chosen resolution.
+                    // Visible image layers that will print too low to be sharp.
                     let low_dpi = node
                         .as_layer()
                         .filter(|l| l.visible && !row.parent_hidden)
                         .and_then(Layer::print_dpi)
-                        .filter(|&d| d < state.min_dpi);
+                        .filter(|&d| d < MIN_PRINT_DPI);
                     if let Some(dpi) = low_dpi {
                         crate::ui::callout::warning_icon(ui, ui.visuals().warn_fg_color)
                             .on_hover_text(tr!(
                                 "LAYER_LOW_RESOLUTION",
                                 dpi = format!("{dpi:.0}"),
-                                min = format!("{:.0}", state.min_dpi)
+                                min = format!("{MIN_PRINT_DPI:.0}")
                             ));
                     }
                     let broken = node.as_layer().filter(|l| l.broken);
@@ -950,13 +951,14 @@ pub fn show(
                 }
             }
         });
-    out.natural_height = list.content_size.y + toolbar;
+    let in_sight = list.inner_rect.intersect(ui.clip_rect());
+    state.list_out_of_sight = !in_sight.is_positive();
     if *selected != before {
         out.picked = *selected;
     }
     // A press in the list gives it the arrow keys, a press anywhere else takes them back.
     if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin())) {
-        state.list_focused = p.is_some_and(|p| list.inner_rect.contains(p));
+        state.list_focused = p.is_some_and(|p| in_sight.contains(p));
     }
     if stop_renaming {
         state.renaming = None;

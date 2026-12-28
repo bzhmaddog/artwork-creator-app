@@ -117,16 +117,14 @@ impl ArtworkApp {
     /// Prints through CUPS in the background.
     #[cfg(not(windows))]
     pub(super) fn start_print(&mut self) {
-        let (printer, copies) = self.print_to.clone();
         let paper = crate::export::printing::Paper::of(&self.doc, &self.export_settings);
+        let to = self.print_destination(&paper);
         let scene = self.output_scene(self.export_settings.dpi.clamp(72, 1200) as f32);
         let settings = self.export_settings.clone();
         let title = self.project_name();
         self.start_job(true, move |progress| {
-            crate::export::printing::print(
-                &printer, copies, &paper, &scene, &settings, &title, progress,
-            )
-            .map(|()| Vec::new())
+            crate::export::printing::print(&to, &paper, &scene, &settings, &title, progress)
+                .map(|()| Vec::new())
         });
     }
 
@@ -301,51 +299,23 @@ impl ArtworkApp {
         ui.add_space(8.0);
     }
 
-    /// What to export, in the Export and Print windows: the formats (`printing` leaves
-    /// them out) and the template lines printed. The rest is in the Print panel.
-    pub(super) fn output_settings(&mut self, ui: &mut egui::Ui, printing: bool) {
+    /// The formats to export, in the Export window. The rest is in Preferences.
+    pub(super) fn export_formats(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.export_settings;
-        if !printing {
-            ui.horizontal(|ui| {
-                ui.label(tr!("EXPORT_FORMATS"));
-                ui.checkbox(&mut s.png, "PNG");
-                ui.checkbox(&mut s.pdf, "PDF");
-                ui.checkbox(&mut s.svg, "SVG")
-                    .on_hover_text(tr!("EXPORT_SVG_HINT"));
-            });
-        }
-        let template = self.template.as_ref();
-        let has = |k: ElementKind| template.is_some_and(|t| t.has(k));
-        if template.is_some() {
-            ui.horizontal(|ui| {
-                ui.label(tr!("EXPORT_PRINT_LINES"));
-                for k in ElementKind::ALL.into_iter().filter(|&k| has(k)) {
-                    ui.checkbox(&mut s.print_lines[k.index()], translate(k.label()));
-                }
-            });
-        }
-        self.print_warnings(ui);
-        ui.weak(tr!("PRINT_SETTINGS_ELSEWHERE"));
+        ui.horizontal(|ui| {
+            ui.label(tr!("EXPORT_FORMATS"));
+            ui.checkbox(&mut s.png, "PNG");
+            ui.checkbox(&mut s.pdf, "PDF");
+            ui.checkbox(&mut s.svg, "SVG")
+                .on_hover_text(tr!("EXPORT_SVG_HINT"));
+        });
+        self.marks_warning(ui);
     }
 
-    /// What the print settings may leave wrong: images printed at too low a
-    /// resolution, marks falling off the page or the sheets.
-    pub(super) fn print_warnings(&self, ui: &mut egui::Ui) {
+    /// Warns of crop or registration marks falling off the page or the sheets.
+    pub(super) fn marks_warning(&self, ui: &mut egui::Ui) {
         let s = &self.export_settings;
         let page_mm = self.doc.page_mm();
-        let low = self.doc.low_resolution(s.min_image_dpi as f32);
-        if !low.is_empty() {
-            let names: Vec<String> = low
-                .iter()
-                .map(|(l, dpi)| format!("{} ({dpi:.0} DPI)", l.name))
-                .collect();
-            crate::ui::callout::callout(
-                ui,
-                crate::ui::callout::Tone::Warning,
-                &tr_n!("EXPORT_LOW_RESOLUTION", low.len()),
-            )
-            .on_hover_text(names.join("\n"));
-        }
         let Some(template) = self.template.as_ref() else {
             return;
         };
@@ -392,153 +362,6 @@ impl ArtworkApp {
         }
     }
 
-    /// The Print panel: how every project is exported and printed (resolution, bleed,
-    /// blank areas, marks, mirroring, sheets), kept with the app's preferences.
-    pub(super) fn print_panel(&mut self, ui: &mut egui::Ui) {
-        let template = self.template.as_ref();
-        let has = |k: ElementKind| template.is_some_and(|t| t.has(k));
-        let s = &mut self.export_settings;
-        panel_grid(ui, "print-resolution").show(ui, |ui| {
-            ui.label(tr!("EXPORT_RESOLUTION"))
-                .on_hover_text(tr!("EXPORT_RESOLUTION_HINT"));
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut s.dpi).range(72..=1200))
-                    .on_hover_text(tr!("EXPORT_RESOLUTION_HINT"));
-                crate::ui::layers::unit(ui, "DPI");
-            });
-            ui.end_row();
-            ui.label(tr!("EXPORT_MIN_IMAGE_DPI"))
-                .on_hover_text(tr!("EXPORT_MIN_IMAGE_DPI_HINT"));
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut s.min_image_dpi).range(0..=1200))
-                    .on_hover_text(tr!("EXPORT_MIN_IMAGE_DPI_HINT"));
-                crate::ui::layers::unit(ui, "DPI");
-            });
-            ui.end_row();
-        });
-        ui.add_space(4.0);
-        panel_grid(ui, "print-cuts").show(ui, |ui| {
-            ui.label(tr!("EXPORT_MIRROR"))
-                .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
-            ui.vertical(|ui| {
-                ui.checkbox(&mut s.mirror, tr!("EXPORT_MIRROR_HORIZONTALLY"))
-                    .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
-                ui.checkbox(&mut s.mirror_vertical, tr!("EXPORT_MIRROR_VERTICALLY"))
-                    .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
-            });
-            ui.end_row();
-            ui.label(tr!("EXPORT_LEAVE_BLANK"));
-            ui.vertical(|ui| {
-                ui.add_enabled(
-                    has(ElementKind::Outline) || template.is_none(),
-                    egui::Checkbox::new(
-                        &mut s.cuts.clip_to_outline,
-                        tr!("EXPORT_BLANK_OUTSIDE_OUTLINE"),
-                    ),
-                );
-                ui.checkbox(&mut s.cuts.blank_holes, tr!("EXPORT_BLANK_INSIDE_HOLES"));
-            });
-            ui.end_row();
-            ui.label(tr!("BLEED")).on_hover_text(tr!("BLEED_HINT"));
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::DragValue::new(&mut s.bleed_mm)
-                        .range(0.0..=crate::export::marks::MAX_MARGIN_MM)
-                        .speed(0.1)
-                        .fixed_decimals(1),
-                )
-                .on_hover_text(tr!("BLEED_HINT"));
-                crate::ui::layers::unit(ui, "mm");
-            });
-            ui.end_row();
-            ui.label(tr!("EXPORT_MARKS"));
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut s.crop_marks, tr!("EXPORT_CROP_MARKS"))
-                    .on_hover_text(tr!("EXPORT_CROP_MARKS_HINT"));
-                ui.checkbox(&mut s.registration_marks, tr!("EXPORT_REGISTRATION_MARKS"))
-                    .on_hover_text(tr!("EXPORT_REGISTRATION_MARKS_HINT"));
-            });
-            ui.end_row();
-        });
-        ui.add_space(4.0);
-        ui.checkbox(&mut s.tile, tr!("EXPORT_TILE"))
-            .on_hover_text(tr!("EXPORT_TILE_HINT"));
-        if s.tile {
-            panel_grid(ui, "tiling").show(ui, |ui| {
-                ui.label(tr!("EXPORT_SHEET"));
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("sheet")
-                        .selected_text(s.sheet.label([0.0; 2]))
-                        .show_ui(ui, |ui| {
-                            for p in PageSize::offered(self.page_presets, s.sheet)
-                                .into_iter()
-                                .filter(|p| p.portrait_mm().is_some())
-                            {
-                                ui.selectable_value(&mut s.sheet, p, p.label([0.0; 2]));
-                            }
-                        });
-                    ui.radio_value(
-                        &mut s.sheet_orientation,
-                        Orientation::Portrait,
-                        tr!("PAGE_PORTRAIT"),
-                    );
-                    ui.radio_value(
-                        &mut s.sheet_orientation,
-                        Orientation::Landscape,
-                        tr!("PAGE_LANDSCAPE"),
-                    );
-                });
-                ui.end_row();
-                fn mm(v: &mut f32) -> egui::DragValue<'_> {
-                    egui::DragValue::new(v)
-                        .range(0.0..=50.0)
-                        .speed(0.2)
-                        .fixed_decimals(1)
-                }
-                ui.label(tr!("EXPORT_SHEET_MARGIN"))
-                    .on_hover_text(tr!("EXPORT_SHEET_MARGIN_HINT"));
-                ui.horizontal(|ui| {
-                    ui.add(mm(&mut s.sheet_margin_mm))
-                        .on_hover_text(tr!("EXPORT_SHEET_MARGIN_HINT"));
-                    crate::ui::layers::unit(ui, "mm");
-                });
-                ui.end_row();
-                ui.label(tr!("EXPORT_TILE_OVERLAP"))
-                    .on_hover_text(tr!("EXPORT_TILE_OVERLAP_HINT"));
-                ui.horizontal(|ui| {
-                    ui.add(mm(&mut s.tile_overlap_mm))
-                        .on_hover_text(tr!("EXPORT_TILE_OVERLAP_HINT"));
-                    crate::ui::layers::unit(ui, "mm");
-                });
-                ui.end_row();
-                ui.label(tr!("EXPORT_TILE_POSITION"))
-                    .on_hover_text(tr!("EXPORT_TILE_POSITION_HINT"));
-                ui.horizontal(|ui| {
-                    for (v, prefix) in s.tile_offset_mm.iter_mut().zip(["x ", "y "]) {
-                        crate::ui::layers::prefixed(ui, prefix, |ui| {
-                            ui.add(egui::DragValue::new(v).speed(0.5).fixed_decimals(1))
-                        })
-                        .on_hover_text(tr!("EXPORT_TILE_POSITION_HINT"));
-                    }
-                    crate::ui::layers::unit(ui, "mm");
-                    if ui
-                        .add_enabled(
-                            s.tile_offset_mm != [0.0, 0.0],
-                            egui::Button::new(tr!("EXPORT_TILE_CENTER")).small(),
-                        )
-                        .clicked()
-                    {
-                        s.tile_offset_mm = [0.0, 0.0];
-                    }
-                });
-                ui.end_row();
-            });
-            ui.checkbox(&mut s.tile_marks, tr!("EXPORT_TILE_MARKS"))
-                .on_hover_text(tr!("EXPORT_TILE_MARKS_HINT"));
-        }
-        self.print_warnings(ui);
-    }
-
     /// Export options; the Export button opens the save dialog.
     pub(super) fn export_window(&mut self, ctx: &egui::Context) {
         if !self.export_open {
@@ -564,7 +387,7 @@ impl ArtworkApp {
                         // At least wide enough that the checkbox labels don't wrap; rows
                         // that need more widen the column.
                         ui.set_min_width(250.0);
-                        self.output_settings(ui, false);
+                        self.export_formats(ui);
                         let s = &self.export_settings;
                         let dpi = s.dpi as f32;
                         if let Some(t) = s.tiling() {
@@ -629,51 +452,68 @@ impl ArtworkApp {
         #[cfg(not(windows))]
         {
             let printers = crate::export::printing::printers();
-            if !printers.names.contains(&self.print_to.0) {
-                self.print_to.0 = printers
+            if !printers.names.contains(&self.print_to.printer) {
+                self.print_to.printer = printers
                     .default
                     .clone()
                     .or_else(|| printers.names.first().cloned())
                     .unwrap_or_default();
             }
             self.printers = Some(printers);
+            self.borderless_papers = None;
         }
     }
 
-    /// What the print will be, and the printer to use where the app picks it. Returns
-    /// whether it can be printed.
-    pub(super) fn print_controls(&mut self, ui: &mut egui::Ui) -> bool {
-        let s = &self.export_settings;
-        let paper = crate::export::printing::Paper::of(&self.doc, s);
-        let paper_name = match paper.preset {
-            Some(p) => p.label([0.0; 2]),
-            None => format!("{:.0} x {:.0} mm", paper.size_mm[0], paper.size_mm[1]),
-        };
-        let orientation = match paper.orientation() {
-            Orientation::Landscape => tr!("PAGE_LANDSCAPE"),
-            Orientation::Portrait => tr!("PAGE_PORTRAIT"),
-        };
-        match s.tiling() {
-            Some(t) => {
-                let [cols, rows] = t.grid(self.doc.page_mm());
-                ui.label(tr_n!(
-                    "PRINT_SHEETS",
-                    cols * rows,
-                    cols = cols,
-                    rows = rows,
-                    paper = paper_name,
-                    orientation = orientation
-                ));
-            }
-            None => {
-                ui.label(tr!(
-                    "PRINT_PAGE",
-                    paper = paper_name,
-                    orientation = orientation
-                ));
-            }
+    /// Whether the picked printer prints `paper` borderless; `None` while CUPS is asked.
+    #[cfg(not(windows))]
+    fn borderless_offered(&self, paper: &crate::export::printing::Paper) -> Option<bool> {
+        self.borderless_papers
+            .as_ref()
+            .filter(|b| b.is_for(&self.print_to.printer))?
+            .offers(paper)
+    }
+
+    /// Where and how to print on `paper`: borderless only where the printer offers it.
+    #[cfg(not(windows))]
+    pub(super) fn print_destination(
+        &self,
+        paper: &crate::export::printing::Paper,
+    ) -> crate::export::printing::PrintTo {
+        let mut to = self.print_to.clone();
+        to.borderless &= self.borderless_offered(paper) == Some(true);
+        to
+    }
+
+    /// The Borderless checkbox, unchecked and grayed out where the printer doesn't offer
+    /// it for `paper`. What was picked is kept for a printer or a paper that does.
+    #[cfg(not(windows))]
+    fn borderless_checkbox(&mut self, ui: &mut egui::Ui, paper: &crate::export::printing::Paper) {
+        let printer = &self.print_to.printer;
+        if !self
+            .borderless_papers
+            .as_ref()
+            .is_some_and(|b| b.is_for(printer))
+        {
+            self.borderless_papers = Some(crate::export::printing::BorderlessPapers::ask(
+                printer,
+                ui.ctx(),
+            ));
         }
-        ui.add_space(4.0);
+        let offered = self.borderless_offered(paper);
+        let can = offered == Some(true);
+        let mut on = can && self.print_to.borderless;
+        let checkbox = ui.add_enabled(can, egui::Checkbox::new(&mut on, tr!("PRINT_BORDERLESS")));
+        if checkbox.changed() {
+            self.print_to.borderless = on;
+        }
+        let checkbox = checkbox.on_hover_text(tr!("PRINT_BORDERLESS_HINT"));
+        if offered == Some(false) {
+            checkbox.on_disabled_hover_text(tr!("PRINT_BORDERLESS_NOT_OFFERED_HINT"));
+        }
+    }
+
+    /// The printer to use, where the app picks it. Returns whether it can be printed.
+    pub(super) fn print_controls(&mut self, ui: &mut egui::Ui) -> bool {
         #[cfg(not(windows))]
         {
             let printers = self.printers.clone().unwrap_or_default();
@@ -687,11 +527,11 @@ impl ArtworkApp {
                 egui::Grid::new("print-to").show(ui, |ui| {
                     ui.label(tr!("PRINT_PRINTER"));
                     egui::ComboBox::from_id_salt("printer")
-                        .selected_text(self.print_to.0.as_str())
+                        .selected_text(self.print_to.printer.as_str())
                         .show_ui(ui, |ui| {
                             for name in &printers.names {
                                 ui.selectable_value(
-                                    &mut self.print_to.0,
+                                    &mut self.print_to.printer,
                                     name.clone(),
                                     name.as_str(),
                                 );
@@ -699,11 +539,13 @@ impl ArtworkApp {
                         });
                     ui.end_row();
                     ui.label(tr!("PRINT_COPIES"));
-                    ui.add(egui::DragValue::new(&mut self.print_to.1).range(1..=99));
+                    ui.add(egui::DragValue::new(&mut self.print_to.copies).range(1..=99));
                     ui.end_row();
                 });
+                let paper = crate::export::printing::Paper::of(&self.doc, &self.export_settings);
+                self.borderless_checkbox(ui, &paper);
             }
-            !self.print_to.0.is_empty() && self.export_job.is_none()
+            !self.print_to.printer.is_empty() && self.export_job.is_none()
         }
         #[cfg(windows)]
         {
@@ -716,8 +558,7 @@ impl ArtworkApp {
         }
     }
 
-    /// The Print window: the preview and the export settings, as in the Export window,
-    /// then what will be printed and where.
+    /// The Print window: the preview, as in the Export window, and where to print.
     pub(super) fn print_window(&mut self, ctx: &egui::Context) {
         if !self.print_open {
             return;
@@ -739,14 +580,8 @@ impl ArtworkApp {
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.set_min_width(250.0);
-                        self.output_settings(ui, true);
-                        crate::ui::callout::callout(
-                            ui,
-                            crate::ui::callout::Tone::Info,
-                            tr!("PRINT_SETTINGS_SHARED"),
-                        );
-                        ui.add_space(6.0);
                         let can = self.print_controls(ui);
+                        self.marks_warning(ui);
                         ui.add_space(10.0);
                         let (ok, cancel) = dialog_buttons(ui, tr!("START_PRINT"), can);
                         go = ok;

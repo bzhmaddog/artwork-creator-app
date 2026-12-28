@@ -79,7 +79,6 @@ pub enum Command {
     ExportTemplate,
     DeleteTemplate,
     OpenTemplateFolder,
-    CheckTemplate,
     CompareTemplateSource,
     ChooseReference,
     ScaleReference,
@@ -151,7 +150,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 66] = [
+    pub const ALL: [Command; 65] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -202,7 +201,6 @@ impl Command {
         Command::ExportTemplate,
         Command::DeleteTemplate,
         Command::OpenTemplateFolder,
-        Command::CheckTemplate,
         Command::CompareTemplateSource,
         Command::ChooseReference,
         Command::ScaleReference,
@@ -273,7 +271,6 @@ impl Command {
             Command::ExportTemplate => tr_noop!("EXPORT_TEMPLATE"),
             Command::DeleteTemplate => tr_noop!("DELETE_TEMPLATE"),
             Command::OpenTemplateFolder => tr_noop!("OPEN_TEMPLATE_FOLDER"),
-            Command::CheckTemplate => tr_noop!("CHECK_TEMPLATE"),
             Command::CompareTemplateSource => tr_noop!("COMPARE_TEMPLATE_SOURCE"),
             Command::ChooseReference => tr_noop!("CHOOSE_TEMPLATE_REFERENCE"),
             Command::ScaleReference => tr_noop!("SCALE_TEMPLATE_REFERENCE"),
@@ -344,7 +341,6 @@ impl Command {
             | Command::ExportTemplate
             | Command::DeleteTemplate
             | Command::OpenTemplateFolder
-            | Command::CheckTemplate
             | Command::CompareTemplateSource
             | Command::ChooseReference
             | Command::ScaleReference
@@ -469,7 +465,6 @@ impl Command {
             Command::ExportTemplate => "export_template",
             Command::DeleteTemplate => "delete_template",
             Command::OpenTemplateFolder => "open_template_folder",
-            Command::CheckTemplate => "check_template",
             Command::CompareTemplateSource => "compare_template_source",
             Command::ChooseReference => "choose_template_reference",
             Command::ScaleReference => "scale_template_reference",

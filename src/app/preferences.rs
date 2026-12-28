@@ -1,8 +1,8 @@
 //! Edit > Preferences: the app's own settings, kept between sessions and not with any
 //! project: the theme, the language, how often unsaved changes are autosaved, which new
 //! versions to tell about, the mouse wheel's direction on values, the keyboard shortcuts
-//! (their own window) and the DWG
-//! converter. A change takes effect at once; the window's cross closes it.
+//! (their own window), how every project is printed and the DWG converter, in tabs. A
+//! change takes effect at once; the window's cross closes it.
 
 use super::*;
 use crate::template::dwg;
@@ -17,11 +17,13 @@ pub(super) const DWG_PREFERRED_KEY: &str = "dwg_preferred_converter";
 
 /// The window's width.
 const WIDTH: f32 = 460.0;
+/// The least height of its tabs, so that it changes little from one to another.
+const MIN_HEIGHT: f32 = 280.0;
 /// The drop-downs' width: their names run longer than a panel's.
 const CHOICE_WIDTH: f32 = 260.0;
 
-/// The labels of the window's grid, which sizes its first column to the widest.
-const LABELS: [&str; 9] = [
+/// The labels of the window's grids, which size their first column to the widest.
+const LABELS: [&str; 16] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
@@ -29,6 +31,13 @@ const LABELS: [&str; 9] = [
     tr_noop!("PREFERENCES_MOUSE_WHEEL"),
     tr_noop!("PREFERENCES_PAGE_SIZES"),
     tr_noop!("PREFERENCES_KEYBOARD_SHORTCUTS"),
+    tr_noop!("EXPORT_RESOLUTION"),
+    tr_noop!("EXPORT_PRINT_LINES"),
+    tr_noop!("EXPORT_MIRROR"),
+    tr_noop!("EXPORT_LEAVE_BLANK"),
+    tr_noop!("BLEED"),
+    tr_noop!("EXPORT_MARKS"),
+    tr_noop!("EXPORT_SPLIT"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
 ];
@@ -36,12 +45,23 @@ const LABELS: [&str; 9] = [
 /// The open window: what it says about the DWG converter, looked at when it opens and
 /// when the converter is changed (not each frame: looking reads folders).
 pub(super) struct Preferences {
+    tab: Tab,
     dwg: DwgStatus,
+}
+
+/// The window's tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Tab {
+    #[default]
+    General,
+    Printing,
+    Dwg,
 }
 
 impl Preferences {
     pub(super) fn new() -> Self {
         Self {
+            tab: Tab::default(),
             dwg: DwgStatus::now(),
         }
     }
@@ -74,6 +94,8 @@ impl DwgStatus {
 
 /// The settings the window changes, but the theme, which is the context's.
 pub(super) struct Settings<'a> {
+    /// The tab shown.
+    pub tab: &'a mut Tab,
     pub language: &'a mut i18n::Preference,
     pub autosave: &'a mut u32,
     pub channel: &'a mut version_check::Channel,
@@ -81,6 +103,8 @@ pub(super) struct Settings<'a> {
     pub reverse_wheel: &'a mut bool,
     /// The page sizes the lists offer, and Fit to trim line picks from.
     pub page_presets: &'a mut crate::document::PagePresets,
+    /// How every project is printed (not what of it is exported, which is the project's).
+    pub print: &'a mut ExportSettings,
     /// The Keyboard shortcuts command's key, shown in its button's tooltip.
     pub shortcuts_key: Option<&'a String>,
 }
@@ -106,7 +130,7 @@ impl ArtworkApp {
     /// The Preferences window, while open. Hidden while a file dialog of the app's own
     /// (the built-in browser) chooses the DWG converter, so as not to cover it.
     pub(super) fn preferences_window(&mut self, ctx: &egui::Context) {
-        let Some(prefs) = &self.preferences else {
+        let Some(prefs) = &mut self.preferences else {
             return;
         };
         if self.browser.is_open() {
@@ -114,11 +138,13 @@ impl ArtworkApp {
         }
         let keys = self.shortcuts.texts(ctx);
         let mut settings = Settings {
+            tab: &mut prefs.tab,
             language: &mut self.language,
             autosave: &mut self.autosave.minutes,
             channel: &mut self.update_channel,
             reverse_wheel: &mut self.reverse_wheel,
             page_presets: &mut self.page_presets,
+            print: &mut self.export_settings,
             shortcuts_key: keys.get(&Command::KeyboardShortcuts),
         };
         let response =
@@ -191,12 +217,35 @@ const PROGRAM_FILTERS: &[Filter] = &[Filter::new(tr_noop!("FILTER_PROGRAMS"), &[
 #[cfg(not(windows))]
 const PROGRAM_FILTERS: &[Filter] = &[Filter::new(tr_noop!("FILTER_PROGRAMS"), &[])];
 
-/// The window's contents: its title, the settings' grid and the DWG converter.
+/// The window's contents: its title, its tabs and the settings of the one shown.
 pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) -> Clicked {
     let mut clicked = Clicked::default();
     ui.set_width(WIDTH);
     clicked.close = crate::ui::title_bar(ui, tr!("PREFERENCES_TITLE"));
-    ui.separator();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for (tab, name) in [
+            (Tab::General, tr!("PREFERENCES_GENERAL_TAB")),
+            (Tab::Printing, tr!("PREFERENCES_PRINTING_TAB")),
+            (Tab::Dwg, tr!("PREFERENCES_DWG_TAB")),
+        ] {
+            ui.selectable_value(settings.tab, tab, name);
+        }
+    });
+    crate::ui::header_line(ui);
+    ui.vertical(|ui| {
+        ui.set_min_height(MIN_HEIGHT);
+        match settings.tab {
+            Tab::General => general(ui, settings, &mut clicked),
+            Tab::Printing => printing(ui, settings.print, *settings.page_presets),
+            Tab::Dwg => dwg_files(ui, dwg, &mut clicked),
+        }
+    });
+    clicked
+}
+
+/// The General tab.
+fn general(ui: &mut egui::Ui, settings: &mut Settings, clicked: &mut Clicked) {
     grid(ui).show(ui, |ui| {
         ui.label(tr!("PREFERENCES_THEME"));
         let mut theme = ui.ctx().options(|o| o.theme_preference);
@@ -293,7 +342,147 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             .clicked();
         ui.end_row();
     });
-    ui.separator();
+}
+
+/// The Printing tab: how every project is exported and printed (resolution, bleed, marks,
+/// split over sheets).
+fn printing(ui: &mut egui::Ui, s: &mut ExportSettings, page_presets: crate::document::PagePresets) {
+    grid(ui).show(ui, |ui| {
+        ui.label(tr!("EXPORT_RESOLUTION"))
+            .on_hover_text(tr!("EXPORT_RESOLUTION_HINT"));
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut s.dpi).range(72..=1200))
+                .on_hover_text(tr!("EXPORT_RESOLUTION_HINT"));
+            crate::ui::layers::unit(ui, "DPI");
+        });
+        ui.end_row();
+        ui.label(tr!("EXPORT_PRINT_LINES"));
+        ui.horizontal(|ui| {
+            for k in ElementKind::ALL {
+                ui.checkbox(&mut s.print_lines[k.index()], translate(k.label()));
+            }
+        });
+        ui.end_row();
+        ui.label(tr!("EXPORT_MIRROR"))
+            .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
+        ui.vertical(|ui| {
+            ui.checkbox(&mut s.mirror, tr!("EXPORT_MIRROR_HORIZONTALLY"))
+                .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
+            ui.checkbox(&mut s.mirror_vertical, tr!("EXPORT_MIRROR_VERTICALLY"))
+                .on_hover_text(tr!("EXPORT_MIRROR_HINT"));
+        });
+        ui.end_row();
+        ui.label(tr!("EXPORT_LEAVE_BLANK"));
+        ui.vertical(|ui| {
+            ui.checkbox(
+                &mut s.cuts.clip_to_outline,
+                tr!("EXPORT_BLANK_OUTSIDE_OUTLINE"),
+            );
+            ui.checkbox(&mut s.cuts.blank_holes, tr!("EXPORT_BLANK_INSIDE_HOLES"));
+        });
+        ui.end_row();
+        ui.label(tr!("BLEED")).on_hover_text(tr!("BLEED_HINT"));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut s.bleed_mm)
+                    .range(0.0..=crate::export::marks::MAX_MARGIN_MM)
+                    .speed(0.1)
+                    .fixed_decimals(1),
+            )
+            .on_hover_text(tr!("BLEED_HINT"));
+            crate::ui::layers::unit(ui, "mm");
+        });
+        ui.end_row();
+        ui.label(tr!("EXPORT_MARKS"));
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.crop_marks, tr!("EXPORT_CROP_MARKS"))
+                .on_hover_text(tr!("EXPORT_CROP_MARKS_HINT"));
+            ui.checkbox(&mut s.registration_marks, tr!("EXPORT_REGISTRATION_MARKS"))
+                .on_hover_text(tr!("EXPORT_REGISTRATION_MARKS_HINT"));
+        });
+        ui.end_row();
+        ui.label(tr!("EXPORT_SPLIT"))
+            .on_hover_text(tr!("EXPORT_TILE_HINT"));
+        ui.checkbox(&mut s.tile, tr!("EXPORT_TILE"))
+            .on_hover_text(tr!("EXPORT_TILE_HINT"));
+        ui.end_row();
+    });
+    if s.tile {
+        // As far below its row as the other rows are from each other.
+        ui.add_space(crate::ui::tokens::DIALOG_ROW_GAP - ui.spacing().item_spacing.y);
+        ui.indent("tiling", |ui| {
+            grid_in(ui, ui.spacing().indent).show(ui, |ui| {
+                ui.label(tr!("EXPORT_SHEET"));
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("sheet")
+                        .selected_text(s.sheet.label([0.0; 2]))
+                        .show_ui(ui, |ui| {
+                            for p in PageSize::offered(page_presets, s.sheet)
+                                .into_iter()
+                                .filter(|p| p.portrait_mm().is_some())
+                            {
+                                ui.selectable_value(&mut s.sheet, p, p.label([0.0; 2]));
+                            }
+                        });
+                });
+                ui.end_row();
+                ui.label(tr!("PAGE_ORIENTATION"));
+                orientation_picker(ui, "sheet-orientation", &mut s.sheet_orientation);
+                ui.end_row();
+                fn mm(v: &mut f32) -> egui::DragValue<'_> {
+                    egui::DragValue::new(v)
+                        .range(0.0..=50.0)
+                        .speed(0.2)
+                        .fixed_decimals(1)
+                }
+                ui.label(tr!("EXPORT_SHEET_MARGIN"))
+                    .on_hover_text(tr!("EXPORT_SHEET_MARGIN_HINT"));
+                ui.horizontal(|ui| {
+                    ui.add(mm(&mut s.sheet_margin_mm))
+                        .on_hover_text(tr!("EXPORT_SHEET_MARGIN_HINT"));
+                    crate::ui::layers::unit(ui, "mm");
+                });
+                ui.end_row();
+                ui.label(tr!("EXPORT_TILE_OVERLAP"))
+                    .on_hover_text(tr!("EXPORT_TILE_OVERLAP_HINT"));
+                ui.horizontal(|ui| {
+                    ui.add(mm(&mut s.tile_overlap_mm))
+                        .on_hover_text(tr!("EXPORT_TILE_OVERLAP_HINT"));
+                    crate::ui::layers::unit(ui, "mm");
+                });
+                ui.end_row();
+                ui.label(tr!("EXPORT_TILE_POSITION"))
+                    .on_hover_text(tr!("EXPORT_TILE_POSITION_HINT"));
+                ui.horizontal(|ui| {
+                    for (v, prefix) in s.tile_offset_mm.iter_mut().zip(["x ", "y "]) {
+                        crate::ui::layers::prefixed(ui, prefix, |ui| {
+                            ui.add(egui::DragValue::new(v).speed(0.5).fixed_decimals(1))
+                        })
+                        .on_hover_text(tr!("EXPORT_TILE_POSITION_HINT"));
+                    }
+                    crate::ui::layers::unit(ui, "mm");
+                    if ui
+                        .add_enabled(
+                            s.tile_offset_mm != [0.0, 0.0],
+                            egui::Button::new(tr!("EXPORT_TILE_CENTER")).small(),
+                        )
+                        .clicked()
+                    {
+                        s.tile_offset_mm = [0.0, 0.0];
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut s.tile_marks, tr!("EXPORT_TILE_MARKS"))
+                    .on_hover_text(tr!("EXPORT_TILE_MARKS_HINT"));
+                ui.end_row();
+            })
+        });
+    }
+}
+
+/// The DWG files tab: the converter used.
+fn dwg_files(ui: &mut egui::Ui, dwg: &DwgStatus, clicked: &mut Clicked) {
     grid(ui).show(ui, |ui| {
         ui.label(tr!("PREFERENCES_DWG_CONVERTER"))
             .on_hover_text(tr!("DWG_CONVERSION_WHY"));
@@ -353,12 +542,17 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
         ui.add_space(4.0);
         callout(ui, Tone::Info, tr!("DWG_CONVERTER_NONE"));
     }
-    clicked
 }
 
 /// A two-column grid of labels and controls, its labels' column as wide as the widest of
 /// [LABELS], so that the window's grids line up.
 fn grid(ui: &egui::Ui) -> egui::Grid {
+    grid_in(ui, 0.0)
+}
+
+/// [grid] for settings indented by `indent` under a row: its labels' column is narrower by
+/// it, so its controls line up with the other ones.
+fn grid_in(ui: &egui::Ui, indent: f32) -> egui::Grid {
     let width = LABELS
         .iter()
         .map(|k| text_width(ui, translate(k), egui::TextStyle::Body))
@@ -367,9 +561,9 @@ fn grid(ui: &egui::Ui) -> egui::Grid {
         .num_columns(2)
         .spacing([
             crate::ui::tokens::COLUMN_GAP,
-            crate::ui::tokens::PANEL_ROW_GAP,
+            crate::ui::tokens::DIALOG_ROW_GAP,
         ])
-        .min_col_width(width.ceil())
+        .min_col_width(width.ceil() - indent)
 }
 
 /// How often Autosave keeps a copy, as Preferences says it.
@@ -474,6 +668,8 @@ mod tests {
     }
 
     struct Values {
+        tab: Tab,
+        print: ExportSettings,
         language: i18n::Preference,
         autosave: u32,
         channel: version_check::Channel,
@@ -484,6 +680,8 @@ mod tests {
     impl Values {
         fn new() -> Self {
             Self {
+                tab: Tab::General,
+                print: ExportSettings::default(),
                 language: i18n::Preference::English,
                 autosave: 2,
                 channel: version_check::Channel::Stable,
@@ -494,6 +692,8 @@ mod tests {
 
         fn body(&mut self, ui: &mut egui::Ui, dwg: &DwgStatus) -> Clicked {
             let mut settings = Settings {
+                tab: &mut self.tab,
+                print: &mut self.print,
                 language: &mut self.language,
                 autosave: &mut self.autosave,
                 channel: &mut self.channel,
@@ -533,14 +733,30 @@ mod tests {
             tr!("PREFERENCES_PAGE_SIZES"),
             tr!("PAGE_SIZES_METRIC"),
             tr!("PREFERENCES_KEYBOARD_SHORTCUTS"),
+            tr!("PREFERENCES_PRINTING_TAB"),
+        ] {
+            assert!(drawn.contains(&text), "{text:?} not in {drawn:?}");
+        }
+        let channel = drawn.contains(&tr!("UPDATE_CHANNEL_STABLE"));
+        assert_eq!(channel, version_check::looks_for_updates());
+        assert!(!drawn.contains(&tr!("PREFERENCES_DWG_CONVERTER")));
+        // The converter's tab, picked.
+        click(&ctx, at(&texts, tr!("PREFERENCES_DWG_TAB")), |ui| {
+            values.body(ui, &found());
+        });
+        assert_eq!(values.tab, Tab::Dwg);
+        let texts = frame(&ctx, vec![], |ui| {
+            values.body(ui, &found());
+        });
+        let drawn: Vec<_> = texts.iter().map(|(t, _)| t.as_str()).collect();
+        for text in [
             tr!("PREFERENCES_DWG_CONVERTER"),
             "LibreDWG dwg2dxf (found automatically)",
             "/usr/bin/dwg2dxf",
         ] {
             assert!(drawn.contains(&text), "{text:?} not in {drawn:?}");
         }
-        let channel = drawn.contains(&tr!("UPDATE_CHANNEL_STABLE"));
-        assert_eq!(channel, version_check::looks_for_updates());
+        assert!(!drawn.contains(&tr!("PREFERENCES_THEME")));
         // Nothing to say about the converter.
         assert!(!drawn.contains(&tr!("DWG_CONVERTER_NONE")));
     }
@@ -556,12 +772,9 @@ mod tests {
             using: Some(dwg::Converter::LibreDwg(PathBuf::from("/opt/dwg2dxf"))),
             installed: Vec::new(),
         };
-        let texts = frame(&ctx, vec![], |ui| {
-            values.body(ui, &chosen);
-        });
-        assert!(texts.iter().any(|(t, _)| t == "LibreDWG dwg2dxf (chosen)"));
-        for (text, expected) in [
+        for (tab, text, expected) in [
             (
+                Tab::Dwg,
                 tr!("CHOOSE_DWG_CONVERTER"),
                 Clicked {
                     choose_converter: true,
@@ -569,6 +782,7 @@ mod tests {
                 },
             ),
             (
+                Tab::Dwg,
                 tr!("FIND_DWG_CONVERTER"),
                 Clicked {
                     find_converter: true,
@@ -576,6 +790,7 @@ mod tests {
                 },
             ),
             (
+                Tab::General,
                 tr!("CHANGE_KEYBOARD_SHORTCUTS"),
                 Clicked {
                     shortcuts: true,
@@ -583,6 +798,12 @@ mod tests {
                 },
             ),
         ] {
+            values.tab = tab;
+            let texts = frame(&ctx, vec![], |ui| {
+                values.body(ui, &chosen);
+            });
+            let said = texts.iter().any(|(t, _)| t == "LibreDWG dwg2dxf (chosen)");
+            assert_eq!(said, tab == Tab::Dwg);
             let mut clicked = Clicked::default();
             click(&ctx, at(&texts, text), |ui| {
                 let c = values.body(ui, &chosen);
@@ -599,6 +820,7 @@ mod tests {
         i18n::set(i18n::Language::English);
         let ctx = egui::Context::default();
         let mut values = Values::new();
+        values.tab = Tab::Dwg;
         let gone = DwgStatus {
             chosen: Some(PathBuf::from("/gone/dwg2dxf")),
             chosen_works: false,
@@ -622,6 +844,7 @@ mod tests {
         i18n::set(i18n::Language::English);
         let ctx = egui::Context::default();
         let mut values = Values::new();
+        values.tab = Tab::Dwg;
         // One installed: nothing to prefer.
         let texts = frame(&ctx, vec![], |ui| {
             values.body(ui, &found());
@@ -729,12 +952,50 @@ mod tests {
         }
 
         #[test]
+        fn the_printing_tab_sets_how_every_project_is_printed() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let ctx = egui::Context::default();
+            set_interaction(&ctx);
+            let mut app = ArtworkApp::for_tests();
+            app.open_preferences();
+            let left = |texts: &[(String, egui::Rect)], want: &str| {
+                let found = texts.iter().find(|(t, _)| t == want);
+                found.map(|(_, r)| r.left())
+            };
+            let go = |app: &mut ArtworkApp, text: &str| {
+                click(&ctx, text, |ctx| app.preferences_window(ctx));
+                settle(&ctx, |ctx| app.preferences_window(ctx))
+            };
+            let texts = go(&mut app, tr!("PREFERENCES_PRINTING_TAB"));
+            assert!(left(&texts, tr!("BLEED")).is_some());
+            assert!(left(&texts, tr!("PREFERENCES_THEME")).is_none());
+            go(&mut app, translate(ElementKind::Outline.label()));
+            assert_eq!(app.export_settings.print_lines, [false, true]);
+            // The sheets' settings show once the page is split, lined up with the others.
+            assert!(left(&texts, tr!("EXPORT_TILE_OVERLAP")).is_none());
+            let texts = go(&mut app, tr!("EXPORT_TILE"));
+            assert!(app.export_settings.tile);
+            assert!(left(&texts, tr!("EXPORT_TILE_OVERLAP")).is_some());
+            let split = left(&texts, tr!("EXPORT_TILE")).unwrap();
+            let marks = left(&texts, tr!("EXPORT_TILE_MARKS")).unwrap();
+            assert!((split - marks).abs() <= 1.0, "{split} {marks}");
+            // And as far apart as the other rows.
+            let top = |want: &str| texts.iter().find(|(t, _)| t == want).unwrap().1.top();
+            let row = top(tr!("EXPORT_SPLIT")) - top(tr!("EXPORT_MARKS"));
+            let nested = top(tr!("EXPORT_SHEET")) - top(tr!("EXPORT_SPLIT"));
+            assert!((row - nested).abs() <= 1.0, "{row} {nested}");
+            assert!(!app.is_modified(), "not the project's");
+        }
+
+        #[test]
         fn choose_opens_a_file_dialog_and_hides_the_window_meanwhile() {
             i18n::set(i18n::Language::English);
             let _settings = lock();
             let ctx = egui::Context::default();
             let mut app = ArtworkApp::for_tests();
             app.open_preferences();
+            app.preferences.as_mut().unwrap().tab = Tab::Dwg;
             click(&ctx, tr!("CHOOSE_DWG_CONVERTER"), |ctx| {
                 app.preferences_window(ctx)
             });
@@ -758,6 +1019,7 @@ mod tests {
             let ctx = egui::Context::default();
             let mut app = ArtworkApp::for_tests();
             app.open_preferences();
+            app.preferences.as_mut().unwrap().tab = Tab::Dwg;
             // Not a converter: refused, said so.
             app.on_files(&ctx, Purpose::DwgConverter, vec![other], true);
             let refused = tr!("DWG_CONVERTER_NOT_RECOGNIZED", file = "notes");

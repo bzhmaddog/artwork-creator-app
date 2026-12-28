@@ -18,7 +18,7 @@ pub(crate) use dialogs::{
     at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
     text_width,
 };
-use dialogs::{menu_entry, padded, panel_grid};
+use dialogs::{menu_entry, orientation_picker, padded, panel_grid};
 use file::modified_time;
 use project_template::checklist;
 pub(crate) use project_template::{
@@ -183,9 +183,8 @@ pub struct ArtworkApp {
     applied: variables::Applied,
     /// Recently opened or saved projects, for File > Open Recent.
     recent: RecentFiles,
-    /// What to export, chosen in the Export and Print windows and saved with the
-    /// project, and the print settings, set in the Print panel and kept with the app's
-    /// preferences (see `ExportSettings`).
+    /// The formats to export, chosen in the Export window and saved with the project, and the print settings, set in Preferences and kept with them (see
+    /// `ExportSettings`).
     export_settings: ExportSettings,
     /// The export settings as last saved or opened with the project: their choices of
     /// what to export count as an unsaved change when they differ, without being undo
@@ -210,9 +209,12 @@ pub struct ArtworkApp {
     /// The printers CUPS offers, asked for when the Print window opens.
     #[cfg(not(windows))]
     printers: Option<crate::export::printing::Printers>,
-    /// The printer picked in the Print window, and the number of copies.
+    /// The printer picked in the Print window, the number of copies and borderless.
     #[cfg(not(windows))]
-    print_to: (String, u32),
+    print_to: crate::export::printing::PrintTo,
+    /// The papers that printer prints borderless, asked for when it is picked.
+    #[cfg(not(windows))]
+    borderless_papers: Option<crate::export::printing::BorderlessPapers>,
     /// Small render of the export shown in the Export window, with the hash of what it
     /// shows.
     export_preview: Option<(u64, egui::TextureHandle)>,
@@ -317,10 +319,10 @@ pub struct ArtworkApp {
     tour_exported_pdf: bool,
 }
 
-/// Labels of the rows of the Page, Template and Print panels: the first column of
+/// Labels of the rows of the Page and Template panels: the first column of
 /// their grids is as wide as the widest, so that the fields line up within a panel and
 /// from one to the next.
-const PANEL_LABELS: [&str; 18] = [
+const PANEL_LABELS: [&str; 9] = [
     tr_noop!("OPACITY"),
     tr_noop!("LAYER_POSITION"),
     tr_noop!("LAYER_SIZE"),
@@ -328,17 +330,8 @@ const PANEL_LABELS: [&str; 18] = [
     tr_noop!("TEMPLATE_REFERENCE_ALIGN"),
     tr_noop!("TEMPLATE_REFERENCE_FLIP"),
     tr_noop!("TEMPLATE_REFERENCE_PERSPECTIVE"),
+    tr_noop!("PAGE_ORIENTATION"),
     tr_noop!("PAGE_BACKGROUND"),
-    tr_noop!("EXPORT_RESOLUTION"),
-    tr_noop!("EXPORT_MIN_IMAGE_DPI"),
-    tr_noop!("EXPORT_MIRROR"),
-    tr_noop!("EXPORT_LEAVE_BLANK"),
-    tr_noop!("BLEED"),
-    tr_noop!("EXPORT_MARKS"),
-    tr_noop!("EXPORT_SHEET"),
-    tr_noop!("EXPORT_SHEET_MARGIN"),
-    tr_noop!("EXPORT_TILE_OVERLAP"),
-    tr_noop!("EXPORT_TILE_POSITION"),
 ];
 
 /// Where the print settings are kept with the app's preferences.
@@ -629,7 +622,9 @@ impl ArtworkApp {
             #[cfg(not(windows))]
             printers: None,
             #[cfg(not(windows))]
-            print_to: (String::new(), 1),
+            print_to: Default::default(),
+            #[cfg(not(windows))]
+            borderless_papers: None,
             export_preview: None,
             effect_cache: EffectCache::default(),
             fonts: FontLibrary::new(),
@@ -778,11 +773,10 @@ impl ArtworkApp {
     // ---- Template editing ----
 
     /// Panels with no use while a template is edited: its page is in its settings.
-    const HIDDEN_WHILE_EDITING: [PanelId; 5] = [
+    const HIDDEN_WHILE_EDITING: [PanelId; 4] = [
         PanelId::Template,
         PanelId::Page,
         PanelId::View,
-        PanelId::Print,
         PanelId::ColorsInUse,
     ];
 
@@ -893,14 +887,14 @@ impl ArtworkApp {
 }
 
 impl crate::ui::panels::Contents for ArtworkApp {
-    fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<f32> {
+    fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) {
         // Nothing changes while the template opened is read, not even in a panel's own
         // window, which the progress window doesn't cover; nor while a question locks
         // the app.
         if self.app_locked() {
             ui.disable();
         }
-        self.panel_body(ui, id)
+        self.panel_body(ui, id);
     }
 
     /// Shortcuts work while a panel's own window has the focus too.
@@ -967,7 +961,7 @@ impl eframe::App for ArtworkApp {
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
         // its, not the bars' on the canvas.
         let typing = ctx.egui_wants_keyboard_input();
-        // The Page and Print panels' settings are saved as soon as they change, once
+        // The display and print settings are saved as soon as they change, once
         // the button is let go (not at each step of a slider's drag): written only
         // when one differs from what is stored.
         if !ctx.input(|i| i.pointer.any_down())
@@ -1053,7 +1047,7 @@ impl eframe::App for ArtworkApp {
         // Set here, not when editing starts: a panel's button may start it while the
         // layout is taken out.
         panels.set_hidden(self.hidden_panels());
-        crate::ui::panels::Layout::set_template_editing(self.editing.is_some());
+        panels.set_template_editing(self.editing.is_some());
         panels.begin_frame(ui.available_rect_before_wrap());
         panels.show_dock(ui, Side::Left, self);
         panels.show_dock(ui, Side::Right, self);
@@ -1072,7 +1066,6 @@ impl eframe::App for ArtworkApp {
             let rings = self.background_rings(&elements);
             crate::document::background::sync(&mut self.doc, rings.as_deref());
         }
-        self.layers_panel.min_dpi = self.export_settings.min_image_dpi as f32;
         // The panel is cut along the outline and through every hole, whatever the export
         // prints there.
         self.canvas.cuts = render::Cuts {
