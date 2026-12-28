@@ -2203,3 +2203,74 @@ fn the_export_window_s_buttons_are_level_with_the_preview_s_bottom() {
     let margin = f32::from(DIALOG_MARGIN);
     assert!((margin..margin + 8.0).contains(&below), "{below}");
 }
+
+#[test]
+fn esc_that_leaves_a_field_keeps_the_export_window_open() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.open_export();
+    let mut eframe = eframe::Frame::_new_kittest();
+    let field = egui::Id::unique("typed-in");
+    let mut text = String::new();
+    let mut show = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            max_texture_side: Some(8192),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            eframe::App::ui(app, ui, &mut eframe);
+            egui::Area::new(egui::Id::unique("over")).show(ui.ctx(), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut text).id(field));
+            });
+        });
+        out.textures_delta.clear();
+    };
+    let escape = || {
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }]
+    };
+    show(&mut app, Vec::new());
+    ctx.memory_mut(|m| m.request_focus(field));
+    show(&mut app, Vec::new());
+    assert!(ctx.memory(|m| m.has_focus(field)));
+    show(&mut app, escape());
+    assert!(!ctx.memory(|m| m.has_focus(field)), "left");
+    assert!(app.export_open, "the field's Esc");
+    show(&mut app, escape());
+    assert!(!app.export_open, "the window's Esc");
+}
+
+#[test]
+fn a_tall_page_s_preview_leaves_the_export_window_s_buttons_on_screen() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.doc.page = PageSize::Custom;
+    app.doc.custom_page_mm = [200.0, 600.0];
+    app.doc.orientation = Orientation::Portrait;
+    assert_eq!(app.doc.page_mm(), [200.0, 600.0]);
+    app.open_export();
+    let mut texts = Vec::new();
+    for _ in 0..4 {
+        texts = testing::frame(&ctx, Vec::new(), |ctx| {
+            app.update_export_preview(ctx);
+            app.export_window(ctx);
+        });
+    }
+    let window = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("export_window")))
+        .unwrap();
+    assert!(
+        window.top() >= 0.0 && window.bottom() <= 900.0,
+        "{window:?}"
+    );
+    let button = (texts.iter().find(|(t, _)| t == tr!("START_EXPORT")))
+        .unwrap()
+        .1;
+    assert!(button.bottom() < window.bottom(), "{button:?}");
+}

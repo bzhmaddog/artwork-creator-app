@@ -61,8 +61,12 @@ use crate::ui::variables as variables_ui;
 const MAX_TEXTURE_SIDE: u32 = 4096;
 /// Longest side of the copy used to preview semi-transparent groups on screen.
 const MAX_PREVIEW_SIDE: u32 = 2048;
-/// Width of the preview in the Export window, in points.
+/// Width of the preview in the Export window, in points; less for a page too tall for the
+/// app's window.
 const EXPORT_PREVIEW_WIDTH: f32 = 360.0;
+/// What the app's window keeps clear of that preview, in points of its height: for the
+/// Export window's title bar and margins, and some room around it.
+const EXPORT_PREVIEW_CLEARANCE: f32 = 100.0;
 /// Outline of the sheets over the export preview, apart from the template element colors.
 const TILE_COLOR: Color32 = crate::ui::tokens::ACCENT;
 /// How much the zoom buttons and keys zoom in or out at a time.
@@ -202,6 +206,8 @@ pub struct ArtworkApp {
     /// The Export or Print window was just opened: it is put in the middle of the window
     /// when next drawn (see `output::output_window`).
     output_opened: bool,
+    /// Something had the keyboard at the end of the last frame.
+    was_typing: bool,
     /// Print was asked for: the system print dialog opens on the next frame, which has
     /// the window to put it over.
     #[cfg(windows)]
@@ -617,6 +623,7 @@ impl ArtworkApp {
             job_prints: false,
             print_open: false,
             output_opened: false,
+            was_typing: false,
             #[cfg(windows)]
             print_pending: false,
             #[cfg(not(windows))]
@@ -959,8 +966,9 @@ impl eframe::App for ArtworkApp {
         crate::ui::slider::set_reversed(&ctx, self.reverse_wheel);
         self.page_presets.set(&ctx);
         // A text field has the keyboard: the Enter or Esc that leaves it this frame is
-        // its, not the bars' on the canvas.
-        let typing = ctx.egui_wants_keyboard_input();
+        // its, not the bars' on the canvas. As the last frame ended: on Esc, egui takes
+        // the keyboard from the field before this one starts.
+        let typing = self.was_typing || ctx.egui_wants_keyboard_input();
         self.cancel_output_on_escape(&ctx, typing);
         // The display and print settings are saved as soon as they change, once
         // the button is let go (not at each step of a slider's drag): written only
@@ -1206,6 +1214,7 @@ impl eframe::App for ArtworkApp {
         // Over the dialogs that may come first (a recovery copy, a message).
         self.tour_frame(&ctx);
         self.toasts(&ctx, status.right_top());
+        self.was_typing = ctx.egui_wants_keyboard_input();
 
         // Record a step once the edit is over: no button held, no text being typed. A
         // shape scaled by a drag that just ended takes its new size first, so the drag

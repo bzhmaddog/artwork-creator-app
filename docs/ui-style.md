@@ -139,7 +139,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`gaps_are_tokens` in `ui/tokens.rs`), but for the few inside small widgets it lists.
 - The Export and Print windows' buttons are at the window's bottom right, level with the
   bottom of the preview beside them, or under settings taller than it
-  (`output::output_buttons`). Esc cancels these windows, as it does a dialog.
+  (`output::output_buttons`). The preview of a tall page is narrower, so that they stay on
+  the screen. Esc cancels these windows, as it does a dialog, but not the Esc that leaves
+  a field.
 - What a radio button means, when it needs saying, is weak text under it, in
   `ui.indent`.
 - Settings sit in a two-column grid of labels and controls: `prop_grid` in Properties

@@ -263,7 +263,9 @@ impl ArtworkApp {
         };
         let page_mm = self.doc.page_mm();
         let tiling = self.export_settings.tiling();
-        let size = size * (EXPORT_PREVIEW_WIDTH / size.x);
+        // A tall page is shown narrower, so that the buttons under it stay on the screen.
+        let height = (ui.ctx().content_rect().height() - EXPORT_PREVIEW_CLEARANCE).max(1.0);
+        let size = size * (EXPORT_PREVIEW_WIDTH / size.x).min(height / size.y);
         // When tiled, the sheets are dragged around on the preview.
         let sense = if tiling.is_some() {
             egui::Sense::drag()
