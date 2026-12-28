@@ -193,6 +193,14 @@ mod tests {
                 found: Arc::new(OnceLock::from(borderless_papers(options))),
             }
         }
+
+        /// A printer CUPS hasn't answered for: for tests.
+        pub fn waiting(printer: &str) -> Self {
+            Self {
+                printer: printer.to_owned(),
+                found: Arc::default(),
+            }
+        }
     }
 
     fn to(printer: &str, copies: u32) -> PrintTo {

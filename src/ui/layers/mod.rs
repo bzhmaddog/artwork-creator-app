@@ -629,9 +629,11 @@ pub fn show(
     let mut pending_clip = None;
     // The list takes the rest of the panel's height; docked, it has no limit, and scrolls
     // with its side.
+    let scrolls = ui.available_height().is_finite();
+    let mut scroll_side_to = None;
     let list = egui::ScrollArea::vertical()
         .id_salt("layer_list")
-        .vscroll(ui.available_height().is_finite())
+        .vscroll(scrolls)
         .max_height(ui.available_height().max(TOOL))
         .show(ui, |ui| {
             let all_rows = rows(doc);
@@ -860,7 +862,11 @@ pub fn show(
                 // Drop target: upper/lower part of the row, or the middle of a group row.
                 let rect = Rect::from_x_y_ranges(full.x_range(), r.response.rect.y_range());
                 if state.scroll_to_selected && *selected == Some(row.id) {
-                    ui.scroll_to_rect(rect, None);
+                    if scrolls {
+                        ui.scroll_to_rect(rect, None);
+                    } else {
+                        scroll_side_to = Some(rect);
+                    }
                     state.scroll_to_selected = false;
                 }
                 // The whole row, not only the name, shows the selection and the hover.
@@ -951,7 +957,18 @@ pub fn show(
                 }
             }
         });
-    let in_sight = list.inner_rect.intersect(ui.clip_rect());
+    // Asked for out of the list: a scroll area takes what is asked inside it, even when it
+    // doesn't scroll, and the side would not get it.
+    if let Some(rect) = scroll_side_to {
+        ui.scroll_to_rect(rect, None);
+    }
+    let mut list_rect = list.inner_rect;
+    if !scrolls {
+        // As high as its rows: `inner_rect` is as before the area shrinks to them, so it
+        // would cover the panels below.
+        list_rect.max.y = list_rect.min.y + list.content_size.y;
+    }
+    let in_sight = list_rect.intersect(ui.clip_rect());
     state.list_out_of_sight = !in_sight.is_positive();
     if *selected != before {
         out.picked = *selected;

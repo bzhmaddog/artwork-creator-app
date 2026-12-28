@@ -1920,6 +1920,25 @@ fn borderless_is_picked_only_where_the_printer_offers_it() {
     app.doc.page = crate::document::PageSize::A4;
     assert!(borderless(&app), "kept for a paper that has it");
 
+    // Asked again: no print until CUPS answers, or it would have margins, unless
+    // Borderless is unchecked.
+    let ready = |app: &mut ArtworkApp| {
+        let mut ready = false;
+        testing::frame(&ctx, Vec::new(), |ctx| {
+            egui::Window::new("controls").show(ctx, |ui| ready = app.print_controls(ui));
+        });
+        ready
+    };
+    assert!(ready(&mut app));
+    app.borderless_papers = Some(BorderlessPapers::waiting("office"));
+    assert!(!ready(&mut app));
+    click(&mut app);
+    assert!(!app.print_to.borderless);
+    assert!(ready(&mut app));
+    app.print_to.borderless = true;
+    app.borderless_papers = Some(BorderlessPapers::known("office", papers));
+    assert!(ready(&mut app) && borderless(&app));
+
     // Another printer's papers don't count.
     app.print_to.printer = "home".into();
     assert!(!borderless(&app));

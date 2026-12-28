@@ -458,10 +458,12 @@ impl Layout {
         ids
     }
 
-    /// Puts the entries in the order the panels are shown in (see [`Self::docked`]).
+    /// Puts the entries in the order the panels are shown in (see [`Self::docked`]). One
+    /// shown on the other side for now keeps its place in its own.
     fn order_as_shown(&mut self) {
         for side in Side::BOTH {
-            let shown = self.docked(side);
+            let mut shown = self.docked(side);
+            shown.retain(|&id| self.entry(id).place == Place::Docked(side));
             let at: Vec<_> = (0..self.entries.len())
                 .filter(|&i| shown.contains(&self.entries[i].id))
                 .collect();
@@ -495,9 +497,14 @@ impl Layout {
         match target {
             Target::Dock(side, before) => {
                 e.place = Place::Docked(side);
-                // Above `before`, or below the last panel of that side.
+                // Above `before`, or below the last panel of that side: also when `before`
+                // is from the other side, shown last on this one for now.
                 let at = before
-                    .and_then(|b| self.entries.iter().position(|x| x.id == b))
+                    .and_then(|b| {
+                        self.entries
+                            .iter()
+                            .position(|x| x.id == b && x.place == Place::Docked(side))
+                    })
                     .or_else(|| {
                         self.entries
                             .iter()
@@ -1079,7 +1086,14 @@ impl Layout {
                 let natural = out.content_size.y;
                 heights = (natural, out.inner_rect.height().min(natural));
             } else {
-                ui.push_id(("panel", id), |ui| app.contents(ui, id));
+                ui.push_id(("panel", id), |ui| {
+                    // Inside a scroll area egui still gives the height in sight: it would
+                    // scroll on its own in what is left of it.
+                    if id.scrolls_itself() {
+                        ui.set_max_height(f32::INFINITY);
+                    }
+                    app.contents(ui, id);
+                });
             }
         }
         let rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), start..=ui.cursor().top());
@@ -1589,6 +1603,37 @@ mod tests {
         }
     }
 
+    /// Notes the height the layer list is given.
+    struct ListHeight(f32);
+
+    impl Contents for ListHeight {
+        fn contents(&mut self, ui: &mut Ui, id: PanelId) {
+            if id == PanelId::Layers {
+                self.0 = ui.available_height();
+            }
+            ui.label("contents");
+        }
+    }
+
+    #[test]
+    fn a_docked_layer_list_has_no_height_limit() {
+        let ctx = egui::Context::default();
+        let mut layout = Layout::default();
+        let height = |layout: &mut Layout| {
+            let mut app = ListHeight(0.0);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                layout.begin_frame(ui.available_rect_before_wrap());
+                layout.show_dock(ui, Side::Right, &mut app);
+                layout.show_floating(ui.ctx(), &mut app);
+            });
+            out.textures_delta.clear();
+            app.0
+        };
+        assert_eq!(height(&mut layout), f32::INFINITY);
+        layout.move_to(PanelId::Layers, Target::Float(pos2(100.0, 50.0)));
+        assert!(height(&mut layout).is_finite());
+    }
+
     #[test]
     fn scroll_bar_takes_room_beside_the_contents() {
         // The contents' width, with `rows` rows in Properties.
@@ -2039,6 +2084,19 @@ mod tests {
         edited(&mut l, false);
         assert_eq!(l.docked(Side::Left)[0], Properties);
         assert_eq!(l.docked(Side::Right), [Layers]);
+        // Also when other panels are moved meanwhile, one of them above it.
+        edited(&mut l, true);
+        l.move_to(Variables, Target::Float(pos2(100.0, 50.0)));
+        l.move_to(
+            TemplateSettings,
+            Target::Dock(Side::Right, Some(Properties)),
+        );
+        assert_eq!(
+            l.docked(Side::Right),
+            [Layers, TemplateSettings, Properties]
+        );
+        edited(&mut l, false);
+        assert_eq!(l.docked(Side::Left)[0], Properties);
         // Neither the menu nor a drag docks it there.
         let mut l = Layout::default();
         edited(&mut l, true);

@@ -485,9 +485,16 @@ impl ArtworkApp {
     }
 
     /// The Borderless checkbox, unchecked and grayed out where the printer doesn't offer
-    /// it for `paper`. What was picked is kept for a printer or a paper that does.
+    /// it for `paper`. What was picked is kept for a printer or a paper that does. Returns
+    /// whether it can be printed: not while Borderless is picked and CUPS hasn't answered,
+    /// or it would print with margins. It can be unchecked meanwhile, to print without
+    /// waiting.
     #[cfg(not(windows))]
-    fn borderless_checkbox(&mut self, ui: &mut egui::Ui, paper: &crate::export::printing::Paper) {
+    fn borderless_checkbox(
+        &mut self,
+        ui: &mut egui::Ui,
+        paper: &crate::export::printing::Paper,
+    ) -> bool {
         let printer = &self.print_to.printer;
         if !self
             .borderless_papers
@@ -500,9 +507,19 @@ impl ArtworkApp {
             ));
         }
         let offered = self.borderless_offered(paper);
-        let can = offered == Some(true);
+        let waiting = offered.is_none() && self.print_to.borderless;
+        let can = offered == Some(true) || waiting;
         let mut on = can && self.print_to.borderless;
-        let checkbox = ui.add_enabled(can, egui::Checkbox::new(&mut on, tr!("PRINT_BORDERLESS")));
+        let checkbox = ui
+            .horizontal(|ui| {
+                let checkbox = egui::Checkbox::new(&mut on, tr!("PRINT_BORDERLESS"));
+                let checkbox = ui.add_enabled(can, checkbox);
+                if waiting {
+                    ui.spinner();
+                }
+                checkbox
+            })
+            .inner;
         if checkbox.changed() {
             self.print_to.borderless = on;
         }
@@ -510,6 +527,7 @@ impl ArtworkApp {
         if offered == Some(false) {
             checkbox.on_disabled_hover_text(tr!("PRINT_BORDERLESS_NOT_OFFERED_HINT"));
         }
+        offered.is_some() || !self.print_to.borderless
     }
 
     /// The printer to use, where the app picks it. Returns whether it can be printed.
@@ -517,6 +535,7 @@ impl ArtworkApp {
         #[cfg(not(windows))]
         {
             let printers = self.printers.clone().unwrap_or_default();
+            let mut ready = true;
             if printers.names.is_empty() {
                 crate::ui::callout::callout(
                     ui,
@@ -543,9 +562,9 @@ impl ArtworkApp {
                     ui.end_row();
                 });
                 let paper = crate::export::printing::Paper::of(&self.doc, &self.export_settings);
-                self.borderless_checkbox(ui, &paper);
+                ready = self.borderless_checkbox(ui, &paper);
             }
-            !self.print_to.printer.is_empty() && self.export_job.is_none()
+            ready && !self.print_to.printer.is_empty() && self.export_job.is_none()
         }
         #[cfg(windows)]
         {

@@ -2367,8 +2367,8 @@ in [Preferences](#preferences).
 
 ## Printing
 
-**File > Print…** (Ctrl+P) prints straight from the app, at true size, with the Print
-panel's settings.
+**File > Print…** (Ctrl+P) prints straight from the app, at true size, with the
+settings in **Edit > Preferences > Printing**.
 
 - The Print window shows the same preview as the Export window.
 - On Windows, the printer, copies and paper are chosen in the system print dialog, its
@@ -2376,8 +2376,10 @@ panel's settings.
 - On Linux, printing goes through CUPS (`lp`): pick the printer and copies in the Print
   window. **Borderless** prints up to the edges of the paper instead of leaving the
   printer's margins blank; it is off by default, and grayed out when the printer doesn't
-  offer it for the page's paper or the sheets'. The page is still sent at true size, but
-  some printers enlarge borderless prints slightly: its tooltip says to measure a first one.
+  offer it for the page's paper or the sheets'. While the printer is asked whether it does,
+  Print waits if Borderless is picked; unchecking it prints without waiting. The page is
+  still sent at true size, but some printers enlarge borderless prints slightly: its tooltip
+  says to measure a first one.
 - Printing runs with a progress window (rendering, sending to the printer) and can be
   canceled.
 
