@@ -20,10 +20,10 @@ use crate::i18n::tr;
 use crate::render::{self, Cuts, OUTLINE_WIDTH_MM, Part, Scene};
 use crate::template::{KINDS, Polyline};
 
-/// How the artwork is exported and printed. Two parts: what to export (the formats and
-/// the template lines printed), chosen in the Export and Print windows and saved with the
-/// project; and the print settings (the rest), set in the Print panel and the same for
-/// every project, saved with the app's preferences.
+/// How the artwork is exported and printed. Two parts: what to export (the formats),
+/// chosen in the Export window and saved with the project; and the print settings (the
+/// rest), set in Preferences and the same for every project, saved with the app's
+/// preferences.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ExportSettings {
@@ -63,8 +63,6 @@ pub struct ExportSettings {
     pub mirror: bool,
     /// Mirror the page top to bottom.
     pub mirror_vertical: bool,
-    /// Image layers printed below this resolution (DPI) are flagged.
-    pub min_image_dpi: u32,
 }
 
 impl ExportSettings {
@@ -74,15 +72,13 @@ impl ExportSettings {
             png: choices.png,
             pdf: choices.pdf,
             svg: choices.svg,
-            print_lines: choices.print_lines,
             ..self.clone()
         }
     }
 
     /// Both choose to export the same: the part saved with a project.
     pub fn same_choices(&self, other: &ExportSettings) -> bool {
-        (self.png, self.pdf, self.svg, self.print_lines)
-            == (other.png, other.pdf, other.svg, other.print_lines)
+        (self.png, self.pdf, self.svg) == (other.png, other.pdf, other.svg)
     }
 
     /// The cuts, their bleed included.
@@ -187,7 +183,6 @@ impl Default for ExportSettings {
             tile_offset_mm: [0.0, 0.0],
             mirror: false,
             mirror_vertical: false,
-            min_image_dpi: 150,
         }
     }
 }

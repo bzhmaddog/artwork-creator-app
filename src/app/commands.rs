@@ -252,10 +252,11 @@ impl ArtworkApp {
         });
     }
 
-    /// View > Panels: each panel shown or hidden, and the default layout.
+    /// View > Panels: each panel shown or hidden, but for the fixed one, and the
+    /// default layout.
     pub(super) fn panels_menu(&mut self, ui: &mut egui::Ui) {
         for id in PanelId::ALL {
-            if self.hidden_panels().contains(&id) {
+            if id.is_fixed() || self.hidden_panels().contains(&id) {
                 continue;
             }
             let mut open = self.panels.is_open(id);
@@ -423,7 +424,6 @@ impl ArtworkApp {
                         tr!("TEMPLATE_NOT_SAVED"),
                         tr!("TEMPLATE_SAVE_CHECK_FAILS"),
                     ));
-                    self.show_template_check();
                 } else {
                     self.save_template_edit();
                 }
@@ -514,7 +514,6 @@ impl ArtworkApp {
             Command::ExportTemplate => self.ask_export_template(ctx),
             Command::DeleteTemplate => self.ask_delete_template(),
             Command::OpenTemplateFolder => self.open_template_folder(),
-            Command::CheckTemplate => self.show_template_check(),
             Command::CompareTemplateSource => self.toggle_source_compare(),
             Command::ChooseReference => self.pick_template_reference(ctx),
             Command::ScaleReference => self.scale_template_reference(),

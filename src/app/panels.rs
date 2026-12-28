@@ -52,22 +52,6 @@ impl ArtworkApp {
                 self.dirty = true;
             }
         }
-        ui.horizontal(|ui| {
-            ui.radio_value(
-                &mut self.doc.orientation,
-                Orientation::Landscape,
-                tr!("PAGE_LANDSCAPE"),
-            );
-            ui.radio_value(
-                &mut self.doc.orientation,
-                Orientation::Portrait,
-                tr!("PAGE_PORTRAIT"),
-            );
-        });
-        if before != (self.doc.page, self.doc.orientation) {
-            self.canvas.fit_pending = true;
-            self.dirty = true;
-        }
         // One color, a gradient over the whole page or a pattern; opaque, the page being
         // so.
         let doc = &mut self.doc;
@@ -84,17 +68,28 @@ impl ArtworkApp {
             pick_pattern: false,
         };
         let mut changed = false;
-        panel_grid(ui, "page-background").show(ui, |ui| {
+        panel_grid(ui, "page-settings").show(ui, |ui| {
+            ui.label(tr!("PAGE_ORIENTATION"));
+            orientation_picker(ui, "page-orientation", &mut doc.orientation);
+            ui.end_row();
             ui.label(tr!("PAGE_BACKGROUND"));
             ui.horizontal(|ui| {
                 changed |= crate::ui::gradient::inline(ui, "background", &mut fill);
             });
             ui.end_row();
         });
-        changed |= crate::ui::gradient::rows(ui, "background", &mut fill);
+        if fill.has_rows() {
+            ui.indent("page-fill", |ui| {
+                changed |= crate::ui::gradient::rows(ui, "background", &mut fill);
+            });
+        }
         let pick = fill.pick_pattern;
         doc.background = [color[0], color[1], color[2]];
         self.dirty |= changed;
+        if before != (self.doc.page, self.doc.orientation) {
+            self.canvas.fit_pending = true;
+            self.dirty = true;
+        }
         if pick {
             self.pick_pattern(ui.ctx(), crate::document::pattern::Target::Background);
         }
@@ -215,15 +210,14 @@ impl ArtworkApp {
         self.dirty |= cleared;
     }
 
-    /// A panel's contents; the Layers panel returns the height it would take.
-    pub(super) fn panel_body(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<f32> {
+    /// A panel's contents.
+    pub(super) fn panel_body(&mut self, ui: &mut egui::Ui, id: PanelId) {
         match id {
             PanelId::TemplateSettings => self.template_settings_panel(ui),
             PanelId::TemplateCheck => self.template_check_panel(ui),
             PanelId::Template => self.template_panel(ui),
             PanelId::Page => self.page_panel(ui),
             PanelId::View => self.view_panel(ui),
-            PanelId::Print => self.print_panel(ui),
             PanelId::Removed => {}
             PanelId::Variables => {
                 // A template's shapes take lengths, angles and numbers alone.
@@ -246,9 +240,7 @@ impl ArtworkApp {
                     &mut self.selected,
                     &mut self.layers_panel,
                 );
-                let natural = out.natural_height;
                 self.layers_output(ui.ctx(), out);
-                return Some(natural);
             }
             PanelId::Properties => {
                 self.layers_panel.can_paste_effects = self.clipboard.has_effects();
@@ -267,7 +259,6 @@ impl ArtworkApp {
                 }
             }
         }
-        None
     }
 
     /// Carries out what was asked in the Layers or Properties panel.

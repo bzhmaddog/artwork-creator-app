@@ -254,6 +254,87 @@ impl Harness {
 }
 
 #[test]
+fn a_docked_list_scrolls_its_side_and_ends_at_its_last_row() {
+    let ctx = egui::Context::default();
+    let mut doc = doc_with((1..=40).map(layer).collect());
+    let mut selected = None;
+    let mut state = LayersPanel::default();
+    let mut time = 0.0;
+    // The list in a side that scrolls, with another panel below it. Returns the side's
+    // scroll offset and where that panel is.
+    let mut side = |state: &mut LayersPanel, selected: &mut Option<u64>, to, events| {
+        time += 0.1;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut seen = (0.0, Rect::NOTHING);
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut area = egui::ScrollArea::vertical().id_salt("side");
+            if let Some(to) = to {
+                area = area.vertical_scroll_offset(to);
+            }
+            let out = area.show(ui, |ui| {
+                // As in a side: see `Layout::docked_panel`.
+                ui.scope(|ui| {
+                    ui.set_max_height(f32::INFINITY);
+                    show(ui, &mut doc, selected, state);
+                });
+                ui.allocate_exact_size(vec2(200.0, 600.0), Sense::hover()).0
+            });
+            seen = (out.state.clamped_offset().y, out.inner);
+        });
+        out.textures_delta.clear();
+        seen
+    };
+    for _ in 0..3 {
+        side(&mut state, &mut selected, None, vec![]);
+    }
+    // The bottom row, picked with the keyboard: the side follows.
+    selected = Some(1);
+    state.scroll_to_selected = true;
+    let mut offset = 0.0;
+    for _ in 0..20 {
+        offset = side(&mut state, &mut selected, None, vec![]).0;
+    }
+    assert!(offset > 100.0, "{offset}");
+    assert!(!state.list_out_of_sight);
+
+    // A press on the list gives it the arrow keys, one on the panel below takes them.
+    let press = |p: Pos2| {
+        [true, false].map(|pressed| {
+            vec![
+                egui::Event::PointerMoved(p),
+                egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]
+        })
+    };
+    side(&mut state, &mut selected, Some(offset + 100.0), vec![]);
+    let (_, below) = side(&mut state, &mut selected, None, vec![]);
+    for events in press(below.min + vec2(50.0, -30.0)) {
+        side(&mut state, &mut selected, None, events);
+    }
+    assert!(state.list_focused);
+    for events in press(below.min + vec2(50.0, 30.0)) {
+        side(&mut state, &mut selected, None, events);
+    }
+    assert!(!state.list_focused);
+
+    // Scrolled past the list: out of sight.
+    for _ in 0..2 {
+        side(&mut state, &mut selected, Some(offset + 500.0), vec![]);
+    }
+    assert!(state.list_out_of_sight);
+}
+
+#[test]
 fn the_reference_is_set_in_its_section_not_among_the_elements() {
     let mut doc = crate::template::edit::new_document(Default::default());
     let mut layer = Layer::new(
@@ -1285,6 +1366,8 @@ fn text_layer_shows_its_text_settings() {
 #[test]
 fn panel_eye_toggles_visibility() {
     let mut h = Harness::new(doc_with(vec![named(1, "alpha")]));
+    // 1000 DPI: no low resolution mark before the name.
+    h.doc.layer_mut(1).unwrap().transform.scale = [0.0254; 2];
     let name = h.label("alpha");
     // The eye sits left of the lock and the thumbnail space.
     let eye = name - vec2(3.0 + THUMB + 3.0 + ICON + 3.0 + ICON / 2.0 + 4.0, 0.0);

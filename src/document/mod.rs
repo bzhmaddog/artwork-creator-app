@@ -1478,19 +1478,6 @@ impl Document {
         [w / 2.0, h / 2.0]
     }
 
-    /// The visible image layers printed below `min_dpi`, with their print resolution,
-    /// bottom of the stack first.
-    pub fn low_resolution(&self, min_dpi: f32) -> Vec<(&Layer, f32)> {
-        self.leaves()
-            .into_iter()
-            .filter(|leaf| leaf.visible)
-            .filter_map(|leaf| {
-                let dpi = leaf.layer.print_dpi()?;
-                (dpi < min_dpi).then_some((leaf.layer, dpi))
-            })
-            .collect()
-    }
-
     /// A fresh id for a new layer or group.
     pub fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
@@ -1986,13 +1973,6 @@ mod tests {
         l.transform.distort[1] = [0.5, 0.0];
         assert!(l.print_dpi().unwrap() < 100.0 / 1.4);
 
-        let mut doc = Document::default();
-        let mut sharp = Layer::new(2, "sharp".into(), "b.png".into());
-        sharp.size_px = [3000, 3000];
-        sharp.transform.scale = [0.0254, 0.0254];
-        let mut hidden = Layer::new(3, "hidden".into(), "c.png".into());
-        hidden.size_px = [10, 10];
-        hidden.visible = false;
         let text = crate::document::text::new_layer(
             4,
             "Text",
@@ -2000,13 +1980,6 @@ mod tests {
             [0.0; 2],
         );
         assert!(text.print_dpi().is_none(), "drawn at the export resolution");
-        doc.layers = [l, sharp, hidden, text]
-            .map(|l| Node::Layer(Box::new(l)))
-            .into();
-        let low = doc.low_resolution(150.0);
-        assert_eq!(low.len(), 1);
-        assert_eq!(low[0].0.name, "photo");
-        assert!(doc.low_resolution(0.0).is_empty());
     }
 
     #[test]

@@ -378,8 +378,8 @@ pub(super) fn choice<T: Copy + PartialEq>(
 }
 
 /// The part of Properties for an image layer: its print resolution, flagged below
-/// `min_dpi`, and source size.
-pub(super) fn image_section(ui: &mut Ui, layer: &Layer, min_dpi: f32) {
+/// `MIN_PRINT_DPI`, and source size.
+pub(super) fn image_section(ui: &mut Ui, layer: &Layer) {
     section(
         ui,
         "image_props",
@@ -389,13 +389,16 @@ pub(super) fn image_section(ui: &mut Ui, layer: &Layer, min_dpi: f32) {
             // Print resolution of this layer, from its pixel count and printed size.
             let dpi = layer.print_dpi().unwrap_or(f32::INFINITY);
             let shown = format!("{dpi:.0}");
-            if dpi < min_dpi {
+            if dpi < MIN_PRINT_DPI {
                 crate::ui::callout::callout(
                     ui,
                     crate::ui::callout::Tone::Warning,
                     &tr!("PRINT_RESOLUTION_LOW", dpi = shown),
                 )
-                .on_hover_text(tr!("LOW_RESOLUTION_HINT", min = format!("{min_dpi:.0}")));
+                .on_hover_text(tr!(
+                    "LOW_RESOLUTION_HINT",
+                    min = format!("{MIN_PRINT_DPI:.0}")
+                ));
             } else {
                 ui.weak(tr!("PRINT_RESOLUTION", dpi = shown));
             }
@@ -1062,7 +1065,7 @@ pub(super) fn properties(
                     plain,
                 );
             } else {
-                image_section(ui, layer, state.min_dpi);
+                image_section(ui, layer);
             }
             // Effect sizes of drawn layers are shown in mm: a text's follow its font
             // size, a shape's stay the same when it is resized.

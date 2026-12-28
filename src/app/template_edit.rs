@@ -503,13 +503,6 @@ impl ArtworkApp {
         }
     }
 
-    /// Shows the Template check panel of the template being edited.
-    pub(super) fn show_template_check(&mut self) {
-        if self.editing.is_some() {
-            self.panels.set_open(PanelId::TemplateCheck, true);
-        }
-    }
-
     /// Brings the template element `id` into view, picked in the layer list: zoomed in on
     /// a small one, out for one larger than the view (see [CanvasState::reveal]). Not a
     /// shape, nor an element without shapes.
@@ -982,11 +975,10 @@ impl ArtworkApp {
                 .push(tr!("TEMPLATE_DESCRIPTION_REQUIRED").to_owned());
             return;
         }
-        // Not saved with errors: said, with what is wrong in sight.
+        // Not saved with errors: said; the Checklist shows what is wrong.
         if self.edited_check_fails() {
             self.messages
                 .push(tr!("TEMPLATE_SAVE_CHECK_FAILS").to_owned());
-            self.show_template_check();
             return;
         }
         // Changed without a new version: asked whether to increase it, once it can be

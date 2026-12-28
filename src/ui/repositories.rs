@@ -30,6 +30,12 @@ pub fn title_bar(ui: &mut Ui, title: &str) -> bool {
     close
 }
 
+/// The line under a window's title and tabs, and the room between it and the contents.
+pub fn header_line(ui: &mut Ui) {
+    ui.separator();
+    ui.add_space(crate::ui::tokens::HEADER_GAP);
+}
+
 /// A repository's index, as a manager lists it.
 pub trait Listing: Send + Sized + 'static {
     /// Downloads and reads the index at `url`, else the copy saved when it last loaded.

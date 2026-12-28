@@ -768,7 +768,6 @@ impl ArtworkApp {
                 tr!("TEMPLATE_NOT_EXPORTED"),
                 tr!("TEMPLATE_EXPORT_CHECK_FAILS"),
             ));
-            self.show_template_check();
             return;
         }
         if !self.dirty && self.template_to_export().is_some() {

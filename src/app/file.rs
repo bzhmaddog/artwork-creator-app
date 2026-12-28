@@ -215,8 +215,8 @@ impl ArtworkApp {
         }
     }
 
-    /// Stores the app's own settings that are not the project's: the Print panel's and
-    /// the View panel's display settings.
+    /// Stores the app's own settings that are not the project's: how projects are printed
+    /// and the View panel's display settings.
     pub(super) fn save_settings(&self, storage: &mut dyn eframe::Storage) {
         // Without the project's choices of what to export, which aren't the app's.
         let print = self
