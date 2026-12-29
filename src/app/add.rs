@@ -288,6 +288,10 @@ impl ArtworkApp {
                 ));
             }
         }
+        // Only templates while one is chosen: the project may be about to be replaced.
+        if self.choosing_template() {
+            return;
+        }
         if self.on_start_screen() {
             if !paths.is_empty() {
                 self.toasts.push(Toast::new(

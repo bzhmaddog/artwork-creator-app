@@ -247,6 +247,10 @@ mod tests {
             }
             Ok(None)
         });
+        // Its thread may take a moment to start.
+        while job.progress().get().0 < 0.4 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         ProjectLoad {
             job,
             path: path.into(),

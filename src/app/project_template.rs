@@ -975,8 +975,11 @@ impl ArtworkApp {
         if let Some(manager) = &mut self.template_manager {
             manager.set_templates(&self.templates);
         }
-        // A project whose template could not be found may find it now.
-        if self.template.is_none() {
+        // A project whose template could not be found may find it now. Not when it is still
+        // missing, or when its own copy can't be used: that was said when it was opened.
+        let kept = (self.doc.template_copy.as_ref()).is_some_and(|c| !c.files.is_empty());
+        let found = (self.doc.template.as_deref()).is_some_and(|id| self.installed(id).is_some());
+        if self.template.is_none() && !kept && found {
             self.load_template();
         }
     }

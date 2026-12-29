@@ -706,7 +706,9 @@ Available tab, once unsaved changes are saved or given up:
   not installed. The project records the repository and the template's id there.
 - Until a template is chosen or the window closed (its close button or Esc), the menus and
   keyboard shortcuts do nothing, but Import template's and Quit's; a click beside the window
-  doesn't close it.
+  doesn't close it. Nor can the project open be changed: its panels (also those in windows of
+  their own) are disabled, the canvas, seen while templates are compared, can only be moved
+  around, and files dropped are ignored, but template zips, which are imported.
 - The project open is replaced only once the new one can be created. Closing the window, also
   during the download (which is then canceled), leaves it as it was, and so does a template that
   can't be downloaded or used: the window says why and stays open.
@@ -821,7 +823,7 @@ edited starts from the project's own copy, with the changes already made in the 
   template the copy was made from isn't offered in its place.
 - **The original**, when the project's template is one of yours: changes it in your templates.
   When editing ends, the project takes the saved version (Undo goes back); if the project had
-  changes of its own, which that would lose, it is asked first (see
+  changes of its own, which that would lose, or another version of it, it is asked first (see
   [Template kept in the project](#template-kept-in-the-project)).
 - **New version**, when it comes from a repository, as the project recorded, and the original
   isn't yours: a copy in your templates with its name and its id in the repository kept, its

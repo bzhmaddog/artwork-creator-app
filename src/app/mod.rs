@@ -906,8 +906,8 @@ impl crate::ui::panels::Contents for ArtworkApp {
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) {
         // Nothing changes while the template opened is read, not even in a panel's own
         // window, which the progress window doesn't cover; nor while a question locks
-        // the app.
-        if self.app_locked() {
+        // the app, or a template is chosen: the project may be about to be replaced.
+        if self.app_locked() || self.choosing_template() {
             ui.disable();
         }
         self.panel_body(ui, id);
@@ -1146,6 +1146,9 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
+        // The canvas shows while templates are compared or imported from the template
+        // manager: the project behind it may be about to be replaced.
+        self.canvas.view_only = self.choosing_template();
         let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app; but the corners
             // and the divider dragged to fix the reference.

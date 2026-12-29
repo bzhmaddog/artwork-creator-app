@@ -860,8 +860,8 @@ impl ArtworkApp {
         });
     }
 
-    /// Edits the user's template of folder `id` itself. When it is the project's, the project
-    /// takes it once saved.
+    /// Edits the user's template of folder `id` itself. When it is the project's, in the
+    /// version the project has, the project takes it once saved.
     pub(super) fn edit_installed(&mut self, id: String) {
         if !self.can_start_template_editing() {
             return;
@@ -872,8 +872,17 @@ impl ArtworkApp {
         else {
             return;
         };
+        // The project's own copy may be another version: asked then, once editing ends,
+        // whether it takes this one (see `template_differs_modal`).
+        let same_as_copy = |e: &&TemplateEntry| {
+            (self.doc.template_copy.as_ref()).is_none_or(|copy| {
+                template::TemplateFiles::read(e)
+                    .is_ok_and(|files| files.fingerprint() == copy.fingerprint)
+            })
+        };
         let from = (self.original_template())
             .filter(|e| e.id == id)
+            .filter(same_as_copy)
             .map(|e| e.id.clone());
         let config = entry.config.clone();
         let empty = crate::template::edit::new_document(config.clone());
@@ -5652,6 +5661,49 @@ mod tests {
                 assert_eq!(description, Some(expected));
                 assert_eq!(app.installed_differs().is_some(), modified, "asked");
             }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_original_changed_is_only_offered_to_a_project_with_another_version_of_it() {
+            let dir = std::env::temp_dir().join(format!("artwork-older-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let files = template::TemplateFiles::read(&crate::template::tests::t16()).unwrap();
+            files.write_into(&dir.join("mine")).unwrap();
+            let mut app = ArtworkApp::for_tests();
+            app.user_templates_dir = Some(dir.clone());
+            app.rescan_templates();
+            app.take_template(Some("mine".into()));
+            // The project took another version, and refused the user's.
+            let own = app.doc.template_copy.as_mut().unwrap();
+            let refused = std::mem::replace(&mut own.fingerprint, "later".into());
+            own.taken_fingerprint = Some("later".into());
+            own.refuse(refused);
+            assert_eq!(app.installed_differs(), None);
+            app.edit_installed("mine".into());
+            assert_eq!(app.editing.as_ref().unwrap().from, None);
+            read(&mut app);
+            // Not asked about its version here.
+            app.editing.as_mut().unwrap().opened_fingerprint = None;
+            change(&mut app, "The original");
+            app.end_template_editing();
+            assert_eq!(app.copy_fingerprint().as_deref(), Some("later"));
+            assert!(app.installed_differs().is_some(), "asked");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_project_s_template_is_exported_unchanged_while_edited_for_it() {
+            let dir = std::env::temp_dir().join(format!("artwork-as-is-{}", std::process::id()));
+            let mut app = app_with_project_s(&dir);
+            app.edit_project_template(None);
+            read(&mut app);
+            let entry = app.template_to_export().expect("the project's");
+            assert_eq!(entry.id, "cosmox-t16");
+            // Once changed and saved, what was saved.
+            change(&mut app, "Changed here");
+            let entry = app.template_to_export().unwrap();
+            assert_eq!(entry.config.description.as_deref(), Some("Changed here"));
             let _ = std::fs::remove_dir_all(&dir);
         }
 

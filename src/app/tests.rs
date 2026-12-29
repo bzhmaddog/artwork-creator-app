@@ -1899,6 +1899,13 @@ fn a_project_whose_template_is_missing_keeps_its_page_and_links() {
     app.templates.clear();
     app.load_template();
     assert!(app.can_choose_template());
+    // Said once: not again when the templates are listed again, as to choose one.
+    assert_eq!(app.messages.len(), 1);
+    app.messages.clear();
+    app.choose_project_template();
+    app.rescan_templates();
+    assert!(app.messages.is_empty(), "{:?}", app.messages);
+    app.close_template_manager();
     app.doc.page = PageSize::A3;
     app.give_template("cosmox - T16".into(), copy);
     assert!(app.template.is_some());
@@ -2766,6 +2773,21 @@ fn only_its_window_works_while_a_template_is_chosen() {
     assert!(app.choosing_template() && app.preferences.is_none() && app.tour.is_none());
     assert!(!app.browser.is_open() && app.confirm_leave.is_none());
     assert_eq!(app.doc.layers.len(), 1);
+    // Files dropped, and the panels, in windows of their own too.
+    let svg = std::env::temp_dir().join(format!("artwork-choosing-{}.svg", std::process::id()));
+    let shape = "<svg xmlns='http://www.w3.org/2000/svg' width='9mm' height='9mm' \
+                 viewBox='0 0 9 9'><rect width='9' height='9'/></svg>";
+    std::fs::write(&svg, shape).unwrap();
+    app.add_dropped(&ctx, vec![svg.clone()]);
+    assert_eq!(app.doc.layers.len(), 1);
+    let mut enabled = true;
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        egui::Area::new(egui::Id::unique("panel")).show(ctx, |ui| {
+            crate::ui::panels::Contents::contents(&mut app, ui, PanelId::Page);
+            enabled = ui.is_enabled();
+        });
+    });
+    assert!(!enabled, "the panels");
     // Managing the templates, a click beside the window closes it, as other windows.
     app.template_manager = Some(crate::ui::template_manager::Manager::for_tests(
         &app.templates,
@@ -2774,4 +2796,8 @@ fn only_its_window_works_while_a_template_is_chosen() {
     window(&mut app, Vec::new());
     click(&mut app);
     assert!(app.template_manager.is_none());
+    // Files can be dropped again.
+    app.add_dropped(&ctx, vec![svg.clone()]);
+    std::fs::remove_file(&svg).ok();
+    assert_eq!(app.doc.layers.len(), 2);
 }

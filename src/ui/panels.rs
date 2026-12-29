@@ -13,8 +13,8 @@
 //! The app draws the panels' contents; this module keeps the layout, draws the titles and
 //! handles the drag.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,7 @@ impl PanelId {
 
     pub fn title(self) -> &'static str {
         // While a template is edited, the Layers panel lists its elements.
-        if self == PanelId::Layers && TEMPLATE_EDITING.load(Ordering::Relaxed) {
+        if self == PanelId::Layers && TEMPLATE_EDITING.get() {
             return translate(tr_noop!("ELEMENTS_SECTION"));
         }
         translate(match self {
@@ -265,8 +265,11 @@ struct Runtime {
     overhead: [f32; 2],
 }
 
-/// A template is being edited: set by the app each frame, read by [`PanelId::title`].
-static TEMPLATE_EDITING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// A template is being edited: set by the app each frame, read by [`PanelId::title`].
+    /// Of the UI thread's: tests running at the same time each have their own.
+    static TEMPLATE_EDITING: Cell<bool> = const { Cell::new(false) };
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Layout {
@@ -402,7 +405,7 @@ impl Layout {
     /// [`PanelId::title`]) and keeps Properties out of the left side ([`Self::allows`]).
     pub fn set_template_editing(&mut self, editing: bool) {
         self.runtime.editing = editing;
-        TEMPLATE_EDITING.store(editing, Ordering::Relaxed);
+        TEMPLATE_EDITING.set(editing);
     }
 
     /// Leaves out `ids` (shown again with an empty list), keeping whether they are open.
@@ -2109,8 +2112,7 @@ mod tests {
     fn properties_stays_out_of_the_left_side_while_a_template_is_edited() {
         use PanelId::*;
         let edited = |l: &mut Layout, editing: bool| {
-            // Not `set_template_editing`: the titles are shared with the other tests.
-            l.runtime.editing = editing;
+            l.set_template_editing(editing);
             l.set_hidden(if editing {
                 &[Template, Page, View, ColorsInUse]
             } else {

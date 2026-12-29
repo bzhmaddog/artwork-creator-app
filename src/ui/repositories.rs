@@ -439,8 +439,9 @@ fn tab<T: Listing>(
             for (text, _) in repos.iter().filter_map(|(_, fetch)| fetch.status()) {
                 status = status.max(text_width(ui, &text, egui::TextStyle::Body));
             }
-            let status = status.max(height);
-            let button = button_width(ui, tr!("REMOVE_REPOSITORY"));
+            // Whole points: a fraction, rounded up in each cell, would widen the row.
+            let status = status.max(height).ceil();
+            let button = button_width(ui, tr!("REMOVE_REPOSITORY")).ceil();
             let left = egui::Layout::left_to_right(egui::Align::Center);
             let mut name = text_width(ui, texts.name, egui::TextStyle::Body);
             for (_, fetch) in repos {
@@ -448,7 +449,7 @@ fn tab<T: Listing>(
             }
             let room = right - ui.max_rect().left() - status - button - 3.0 * GAP;
             let name = name.ceil().min(room - MIN_ADDRESS_WIDTH).max(0.0);
-            let address = (room - name).max(0.0);
+            let address = (room - name).floor().max(0.0);
             // A cell of its column's width, whatever it holds.
             let cell = |ui: &mut Ui, width: f32, add: &mut dyn FnMut(&mut Ui)| {
                 ui.allocate_ui_with_layout(egui::vec2(width, height), left, |ui| {
@@ -784,6 +785,47 @@ mod tests {
         e.add();
         assert!(e.add_error.is_some() && e.adding.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_table_never_goes_past_the_width_given_while_its_repositories_load() {
+        type State = fn() -> Fetch<Index>;
+        let loading: State = || {
+            Fetch::Loading(std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                Err("late".into())
+            }))
+        };
+        let failed: State = || Fetch::Failed("gone".into());
+        let short: State = || Fetch::Ready(index_named("Some community templates"));
+        let long: State = || Fetch::Ready(index_named(&"A very long repository name ".repeat(6)));
+        let states = [loading, failed, short, long];
+        for (i, first) in states.iter().enumerate() {
+            for (k, second) in states.iter().enumerate() {
+                let mut e = Editor::new(Repositories::read_from(None));
+                let url = |n: usize| format!("http://127.0.0.1:41{n}37/a/long/enough/path/t.json");
+                e.repos = Some(vec![(url(i), first()), (url(k), second())]);
+                let ctx = egui::Context::default();
+                for _ in 0..3 {
+                    let mut width = 0.0;
+                    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        let room = egui::vec2(640.0, 400.0);
+                        let shown = ui.allocate_ui(room, |ui| {
+                            e.show(ui);
+                            ui.min_rect().width()
+                        });
+                        width = shown.inner;
+                    });
+                    out.textures_delta.clear();
+                    assert!(width <= 640.0, "{width} with states {i} and {k}");
+                }
+            }
+        }
+    }
+
+    fn index_named(name: &str) -> Index {
+        let json = serde_json::json!({"format": 1, "name": name, "templates": []});
+        templates::parse(&json.to_string(), "http://127.0.0.1/t.json").unwrap()
     }
 
     #[test]

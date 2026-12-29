@@ -573,7 +573,10 @@ impl ArtworkApp {
             return self.installed(id);
         }
         match &self.editing {
-            Some(editing) if editing.for_project => editing.project_entry.as_ref(),
+            // Not changed yet: as the project has it.
+            Some(editing) if editing.for_project => {
+                (editing.project_entry.as_ref()).or(editing.copy_of.as_ref())
+            }
             Some(editing) => self.installed(editing.id.as_deref()?),
             None => self.current_entry(),
         }
