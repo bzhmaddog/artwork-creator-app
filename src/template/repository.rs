@@ -456,6 +456,13 @@ impl Repositories {
         Self { file, saved }
     }
 
+    /// Reads them again from their file, which something else may have written since.
+    pub fn reload(&mut self) {
+        if self.file.is_some() {
+            *self = Self::read_from(self.file.take());
+        }
+    }
+
     /// The addresses, in the order added: the official one until removed.
     pub fn list(&self) -> Vec<String> {
         match &self.saved.repositories {

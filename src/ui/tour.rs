@@ -92,10 +92,6 @@ pub enum Anchor {
     InstalledTemplates,
     /// The Installed tab of the plugin manager, in its window.
     InstalledPlugins,
-    /// The Repositories tab of the template manager, in its window.
-    TemplateRepositories,
-    /// The Repositories tab of the plugin manager, in its window.
-    PluginRepositories,
 }
 
 /// Which tour it is.
@@ -479,18 +475,11 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_AVAILABLE_TEMPLATES"),
     )
     .with(Extra::WhenAsked)
-    .or_on(&[
-        Aside {
-            anchor: Anchor::InstalledTemplates,
-            title: tr_noop!("TOUR_INSTALLED_TEMPLATES_TITLE"),
-            text: tr_noop!("TOUR_INSTALLED_TEMPLATES"),
-        },
-        Aside {
-            anchor: Anchor::TemplateRepositories,
-            title: tr_noop!("TOUR_TEMPLATE_REPOSITORIES_TITLE"),
-            text: tr_noop!("TOUR_TEMPLATE_REPOSITORIES"),
-        },
-    ]),
+    .or_on(&[Aside {
+        anchor: Anchor::InstalledTemplates,
+        title: tr_noop!("TOUR_INSTALLED_TEMPLATES_TITLE"),
+        text: tr_noop!("TOUR_INSTALLED_TEMPLATES"),
+    }]),
     task(
         Anchor::MenuEntry(Command::ManagePlugins),
         Goal::PluginManagerOpen,
@@ -504,18 +493,11 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_AVAILABLE_PLUGINS"),
     )
     .with(Extra::WhenAsked)
-    .or_on(&[
-        Aside {
-            anchor: Anchor::InstalledPlugins,
-            title: tr_noop!("TOUR_INSTALLED_PLUGINS_TITLE"),
-            text: tr_noop!("TOUR_INSTALLED_PLUGINS"),
-        },
-        Aside {
-            anchor: Anchor::PluginRepositories,
-            title: tr_noop!("TOUR_PLUGIN_REPOSITORIES_TITLE"),
-            text: tr_noop!("TOUR_PLUGIN_REPOSITORIES"),
-        },
-    ]),
+    .or_on(&[Aside {
+        anchor: Anchor::InstalledPlugins,
+        title: tr_noop!("TOUR_INSTALLED_PLUGINS_TITLE"),
+        text: tr_noop!("TOUR_INSTALLED_PLUGINS"),
+    }]),
     step(
         None,
         tr_noop!("TOUR_OFFER_TEMPLATE_TITLE"),
@@ -1449,12 +1431,9 @@ mod tests {
         let available = shown(Anchor::AvailableTemplates);
         assert_eq!(available.anchor, Some(Anchor::AvailableTemplates));
         assert_eq!(available.text, step.text);
-        let repositories = shown(Anchor::TemplateRepositories);
-        assert_eq!(repositories.anchor, Some(Anchor::TemplateRepositories));
-        assert_eq!(repositories.title, "TOUR_TEMPLATE_REPOSITORIES_TITLE");
-        assert_eq!(repositories.text, "TOUR_TEMPLATE_REPOSITORIES");
         let installed = shown(Anchor::InstalledTemplates);
         assert_eq!(installed.anchor, Some(Anchor::InstalledTemplates));
+        assert_eq!(installed.title, "TOUR_INSTALLED_TEMPLATES_TITLE");
         assert_eq!(installed.text, "TOUR_INSTALLED_TEMPLATES");
     }
 

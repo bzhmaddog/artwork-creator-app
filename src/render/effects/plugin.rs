@@ -436,6 +436,13 @@ impl Settings {
         Self { file, saved }
     }
 
+    /// Reads them again from their file, which something else may have written since.
+    pub fn reload(&mut self) {
+        if self.file.is_some() {
+            *self = Self::read_from(self.file.take());
+        }
+    }
+
     /// Whether this Python plugin, with this content, was allowed.
     pub fn is_allowed(&self, p: &Pending) -> bool {
         self.saved.allowed.get(&key(&p.path)) == Some(&p.hash)

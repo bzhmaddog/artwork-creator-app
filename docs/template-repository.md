@@ -24,8 +24,8 @@ ratings, or paid templates.
 
 The plugin repository already works with GitHub only (see "Plugins" in [specs.md](specs.md#plugins)):
 files on GitHub releases, an index (`plugins.json`) published on GitHub Pages, one
-"Index" pull request per release, and a manager window with Installed, Available and
-Repositories tabs. Templates can use the same model, and they need less of it:
+"Index" pull request per release, a manager window with Installed and Available tabs, and
+a tab of Preferences listing the repositories. Templates can use the same model, and they need less of it:
 
 | | Plugins | Templates |
 |---|---|---|
@@ -185,12 +185,12 @@ being renamed (" (2)"), which the import does today.
 ## Publishing
 
 The maintainer adds templates to the official repository. Anyone can still host a
-repository of their own with the same layout, which users add in the Repositories tab.
+repository of their own with the same layout, which users add in Preferences, Template repositories.
 
 **Pushing to a local clone.** `make serve` in a clone of the templates repository serves
 its preview, `http://127.0.0.1:8766/templates.json`, with an upload API beside it
 (`GET /api/upload`, `PUT /api/upload/<id>`; see the templates repository's design).
-Added in the Repositories tab, it becomes a push target: **Push to repository** on an
+Added in Preferences, Template repositories, it becomes a push target: **Push to repository** on an
 editable template's card (Installed tab) writes the template's `template.json`,
 `template.svg` and reference into `templates/<id>/` of that working tree, never
 `thumbnail.jpg`, `imported.json` or `source.json`; the preview is rebuilt, and
@@ -221,7 +221,7 @@ every build, the files only when their index is there too; other addresses must 
 1. `--check-template` and `--template-thumbnail`, released. Not before the templates
    repository can deliver the T16 (step 2): the app no longer ships it.
 2. The templates repository is set up and its first templates released (see its design).
-3. The Manage templates window (Installed tab), then the Available and Repositories tabs,
+3. The Manage templates window (Installed tab), then the Available tab and the repositories' list,
    installing and updating.
 
 ## Open questions
