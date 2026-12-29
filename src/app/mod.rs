@@ -906,8 +906,8 @@ impl crate::ui::panels::Contents for ArtworkApp {
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) {
         // Nothing changes while the template opened is read, not even in a panel's own
         // window, which the progress window doesn't cover; nor while a question locks
-        // the app, or a template is chosen: the project may be about to be replaced.
-        if self.app_locked() || self.choosing_template() {
+        // the app, a template is chosen or templates are compared.
+        if self.app_locked() || self.project_locked() {
             ui.disable();
         }
         self.panel_body(ui, id);
@@ -1038,8 +1038,9 @@ impl eframe::App for ArtworkApp {
 
         let locked = self.app_locked();
         use crate::ui::tour::{self, Anchor};
+        let comparing = self.comparing_templates();
         let menus = egui::Panel::top("menu_bar").show(ui, |ui| {
-            if locked {
+            if locked || comparing {
                 ui.disable();
             }
             self.menu_bar(ui)
@@ -1146,9 +1147,8 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
-        // The canvas shows while templates are compared or imported from the template
-        // manager: the project behind it may be about to be replaced.
-        self.canvas.view_only = self.choosing_template();
+        // The project is behind the templates compared.
+        self.canvas.view_only = self.project_locked();
         let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app; but the corners
             // and the divider dragged to fix the reference.
@@ -1206,7 +1206,7 @@ impl eframe::App for ArtworkApp {
         self.import_modal(&ctx);
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
-        self.compare_bar(&ctx);
+        self.compare_bar(&ctx, typing);
         self.import_compare_bar(&ctx, typing);
         self.source_compare_bar(&ctx, typing);
         self.template_compare_bar(&ctx, typing);

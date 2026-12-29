@@ -725,13 +725,18 @@ Available tab, once unsaved changes are saved or given up:
 
 ### Template kept in the project
 
+- While templates are compared on the canvas (these, an imported one with the installed one, or
+  one of yours with the repository's), the project can't be changed: its panels and the menus
+  are disabled, the canvas can only be moved around and zoomed, the shortcuts do nothing but
+  zoom and Quit, and files dropped are ignored, but template zips.
 - A project archive keeps its own copy of its template and always opens with it. With it,
   the project records which template of which repository it is a version of (when it comes
   from one) and the fingerprint its files had when the project took it.
 - When the installed template of the same folder differs from that copy, now or after its
   files change on disk, a popup says so, with both versions, and offers to **Compare** them
   (the project's copy left of a divider on the canvas, the installed one right of it; drag
-  the divider, and choose from the bar at the bottom of the canvas), **Use current version** (the
+  the divider, and choose from the bar at the bottom of the canvas, or Esc to go back to the
+  popup), **Use current version** (the
   project takes it and keeps it; Undo goes back), or **Keep project's version** (not asked again
   for that installed version, even once the project is reopened: the choice is saved with
   the project, and Undo takes it back). Esc decides later: the Template panel then has a
@@ -2527,6 +2532,7 @@ The default keys:
 | Finish drawing a polyline or polygon | Double-click, Enter, Esc or right-click; a click on the first point closes it |
 | Edit the points of a line, polyline, polygon or path | Double-click it; Esc or selecting something else to stop |
 | End comparing the edited template with its source | Esc, or End comparison |
+| End comparing the project's template with another version, back to the popup | Esc |
 | Stop setting the reference's scale | Esc, or Select |
 | Scale the reference by the length typed in the scale label | Enter |
 | Detect shapes: next choice, or add the shapes on the last | Enter, or Next / Finish |

@@ -682,8 +682,9 @@ impl ArtworkApp {
     }
 
     /// While comparing the templates: a bar at the bottom of the canvas with the popup's
-    /// choices (the labels at the top of the canvas say which side is which).
-    pub(super) fn compare_bar(&mut self, ctx: &egui::Context) {
+    /// choices (the labels at the top of the canvas say which side is which); Esc goes back to
+    /// the popup. `typing`: a text field had the keyboard as the frame began, so Esc was its.
+    pub(super) fn compare_bar(&mut self, ctx: &egui::Context, typing: bool) {
         let Some((kind, fp)) = self.offer().filter(|_| {
             self.comparing.is_some()
                 && self.editing.is_none()
@@ -692,6 +693,15 @@ impl ArtworkApp {
         }) else {
             return;
         };
+        if !typing
+            && !ctx.egui_wants_keyboard_input()
+            && self.messages.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.comparing = None;
+            self.put_offer_off(kind, fp, false);
+            return;
+        }
         let rect = self.canvas.rect;
         let (mut keep, mut use_installed) = (false, false);
         egui::Area::new(egui::Id::unique("compare_bar"))

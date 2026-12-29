@@ -306,8 +306,8 @@ impl ArtworkApp {
             self.run_command(ctx, command);
         }
         // Nothing to act on while the template opened is read, or a question locks it.
-        // Nor while no project is open, or its template is chosen.
-        if typing || self.app_locked() || self.on_start_screen() || self.choosing_template() {
+        // Nor while no project is open, its template is chosen or templates are compared.
+        if typing || self.app_locked() || self.on_start_screen() || self.project_locked() {
             return;
         }
         // egui turns Ctrl+X, C and V (and their Windows alternatives) into events.
@@ -435,6 +435,19 @@ impl ArtworkApp {
         // replaced once it is read. Nor while a question locks the app (see
         // [Self::app_locked]).
         if self.app_locked() && command != Command::Quit {
+            return;
+        }
+        // While templates are compared, only what moves the view.
+        if self.comparing_templates()
+            && !matches!(
+                command,
+                Command::ZoomIn
+                    | Command::ZoomOut
+                    | Command::FitPage
+                    | Command::RealSize
+                    | Command::Quit
+            )
+        {
             return;
         }
         // While a project's template is chosen, only what its window offers.
@@ -821,6 +834,21 @@ impl ArtworkApp {
     /// Whether the template manager is open to choose a project's template.
     pub(super) fn choosing_template(&self) -> bool {
         self.choosing_for().is_some()
+    }
+
+    /// Whether templates are compared on the canvas, the project behind them (not the
+    /// template edited with its source, which is edited meanwhile).
+    pub(super) fn comparing_templates(&self) -> bool {
+        self.editing.is_none()
+            && (self.template_compare.is_some()
+                || (self.pending_import.as_ref()).is_some_and(|p| p.is_comparing())
+                || (self.comparing.is_some() && self.offer().is_some()))
+    }
+
+    /// The project can be seen but not changed: its panels, the canvas, shortcuts and files
+    /// dropped do nothing to it while a template is chosen or templates are compared.
+    pub(super) fn project_locked(&self) -> bool {
+        self.choosing_template() || self.comparing_templates()
     }
 
     /// The Keyboard shortcuts window, while open. OK uses the shortcuts it shows.

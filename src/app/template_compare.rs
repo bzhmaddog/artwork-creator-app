@@ -175,6 +175,113 @@ mod tests {
         assert!(app.template_compare.is_none());
     }
 
+    /// Nothing changes the project, of one layer, shown by `app`'s window.
+    fn assert_locked(app: &mut ArtworkApp, ctx: &egui::Context) {
+        use crate::ui::shortcuts::Command;
+        testing::settle(ctx, |ctx| window(app, ctx));
+        assert!(app.project_locked() && app.canvas.view_only);
+        let mut enabled = true;
+        testing::frame(ctx, Vec::new(), |ctx| {
+            egui::Area::new(egui::Id::unique("panel")).show(ctx, |ui| {
+                crate::ui::panels::Contents::contents(app, ui, PanelId::Page);
+                enabled = ui.is_enabled();
+            });
+        });
+        assert!(!enabled, "the panels");
+        for command in [
+            Command::AddShape,
+            Command::Delete,
+            Command::Undo,
+            Command::CloseProject,
+            Command::EditTemplate,
+        ] {
+            app.run_command(ctx, command);
+        }
+        testing::frame(ctx, vec![egui::Event::Paste("text".into())], |ctx| {
+            app.shortcuts(ctx)
+        });
+        app.add_dropped(ctx, vec!["picture.png".into()]);
+        assert!(app.messages.is_empty(), "{:?}", app.messages);
+        assert!(app.doc.layers.len() == 1 && !app.no_project && app.editing.is_none());
+        assert!(app.confirm_leave.is_none() && app.template_dialog.is_none());
+        // The view still moves.
+        let zoom = app.canvas.camera.zoom;
+        app.run_command(ctx, Command::ZoomIn);
+        assert!(app.canvas.camera.zoom > zoom);
+    }
+
+    /// An app with a project of one layer using the T16, the user's.
+    fn project(ctx: &egui::Context) -> (ArtworkApp, TemplateEntry) {
+        let mut app = ArtworkApp::for_tests();
+        let mut mine = crate::template::tests::t16();
+        mine.origin = template::Origin::User;
+        app.templates = vec![mine.clone()];
+        app.take_template(Some(mine.id.clone()));
+        app.add_shape(ctx, ShapeKind::Ellipse);
+        app.history.reset(&app.doc);
+        assert!(!app.project_locked());
+        (app, mine)
+    }
+
+    #[test]
+    fn the_project_cannot_be_changed_while_templates_are_managed_and_compared() {
+        let ctx = egui::Context::default();
+        let (mut app, mine) = project(&ctx);
+        app.template_manager = Some(Manager::for_tests(&app.templates));
+        app.compare_with_repository(&mine.id, repository_version(&mine, true));
+        assert!(app.template_compare.is_some());
+        assert_locked(&mut app, &ctx);
+        app.close_template_manager();
+        testing::settle(&ctx, |ctx| window(&mut app, ctx));
+        assert!(!app.project_locked() && !app.canvas.view_only);
+    }
+
+    #[test]
+    fn the_project_cannot_be_changed_while_its_new_version_is_compared() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = project(&ctx);
+        // The installed template isn't the project's any more.
+        let copy = app.doc.template_copy.as_mut().unwrap();
+        copy.fingerprint = "other".into();
+        copy.taken_fingerprint = Some("other".into());
+        app.compare_installed_template();
+        assert!(app.comparing.is_some());
+        assert_locked(&mut app, &ctx);
+        // Esc: back to the popup, to decide later there.
+        testing::escape(&ctx, |ctx| window(&mut app, ctx));
+        assert!(app.comparing.is_none() && !app.project_locked());
+        let texts = testing::settle(&ctx, |ctx| window(&mut app, ctx));
+        let keep = tr!("KEEP_PROJECT_TEMPLATE");
+        assert!(texts.iter().any(|(t, _)| t == keep), "{texts:?}");
+    }
+
+    #[test]
+    fn the_project_cannot_be_changed_while_an_import_is_compared() {
+        let ctx = egui::Context::default();
+        let (mut app, mine) = project(&ctx);
+        let dir = crate::files::scratch::dir().unwrap();
+        let zip = dir.join("template-compare-import.zip");
+        let folder = dir.join("template-compare-import").join(&mine.id);
+        template::TemplateFiles::read(&mine)
+            .unwrap()
+            .write_into(&folder)
+            .unwrap();
+        let json = folder.join("template.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        config["version"] = "99.0".into();
+        std::fs::write(&json, config.to_string()).unwrap();
+        template::archive::export(&template::read_entry(&folder).unwrap(), &zip).unwrap();
+        app.add_dropped(&ctx, vec![zip]);
+        testing::settle(&ctx, |ctx| window(&mut app, ctx));
+        assert!(
+            app.pending_import
+                .as_ref()
+                .is_some_and(|p| p.is_comparing())
+        );
+        assert_locked(&mut app, &ctx);
+    }
+
     /// Draws the window while comparing, to look at it:
     /// `TEMPLATE_COMPARE=out.png cargo test template_compare_image -- --ignored`.
     #[test]

@@ -288,8 +288,8 @@ impl ArtworkApp {
                 ));
             }
         }
-        // Only templates while one is chosen: the project may be about to be replaced.
-        if self.choosing_template() {
+        // Only templates while one is chosen or some are compared.
+        if self.project_locked() {
             return;
         }
         if self.on_start_screen() {
