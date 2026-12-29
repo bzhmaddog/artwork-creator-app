@@ -1127,6 +1127,23 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
         "{texts:?}"
     );
     assert!(outlined("templates"));
+    // Preferences, where its card says to add repositories, opens over it: the tour steps
+    // aside meanwhile.
+    app.open_preferences();
+    let texts = testing::settle(&ctx, |ctx| {
+        app.preferences_window(ctx);
+        app.templates_window(ctx);
+        app.tour_frame(ctx);
+    });
+    assert!(!has(&texts, tr!("TOUR_AVAILABLE_TEMPLATES_TITLE")));
+    let above = ctx.memory(|m| {
+        let order: Vec<_> = m.layer_ids().collect();
+        let at = |id| order.iter().rposition(|l| l.id == egui::Id::unique(id));
+        at("preferences") > at("templates")
+    });
+    assert!(above, "Preferences under the manager");
+    app.preferences = None;
+    windows(&mut app);
     // Skip closes it: on to the plugin manager, opened on its Available tab too.
     testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
         app.templates_window(ctx);
@@ -1168,6 +1185,46 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
     });
     assert!(!app.template_manager.as_ref().unwrap().on_available());
     assert!(!app.plugin_manager.as_ref().unwrap().on_available());
+}
+
+#[test]
+fn preferences_opened_over_a_manager_is_above_it() {
+    for (command, name) in [
+        (Command::ManageTemplates, "templates"),
+        (Command::ManagePlugins, "plugins"),
+    ] {
+        let ctx = egui::Context::default();
+        let mut app = ArtworkApp::for_tests();
+        let windows = |app: &mut ArtworkApp| {
+            testing::settle(&ctx, |ctx| {
+                app.preferences_window(ctx);
+                app.templates_window(ctx);
+                app.plugins_window(ctx);
+            });
+        };
+        // Opened and closed once before the manager.
+        app.open_preferences();
+        windows(&mut app);
+        app.preferences = None;
+        windows(&mut app);
+        testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, command));
+        windows(&mut app);
+        app.open_preferences();
+        windows(&mut app);
+        // Asked for again (its shortcut works over it): it stays as it is.
+        app.preferences.as_mut().unwrap().tab = super::preferences::Tab::Printing;
+        app.open_preferences();
+        let tab = app.preferences.as_ref().unwrap().tab;
+        assert_eq!(tab, super::preferences::Tab::Printing);
+        let top = ctx.memory(|m| m.top_modal_layer()).map(|l| l.id);
+        assert_eq!(top, Some(egui::Id::unique("preferences")), "over {name}");
+        let above = ctx.memory(|m| {
+            let order: Vec<_> = m.layer_ids().collect();
+            let at = |id| order.iter().rposition(|l| l.id == egui::Id::unique(id));
+            at("preferences") > at(name)
+        });
+        assert!(above, "over {name}");
+    }
 }
 
 #[test]
@@ -1440,6 +1497,82 @@ fn the_tour_opens_the_panel_it_is_about_and_puts_it_back_after() {
     assert!(app.panels.is_open(PanelId::Variables));
     step(&mut app, tr!("TOUR_SKIP"));
     assert!(!app.panels.is_open(PanelId::Variables));
+}
+
+#[test]
+fn skip_does_the_artwork_tour_s_steps_in_the_user_s_place() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&dir);
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    let click = |app: &mut ArtworkApp, text: &str| {
+        testing::click(&ctx, text, |ctx| app.tour_frame(ctx));
+    };
+    click(&mut app, tr!("TOUR_NEXT"));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.template.as_deref(), Some(TEMPLATE_ID));
+    assert!(app.template.is_some());
+    // As each frame of the app does.
+    app.doc.template_points = (app.template.iter().flat_map(|t| &t.elements))
+        .flat_map(|e| e.points.clone())
+        .collect();
+    assert_eq!(app.tour_goal(), Some(Goal::Variable));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables.len(), 1);
+    assert_eq!(app.tour_goal(), Some(Goal::VariableValue));
+    // Back, then Skip again: no second variable.
+    click(&mut app, tr!("TOUR_BACK"));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables.len(), 1);
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables[0].value, variables::Value::Length(32.0));
+    assert_eq!(app.tour_goal(), Some(Goal::Layer));
+    click(&mut app, tr!("TOUR_SKIP"));
+    let id = app.selected.expect("the shape added");
+    // The variable deleted meanwhile: made again to be used.
+    app.doc.variables.clear();
+    assert_eq!(app.tour_goal(), Some(Goal::Linked));
+    click(&mut app, tr!("TOUR_SKIP"));
+    let name = app.doc.variables[0].name.clone();
+    let layer = app.doc.layer(id).unwrap();
+    for field in [variables::Field::Width, variables::Field::Height] {
+        assert_eq!(layer.bindings.get(&field), Some(&name));
+    }
+    assert_eq!(app.tour_goal(), Some(Goal::Snapped));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert!(variables::follows_template(&app.doc));
+    let hole = &app.doc.layer(id).unwrap().bindings[&variables::Field::X];
+    assert!(!hole.starts_with("outline"), "{hole}");
+    assert_eq!(app.tour_goal(), Some(Goal::Effect));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.layer(id).unwrap().effects.len(), 1);
+    // Saving is the user's: only passed by.
+    assert_eq!(app.tour_goal(), Some(Goal::Saved));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert!(app.project_path.is_none() && app.dirty);
+    assert_eq!(app.tour_goal(), Some(Goal::ExportedPdf));
+}
+
+#[test]
+fn skip_fills_in_the_name_and_description_left_empty() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour, asked_name};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    let mut config = crate::template::edit::config(&app.doc).unwrap().clone();
+    config.name = Some("Mine".into());
+    crate::template::edit::set_config(&mut app.doc, config);
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    running.advance();
+    app.tour = Some(running);
+    assert_eq!(app.tour_goal(), Some(Goal::Named));
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| app.tour_frame(ctx));
+    let config = crate::template::edit::config(&app.doc).unwrap();
+    assert_eq!(config.name.as_deref(), Some("Mine"), "typed: kept");
+    assert_eq!(config.description.as_deref(), Some(asked_name().1));
+    assert_eq!(app.tour_goal(), Some(Goal::Reference));
 }
 
 #[test]

@@ -36,7 +36,6 @@ const VERSION_WIDTH: f32 = 130.0;
 enum Tab {
     Installed,
     Available,
-    Repositories,
 }
 
 /// A repository of the Available tab.
@@ -83,14 +82,8 @@ pub struct Manager {
     /// Why installing what this plugin needs failed.
     install_error: Option<(String, String)>,
     tab: Tab,
-    /// The repositories, once the Available tab was opened.
+    /// The repositories, added and removed in Preferences.
     repos: Vec<Repo>,
-    /// The address typed in, of a repository to add.
-    new_repo: String,
-    /// The list of the repository being added, being downloaded.
-    adding: Option<(String, JoinHandle<Result<Repository, String>>)>,
-    /// Why the repository typed in could not be added.
-    add_error: Option<String>,
     /// The address of the repository whose plugins are listed, if picked.
     source: String,
     /// What the plugins listed must contain.
@@ -137,21 +130,17 @@ impl Manager {
     pub fn new(catalog: Option<Catalog>) -> Self {
         let mut m = Self::with(registry().files(), Settings::read());
         m.pip = python::pip().is_some();
-        m.repos = match catalog {
-            Some(c) => c
-                .into_iter()
-                .map(|(url, list)| Repo {
-                    url,
-                    list: list.map_or_else(Fetch::Failed, Fetch::Ready),
-                })
-                .collect(),
-            None => (m.settings.repositories().into_iter())
-                .map(|url| Repo {
-                    list: Fetch::start(&url),
-                    url,
-                })
-                .collect(),
-        };
+        // Those of now: they may have been changed in Preferences since the startup.
+        let mut catalog = catalog.unwrap_or_default();
+        m.repos = (m.settings.repositories().into_iter())
+            .map(|url| {
+                let list = match catalog.iter().position(|(u, _)| *u == url) {
+                    Some(i) => (catalog.swap_remove(i).1).map_or_else(Fetch::Failed, Fetch::Ready),
+                    None => Fetch::start(&url),
+                };
+                Repo { url, list }
+            })
+            .collect();
         m.refresh_known();
         m
     }
@@ -169,9 +158,6 @@ impl Manager {
             install_error: None,
             tab: Tab::Installed,
             repos: Vec::new(),
-            new_repo: String::new(),
-            adding: None,
-            add_error: None,
             source: String::new(),
             filter: String::new(),
             versions: Default::default(),
@@ -193,6 +179,22 @@ impl Manager {
                 && !matches!(r.list, Fetch::Ready(_))
             {
                 r.list = list.map_or_else(Fetch::Failed, Fetch::Ready);
+            }
+        }
+        self.refresh_known();
+    }
+
+    /// The repositories were changed in Preferences, over this window: lists those of now.
+    pub fn repositories_changed(&mut self) {
+        self.settings.reload();
+        let urls = self.settings.repositories();
+        self.repos.retain(|r| urls.contains(&r.url));
+        for url in urls {
+            if !self.repos.iter().any(|r| r.url == url) {
+                self.repos.push(Repo {
+                    list: Fetch::start(&url),
+                    url,
+                });
             }
         }
         self.refresh_known();
@@ -227,15 +229,10 @@ impl Manager {
                 let installed = tr!("PLUGINS_INSTALLED_TAB");
                 ui.selectable_value(&mut self.tab, Tab::Installed, installed);
                 let available = tr!("PLUGINS_AVAILABLE_TAB");
-                let available = ui.selectable_value(&mut self.tab, Tab::Available, available);
-                let repositories = tr!("PLUGIN_REPOSITORIES");
-                let repositories =
-                    ui.selectable_value(&mut self.tab, Tab::Repositories, repositories);
-                let _ = (available, repositories);
+                ui.selectable_value(&mut self.tab, Tab::Available, available);
             });
             self.update_downloads();
-            let busy = self.adding.is_some() || self.download.is_some();
-            if busy
+            if self.download.is_some()
                 || self
                     .repos
                     .iter()
@@ -252,8 +249,6 @@ impl Manager {
                 ui.set_min_size(egui::vec2(WINDOW_WIDTH, body));
                 if self.tab == Tab::Available {
                     self.available(ui);
-                } else if self.tab == Tab::Repositories {
-                    self.repositories(ui);
                 } else if self.files.is_empty() {
                     let folder = user_plugins_dir().map(|d| d.display().to_string());
                     callout(
@@ -273,15 +268,12 @@ impl Manager {
                 }
             });
             // The guided tour's step about the Available tab points at it, and tells about
-            // the other tabs while they are shown.
+            // the other tab while it is shown.
             let anchor = match tab {
-                Tab::Available => Some(crate::ui::tour::Anchor::AvailablePlugins),
-                Tab::Repositories => Some(crate::ui::tour::Anchor::PluginRepositories),
-                Tab::Installed => Some(crate::ui::tour::Anchor::InstalledPlugins),
+                Tab::Available => crate::ui::tour::Anchor::AvailablePlugins,
+                Tab::Installed => crate::ui::tour::Anchor::InstalledPlugins,
             };
-            if let Some(anchor) = anchor {
-                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
-            }
+            crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             if let Some((plugin, e)) = &self.install_error {
                 ui.add_space(BLOCK_GAP);
                 callout(
@@ -358,24 +350,6 @@ impl Manager {
         if loading(self) < before {
             self.refresh_known();
         }
-        if self.adding.as_ref().is_some_and(|(_, h)| h.is_finished()) {
-            let (url, handle) = self.adding.take().unwrap();
-            match handle.join().unwrap_or_else(|_| Err("stopped".into())) {
-                Ok(list) => {
-                    self.settings.add_repository(&url);
-                    self.settings.save();
-                    self.repos.push(Repo {
-                        url,
-                        list: Fetch::Ready(list),
-                    });
-                    self.new_repo.clear();
-                    self.refresh_known();
-                }
-                Err(e) => {
-                    self.add_error = Some(tr!("REPOSITORY_INVALID", url = url, error = e));
-                }
-            }
-        }
         if self
             .download
             .as_ref()
@@ -443,63 +417,6 @@ impl Manager {
         Ok(())
     }
 
-    /// Adds the repository typed in, once its list is read.
-    fn add_repository(&mut self) {
-        // The official repository's former address is read as its current one, so that it
-        // can't be listed twice.
-        let url = repository::current(self.new_repo.trim()).to_owned();
-        self.add_error = None;
-        if url.is_empty() {
-            return;
-        }
-        if self.repos.iter().any(|r| r.url == url) {
-            self.add_error = Some(tr!("REPOSITORY_ALREADY_ADDED").to_owned());
-            return;
-        }
-        let fetch = url.clone();
-        self.adding = Some((url, std::thread::spawn(move || repository::fetch(&fetch))));
-    }
-
-    /// The Repositories tab: the repositories, to add or remove.
-    fn repositories(&mut self, ui: &mut Ui) {
-        let texts = repositories::Texts {
-            intro: tr!("PLUGIN_REPOSITORIES_INTRO"),
-            hint: tr!("REPOSITORY_URL_HINT"),
-            empty: tr!("NO_REPOSITORIES"),
-            name: tr!("PLUGIN_NAME"),
-            status: tr!("REPOSITORY_PLUGINS"),
-        };
-        let repos: Vec<_> = (self.repos.iter())
-            .map(|r| (r.url.as_str(), &r.list))
-            .collect();
-        let error = self.add_error.as_deref();
-        let adding = self.adding.is_some();
-        let action = repositories::tab(
-            ui,
-            "plugin_repositories",
-            &mut self.new_repo,
-            adding,
-            error,
-            &repos,
-            &texts,
-        );
-        let remove = match action {
-            repositories::Action::Add => {
-                self.add_repository();
-                None
-            }
-            repositories::Action::Remove(i) => Some(i),
-            repositories::Action::None => None,
-        };
-        if let Some(i) = remove {
-            // Its plugins stay installed.
-            let r = self.repos.remove(i);
-            self.settings.remove_repository(&r.url);
-            self.settings.save();
-            self.refresh_known();
-        }
-    }
-
     /// The repository whose plugins the Available tab lists: the one picked, else the
     /// official one, else the first.
     fn source(&self) -> Option<&Repo> {
@@ -514,7 +431,7 @@ impl Manager {
         callout(ui, Tone::Warning, tr!("PLUGINS_TRUST"));
         ui.add_space(BLOCK_GAP);
         let Some(current) = self.source().map(|r| r.url.clone()) else {
-            callout(ui, Tone::Info, tr!("NO_REPOSITORIES"));
+            callout(ui, Tone::Info, tr!("NO_PLUGINS_WITHOUT_REPOSITORIES"));
             return;
         };
         ui.horizontal(|ui| {
@@ -1773,14 +1690,6 @@ mod tests {
         });
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(texts.iter().any(|(t, _)| t.contains(&gone)));
-        // Added again, or another that can't be read.
-        m.new_repo = gone.clone();
-        m.add_repository();
-        assert!(m.add_error.is_some() && m.adding.is_none());
-        m.new_repo = format!("{base}other.json");
-        m.add_repository();
-        wait(&ctx, &mut m, |m| m.adding.is_none());
-        assert!(m.add_error.is_some() && m.repos.len() == 1);
         // An update: the new file beside the old one, allowed.
         let update = |download| repository::Update {
             id: "posterize".into(),
@@ -1894,6 +1803,18 @@ mod tests {
     }
 
     #[test]
+    fn the_startup_lists_are_used_for_the_repositories_of_now_only() {
+        let gone = "http://127.0.0.1:9/plugins.json".to_owned();
+        let now = Settings::read().repositories();
+        let mut catalog = vec![(gone, Err("gone".to_owned()))];
+        catalog.extend(now.iter().map(|url| (url.clone(), Err("read".to_owned()))));
+        let m = Manager::new(Some(catalog));
+        let urls: Vec<_> = m.repos.iter().map(|r| r.url.clone()).collect();
+        assert_eq!(urls, now);
+        assert!((m.repos.iter()).all(|r| matches!(&r.list, Fetch::Failed(e) if e == "read")));
+    }
+
+    #[test]
     fn the_available_tab_lists_the_repositories_plugins() {
         let dir = std::env::temp_dir().join(format!("artwork-available-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1932,33 +1853,24 @@ mod tests {
         m.filter = "swap c".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Posterize").is_none() && find(&texts, "Swap channels").is_some());
-        m.tab = Tab::Repositories;
-        frame(&ctx, &mut m, Vec::new());
+        // Removed in Preferences meanwhile: gone here too, its plugins with it.
+        let mut elsewhere = Settings::read_from(Some(saved.clone()));
+        elsewhere.add_repository(repository::OFFICIAL);
+        elsewhere.remove_repository("https://example.com/plugins.json");
+        elsewhere.remove_repository(repository::OFFICIAL);
+        elsewhere.save();
+        m.repositories_changed();
+        assert!(m.repos.is_empty() && m.settings.repositories().is_empty());
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        for text in [
-            "Test plugins",
-            "https://example.com/plugins.json",
-            "2 plugins",
-            "Add repository",
-        ] {
-            assert!(find(&texts, text).is_some(), "{text}");
-        }
-        assert!(find(&texts, "Posterize").is_none());
-        // An address already listed is not added again; Remove takes a repository out.
-        m.new_repo = "https://example.com/plugins.json".into();
-        m.add_repository();
-        assert_eq!(
-            m.add_error.as_deref(),
-            Some("This repository is already in the list.")
-        );
-        // The window grows with the message, and is centered again on the next frame.
-        frame(&ctx, &mut m, Vec::new());
-        let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        let remove = find(&texts, "Remove").unwrap();
-        click(&ctx, &mut m, remove.center());
-        assert!(m.repos.is_empty());
-        let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(texts.iter().any(|(t, _)| t.starts_with("No repositories.")));
+        assert!(find(&texts, tr!("NO_PLUGINS_WITHOUT_REPOSITORIES")).is_some());
+        // One added there is listed, being downloaded.
+        elsewhere.add_repository("http://127.0.0.1:9/plugins.json");
+        elsewhere.save();
+        m.repositories_changed();
+        assert_eq!(m.repos.len(), 1);
+        elsewhere.remove_repository("http://127.0.0.1:9/plugins.json");
+        elsewhere.add_repository(repository::OFFICIAL);
+        elsewhere.save();
         let official = vec![repository::OFFICIAL.to_owned()];
         assert_eq!(
             Settings::read_from(Some(saved.clone())).repositories(),
@@ -2153,7 +2065,6 @@ mod tests {
         let settings = Settings::read_from(Some(dir.join("plugins.json")));
         assert!(settings.is_allowed(&plugin::pending(&path).unwrap()));
         // Its repository removed, it stays installed, but nothing is known of it.
-        m.tab = Tab::Repositories;
         m.repos.clear();
         m.refresh_known();
         assert!(m.known.is_empty() && m.files.len() == 1);
@@ -2256,13 +2167,6 @@ mod tests {
         crate::ui::preview::render(&available, egui::vec2(940.0, 700.0), |ui| {
             let mut m = Manager::with(files.clone(), Settings::default());
             m.tab = Tab::Available;
-            m.repos = vec![repo()];
-            m.show(ui.ctx());
-        });
-        let repositories = path.replace(".png", "-repositories.png");
-        crate::ui::preview::render(&repositories, egui::vec2(940.0, 700.0), |ui| {
-            let mut m = Manager::with(files.clone(), Settings::default());
-            m.tab = Tab::Repositories;
             m.repos = vec![repo()];
             m.show(ui.ctx());
         });

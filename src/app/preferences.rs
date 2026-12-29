@@ -1,12 +1,15 @@
 //! Edit > Preferences: the app's own settings, kept between sessions and not with any
 //! project: the theme, the language, how often unsaved changes are autosaved, which new
 //! versions to tell about, the mouse wheel's direction on values, the keyboard shortcuts
-//! (their own window), how every project is printed and the DWG converter, in tabs. A
-//! change takes effect at once; the window's cross closes it.
+//! (their own window), how every project is printed, the DWG converter and the template and
+//! plugin repositories, in tabs. A change takes effect at once; the window's cross closes it.
 
 use super::*;
+use crate::render::effects::plugin;
 use crate::template::dwg;
+use crate::template::repository::Repositories;
 use crate::ui::callout::{Tone, callout};
+use crate::ui::repositories::{Editor, Store};
 use crate::ui::tokens::{BLOCK_GAP, TEXT_GAP};
 
 /// Where the DWG converter chosen is kept with the app's preferences: its path, or
@@ -16,10 +19,11 @@ pub(super) const DWG_CONVERTER_KEY: &str = "dwg_converter";
 /// `Converter::id`, or nothing for dwg2dxf first.
 pub(super) const DWG_PREFERRED_KEY: &str = "dwg_preferred_converter";
 
-/// The window's width.
-const WIDTH: f32 = 460.0;
-/// The least height of its tabs, so that it changes little from one to another.
-const MIN_HEIGHT: f32 = 280.0;
+/// The window's width: room for the repositories' table.
+const WIDTH: f32 = 640.0;
+/// The least height of its tabs, so that it changes little from one to another; the height
+/// of the repositories' tabs, their tables scrolling inside.
+const MIN_HEIGHT: f32 = 340.0;
 /// The drop-downs' width: their names run longer than a panel's.
 const CHOICE_WIDTH: f32 = 260.0;
 
@@ -44,10 +48,13 @@ const LABELS: [&str; 16] = [
 ];
 
 /// The open window: what it says about the DWG converter, looked at when it opens and
-/// when the converter is changed (not each frame: looking reads folders).
+/// when the converter is changed (not each frame: looking reads folders), and the
+/// repositories.
 pub(super) struct Preferences {
-    tab: Tab,
+    pub(super) tab: Tab,
     dwg: DwgStatus,
+    template_repositories: Editor<Repositories>,
+    plugin_repositories: Editor<plugin::Settings>,
 }
 
 /// The window's tabs.
@@ -57,6 +64,8 @@ pub(super) enum Tab {
     General,
     Printing,
     Dwg,
+    TemplateRepositories,
+    PluginRepositories,
 }
 
 impl Preferences {
@@ -64,6 +73,8 @@ impl Preferences {
         Self {
             tab: Tab::default(),
             dwg: DwgStatus::now(),
+            template_repositories: Editor::new(Repositories::read()),
+            plugin_repositories: Editor::new(plugin::Settings::read()),
         }
     }
 }
@@ -106,6 +117,8 @@ pub(super) struct Settings<'a> {
     pub page_presets: &'a mut crate::document::PagePresets,
     /// How every project is printed (not what of it is exported, which is the project's).
     pub print: &'a mut ExportSettings,
+    pub template_repositories: &'a mut Editor<Repositories>,
+    pub plugin_repositories: &'a mut Editor<plugin::Settings>,
     /// The Keyboard shortcuts command's key, shown in its button's tooltip.
     pub shortcuts_key: Option<&'a String>,
 }
@@ -120,12 +133,18 @@ pub(super) struct Clicked {
     pub find_converter: bool,
     /// The kind of converter now preferred (its `Converter::id`), when changed.
     pub preferred: Option<&'static str>,
+    /// A template or plugin repository was added or removed.
+    pub template_repositories: bool,
+    pub plugin_repositories: bool,
 }
 
 impl ArtworkApp {
-    /// Opens Edit > Preferences.
+    /// Opens Edit > Preferences. Already open, it stays as it is: a repository may be
+    /// being added.
     pub(super) fn open_preferences(&mut self) {
-        self.preferences = Some(Preferences::new());
+        if self.preferences.is_none() {
+            self.preferences = Some(Preferences::new());
+        }
     }
 
     /// The Preferences window, while open. Hidden while a file dialog of the app's own
@@ -146,6 +165,8 @@ impl ArtworkApp {
             reverse_wheel: &mut self.reverse_wheel,
             page_presets: &mut self.page_presets,
             print: &mut self.export_settings,
+            template_repositories: &mut prefs.template_repositories,
+            plugin_repositories: &mut prefs.plugin_repositories,
             shortcuts_key: keys.get(&Command::KeyboardShortcuts),
         };
         let response =
@@ -155,6 +176,17 @@ impl ArtworkApp {
         // A change of channel looks again right away.
         if clicked.channel {
             self.version_check = version_check::start(self.update_channel);
+        }
+        // A manager open meanwhile lists them too.
+        if clicked.template_repositories
+            && let Some(manager) = &mut self.template_manager
+        {
+            manager.repositories_changed();
+        }
+        if clicked.plugin_repositories
+            && let Some(manager) = &mut self.plugin_manager
+        {
+            manager.repositories_changed();
         }
         if clicked.close || close {
             self.preferences = None;
@@ -222,6 +254,9 @@ const PROGRAM_FILTERS: &[Filter] = &[Filter::new(tr_noop!("FILTER_PROGRAMS"), &[
 pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) -> Clicked {
     let mut clicked = Clicked::default();
     ui.set_width(WIDTH);
+    // Whichever tab is shown: one being added is kept once read.
+    clicked.template_repositories = settings.template_repositories.update(ui.ctx());
+    clicked.plugin_repositories = settings.plugin_repositories.update(ui.ctx());
     clicked.close = crate::ui::title_bar(ui, tr!("PREFERENCES_TITLE"));
     ui.add_space(TEXT_GAP);
     ui.horizontal(|ui| {
@@ -229,6 +264,14 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             (Tab::General, tr!("PREFERENCES_GENERAL_TAB")),
             (Tab::Printing, tr!("PREFERENCES_PRINTING_TAB")),
             (Tab::Dwg, tr!("PREFERENCES_DWG_TAB")),
+            (
+                Tab::TemplateRepositories,
+                tr!("PREFERENCES_TEMPLATE_REPOSITORIES_TAB"),
+            ),
+            (
+                Tab::PluginRepositories,
+                tr!("PREFERENCES_PLUGIN_REPOSITORIES_TAB"),
+            ),
         ] {
             ui.selectable_value(settings.tab, tab, name);
         }
@@ -240,9 +283,21 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             Tab::General => general(ui, settings, &mut clicked),
             Tab::Printing => printing(ui, settings.print, *settings.page_presets),
             Tab::Dwg => dwg_files(ui, dwg, &mut clicked),
+            Tab::TemplateRepositories => {
+                clicked.template_repositories |= repositories(ui, settings.template_repositories);
+            }
+            Tab::PluginRepositories => {
+                clicked.plugin_repositories |= repositories(ui, settings.plugin_repositories);
+            }
         }
     });
     clicked
+}
+
+/// The Template repositories and Plugin repositories tabs; whether one was removed.
+fn repositories<S: Store>(ui: &mut egui::Ui, editor: &mut Editor<S>) -> bool {
+    ui.allocate_ui(egui::vec2(WIDTH, MIN_HEIGHT), |ui| editor.show(ui))
+        .inner
 }
 
 /// The General tab.
@@ -676,6 +731,8 @@ mod tests {
         channel: version_check::Channel,
         reverse_wheel: bool,
         page_presets: crate::document::PagePresets,
+        template_repositories: Editor<Repositories>,
+        plugin_repositories: Editor<plugin::Settings>,
     }
 
     impl Values {
@@ -688,6 +745,8 @@ mod tests {
                 channel: version_check::Channel::Stable,
                 reverse_wheel: false,
                 page_presets: crate::document::PagePresets::Metric,
+                template_repositories: Editor::new(Repositories::read_from(None)),
+                plugin_repositories: Editor::new(plugin::Settings::read_from(None)),
             }
         }
 
@@ -700,6 +759,8 @@ mod tests {
                 channel: &mut self.channel,
                 reverse_wheel: &mut self.reverse_wheel,
                 page_presets: &mut self.page_presets,
+                template_repositories: &mut self.template_repositories,
+                plugin_repositories: &mut self.plugin_repositories,
                 shortcuts_key: None,
             };
             body(ui, &mut settings, dwg)
@@ -907,6 +968,90 @@ mod tests {
         assert_eq!(clicked.preferred, Some("oda"));
     }
 
+    /// `PREFERENCES_PREVIEW=out.png cargo test preferences_preview -- --ignored` draws the
+    /// repositories' tabs in both themes.
+    #[test]
+    #[ignore]
+    fn preferences_preview() {
+        let Ok(path) = std::env::var("PREFERENCES_PREVIEW") else {
+            return;
+        };
+        for (tab, suffix) in [
+            (Tab::TemplateRepositories, "-templates.png"),
+            (Tab::PluginRepositories, "-plugins.png"),
+        ] {
+            let path = path.replace(".png", suffix);
+            let values = std::cell::RefCell::new(Values::new());
+            values.borrow_mut().tab = tab;
+            crate::ui::preview::render(&path, egui::vec2(700.0, 480.0), |ui| {
+                dialog(ui.ctx(), "preferences")
+                    .show(ui.ctx(), |ui| values.borrow_mut().body(ui, &found()));
+            });
+        }
+    }
+
+    #[test]
+    fn the_window_keeps_its_size_while_the_repositories_load() {
+        use crate::render::effects::repository::serve;
+        let long = "A very long repository name ".repeat(6);
+        for name in ["Some community templates", long.trim()] {
+            let index = serde_json::json!({"format": 1, "name": name, "templates": []});
+            let base = serve(vec![("t.json", index.to_string().into_bytes())]);
+            // Kept nowhere: without a file, changes stay in memory.
+            let mut store = Repositories::read_from(None);
+            store.remove(crate::template::repository::OFFICIAL);
+            store.add(&format!("{base}t.json"));
+            store.add(&format!("{base}gone.json"));
+            let mut values = Values::new();
+            values.template_repositories = Editor::new(store);
+            let ctx = egui::Context::default();
+            let show = |values: &mut Values| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut rect = egui::Rect::NOTHING;
+                let mut out = ctx.run_ui(input, |ui| {
+                    let modal = dialog(ui.ctx(), "preferences");
+                    let shown = modal.show(ui.ctx(), |ui| values.body(ui, &found()));
+                    rect = shown.response.rect;
+                });
+                out.textures_delta.clear();
+                let drawn = |text: &str| {
+                    out.shapes.iter().any(|c| match &c.shape {
+                        egui::Shape::Text(t) => t.galley.text() == text,
+                        _ => false,
+                    })
+                };
+                let table = drawn(tr!("REPOSITORY_ADDRESS"));
+                (
+                    rect,
+                    table,
+                    drawn(tr!("REPOSITORY_STATUS_FAILED")) && drawn(name),
+                )
+            };
+            // Placed on the General tab, then switched.
+            (0..3).for_each(|_| _ = show(&mut values));
+            let (before, ..) = show(&mut values);
+            values.tab = Tab::TemplateRepositories;
+            let mut after_loading = 0;
+            for _ in 0..500 {
+                let (rect, table, loaded) = show(&mut values);
+                assert_eq!(rect, before);
+                assert!(table, "the table is drawn in each frame");
+                after_loading += usize::from(loaded);
+                if after_loading == 5 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(after_loading, 5, "never loaded");
+        }
+    }
+
     #[test]
     fn autosave_intervals_read_naturally() {
         i18n::set(i18n::Language::English);
@@ -987,6 +1132,44 @@ mod tests {
             let nested = top(tr!("EXPORT_SHEET")) - top(tr!("EXPORT_SPLIT"));
             assert!((row - nested).abs() <= 1.0, "{row} {nested}");
             assert!(!app.is_modified(), "not the project's");
+        }
+
+        /// Preferences open on `tab`, their repositories kept in `dir`: none at first.
+        fn with_repositories(app: &mut ArtworkApp, dir: &std::path::Path, tab: Tab) {
+            let mut templates = Repositories::read_from(Some(dir.join("templates.json")));
+            templates.remove(crate::template::repository::OFFICIAL);
+            templates.save();
+            let mut plugins = plugin::Settings::read_from(Some(dir.join("plugins.json")));
+            plugins.remove_repository(crate::render::effects::repository::OFFICIAL);
+            plugins.save();
+            app.open_preferences();
+            let prefs = app.preferences.as_mut().unwrap();
+            prefs.tab = tab;
+            prefs.template_repositories = Editor::new(templates);
+            prefs.plugin_repositories = Editor::new(plugins);
+        }
+
+        #[test]
+        fn the_repositories_have_a_tab_for_each_kind() {
+            i18n::set(i18n::Language::English);
+            let _settings = lock();
+            let dir =
+                std::env::temp_dir().join(format!("artwork-prefs-repos-{}", std::process::id()));
+            let ctx = egui::Context::default();
+            let mut app = ArtworkApp::for_tests();
+            with_repositories(&mut app, &dir, Tab::General);
+            let mut go = |text: &str| {
+                click(&ctx, text, |ctx| app.preferences_window(ctx));
+                let texts = settle(&ctx, |ctx| app.preferences_window(ctx));
+                move |want: &str| texts.iter().any(|(t, _)| t == want)
+            };
+            let has = go(tr!("PREFERENCES_TEMPLATE_REPOSITORIES_TAB"));
+            assert!(has(tr!("TEMPLATE_REPOSITORIES_INTRO")));
+            assert!(has(tr!("NO_TEMPLATE_REPOSITORIES")) && has(tr!("ADD_REPOSITORY")));
+            assert!(!has(tr!("PREFERENCES_THEME")));
+            let has = go(tr!("PREFERENCES_PLUGIN_REPOSITORIES_TAB"));
+            assert!(has(tr!("PLUGIN_REPOSITORIES_INTRO")) && has(tr!("NO_REPOSITORIES")));
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[test]

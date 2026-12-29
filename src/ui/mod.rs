@@ -14,7 +14,7 @@ pub mod plugins;
 #[cfg(test)]
 pub mod preview;
 pub mod progress;
-mod repositories;
+pub mod repositories;
 pub(crate) use repositories::{header_line, title_bar};
 pub mod shortcuts;
 pub mod slider;

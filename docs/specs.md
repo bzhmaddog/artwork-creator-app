@@ -197,7 +197,8 @@ template).
   for Manage plugins).
 - The artwork editor's tour makes a first artwork with the user, each step asking for
   something and going on by itself once it's done (its **Skip** button, in place of
-  Next, goes on without it): pick the **Vewlix 8 buttons** template in the Template panel;
+  Next, does it in the user's place, as its tooltip says, and goes on, so that the next
+  steps have what they are about: see below): pick the **Vewlix 8 buttons** template in the Template panel;
   add a variable in the Variables panel (Add a variable), then set its value (a step of its
   own, pointing at the new variable's value field, going on once it changed and the field
   is left); add a layer (a shape, or a
@@ -211,16 +212,22 @@ template).
   Tools > Plugins > **Manage plugins...**, the menu and its submenu kept open), and,
   over its window, which the tour opens on its **Available** tab (outside the tour they
   open on Installed), what that tab offers to install (the official repository's
-  templates or plugins, Install, the Repositories tab), and while another tab is shown,
-  what that tab is for instead: **Installed**, what is installed and what can be done with
-  it; **Repositories**, what a repository is and adding one by the address of its list
-  (for plugins, to add only those you trust). It goes on once the window is
+  templates or plugins, Install, where in Preferences other repositories are added), and
+  while the **Installed** tab is shown, what is installed and what can be done with it
+  instead. It goes on once the window is
   closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
   of the window, and ends with one asking "Make your own template now?": **Take the
   template tour** starts it, **Not now** ends the tour. A step whose task is already done
   (the template already picked) goes on at once; but one come back to with **Back** is
   shown until what it asks changes (another template picked, then the tour's again), or
   its Skip is clicked.
+- **Skip** picks the tour's template (when the project has none), adds a length variable,
+  sets it to 32 mm, adds an ellipse, links the selected layer's size to the variable, puts
+  the layer on the nearest hole with its position linked to it, adds a Drop shadow; and in the
+  template tour, fills in the name and the description left empty. What a step needs and
+  isn't there any more (the variable deleted, no layer selected) is made again. The other
+  steps are only passed by (Save, Export, the managers, the reference and its shapes), and so
+  is one come back to with Back.
 - The template tour makes a first template with the user, from a sample reference: create
   it (Tools > Templates > **New template**; only when taken from the artwork tour's offer),
   its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later
@@ -275,8 +282,9 @@ template).
 ## Preferences
 
 **Edit > Preferences…** (Ctrl+,) holds the app's own settings, the same for every project
-and kept between sessions, in three tabs: **General**, **Printing** (see
-[Print settings](#print-settings)) and **DWG files**. A change takes effect at once; the
+and kept between sessions, in five tabs: **General**, **Printing** (see
+[Print settings](#print-settings)), **DWG files**, **Template repositories** and **Plugin
+repositories**. A change takes effect at once; the
 cross at the right of the title closes the window.
 
 **General**:
@@ -311,6 +319,12 @@ cross at the right of the title closes the window.
 - **Preferred converter** (shown when both converters are installed): the one picked first
   when a DWG asks which converter to use. dwg2dxf until another is preferred. Unlike
   **Choose...**, it doesn't stop the question.
+
+**Template repositories** and **Plugin repositories** add and remove the repositories whose
+templates and plugins the managers' Available tabs offer (see
+[Template repositories](#template-repositories) and "Installing plugins from a repository"
+in [Plugins](#plugins)). Their lists are downloaded the first time the tab is shown. A
+manager open meanwhile follows the changes.
 
 ## Projects
 
@@ -569,10 +583,10 @@ template** does.
     your templates, and only while a push target answers) writes the template into a
     local clone of a template repository, the folder `templates/<id>` of its working
     tree (see "Publishing" in [docs/template-repository.md](template-repository.md)). A
-    push target is a repository of the Repositories tab on `http://127.0.0.1` or
+    push target is a repository listed in Preferences on `http://127.0.0.1` or
     `http://localhost` whose server (`make serve` in the templates repository) takes
     uploads; they are asked for in the background when the window opens, when a
-    repository is added or removed and on the Available tab's refresh button, never at
+    repository is added or removed while it is open and on the Available tab's refresh button, never at
     startup. A template with errors isn't
     pushed: an error toast lists them. One installed as an editable copy from a
     repository, made as a new version of one, or pushed before, has a source
@@ -640,7 +654,7 @@ template** does.
   no `source.json` (it is yours) but an `imported.json` with the fingerprint of its files
   as installed, which tells later whether you edited it (see Replace above); it is neither
   exported nor kept in projects.
-- **Repositories** says what a repository is (a list of templates on the web, added by
+- The **Template repositories** tab of [Preferences](#preferences) says what a repository is (a list of templates on the web, added by
   the address of its `templates.json`), then lists the repositories (name, address,
   number of templates); type a
   template list's address and **Add repository** (it must be readable), or **Remove** one,
@@ -651,7 +665,7 @@ template** does.
   the SHA-256 of its address). When an index can't be read (no network, the site down, an
   index not valid) and a saved copy can, the copy is shown instead: a note above the
   templates says why the index couldn't be read and how old the copy is, and the
-  Repositories tab gives the number of templates with "(saved copy)", why in its tooltip.
+  Template repositories tab of Preferences gives the number of templates with "(saved copy)", why in its tooltip.
   Templates whose zip is in the cache still install. Adding a repository always reads its
   index.
 - An index is read as plugin lists are: a template or a version that can't be read is left
@@ -2009,8 +2023,8 @@ look there, so `make run` finds the `plugins` folder of the repository.
   hand) under "Not from a repository".
 - **Installing plugins from a repository**: the manager's **Available** tab lists the
   plugins of one repository at a time, picked in its drop-down (the official one by
-  default, else the first; its address in the tooltip) among those listed on its
-  **Repositories** tab (which says what a repository is, the address of its
+  default, else the first; its address in the tooltip) among those listed on the
+  **Plugin repositories** tab of [Preferences](#preferences) (which says what a repository is, the address of its
   `plugins.json` to add one, and to add only those you trust; name, address, number of
   plugins or why its list could not be read), a list of plugins on the web (a `plugins.json` file, format
   described in `src/render/effects/repository.rs`). The official one,
@@ -2021,15 +2035,15 @@ look there, so `make run` finds the `plugins` folder of the repository.
   the new one, and the plugins installed from it stay where they are, under the same ids.
   **Add repository** adds another by the address of its list, which
   is downloaded and checked first (a list that can't be read or is not valid is not
-  added, and the window says why). A plugin or a version of a list that this app can't
+  added, and the tab says why). A plugin or a version of a list that this app can't
   read or that is not valid (one made for later apps, say) is left out, and the rest of
   the list is shown. **Remove** takes a repository out, the official one
   too (add its address again to get it back); the plugins installed from it stay
   installed. The repositories are kept in `plugins.json`; their lists are downloaded
-  each time the plugin manager opens. Each list read is saved in the `repositories`
+  each time the plugin manager opens, and when that tab is first shown. Each list read is saved in the `repositories`
   folder of the app's `cache` folder; when a list can't be read and a saved copy can, the
   copy is shown instead, with a note saying why and how old it is ("(saved copy)" on the
-  Repositories tab), as the template manager does.
+  Plugin repositories tab), as the template manager does.
   The search field filters the plugins of that repository by name, description, author
   or the name of one of their effects or generators. Each plugin shows the latest version that works with this version of the
   app on this system (what its `engines` asks of the app and, for a Python plugin, of the

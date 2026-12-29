@@ -9,7 +9,7 @@
 //! search box and Vendor and Model fields; selecting an available one shows it large
 //! with its versions, to install. Installing downloads its zip and hands it to the app,
 //! which imports it as a zip the user picked (asking first when it is installed already).
-//! Its Repositories tab adds and removes repositories.
+//! Repositories are added and removed in Preferences (`ui::repositories::Editor`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -84,7 +84,6 @@ const PICTURE_PADDING: f32 = 6.0;
 enum Tab {
     Installed,
     Available,
-    Repositories,
 }
 
 /// The preview of an installed template: its geometry being read, read, or unreadable.
@@ -208,12 +207,6 @@ pub struct Manager {
     tab: Tab,
     settings: Repositories,
     repos: Vec<Repo>,
-    /// The address typed in, of a repository to add.
-    new_repo: String,
-    /// The index of the repository being added, being downloaded.
-    adding: Option<(String, JoinHandle<Result<Index, String>>)>,
-    /// Why the repository typed in could not be added.
-    add_error: Option<String>,
     /// The address of the repository whose templates are shown, if picked.
     source: String,
     /// What the templates shown must contain.
@@ -364,9 +357,6 @@ impl Manager {
             tab: Tab::Installed,
             settings,
             repos: Vec::new(),
-            new_repo: String::new(),
-            adding: None,
-            add_error: None,
             source: String::new(),
             filter: String::new(),
             vendor: String::new(),
@@ -482,8 +472,6 @@ impl Manager {
                 ui.selectable_value(&mut self.tab, Tab::Installed, installed);
                 let available = tr!("TEMPLATES_AVAILABLE_TAB");
                 ui.selectable_value(&mut self.tab, Tab::Available, available);
-                let repositories = tr!("TEMPLATE_REPOSITORIES");
-                ui.selectable_value(&mut self.tab, Tab::Repositories, repositories);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = crate::ui::shortcuts::with_key(
                         tr!("IMPORT_TEMPLATE_HINT"),
@@ -511,19 +499,15 @@ impl Manager {
                 match self.tab {
                     Tab::Installed => self.installed_tab(ui),
                     Tab::Available => self.available(ui),
-                    Tab::Repositories => self.repositories(ui),
                 }
             });
             // The guided tour's step about the Available tab points at it, and tells about
-            // the other tabs while they are shown.
+            // the other tab while it is shown.
             let anchor = match self.tab {
-                Tab::Available => Some(crate::ui::tour::Anchor::AvailableTemplates),
-                Tab::Repositories => Some(crate::ui::tour::Anchor::TemplateRepositories),
-                Tab::Installed => Some(crate::ui::tour::Anchor::InstalledTemplates),
+                Tab::Available => crate::ui::tour::Anchor::AvailableTemplates,
+                Tab::Installed => crate::ui::tour::Anchor::InstalledTemplates,
             };
-            if let Some(anchor) = anchor {
-                crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
-            }
+            crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             if let Some(text) = &self.download_error {
                 ui.add_space(BLOCK_GAP);
                 callout(ui, Tone::Warning, text);
@@ -586,26 +570,6 @@ impl Manager {
         for r in &mut self.repos {
             r.index.update();
         }
-        if self.adding.as_ref().is_some_and(|(_, h)| h.is_finished()) {
-            let (url, handle) = self.adding.take().unwrap();
-            match handle.join().unwrap_or_else(|_| Err("stopped".into())) {
-                Ok(index) => {
-                    self.settings.add(&url);
-                    self.settings.save();
-                    self.repos.push(Repo {
-                        url,
-                        index: Fetch::Ready(index),
-                    });
-                    self.new_repo.clear();
-                    // It may take pushes.
-                    self.probe();
-                }
-                Err(e) => {
-                    let text = tr!("TEMPLATE_REPOSITORY_INVALID", url = url, error = e);
-                    self.add_error = Some(text);
-                }
-            }
-        }
         if self.probing.as_ref().is_some_and(|h| h.is_finished()) {
             let found = self.probing.take().unwrap().join();
             self.push_targets = found.unwrap_or_default();
@@ -643,8 +607,7 @@ impl Manager {
                 }
             }
         }
-        let busy = self.adding.is_some()
-            || self.download.is_some()
+        let busy = self.download.is_some()
             || self.probing.is_some()
             || self
                 .repos
@@ -671,6 +634,29 @@ impl Manager {
             Err(e) => self.download_error = Some(e),
         }
         Outcome::Open
+    }
+
+    /// The repositories were changed in Preferences, over this window: lists those of now.
+    pub fn repositories_changed(&mut self) {
+        self.settings.reload();
+        let urls = self.settings.list();
+        self.repos.retain(|r| urls.contains(&r.url));
+        for url in urls {
+            if !self.repos.iter().any(|r| r.url == url) {
+                self.repos.push(Repo {
+                    index: Fetch::start(&url),
+                    url,
+                });
+            }
+        }
+        if !self.source.is_empty() && !self.repos.iter().any(|r| r.url == self.source) {
+            self.selected = None;
+        }
+        // One removed is no push target any more; its server may still be one by its other
+        // name, and one added may be one.
+        let repos = &self.repos;
+        (self.push_targets).retain(|t| repos.iter().any(|r| r.url == t.index_url));
+        self.probe();
     }
 
     /// Asks in the background which of the repositories are local ones that take pushes
@@ -1244,7 +1230,7 @@ impl Manager {
     /// The Available tab: the templates of the repository picked.
     fn available(&mut self, ui: &mut Ui) {
         let Some(current) = self.source().map(|r| r.url.clone()) else {
-            callout(ui, Tone::Info, tr!("NO_TEMPLATE_REPOSITORIES"));
+            callout(ui, Tone::Info, tr!("NO_TEMPLATES_WITHOUT_REPOSITORIES"));
             return;
         };
         // The search and the Vendor and Model fields beside the drop-down, or under it when
@@ -1568,66 +1554,6 @@ impl Manager {
             name: t.full_name(),
             handle,
         });
-    }
-
-    /// Adds the repository typed in, once its index is read.
-    fn add_repository(&mut self) {
-        let url = self.new_repo.trim().to_owned();
-        self.add_error = None;
-        if url.is_empty() {
-            return;
-        }
-        if self.repos.iter().any(|r| r.url == url) {
-            self.add_error = Some(tr!("REPOSITORY_ALREADY_ADDED").to_owned());
-            return;
-        }
-        let fetch = url.clone();
-        self.adding = Some((url, std::thread::spawn(move || repository::fetch(&fetch))));
-    }
-
-    /// The Repositories tab: the repositories, to add or remove.
-    fn repositories(&mut self, ui: &mut Ui) {
-        let texts = repositories::Texts {
-            intro: tr!("TEMPLATE_REPOSITORIES_INTRO"),
-            hint: tr!("TEMPLATE_REPOSITORY_URL_HINT"),
-            empty: tr!("NO_TEMPLATE_REPOSITORIES"),
-            name: tr!("REPOSITORY_NAME"),
-            status: tr!("REPOSITORY_TEMPLATES"),
-        };
-        let repos: Vec<_> = (self.repos.iter())
-            .map(|r| (r.url.as_str(), &r.index))
-            .collect();
-        let error = self.add_error.as_deref();
-        let adding = self.adding.is_some();
-        let action = repositories::tab(
-            ui,
-            "template_repositories",
-            &mut self.new_repo,
-            adding,
-            error,
-            &repos,
-            &texts,
-        );
-        let remove = match action {
-            repositories::Action::Add => {
-                self.add_repository();
-                None
-            }
-            repositories::Action::Remove(i) => Some(i),
-            repositories::Action::None => None,
-        };
-        if let Some(i) = remove {
-            // Its templates stay installed.
-            let r = self.repos.remove(i);
-            self.settings.remove(&r.url);
-            self.settings.save();
-            if self.source == r.url {
-                self.selected = None;
-            }
-            // No push target any more; its server may still be one by its other name.
-            self.push_targets.retain(|t| t.index_url != r.url);
-            self.probe();
-        }
     }
 }
 
@@ -3225,44 +3151,7 @@ mod tests {
     }
 
     #[test]
-    fn the_repositories_tab_lines_up_its_remove_buttons() {
-        let index = serde_json::json!({"format": 1, "name": "Local", "templates": []});
-        let base = serve(vec![("templates.json", index.to_string().into_bytes())]);
-        let ok = format!("{base}templates.json");
-        let bad = format!("{base}gone.json");
-        let mut m = Manager::with(Repositories::read_from(None));
-        m.repos.clear();
-        m.tab = Tab::Repositories;
-        for url in [bad, ok] {
-            m.repos.push(Repo {
-                index: Fetch::start(&url),
-                url,
-            });
-        }
-        let ctx = egui::Context::default();
-        wait(&ctx, &mut m, |_, m| {
-            m.repos
-                .iter()
-                .all(|r| !matches!(r.index, Fetch::Loading(_)))
-        });
-        let mut first = None;
-        for _ in 0..4 {
-            let (_, texts) = frame(&ctx, &mut m, Vec::new());
-            let removes: Vec<_> = (texts.iter())
-                .filter(|(t, _)| t == tr!("REMOVE_REPOSITORY"))
-                .map(|(_, r)| r.left())
-                .collect();
-            assert_eq!(removes.len(), 2);
-            assert_eq!(removes[0], removes[1]);
-            let failed = find(&texts, tr!("REPOSITORY_STATUS_FAILED")).unwrap();
-            assert!(failed.right() < removes[0]);
-            // The same place from one frame to the next.
-            assert_eq!(*first.get_or_insert(removes[0]), removes[0]);
-        }
-    }
-
-    #[test]
-    fn repositories_are_added_once_refused_when_unreadable_and_removed() {
+    fn repositories_changed_in_preferences_are_listed_here_too() {
         let dir =
             std::env::temp_dir().join(format!("artwork-template-repos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3278,55 +3167,34 @@ mod tests {
         let file = dir.join("repos.json");
         let mut settings = Repositories::read_from(Some(file.clone()));
         settings.remove(repository::OFFICIAL);
-        let mut m = Manager::with(settings);
-        m.repos.clear();
-        m.tab = Tab::Repositories;
+        settings.save();
+        let mut m = Manager::with(Repositories::read_from(Some(file)));
         let ctx = egui::Context::default();
         // The first frame only sizes the window.
         frame(&ctx, &mut m, Vec::new());
-        let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, tr!("NO_TEMPLATE_REPOSITORIES")).is_some());
-        // Add reads the index first, then keeps the repository, saved.
-        let add = find(&texts, tr!("ADD_REPOSITORY")).unwrap();
-        m.new_repo = format!(" {ok} ");
-        click(&ctx, &mut m, add.center());
-        wait(&ctx, &mut m, |_, m| m.adding.is_none());
+        // One added: its index is read, and it takes pushes.
+        settings.add(&ok);
+        settings.save();
+        m.repositories_changed();
+        wait(&ctx, &mut m, |_, m| {
+            m.probing.is_none() && matches!(m.repos[0].index, Fetch::Ready(_))
+        });
         assert_eq!(m.repos.len(), 1);
-        assert!(m.new_repo.is_empty() && m.add_error.is_none());
-        assert!(std::fs::read_to_string(&file).unwrap().contains(&ok));
-        // It takes pushes: a push target at once.
-        wait(&ctx, &mut m, |_, m| m.probing.is_none());
         assert_eq!(m.push_targets().len(), 1);
-        // The same one again is refused at once.
-        m.new_repo = ok.clone();
-        click(&ctx, &mut m, add.center());
-        assert_eq!(
-            m.add_error.as_deref(),
-            Some(tr!("REPOSITORY_ALREADY_ADDED"))
-        );
-        assert!(m.adding.is_none());
-        // One whose index can't be read isn't kept.
-        m.new_repo = format!("{base}gone.json");
-        click(&ctx, &mut m, add.center());
-        wait(&ctx, &mut m, |_, m| m.adding.is_none());
-        assert_eq!(m.repos.len(), 1);
-        assert!(m.add_error.is_some());
-        let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, m.add_error.as_deref().unwrap()).is_some());
-        // Remove forgets it, and the template shown from it.
+        // Removed: forgotten, with the template shown from it.
         m.source = ok.clone();
         m.selected = Some("cosmox-t16".into());
-        let remove = find(&texts, tr!("REMOVE_REPOSITORY")).unwrap();
-        click(&ctx, &mut m, remove.center());
+        settings.remove(&ok);
+        settings.save();
+        m.repositories_changed();
         assert!(m.repos.is_empty() && m.selected.is_none());
         assert!(m.push_targets().is_empty(), "no push target any more");
         wait(&ctx, &mut m, |_, m| m.probing.is_none());
         assert!(m.push_targets().is_empty());
-        assert!(!std::fs::read_to_string(&file).unwrap().contains(&ok));
-        // The other tabs say what they lack.
+        // The tabs say what they lack.
         m.tab = Tab::Available;
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, tr!("NO_TEMPLATE_REPOSITORIES")).is_some());
+        assert!(find(&texts, tr!("NO_TEMPLATES_WITHOUT_REPOSITORIES")).is_some());
         m.tab = Tab::Installed;
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, tr!("NO_INSTALLED_TEMPLATES")).is_some());
