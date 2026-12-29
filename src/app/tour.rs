@@ -155,7 +155,12 @@ impl ArtworkApp {
         if (on_templates && self.template_manager.is_some())
             || (on_plugins && self.plugin_manager.is_some())
         {
-            return self.browser.is_open() || !self.messages.is_empty();
+            // Not over Preferences, where its card says to add repositories, nor over the
+            // Keyboard shortcuts window: the shade would raise the manager above them.
+            return self.preferences.is_some()
+                || self.shortcuts_editor.is_some()
+                || self.browser.is_open()
+                || !self.messages.is_empty();
         }
         self.export_open
             || self.print_open

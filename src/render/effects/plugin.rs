@@ -428,18 +428,21 @@ impl Settings {
     }
 
     pub(crate) fn read_from(file: Option<PathBuf>) -> Self {
-        let saved = file
-            .as_ref()
-            .and_then(|f| std::fs::read(f).ok())
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default();
+        let saved = file.as_deref().and_then(Self::load).unwrap_or_default();
         Self { file, saved }
     }
 
-    /// Reads them again from their file, which something else may have written since.
+    /// What `file` holds, if it can be read.
+    fn load(file: &Path) -> Option<Saved> {
+        let data = std::fs::read(file).ok()?;
+        serde_json::from_slice(&data).ok()
+    }
+
+    /// Reads them again from their file, which something else may have written since;
+    /// kept as they are if it can't be read, so that saving them loses nothing.
     pub fn reload(&mut self) {
-        if self.file.is_some() {
-            *self = Self::read_from(self.file.take());
+        if let Some(saved) = self.file.as_deref().and_then(Self::load) {
+            self.saved = saved;
         }
     }
 
@@ -1597,6 +1600,10 @@ mod tests {
         let mut settings = Settings::read_from(Some(saved.clone()));
         assert_eq!(settings.repositories(), [OFFICIAL, other]);
         settings.remove_repository(OFFICIAL_BEFORE);
+        assert_eq!(settings.repositories(), [other]);
+        // A file that can't be read any more changes nothing.
+        std::fs::write(&saved, "{").unwrap();
+        settings.reload();
         assert_eq!(settings.repositories(), [other]);
         std::fs::remove_dir_all(&dir).unwrap();
     }

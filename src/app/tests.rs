@@ -1127,6 +1127,23 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
         "{texts:?}"
     );
     assert!(outlined("templates"));
+    // Preferences, where its card says to add repositories, opens over it: the tour steps
+    // aside meanwhile.
+    app.open_preferences();
+    let texts = testing::settle(&ctx, |ctx| {
+        app.preferences_window(ctx);
+        app.templates_window(ctx);
+        app.tour_frame(ctx);
+    });
+    assert!(!has(&texts, tr!("TOUR_AVAILABLE_TEMPLATES_TITLE")));
+    let above = ctx.memory(|m| {
+        let order: Vec<_> = m.layer_ids().collect();
+        let at = |id| order.iter().rposition(|l| l.id == egui::Id::unique(id));
+        at("preferences") > at("templates")
+    });
+    assert!(above, "Preferences under the manager");
+    app.preferences = None;
+    windows(&mut app);
     // Skip closes it: on to the plugin manager, opened on its Available tab too.
     testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| {
         app.templates_window(ctx);
@@ -1168,6 +1185,46 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
     });
     assert!(!app.template_manager.as_ref().unwrap().on_available());
     assert!(!app.plugin_manager.as_ref().unwrap().on_available());
+}
+
+#[test]
+fn preferences_opened_over_a_manager_is_above_it() {
+    for (command, name) in [
+        (Command::ManageTemplates, "templates"),
+        (Command::ManagePlugins, "plugins"),
+    ] {
+        let ctx = egui::Context::default();
+        let mut app = ArtworkApp::for_tests();
+        let windows = |app: &mut ArtworkApp| {
+            testing::settle(&ctx, |ctx| {
+                app.preferences_window(ctx);
+                app.templates_window(ctx);
+                app.plugins_window(ctx);
+            });
+        };
+        // Opened and closed once before the manager.
+        app.open_preferences();
+        windows(&mut app);
+        app.preferences = None;
+        windows(&mut app);
+        testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, command));
+        windows(&mut app);
+        app.open_preferences();
+        windows(&mut app);
+        // Asked for again (its shortcut works over it): it stays as it is.
+        app.preferences.as_mut().unwrap().tab = super::preferences::Tab::Printing;
+        app.open_preferences();
+        let tab = app.preferences.as_ref().unwrap().tab;
+        assert_eq!(tab, super::preferences::Tab::Printing);
+        let top = ctx.memory(|m| m.top_modal_layer()).map(|l| l.id);
+        assert_eq!(top, Some(egui::Id::unique("preferences")), "over {name}");
+        let above = ctx.memory(|m| {
+            let order: Vec<_> = m.layer_ids().collect();
+            let at = |id| order.iter().rposition(|l| l.id == egui::Id::unique(id));
+            at("preferences") > at(name)
+        });
+        assert!(above, "over {name}");
+    }
 }
 
 #[test]

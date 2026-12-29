@@ -130,21 +130,17 @@ impl Manager {
     pub fn new(catalog: Option<Catalog>) -> Self {
         let mut m = Self::with(registry().files(), Settings::read());
         m.pip = python::pip().is_some();
-        m.repos = match catalog {
-            Some(c) => c
-                .into_iter()
-                .map(|(url, list)| Repo {
-                    url,
-                    list: list.map_or_else(Fetch::Failed, Fetch::Ready),
-                })
-                .collect(),
-            None => (m.settings.repositories().into_iter())
-                .map(|url| Repo {
-                    list: Fetch::start(&url),
-                    url,
-                })
-                .collect(),
-        };
+        // Those of now: they may have been changed in Preferences since the startup.
+        let mut catalog = catalog.unwrap_or_default();
+        m.repos = (m.settings.repositories().into_iter())
+            .map(|url| {
+                let list = match catalog.iter().position(|(u, _)| *u == url) {
+                    Some(i) => (catalog.swap_remove(i).1).map_or_else(Fetch::Failed, Fetch::Ready),
+                    None => Fetch::start(&url),
+                };
+                Repo { url, list }
+            })
+            .collect();
         m.refresh_known();
         m
     }
@@ -1804,6 +1800,18 @@ mod tests {
         m.filter = "blur".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Blur").is_some() && find(&texts, "Posterize").is_none());
+    }
+
+    #[test]
+    fn the_startup_lists_are_used_for_the_repositories_of_now_only() {
+        let gone = "http://127.0.0.1:9/plugins.json".to_owned();
+        let now = Settings::read().repositories();
+        let mut catalog = vec![(gone, Err("gone".to_owned()))];
+        catalog.extend(now.iter().map(|url| (url.clone(), Err("read".to_owned()))));
+        let m = Manager::new(Some(catalog));
+        let urls: Vec<_> = m.repos.iter().map(|r| r.url.clone()).collect();
+        assert_eq!(urls, now);
+        assert!((m.repos.iter()).all(|r| matches!(&r.list, Fetch::Failed(e) if e == "read")));
     }
 
     #[test]

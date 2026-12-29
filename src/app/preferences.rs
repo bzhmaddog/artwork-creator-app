@@ -51,7 +51,7 @@ const LABELS: [&str; 16] = [
 /// when the converter is changed (not each frame: looking reads folders), and the
 /// repositories.
 pub(super) struct Preferences {
-    tab: Tab,
+    pub(super) tab: Tab,
     dwg: DwgStatus,
     template_repositories: Editor<Repositories>,
     plugin_repositories: Editor<plugin::Settings>,
@@ -139,9 +139,12 @@ pub(super) struct Clicked {
 }
 
 impl ArtworkApp {
-    /// Opens Edit > Preferences.
+    /// Opens Edit > Preferences. Already open, it stays as it is: a repository may be
+    /// being added.
     pub(super) fn open_preferences(&mut self) {
-        self.preferences = Some(Preferences::new());
+        if self.preferences.is_none() {
+            self.preferences = Some(Preferences::new());
+        }
     }
 
     /// The Preferences window, while open. Hidden while a file dialog of the app's own
