@@ -1,7 +1,7 @@
 use super::dialogs::DIALOG_MARGIN;
 use super::file::{project_save_path, template_archive_path};
 use super::project_template::{
-    compare_bar_body, problem_color, problems_tooltip, template_differs_body,
+    Offer, compare_bar_body, problem_color, problems_tooltip, template_differs_body,
 };
 use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
@@ -412,7 +412,7 @@ fn a_version_refused_is_not_offered_again_once_the_project_is_reopened() {
 
     let mut app = ArtworkApp::for_tests();
     app.templates = vec![version];
-    app.open_project_path(&egui::Context::default(), path);
+    app.open_project_now(&egui::Context::default(), path);
     assert_eq!(app.installed_fingerprint, Some(fp.clone()));
     assert_eq!(app.installed_differs(), None);
     // Another version is offered.
@@ -422,7 +422,7 @@ fn a_version_refused_is_not_offered_again_once_the_project_is_reopened() {
     app.installed_fingerprint = Some(fp);
     app.use_installed_template();
     let copy = app.doc.template_copy.as_ref().unwrap();
-    assert_eq!(copy.refused_fingerprint, None);
+    assert!(copy.refused_fingerprints.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -560,9 +560,23 @@ fn compare_bar_preview() {
         ui.add_space(20.0);
         ui.horizontal(|ui| {
             ui.add_space(20.0);
-            compare_bar_body(ui);
+            compare_bar_body(ui, OfferKind::Changed);
         });
     });
+}
+
+/// A new version of the T16, whose use would lose changes and links.
+fn offer() -> Offer<'static> {
+    static LINKS: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| vec!["Logo: holes_3_x, holes_3_y".to_owned()]);
+    Offer {
+        kind: OfferKind::Released,
+        name: "Cosmox - T16",
+        project: "1.0",
+        offered: "1.1",
+        modified: true,
+        links: &LINKS,
+    }
 }
 
 /// Draws the popup about a changed installed template, to look at it:
@@ -576,9 +590,7 @@ fn template_differs_preview() {
     crate::ui::preview::render(&path, egui::vec2(520.0, 260.0), |ui| {
         egui::Frame::window(ui.style())
             .inner_margin(egui::Margin::same(DIALOG_MARGIN))
-            .show(ui, |ui| {
-                template_differs_body(ui, "Cosmox - T16", "1.0", "1.1")
-            });
+            .show(ui, |ui| template_differs_body(ui, &offer()));
     });
 }
 
@@ -667,9 +679,9 @@ fn every_dialog_has_the_same_room_above_its_buttons() {
         ),
         (
             |ui| {
-                template_differs_body(ui, "Cosmox - T16", "1.0", "1.1");
+                template_differs_body(ui, &offer());
             },
-            "1.1",
+            "Logo: holes_3_x, holes_3_y",
             tr!("KEEP_PROJECT_TEMPLATE"),
         ),
         (
@@ -1001,7 +1013,7 @@ fn the_template_tour_opens_tools_and_templates_for_new_template() {
     );
     assert!(
         !texts.iter().any(|(t, _)| t == tr!("SAVE")),
-        "not the File menu"
+        "not the Project menu"
     );
 }
 
@@ -1050,7 +1062,7 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
     let texts = menus(&mut app);
     assert!(has(&texts, tr!("MANAGE_TEMPLATES")), "{texts:?}");
     assert!(has(&texts, tr!("TOUR_MANAGE_TEMPLATES_TITLE")));
-    assert!(!has(&texts, tr!("SAVE")), "not the File menu");
+    assert!(!has(&texts, tr!("SAVE")), "not the Project menu");
     testing::frame(&ctx, Vec::new(), |ctx| {
         app.run_command(ctx, Command::ManageTemplates)
     });
@@ -1760,7 +1772,7 @@ fn a_new_template_during_the_artwork_tour_takes_the_template_tour_the_first_time
 }
 
 #[test]
-fn the_tour_opens_the_file_menu_for_its_save_step_and_steps_aside_for_export() {
+fn the_tour_opens_the_project_menu_for_its_save_step_and_steps_aside_for_export() {
     use crate::ui::tour::{Running, Tour};
     let ctx = egui::Context::default();
     let mut app = ArtworkApp::for_tests();
@@ -1800,6 +1812,7 @@ fn template_panel_texts(ctx: &egui::Context, app: &mut ArtworkApp) -> Vec<String
             .fixed_pos(egui::Pos2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(300.0);
+                ui.horizontal(|ui| app.template_title(ui));
                 app.template_panel(ui);
             });
     });
@@ -1814,7 +1827,10 @@ fn the_template_panel_shows_the_template_its_version_and_whether_it_was_modified
     let (name, version) = (entry.full_name(), entry.version.clone().unwrap());
     let texts = template_panel_texts(&ctx, &mut app);
     let has = |texts: &[String], text: &str| texts.iter().any(|t| t == text);
-    assert!(has(&texts, &name) && has(&texts, &version), "{texts:?}");
+    assert!(
+        has(&texts, &name) && has(&texts, &format!("({version})")),
+        "{texts:?}"
+    );
     assert!(!has(&texts, tr!("TEMPLATE_MODIFIED_MARK")), "{texts:?}");
     // Nothing to choose: a project keeps its template.
     assert!(!has(&texts, tr!("CHOOSE_PROJECT_TEMPLATE")), "{texts:?}");
@@ -2592,4 +2608,170 @@ fn a_tall_page_s_preview_leaves_the_export_window_s_buttons_on_screen() {
         .unwrap()
         .1;
     assert!(button.bottom() < window.bottom(), "{button:?}");
+}
+
+#[test]
+fn a_template_without_the_hole_a_layer_follows_says_the_link_is_lost() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = app_with_t16();
+    app.add_shape(&ctx, ShapeKind::Ellipse);
+    let points = |t: &Template| -> Vec<(String, P2)> {
+        t.elements.iter().flat_map(|e| e.points.clone()).collect()
+    };
+    let (id, _) = points(app.template.as_ref().unwrap())[0].clone();
+    let [x, _] = variables::point_names(&id);
+    let layer = app.doc.leaves()[0].layer.id;
+    let layer = app.doc.layer_mut(layer).unwrap();
+    layer.name = "Logo".into();
+    layer.bindings.insert(variables::Field::X, x.clone());
+    let old = app.template.as_ref().unwrap();
+    let lost = |new: &Template| super::project_template::links_lost(&app.doc, Some(old), new, &[]);
+    assert!(lost(old).is_empty());
+    let mut new = old.clone();
+    for e in &mut new.elements {
+        e.points.retain(|(p, _)| *p != id);
+    }
+    assert_eq!(lost(&new), [format!("Logo: {x}")]);
+}
+
+/// The left side with its panels, as the app draws it.
+fn left_side(app: &mut ArtworkApp, ui: &mut egui::Ui) {
+    let mut panels = std::mem::take(&mut app.panels);
+    panels.begin_frame(ui.max_rect());
+    panels.show_dock(ui, crate::ui::panels::Side::Left, app);
+    app.panels = panels;
+}
+
+#[test]
+fn the_template_is_the_title_of_its_panel_which_folds_and_edits_it() {
+    let (mut app, _) = app_with_t16();
+    let ctx = egui::Context::default();
+    let frame = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| left_side(app, ui));
+        out.textures_delta.clear();
+        (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let click = |app: &mut ArtworkApp, pos: egui::Pos2| {
+        frame(app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, vec![button]);
+        }
+        frame(app, Vec::new())
+    };
+    let name = app.current_entry().unwrap().full_name();
+    let shown = click(&mut app, egui::pos2(900.0, 600.0));
+    let find = |shown: &[(String, egui::Rect)], text: &str| {
+        shown.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+    };
+    let title = find(&shown, &name).expect("the title");
+    // In place of the panel's name, above the others.
+    let page = find(&shown, PanelId::Page.title()).unwrap();
+    assert!(title.top() < page.top());
+    let named =
+        |(t, r): &(String, egui::Rect)| t == PanelId::Template.title() && r.top() < page.top();
+    assert!(!shown.iter().any(named), "{shown:?}");
+    assert!(!app.panels.is_folded(PanelId::Template));
+    click(&mut app, title.center());
+    assert!(app.panels.is_folded(PanelId::Template));
+    // Edit, at the right, where the others have their menu.
+    let side = app.panels.docked_width(crate::ui::panels::Side::Left);
+    click(&mut app, egui::pos2(side - 18.0, title.center().y));
+    assert!(matches!(
+        app.template_dialog,
+        Some(crate::ui::template::Dialog::Edit { .. })
+    ));
+    assert!(app.panels.is_folded(PanelId::Template), "still folded");
+}
+
+/// Draws the left side with its panels, to look at the Template panel's title:
+/// `LEFT_SIDE=out.png cargo test left_side_preview -- --ignored`.
+#[test]
+#[ignore]
+fn left_side_preview() {
+    let Ok(path) = std::env::var("LEFT_SIDE") else {
+        return;
+    };
+    let (mut app, _) = app_with_t16();
+    app.doc.template_copy.as_mut().unwrap().fingerprint = "other".into();
+    let app = std::cell::RefCell::new(app);
+    crate::ui::preview::render(&path, egui::vec2(420.0, 420.0), |ui| {
+        left_side(&mut app.borrow_mut(), ui);
+    });
+}
+
+#[test]
+fn only_its_window_works_while_a_template_is_chosen() {
+    let ctx = egui::Context::default();
+    let mut app = choosing_app(&ctx);
+    let window = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        testing::frame(&ctx, events, |ctx| {
+            app.shortcuts(ctx);
+            egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+            app.templates_window(ctx);
+        });
+    };
+    let click = |app: &mut ArtworkApp| {
+        let pos = egui::pos2(8.0, 8.0);
+        window(app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            window(app, vec![button]);
+        }
+        window(app, Vec::new());
+    };
+    window(&mut app, Vec::new());
+    window(&mut app, Vec::new());
+    // The menu bar, beside the window.
+    click(&mut app);
+    assert!(app.choosing_template(), "closed by a click beside it");
+    assert!(!egui::Popup::is_any_open(&ctx), "a menu opened");
+    // The shortcuts, on the project behind it.
+    for command in [
+        Command::Preferences,
+        Command::OpenProject,
+        Command::Undo,
+        Command::ManageTemplates,
+        Command::Tour,
+    ] {
+        app.run_command(&ctx, command);
+    }
+    window(&mut app, vec![egui::Event::Paste("text".into())]);
+    assert!(app.choosing_template() && app.preferences.is_none() && app.tour.is_none());
+    assert!(!app.browser.is_open() && app.confirm_leave.is_none());
+    assert_eq!(app.doc.layers.len(), 1);
+    // Managing the templates, a click beside the window closes it, as other windows.
+    app.template_manager = Some(crate::ui::template_manager::Manager::for_tests(
+        &app.templates,
+    ));
+    window(&mut app, Vec::new());
+    window(&mut app, Vec::new());
+    click(&mut app);
+    assert!(app.template_manager.is_none());
 }

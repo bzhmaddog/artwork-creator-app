@@ -61,8 +61,8 @@ In `template_copy` of `project.json` (format 2), beside the version and fingerpr
   template that comes from no repository.
 - `taken_fingerprint`: the fingerprint when the project took the template. The project modified
   it if `fingerprint` differs.
-- `refused_fingerprint`: the version refused with Keep mine. It goes with the copy: taking
-  another version forgets it.
+- `refused_fingerprints`: the versions refused with Keep mine. They go with the copy: taking
+  another version forgets them.
 
 A project can come from anyone, so the address is only compared with the repositories the user
 lists; nothing is downloaded from another one.

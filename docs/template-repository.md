@@ -1,7 +1,8 @@
 # Template repository: design
 
 Status: in progress. Built: reading the index (`src/template/repository.rs`), the Manage
-templates window's two tabs, and installing (`imported.json`). Not yet: updates, the zip's
+templates window's two tabs, installing (`imported.json`), and telling a project of a new
+version of its template (`src/app/template_version.rs`). Not yet: the zip's
 contents on a template's
 page, description and translations in `template.json`, the app's thumbnails and the
 command-line tools. This file covers the app's side. The repository's side (its layout,
@@ -123,8 +124,8 @@ the repositories are listed in Preferences:
   downloads its zip (a few KB) and shows the thumbnail large, with its page, its elements
   (in the interface's language, from the zip's `texts`) and what changed in each
   version. A version drop-down picks an earlier version, or an installed one the repository
-  doesn't offer, shown by its preview. **Install** installs the one picked, if offered.
-- **File > New** opens the same window to choose the template of the new project: **Create
+  doesn't offer, shown by its preview. **Add to My templates** installs the one picked, if offered.
+- **Project > New** opens the same window to choose the template of the new project: **Create
   project** takes the place of Install and of the cards' buttons. A template of a repository is
   downloaded (or read from the cache) and checked, not installed; the project keeps its copy and
   records the repository and id (`TemplateCopy::of_download`).
@@ -167,9 +168,9 @@ being renamed (" (2)"), which the import does today.
   **Keep both** is offered, so local edits are never lost silently. Built.
 - Projects are told of new versions themselves: see the
   [template management design](superpowers/specs/2026-12-29-template-management-design.md).
-  Not built yet.
+  Built.
 - Projects keep their own copy. After an update, the existing "installed template
-  differs" popup offers **Compare**, **Use installed** and **Keep project's**. Nothing
+  differs" popup offers **Compare**, **Use current version** and **Keep project's version**. Nothing
   else changes for projects.
 - Editing a repository template in the template editor works as it does for one of
   yours: the edits stay local, and the next update asks first, as described above.
@@ -217,9 +218,8 @@ every build, the files only when their index is there too; other addresses must 
 
 ## Open questions
 
-- **Provided templates.** The app ships only the blank page; the Cosmox T16 moved to the
+- **Provided templates.** The app ships only the guided tour's template; the Cosmox T16 moved to the
   templates repository (it stays in `tests/fixtures/templates`, for the tests). Projects
-  made with it keep their copy and offer to install it, as for any template not
-  installed. See the repository design's question on ids for the folder name.
+  made with it keep their copy. See the repository design's question on ids for the folder name.
 - **Several versions installed.** The plan installs one version per template, like
   plugins. Projects that need an older one keep it in their own copy.

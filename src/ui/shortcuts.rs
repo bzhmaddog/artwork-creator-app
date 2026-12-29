@@ -34,6 +34,7 @@ pub enum Command {
     OpenProject,
     Save,
     SaveAs,
+    CloseProject,
     Export,
     Print,
     Quit,
@@ -100,7 +101,7 @@ pub enum Command {
 /// The menu (or panel) a command is listed under in the window.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
-    File,
+    Project,
     /// The Edit menu, Preferences and its Keyboard shortcuts.
     Edit,
     Layers,
@@ -116,7 +117,7 @@ enum Group {
 
 impl Group {
     const ALL: [Group; 8] = [
-        Group::File,
+        Group::Project,
         Group::Edit,
         Group::Layers,
         Group::View,
@@ -128,7 +129,7 @@ impl Group {
 
     fn title(self) -> &'static str {
         translate(match self {
-            Group::File => tr_noop!("MENU_FILE"),
+            Group::Project => tr_noop!("MENU_PROJECT"),
             Group::Edit => tr_noop!("MENU_EDIT"),
             Group::Layers => tr_noop!("LAYERS_SECTION"),
             Group::View => tr_noop!("MENU_VIEW"),
@@ -151,11 +152,12 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 65] = [
+    pub const ALL: [Command; 66] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
         Command::SaveAs,
+        Command::CloseProject,
         Command::Export,
         Command::Print,
         Command::Quit,
@@ -226,6 +228,7 @@ impl Command {
             Command::OpenProject => tr_noop!("OPEN_PROJECT"),
             Command::Save => tr_noop!("SAVE"),
             Command::SaveAs => tr_noop!("SAVE_PROJECT_AS"),
+            Command::CloseProject => tr_noop!("CLOSE_PROJECT"),
             Command::Export => tr_noop!("EXPORT"),
             Command::Print => tr_noop!("PRINT"),
             Command::Quit => tr_noop!("QUIT"),
@@ -296,9 +299,10 @@ impl Command {
             | Command::OpenProject
             | Command::Save
             | Command::SaveAs
+            | Command::CloseProject
             | Command::Export
             | Command::Print
-            | Command::Quit => Group::File,
+            | Command::Quit => Group::Project,
             Command::Undo
             | Command::Redo
             | Command::Cut
@@ -365,6 +369,7 @@ impl Command {
             Command::NewProject => vec![sc(CMD, Key::N)],
             Command::OpenProject => vec![sc(CMD, Key::O)],
             Command::Save => vec![sc(CMD, Key::S)],
+            Command::CloseProject => vec![sc(CMD, Key::W)],
             Command::Export => vec![sc(CMD, Key::E)],
             Command::Print => vec![sc(CMD, Key::P)],
             Command::Undo => vec![sc(CMD, Key::Z)],
@@ -404,10 +409,10 @@ impl Command {
         )
     }
 
-    /// Works while a text field has the focus (with Ctrl or Alt): the File commands,
+    /// Works while a text field has the focus (with Ctrl or Alt): the Project commands,
     /// Preferences and its Keyboard shortcuts.
     fn works_while_typing(self) -> bool {
-        self.group() == Group::File
+        self.group() == Group::Project
             || self == Command::Preferences
             || self == Command::KeyboardShortcuts
     }
@@ -419,6 +424,7 @@ impl Command {
             Command::OpenProject => "open_project",
             Command::Save => "save",
             Command::SaveAs => "save_as",
+            Command::CloseProject => "close_project",
             Command::Export => "export",
             Command::Print => "print",
             Command::Quit => "quit",
@@ -670,7 +676,7 @@ impl Shortcuts {
 
     /// The commands whose keys were pressed this frame, their key events consumed. A
     /// shortcut matches its modifiers exactly, so Ctrl+Z does not fire on Ctrl+Shift+Z.
-    /// While a text field has the focus (`typing`), only the File commands work, and only
+    /// While a text field has the focus (`typing`), only the Project commands work, and only
     /// with Ctrl or Alt held, so typed letters stay letters.
     pub fn pressed(&self, ctx: &egui::Context, typing: bool) -> Vec<Command> {
         let mut out = Vec::new();
@@ -1203,7 +1209,7 @@ mod tests {
         assert_eq!(fire(&s, Key::Plus, CTRL, false), [Command::ZoomIn]);
         assert_eq!(fire(&s, Key::Minus, CTRL, false), [Command::ZoomOut]);
         assert!(fire(&s, Key::F, Modifiers::SHIFT, false).is_empty());
-        // Typing in a field: File commands still work, the others do not.
+        // Typing in a field: Project commands still work, the others do not.
         assert_eq!(fire(&s, Key::S, CTRL, true), [Command::Save]);
         assert!(fire(&s, Key::Z, CTRL, true).is_empty());
         assert!(fire(&s, Key::F, Modifiers::NONE, true).is_empty());

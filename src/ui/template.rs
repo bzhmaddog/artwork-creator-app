@@ -1,7 +1,10 @@
 //! Templates in the app's UI: the dialogs deleting the one edited and naming a copy,
 //! and the form of its settings (its `template.json`) in the Template properties panel.
-//! Provided templates are never changed: editing one makes a copy in the user's
-//! templates when saved.
+//! The project's template is edited for the project alone, unless the user picks one of
+//! their templates: the original, or a copy.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Rect, Ui};
 
@@ -25,29 +28,41 @@ pub enum Dialog {
         /// The open project uses it: said that it keeps its copy.
         in_use: bool,
     },
-    /// Says, before editing a template that can't be changed (provided with the app, or
-    /// only in the project), that a copy is edited.
-    EditCopy {
+    /// Asks where the changes to the project's template go.
+    Edit {
         /// The template's name, as shown.
         name: String,
-        /// The copy's, as the user may change it.
+        /// A copy's, as the user may change it.
         copy: String,
-        /// Where it is: provided with the app, or only in the project.
-        origin: crate::template::Origin,
-        /// For a template of a repository: its next version, offered instead of a
-        /// template of its own.
+        /// The user's own template the project's comes from, by name and version.
+        original: Option<String>,
+        /// For a template of a repository: its next version.
         version: Option<NextVersion>,
-        /// The next version is picked, rather than a template of its own.
-        as_version: bool,
+        /// The one picked.
+        choice: EditChoice,
+        /// A local repository takes pushes: what pushing a copy does is said too. Asked in
+        /// the background as the dialog opens, so it may come after.
+        pushes: Arc<AtomicBool>,
     },
 }
 
-/// The next version of a template of a repository, as the Edit a copy dialog offers it.
+/// Where the changes to the project's template go, as the Edit dialog offers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditChoice {
+    /// Into the project alone.
+    Project,
+    /// Into the user's own template.
+    Original,
+    /// Into the next version of the same template.
+    Version,
+    /// Into a template of its own.
+    Other,
+}
+
+/// The next version of a template of a repository, as the Edit dialog offers it.
 pub struct NextVersion {
     /// The template's name and the version after its own ("T16 1.3").
     pub name: String,
-    /// Its id in the repository.
-    pub id: String,
     /// The user's template that is a version of it already, by folder, and its name and
     /// version: opened rather than making a second one.
     pub mine: Option<(String, String)>,
@@ -70,6 +85,10 @@ pub enum Outcome {
     Canceled,
     /// Delete the template being edited; the project, if it uses it, keeps its copy.
     Delete,
+    /// Edit the project's template for the project alone.
+    EditForProject,
+    /// Edit the user's template the project's comes from.
+    EditOriginal,
     /// Edit a copy of the template.
     EditCopy(CopyAs),
     /// Edit the user's template of this folder instead.
@@ -81,13 +100,22 @@ impl Dialog {
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
             Dialog::Delete { name, in_use } => delete_dialog(ctx, name, *in_use),
-            Dialog::EditCopy {
+            Dialog::Edit {
                 name,
                 copy,
-                origin,
+                original,
                 version,
-                as_version,
-            } => edit_copy_dialog(ctx, name, copy, *origin, version.as_ref(), as_version),
+                choice,
+                pushes,
+            } => edit_dialog(
+                ctx,
+                name,
+                copy,
+                original.as_deref(),
+                version.as_ref(),
+                choice,
+                pushes.load(Ordering::Relaxed),
+            ),
         }
     }
 }
@@ -213,82 +241,100 @@ fn delete_dialog(ctx: &egui::Context, name: &str, in_use: bool) -> Outcome {
     outcome
 }
 
-/// Says that editing the template `name` edits a copy, saved into the user's templates,
-/// and asks the copy's name (`copy`, proposed); Edit a copy goes on. For a template of a
-/// repository, asks first whether the copy is its next `version` (or the user's own, opened
-/// instead) or a template of its own.
-fn edit_copy_dialog(
+/// Asks where the changes to the project's template `name` go: into the project alone, into
+/// the user's `original`, into its next `version` (or the user's own, opened instead) or
+/// into another template, named here (`copy`, proposed). What pushing a copy does is said only
+/// when a local repository takes `pushes`.
+fn edit_dialog(
     ctx: &egui::Context,
     name: &str,
     copy: &mut String,
-    origin: crate::template::Origin,
+    original: Option<&str>,
     version: Option<&NextVersion>,
-    as_version: &mut bool,
+    choice: &mut EditChoice,
+    pushes: bool,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
-    let response = dialog(ctx, "edit_template_copy").show(ctx, |ui| {
+    let response = dialog(ctx, "edit_template").show(ctx, |ui| {
         ui.set_max_width(420.0);
-        ui.strong(tr!("EDIT_TEMPLATE_COPY_TITLE", name = name));
+        ui.strong(tr!("EDIT_TEMPLATE_TITLE", name = name));
         ui.add_space(TEXT_GAP);
-        let why = match origin {
-            crate::template::Origin::Provided => tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name),
-            _ => tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name),
-        };
-        crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
-        let next = version.filter(|_| *as_version);
-        let mine = version.and_then(|v| v.mine.as_ref());
-        if mine.is_none() || next.is_none() {
+        ui.label(tr!("EDIT_TEMPLATE_QUESTION"));
+        // Each choice, with what it means set in under it.
+        let mut row = |ui: &mut Ui, value: EditChoice, label: &str, about: &str| {
             ui.add_space(BLOCK_GAP);
-            ui.label(tr!("EDIT_TEMPLATE_COPY_INFO"));
+            ui.radio_value(choice, value, label);
+            ui.indent(label, |ui| ui.weak(about));
+        };
+        row(
+            ui,
+            EditChoice::Project,
+            tr!("EDIT_TEMPLATE_FOR_PROJECT"),
+            tr!("EDIT_TEMPLATE_FOR_PROJECT_INFO"),
+        );
+        if let Some(original) = original {
+            let label = tr!("EDIT_TEMPLATE_ORIGINAL", name = original);
+            let about = tr!("EDIT_TEMPLATE_ORIGINAL_INFO");
+            row(ui, EditChoice::Original, &label, about);
         }
+        let with_push = |about: &str, push: &str| match pushes {
+            true => format!("{about} {push}"),
+            false => about.to_owned(),
+        };
+        let mine = version.and_then(|v| v.mine.as_ref());
         if let Some(v) = version {
-            let (label, about) = match &v.mine {
+            let (label, about) = match mine {
                 Some((_, mine)) => (
                     tr!("EDIT_TEMPLATE_COPY_MINE", name = mine),
-                    tr!("EDIT_TEMPLATE_COPY_MINE_INFO", id = v.id),
+                    tr!("EDIT_TEMPLATE_COPY_MINE_INFO").to_owned(),
                 ),
                 None => (
                     tr!("EDIT_TEMPLATE_COPY_VERSION", name = v.name),
-                    tr!("EDIT_TEMPLATE_COPY_VERSION_INFO", id = v.id),
+                    with_push(
+                        tr!("EDIT_TEMPLATE_COPY_VERSION_INFO"),
+                        tr!("EDIT_TEMPLATE_COPY_VERSION_PUSH"),
+                    ),
                 ),
             };
+            row(ui, EditChoice::Version, &label, &about);
+        }
+        row(
+            ui,
+            EditChoice::Other,
+            tr!("EDIT_TEMPLATE_COPY_OTHER"),
+            &with_push(
+                tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"),
+                tr!("EDIT_TEMPLATE_COPY_OTHER_PUSH"),
+            ),
+        );
+        let mut enter = false;
+        // Only another template takes another name.
+        if *choice == EditChoice::Other {
             ui.add_space(BLOCK_GAP);
-            ui.radio_value(as_version, true, label);
-            ui.indent("as_version", |ui| ui.weak(about));
-            ui.add_space(BLOCK_GAP);
-            ui.radio_value(as_version, false, tr!("EDIT_TEMPLATE_COPY_OTHER"));
-            ui.indent("as_other", |ui| {
-                ui.weak(tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"))
+            ui.horizontal(|ui| {
+                ui.label(tr!("TEMPLATE_NAME"));
+                let field = text_field(ui, copy, "");
+                enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                // Typed over at once.
+                if ui.memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
             });
         }
-        let mut enter = false;
-        let name_row = |ui: &mut Ui| {
-            ui.label(tr!("TEMPLATE_NAME"));
-            let field = text_field(ui, copy, "");
-            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                enter = true;
-            }
-            // Typed over at once.
-            if ui.memory(|m| m.focused().is_none()) {
-                field.request_focus();
-            }
-        };
-        // The next version keeps its name.
-        if next.is_none() {
-            ui.add_space(BLOCK_GAP);
-            ui.horizontal(name_row);
-        }
-        let can = next.is_some() || non_empty(copy).is_some();
-        let button = match mine {
-            Some(_) if next.is_some() => tr!("EDIT_TEMPLATE_COPY_MINE_BUTTON"),
-            _ => tr!("EDIT_TEMPLATE_COPY_BUTTON"),
+        let can = *choice != EditChoice::Other || non_empty(copy).is_some();
+        let button = match (*choice, mine) {
+            (EditChoice::Version, Some(_)) => tr!("EDIT_TEMPLATE_COPY_MINE_BUTTON"),
+            (EditChoice::Version | EditChoice::Other, _) => tr!("EDIT_TEMPLATE_COPY_BUTTON"),
+            _ => tr!("EDIT_TEMPLATE_BUTTON"),
         };
         let (ok, cancel) = crate::app::dialog_buttons(ui, button, can);
         if ok || (enter && can) {
-            outcome = match (next, mine) {
-                (Some(_), Some((id, _))) => Outcome::EditMine(id.clone()),
-                (Some(_), None) => Outcome::EditCopy(CopyAs::NextVersion),
-                (None, _) => match non_empty(copy) {
+            outcome = match (*choice, mine) {
+                (EditChoice::Project, _) => Outcome::EditForProject,
+                (EditChoice::Original, _) => Outcome::EditOriginal,
+                (EditChoice::Version, Some((id, _))) => Outcome::EditMine(id.clone()),
+                (EditChoice::Version, None) => Outcome::EditCopy(CopyAs::NextVersion),
+                (EditChoice::Other, _) => match non_empty(copy) {
                     Some(name) => Outcome::EditCopy(CopyAs::Other(name)),
                     None => Outcome::Open,
                 },
@@ -668,39 +714,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editing_a_template_that_cant_be_changed_asks_a_copy_s_name() {
+    fn editing_the_project_s_template_is_for_the_project_unless_told_otherwise() {
         let ctx = egui::Context::default();
-        for origin in [
-            crate::template::Origin::Provided,
-            crate::template::Origin::Project,
-        ] {
-            let mut copy = "Copy of T16".to_owned();
-            let mut texts = Vec::new();
-            for _ in 0..2 {
-                let mut outcome = Outcome::Canceled;
-                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    outcome = edit_copy_dialog(
-                        ui.ctx(),
-                        "Cosmox - T16",
-                        &mut copy,
-                        origin,
-                        None,
-                        &mut false,
-                    );
-                });
-                out.textures_delta.clear();
-                assert!(matches!(outcome, Outcome::Open), "nothing clicked");
-                texts = (out.shapes.iter())
-                    .filter_map(|c| match &c.shape {
-                        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-                        _ => None,
-                    })
-                    .collect();
-            }
-            let button = tr!("EDIT_TEMPLATE_COPY_BUTTON");
-            assert!(texts.iter().any(|t| t == button), "{texts:?}");
-            assert!(texts.iter().any(|t| t == "Copy of T16"), "{texts:?}");
-        }
+        let mut dialog = Dialog::Edit {
+            name: "Cosmox - T16".into(),
+            copy: "Copy of T16".into(),
+            original: Some("T16 1.2".into()),
+            version: None,
+            choice: EditChoice::Project,
+            pushes: Default::default(),
+        };
+        assert!(find(&ctx, &mut dialog, tr!("TEMPLATE_NAME")).is_none());
+        let button = tr!("EDIT_TEMPLATE_BUTTON");
+        let outcome = click(&ctx, &mut dialog, button);
+        assert!(matches!(outcome, Outcome::EditForProject));
+        // One of the user's own can be changed itself.
+        let original = tr!("EDIT_TEMPLATE_ORIGINAL", name = "T16 1.2");
+        click(&ctx, &mut dialog, &original);
+        let outcome = click(&ctx, &mut dialog, button);
+        assert!(matches!(outcome, Outcome::EditOriginal));
+        // Not one of a repository.
+        let Dialog::Edit { original: of, .. } = &mut dialog else {
+            unreachable!()
+        };
+        *of = None;
+        assert!(find(&ctx, &mut dialog, &original).is_none());
     }
 
     /// The dialog's texts and where they are drawn, once `events` are handled, and what
@@ -757,22 +795,34 @@ mod tests {
     #[test]
     fn a_repository_s_template_is_copied_as_its_next_version_or_another_template() {
         let ctx = egui::Context::default();
-        let mut dialog = Dialog::EditCopy {
+        let mut dialog = Dialog::Edit {
             name: "Cosmox - T16".into(),
             copy: "Copy of T16".into(),
-            origin: crate::template::Origin::Project,
+            original: None,
             version: Some(NextVersion {
                 name: "T16 1.3".into(),
-                id: "cosmox-t16".into(),
                 mine: None,
             }),
-            as_version: true,
+            choice: EditChoice::Version,
+            pushes: Default::default(),
         };
         let button = tr!("EDIT_TEMPLATE_COPY_BUTTON");
         // What a choice means is under it, set in.
         let other = find(&ctx, &mut dialog, tr!("EDIT_TEMPLATE_COPY_OTHER")).unwrap();
         let info = find(&ctx, &mut dialog, tr!("EDIT_TEMPLATE_COPY_OTHER_INFO")).unwrap();
         assert!(info.top() >= other.bottom(), "{other:?} {info:?}");
+        // Pushing is told about only once a local repository takes pushes.
+        let pushed = format!(
+            "{} {}",
+            tr!("EDIT_TEMPLATE_COPY_OTHER_INFO"),
+            tr!("EDIT_TEMPLATE_COPY_OTHER_PUSH")
+        );
+        assert!(find(&ctx, &mut dialog, &pushed).is_none());
+        let Dialog::Edit { pushes, .. } = &dialog else {
+            unreachable!()
+        };
+        pushes.store(true, Ordering::Relaxed);
+        assert!(find(&ctx, &mut dialog, &pushed).is_some());
         // The next version keeps its name: none is asked.
         assert!(find(&ctx, &mut dialog, tr!("TEMPLATE_NAME")).is_none());
         let outcome = click(&ctx, &mut dialog, button);
@@ -1044,24 +1094,25 @@ mod previews {
         )];
         let dialogs = dialogs.into_iter().chain([(
             "edit-copy",
-            Dialog::EditCopy {
+            Dialog::Edit {
                 name: "Cosmox - T16".into(),
                 copy: "Copy of T16".into(),
-                origin: crate::template::Origin::Provided,
+                original: Some("T16 1.2".into()),
                 version: None,
-                as_version: false,
+                choice: EditChoice::Other,
+                pushes: Default::default(),
             },
         )]);
-        let of_a_repository = |mine: Option<(String, String)>| Dialog::EditCopy {
+        let of_a_repository = |mine: Option<(String, String)>| Dialog::Edit {
             name: "Cosmox - T16".into(),
             copy: "Copy of T16".into(),
-            origin: crate::template::Origin::Project,
+            original: None,
             version: Some(NextVersion {
                 name: "T16 1.3".into(),
-                id: "cosmox-t16".into(),
                 mine,
             }),
-            as_version: true,
+            choice: EditChoice::Version,
+            pushes: Default::default(),
         };
         let dialogs = dialogs.chain([
             ("edit-version", of_a_repository(None)),

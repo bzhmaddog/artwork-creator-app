@@ -40,7 +40,7 @@ tour does), shown only then, not counted before it and with no Back past it.
 | 6 | **Its variables** (only tells) | the Variables panel: the size variables Detect shapes made, which projects using the template get read-only | Next |
 | 7 | **Fit the page** | **Fit to trim line** | the page is the one Fit picks (A3 landscape for the sample with A sizes, Tabloid with US sizes) |
 | 8 | **Check it** (only tells) | the Checklist panel | Next |
-| 9 | **Save the template** | File > **Save**, the menu kept open | the template is saved, no changes left; **Finish** ends the tour, no End tour |
+| 9 | **Save the template** | Project > **Save**, the menu kept open | the template is saved, no changes left; **Finish** ends the tour, no End tour |
 | 10 | **Your template is ready** | nothing | **OK** alone |
 
 **Changed:**

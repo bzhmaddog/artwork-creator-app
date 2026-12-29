@@ -601,6 +601,7 @@ fn icon_gallery() {
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
                 (Push, "Push"),
+                (Compare, "Compare"),
                 (Paste, "Paste"),
                 (Refresh, "Refresh"),
             ] {

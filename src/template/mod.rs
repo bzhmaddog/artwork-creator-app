@@ -746,6 +746,10 @@ impl TemplateFiles {
     /// copies that differ only in their guides each open with their own) and returns it,
     /// to be read as an installed template is.
     pub fn unpack(&self, id: &str) -> Result<PathBuf, String> {
+        // One at a time: the same files may be asked for on several threads (the search for
+        // a new version has its own), and are never written while another reads them.
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let id = normal_path(id)
             .filter(|p| p.components().count() == 1)
             .unwrap_or_else(|| PathBuf::from("template"));
@@ -1580,6 +1584,23 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn a_template_unpacked_on_several_threads_is_whole_for_each() {
+        let files = TemplateFiles::read(&t16()).unwrap();
+        for round in 0..20 {
+            let id = format!("threads-{round}");
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        let dir = files.unpack(&id).unwrap();
+                        let entry = read_entry(&dir).unwrap();
+                        assert_eq!(entry.config_error, None);
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
     fn a_project_copy_installs_as_the_same_template() {
         let source = fixture();
         let files = TemplateFiles::read(&source).unwrap();
@@ -2032,18 +2053,6 @@ pub(crate) mod tests {
                     e.polylines.len()
                 };
                 assert_eq!((holes("Action buttons"), holes("Lever")), (8, 1));
-            }
-            if entry.id == "blank - A4 landscape" {
-                let [w, h] = t.size_mm;
-                assert!(
-                    (w - 297.0).abs() < 0.01 && (h - 210.0).abs() < 0.01,
-                    "{w} x {h}"
-                );
-                let outline = &t.elements[0].polylines;
-                assert!(
-                    outline.len() == 1 && outline[0].closed,
-                    "one closed rectangle"
-                );
             }
         }
     }

@@ -88,6 +88,8 @@ pub enum Anchor {
     AvailablePlugins,
     /// The My templates tab of the template manager, in its window.
     MyTemplates,
+    /// The start screen's Create new project button.
+    CreateProject,
     /// The Installed tab of the plugin manager, in its window.
     InstalledPlugins,
 }
@@ -442,6 +444,12 @@ const ARTWORK: &[Step] = &[
             anchor: Anchor::MyTemplates,
             title: tr_noop!("TOUR_PICK_TEMPLATE_TITLE"),
             text: tr_noop!("TOUR_PICK_TEMPLATE"),
+        },
+        // Before the first project: its button, under the window it opens.
+        Aside {
+            anchor: Anchor::CreateProject,
+            title: tr_noop!("TOUR_NEW_PROJECT_TITLE"),
+            text: tr_noop!("TOUR_CREATE_PROJECT"),
         },
     ]),
     task(

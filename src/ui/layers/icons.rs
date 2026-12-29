@@ -262,6 +262,9 @@ pub enum Tool {
     Export,
     /// Pushing to a template repository: Export's tray, an arrow going down into it.
     Push,
+    /// Comparing two versions: a frame split by a divider that sticks out of it, as the one
+    /// dragged on the canvas.
+    Compare,
     /// Pasting: a clipboard, its clip at the top.
     Paste,
     /// Downloading a list again: two arrows chasing each other round a circle (Lucide's
@@ -709,6 +712,12 @@ pub fn draw_tool(p: &egui::Painter, rect: Rect, tool: Tool, c: Color32, back: Co
             g.rounded(&[(21.0, 15.0), (21.0, 21.0), (3.0, 21.0), (3.0, 15.0)], 2.0);
             g.line(&[(7.0, 12.0), (12.0, 17.0), (17.0, 12.0)]);
             g.line(&[(12.0, 17.0), (12.0, 3.0)]);
+        }
+        Tool::Compare => {
+            // The frame's two halves, open towards the divider between them.
+            g.rounded(&[(8.0, 5.0), (3.0, 5.0), (3.0, 19.0), (8.0, 19.0)], 2.0);
+            g.rounded(&[(16.0, 5.0), (21.0, 5.0), (21.0, 19.0), (16.0, 19.0)], 2.0);
+            g.line(&[(12.0, 2.0), (12.0, 22.0)]);
         }
         Tool::Paste => {
             // Lucide's clipboard: the board, its clip at the top.

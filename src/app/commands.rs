@@ -41,18 +41,20 @@ fn keep_submenu_open(ui: &egui::Ui, button: &egui::Response) {
 }
 
 impl ArtworkApp {
-    /// File, Edit and View menus.
+    /// Project, Edit and View menus.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            let file = ui.menu_button(tr!("MENU_FILE"), |ui| {
+            let project = ui.menu_button(tr!("MENU_PROJECT"), |ui| {
                 let ctx = ui.ctx().clone();
                 let keys = self.shortcuts.texts(&ctx);
                 // While a template is edited, only Save (it) and Quit; Save only when the
                 // template check finds no errors.
                 let editing = self.editing.is_some();
+                let start = self.on_start_screen();
                 let check_fails = editing && self.edited_check_fails();
                 let item = |ui: &mut egui::Ui, label: &str, c: Command| {
-                    let can = !editing || Self::works_while_editing(c);
+                    let can = (!editing || Self::works_while_editing(c))
+                        && (!start || Self::works_without_project(c));
                     ui.add_enabled(can, menu_entry(label, keys.get(&c)))
                         .clicked()
                 };
@@ -69,12 +71,15 @@ impl ArtworkApp {
                 ui.add_enabled_ui(!editing && !self.recent.paths().is_empty(), |ui| {
                     ui.menu_button(tr!("MENU_OPEN_RECENT"), |ui| self.recent_menu(ui));
                 });
-                let save = ui
-                    .add_enabled(
-                        !check_fails,
-                        menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
-                    )
-                    .on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"));
+                let save = ui.add_enabled(
+                    !check_fails && !start,
+                    menu_entry(tr!("SAVE"), keys.get(&Command::Save)),
+                );
+                let save = if check_fails {
+                    save.on_disabled_hover_text(tr!("TEMPLATE_SAVE_CHECK_FAILS"))
+                } else {
+                    save
+                };
                 tour::mark_on(
                     &ctx,
                     Anchor::MenuEntry(Command::Save),
@@ -87,6 +92,9 @@ impl ArtworkApp {
                 if item(ui, tr!("SAVE_PROJECT_AS"), Command::SaveAs) {
                     self.save_project(&ctx, true);
                 }
+                if item(ui, tr!("CLOSE_PROJECT"), Command::CloseProject) {
+                    self.leave(&ctx, Leave::CloseProject);
+                }
                 ui.separator();
                 // While a template is edited, Export... exports it as a zip.
                 let export = if editing {
@@ -95,9 +103,15 @@ impl ArtworkApp {
                     tr!("EXPORT")
                 };
                 // Nor exported, as it can't be saved, while the check finds errors.
-                let export = ui
-                    .add_enabled(!check_fails, menu_entry(export, keys.get(&Command::Export)))
-                    .on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"));
+                let export = ui.add_enabled(
+                    !check_fails && !start,
+                    menu_entry(export, keys.get(&Command::Export)),
+                );
+                let export = if check_fails {
+                    export.on_disabled_hover_text(tr!("TEMPLATE_EXPORT_CHECK_FAILS"))
+                } else {
+                    export
+                };
                 let entry = Anchor::MenuEntry(Command::Export);
                 tour::mark_on(&ctx, entry, export.rect, ui.layer_id());
                 if export.clicked() {
@@ -114,7 +128,7 @@ impl ArtworkApp {
             // The tour's step about one of its entries keeps it open.
             let tour_entry = self.tour_menu_entry(ui.ctx());
             if tour_entry.is_some_and(|c| !in_tools(c)) {
-                keep_menu_open(ui.ctx(), &file.response);
+                keep_menu_open(ui.ctx(), &project.response);
             }
             ui.menu_button(tr!("MENU_EDIT"), |ui| {
                 let ctx = ui.ctx().clone();
@@ -145,7 +159,10 @@ impl ArtworkApp {
                 }
                 let paste = entry(tr_noop!("PASTE_LAYER"), Command::Paste);
                 if ui
-                    .add_enabled(self.clipboard.has_content(), paste)
+                    .add_enabled(
+                        self.clipboard.has_content() && !self.on_start_screen(),
+                        paste,
+                    )
                     .clicked()
                 {
                     self.edit(&ctx, Edit::Paste);
@@ -187,8 +204,11 @@ impl ArtworkApp {
                     self.open_preferences();
                 }
             });
-            ui.menu_button(tr!("MENU_VIEW"), |ui| {
-                ui.menu_button(tr!("MENU_PANELS"), |ui| self.panels_menu(ui));
+            // No panel is shown on the start screen.
+            ui.add_enabled_ui(!self.on_start_screen(), |ui| {
+                ui.menu_button(tr!("MENU_VIEW"), |ui| {
+                    ui.menu_button(tr!("MENU_PANELS"), |ui| self.panels_menu(ui));
+                });
             });
             // Not in the template editor: none of its entries works there (its own panels
             // have Delete and Compare).
@@ -204,7 +224,7 @@ impl ArtworkApp {
                             (Command::NewTemplate, free),
                             (
                                 Command::EditTemplate,
-                                free && self.template_to_edit().is_some(),
+                                free && self.current_entry().is_some(),
                             ),
                             (Command::DeleteTemplate, self.template_to_delete().is_some()),
                         ] {
@@ -275,7 +295,7 @@ impl ArtworkApp {
         }
     }
 
-    /// Keyboard shortcuts. Only the File ones work while a text field has focus. Off
+    /// Keyboard shortcuts. Only the Project ones work while a text field has focus. Off
     /// while the Keyboard shortcuts window is open, which takes the keys.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.shortcuts_editor.is_some() {
@@ -286,7 +306,8 @@ impl ArtworkApp {
             self.run_command(ctx, command);
         }
         // Nothing to act on while the template opened is read, or a question locks it.
-        if typing || self.app_locked() {
+        // Nor while no project is open, or its template is chosen.
+        if typing || self.app_locked() || self.on_start_screen() || self.choosing_template() {
             return;
         }
         // egui turns Ctrl+X, C and V (and their Windows alternatives) into events.
@@ -379,6 +400,7 @@ impl ArtworkApp {
             Command::NewProject
                 | Command::OpenProject
                 | Command::SaveAs
+                | Command::CloseProject
                 | Command::Print
                 | Command::AddImages
                 | Command::AddText
@@ -415,10 +437,17 @@ impl ArtworkApp {
         if self.app_locked() && command != Command::Quit {
             return;
         }
+        // While a project's template is chosen, only what its window offers.
+        if self.choosing_template() && !matches!(command, Command::ImportTemplate | Command::Quit) {
+            return;
+        }
+        if self.on_start_screen() && !Self::works_without_project(command) {
+            return;
+        }
         // While a template is edited: Save saves it; the commands about the project, its
         // template, images, texts and paint do nothing.
         if self.editing.is_some() {
-            // Not saved while the template check finds errors (File > Save is disabled):
+            // Not saved while the template check finds errors (Project > Save is disabled):
             // said, with what is wrong in sight.
             if command == Command::Save {
                 if self.edited_check_fails() {
@@ -454,12 +483,11 @@ impl ArtworkApp {
             return;
         }
         match command {
-            // Its template is being chosen already.
-            Command::NewProject if self.choosing_for() == Some(ChoiceFor::NewProject) => {}
             Command::NewProject => self.leave(ctx, Leave::New),
             Command::OpenProject => self.leave(ctx, Leave::Open),
             Command::Save => self.save_project(ctx, false),
             Command::SaveAs => self.save_project(ctx, true),
+            Command::CloseProject => self.leave(ctx, Leave::CloseProject),
             Command::Export => self.open_export(),
             Command::Print => self.open_print(),
             // The app's window, also from a panel's own window.
@@ -516,7 +544,7 @@ impl ArtworkApp {
             Command::Preferences => self.open_preferences(),
             Command::NewTemplate => self.new_template(),
             Command::ImportTemplate => self.pick_template_archive(ctx),
-            Command::EditTemplate => self.edit_template(None),
+            Command::EditTemplate => self.edit_template(),
             Command::ExportTemplate => self.ask_export_template(ctx),
             Command::DeleteTemplate => self.ask_delete_template(),
             Command::OpenTemplateFolder => self.open_template_folder(),
@@ -535,8 +563,11 @@ impl ArtworkApp {
             }
             Command::EyedropperTool => self.canvas.eyedropper = true,
             Command::ClearPaint => self.dirty |= canvas::clear_paint(&mut self.doc, self.selected),
-            // Already open: it stays as it is, with its download going on.
-            Command::ManageTemplates if self.template_manager.is_some() => {}
+            // Already open: it stays as it is, with its download going on, and shows again
+            // after a comparison.
+            Command::ManageTemplates if self.template_manager.is_some() => {
+                self.template_compare = None;
+            }
             Command::ManageTemplates => {
                 // Listed again: templates may have been added or removed outside the app.
                 self.rescan_templates();
@@ -646,6 +677,9 @@ impl ArtworkApp {
             if key == APP_UPDATE_TOAST {
                 ctx.open_url(egui::OpenUrl::new_tab(version_check::DOWNLOAD_PAGE));
             }
+            if key == template_version::TOAST {
+                self.review_template_version();
+            }
             if key == PLUGIN_UPDATES_TOAST
                 && let Some((catalog, _)) = self.plugin_updates.take()
             {
@@ -690,6 +724,7 @@ impl ArtworkApp {
         if self.browser.is_open()
             || self.template_dialog.is_some()
             || self.pending_import.is_some()
+            || self.template_compare.is_some()
             || !self.messages.is_empty()
         {
             return;
@@ -753,6 +788,9 @@ impl ArtworkApp {
             crate::ui::template_manager::Outcome::Import => self.pick_template_archive(ctx),
             crate::ui::template_manager::Outcome::Export(id) => self.ask_export_installed(ctx, id),
             crate::ui::template_manager::Outcome::Delete(id) => self.ask_delete_installed(id),
+            crate::ui::template_manager::Outcome::Compare(id, imported) => {
+                self.compare_with_repository(&id, *imported);
+            }
             crate::ui::template_manager::Outcome::Push(id) => self.ask_push(id),
             crate::ui::template_manager::Outcome::PushTo {
                 folder,
@@ -767,6 +805,7 @@ impl ArtworkApp {
     /// Closes the template manager. A download going on is finished by the app
     /// (`template_download_done`), but one of a template being chosen: it is canceled with it.
     pub(super) fn close_template_manager(&mut self) {
+        self.template_compare = None;
         if let Some(mut manager) = self.template_manager.take()
             && manager.choosing().is_none()
         {

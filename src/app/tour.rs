@@ -92,7 +92,7 @@ impl ArtworkApp {
     }
 
     /// Takes `running`'s tour, marked as seen.
-    fn take_tour(&mut self, running: Running) {
+    pub(super) fn take_tour(&mut self, running: Running) {
         self.tours_seen.set(running.tour());
         self.tour = Some(running);
     }
@@ -153,7 +153,9 @@ impl ArtworkApp {
         {
             // Not over Preferences, where its card says to add repositories, nor over the
             // Keyboard shortcuts window: the shade would raise the manager above them.
+            // Nor over a comparison, which hides the manager.
             return self.preferences.is_some()
+                || self.template_compare.is_some()
                 || self.shortcuts_editor.is_some()
                 || self.browser.is_open()
                 || !self.messages.is_empty();
@@ -162,6 +164,7 @@ impl ArtworkApp {
             || self.print_open
             || self.preferences.is_some()
             || self.template_manager.is_some()
+            || self.project_load.is_some()
             || self.plugin_manager.is_some()
             || self.shortcuts_editor.is_some()
             || self.browser.is_open()
@@ -178,6 +181,8 @@ impl ArtworkApp {
             .and_then(|t| t.menu_entry())
             // Nor while its step goes on in the window it opened (New project's).
             .filter(|_| !self.tour_hidden(ctx) && !self.choosing_template())
+            // The start screen has a button for it.
+            .filter(|c| *c != Command::NewProject || !self.on_start_screen())
     }
 
     /// Nothing else asks for the user's attention: the tour can start by itself. Not
@@ -305,10 +310,13 @@ impl ArtworkApp {
         match goal {
             Goal::Template => {
                 self.close_template_manager();
-                if self.can_choose_template()
-                    && let Some(copy) = self.installed(tour::TEMPLATE_ID).map(TemplateCopy::of)
+                let empty = self.no_project || self.can_choose_template();
+                if empty && let Some(copy) = self.installed(tour::TEMPLATE_ID).map(TemplateCopy::of)
                 {
                     match copy {
+                        Ok(copy) if self.no_project => {
+                            self.start_project(tour::TEMPLATE_ID.to_owned(), copy);
+                        }
                         Ok(copy) => self.give_template(tour::TEMPLATE_ID.to_owned(), copy),
                         Err(e) => self.messages.push(e),
                     }
@@ -522,6 +530,10 @@ impl ArtworkApp {
         if self.tour.is_some_and(|t| t.step() > step) {
             if let Some(goal) = skip_does {
                 self.tour_do(ctx, goal);
+                // Its template missing, there is no project to go on with.
+                if goal == Goal::Template && self.no_project {
+                    self.tour = None;
+                }
             }
             match goal {
                 Some(Goal::TemplateManagerClosed) => self.close_template_manager(),

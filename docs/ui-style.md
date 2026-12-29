@@ -168,10 +168,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
 - Each side of the window has one scroll bar, for all the panels docked there: a docked
   panel is folded or as high as its contents, and nothing in it scrolls on its own (the
   layer list does only in a floating Layers panel). The exceptions are the panels that must
-  stay in sight while working elsewhere, Properties and the Checklist
-  (`PanelId::is_static`): they stay in place (the Checklist always shown at the top of the left side,
+  stay in sight while working elsewhere, Properties, Template and the Checklist
+  (`PanelId::is_static`): they stay in place (the last two always shown at the top of the left side,
   `PanelId::is_fixed`), take half the side's height at
   most, and scroll their own contents.
+- A fixed panel can draw its own title (`panels::Contents::title`), in the heading style, a
+  button where the others have their menu: Template's is the template's name, and Edit.
 - A scroll bar of a side or a floating panel takes room beside what scrolls,
   only while it is shown, rather than floating over its right edge, where the buttons at
   the right of the headers and rows are (`panels::solid_scroll_bars`).
@@ -221,6 +223,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   (`ui::header_line`); the dialog keeps one width for all tabs.
   It closes with a cross at the right end of its title's row (`panels::cross_button`),
   not a Close button.
+- The start screen has its buttons in the middle of the window, one above the other and as wide
+  (260 pt), larger than a dialog's (16 pt text, as in the bar comparing templates), the main one
+  first and in the accent color (`selection.bg_fill`).
 - A window whose changes take effect at once (Preferences) has no OK or Cancel: it closes
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
   tabs does. Its settings sit, in tabs, in two-column grids of labels and controls, its
@@ -285,7 +290,7 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   ("Name it") is a link in the card's text, which fills in its field. Otherwise, a step
   doesn't add buttons of its own for its task: it points at the app's own control (Choose..., which then offers the
   tour's sample).
-- A job that makes the user wait (Export, Print, Detect shapes, opening a template for
+- A job that makes the user wait (Export, Print, Detect shapes, opening a project or a template for
   editing, converting a DWG) shows a modal progress
   window: its title, then `ui::progress::show`, what is being done at the left with how
   far it is ("42%") at its right and a thin bar under them (`PROGRESS` high, nearly square

@@ -62,10 +62,29 @@ In short:
 
 ## Window and workspace
 
+### Start screen
+
+No project is open when the app starts: in place of the canvas, **Create new project** (as
+**Project > New**: see [Choosing the template of a project](#choosing-the-template-of-a-project)) and
+**Create new template** (as **Tools > Templates > New template**).
+
+- The panels are hidden, the status bar is empty, and what needs a project is off: Save, Save
+  As, Close, Export and Print, the Edit menu but Preferences, the View menu, and their shortcuts.
+  Open, Open Recent, the template and plugin managers, Preferences and Help work.
+- It goes once a project is created or opened, and comes back with **Project > Close**. Canceling, or a project that can't be opened,
+  comes back to it. No recovery copy is made, nor anything asked about unsaved changes.
+- A project opened with the app (from the command line, or a restart of the app that had one
+  open) and one recovered after a crash skip it.
+- The template editor opened from it comes back to it: its bar has **Close template** in place
+  of **Back to project**.
+- Files dropped on it aren't added: a toast says to create or open a project first. A zip is
+  imported as a template. Comparing the template imported with the installed one shows them on
+  the canvas meanwhile.
+
 ### Menus
 
-- **File**: New, Open…, Open Recent (with **Clear list**), Save, Save As…,
-  Export…, Print…, Quit. While a template is edited, only Save (the template), Export
+- **Project**: New, Open…, Open Recent (with **Clear list**), Save, Save As…,
+  Close, Export…, Print…, Quit. While a template is edited, only Save (the template), Export
   template… (it, as a zip: see [Importing and exporting
   templates](#importing-and-exporting-templates)) and Quit work.
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Copy effects, Paste effects (not in the template
@@ -92,11 +111,14 @@ Template, Page, View, Variables, Colors in use, Layers and Properties are each a
 - The menu at the right of a panel's title docks it on either side, floats it, opens it in
   a window of its own (to put it on another screen; keyboard shortcuts work there too) or
   hides it.
+- The **Template** panel is always at the top of the left side: it can't be moved nor
+  hidden. Its title is the project's template, and **Edit** (a pencil) takes the place of its
+  menu (see [Templates](#templates)).
 - A click on a docked panel's title folds it; the Checklist doesn't fold (no arrow), so
   its checks stay in sight while a template is edited.
 - A docked panel is folded or shown whole; when the panels of a side don't fit, the side
   scrolls as a whole, titles included, and by itself while a panel is dragged near its top
-  or bottom. Properties and the Checklist don't scroll with the others. Properties stays at
+  or bottom. Template, Properties and the Checklist don't scroll with the others. Properties stays at
   the bottom of its side, or at its top when dropped above the others. The Checklist is
   always at the top of the left side: it can't be moved nor hidden, and its title has no menu. Each
   takes the height it needs, up to half the side's (all of it when no other panel is there);
@@ -108,8 +130,8 @@ Template, Page, View, Variables, Colors in use, Layers and Properties are each a
   (the template editor: Checklist, Template properties and Variables); on the right,
   Layers (Elements) and Properties, in both editors. Template properties, View and Colors in
   use start folded.
-- **View > Panels** shows and hides the panels, but for the Checklist, which is always
-  shown while a template is edited, and resets the layout. The layout is kept
+- **View > Panels** shows and hides the panels, but for Template and the Checklist, always
+  shown (one with a project, the other while a template is edited), and resets the layout. The layout is kept
   between sessions.
 - **Sliders**: the mouse wheel over one steps its value by 5% of its range a notch,
   0.5% with Ctrl (never less than the last decimal shown, nor than 1 for a whole number;
@@ -150,10 +172,10 @@ above the status bar: a card with a title, a text and sometimes a button, colore
 it says (info, success, warning, error). A toast goes away after a few seconds, unless
 the pointer is over it, or when its button or its close button (✕) is clicked. An error
 (a failed autosave) stays up until it is closed. Toasts say: a new version of the app
-(Download, which opens the download page), new plugin versions (Review), a project's template not installed (Install), an export or a printing
+(Download, which opens the download page), new plugin versions (Review), a new version of
+the project's template (Review...), an export or a printing
 canceled, a failed autosave, a project saved with image files missing, plugin settings
-saved by an older version, a template reference that couldn't be read, no templates
-found at startup, and a text unlinked by typing. Errors that stop something (a project
+saved by an older version, a template reference that couldn't be read, and a text unlinked by typing. Errors that stop something (a project
 that can't be opened or saved, a failed export) and questions stay in a dialog.
 
 ### File dialogs
@@ -192,13 +214,14 @@ template).
   the Shape button, the Size row, the Effects section, a menu entry, a template's Name and
   Description fields, Choose..., Detect shapes, Fit to trim line), its panel opened and
   scrolled to it, rather than at the whole panel; at the panel while it isn't drawn. A step
-  about a menu entry opens its menu and keeps it open while the step waits (File, or Tools
+  about a menu entry opens its menu and keeps it open while the step waits (Project, or Tools
   and its Templates submenu for New template and Manage templates, its Plugins submenu
   for Manage plugins).
 - The artwork editor's tour makes a first artwork with the user, each step asking for
   something and going on by itself once it's done (its **Skip** button, in place of
   Next, does it in the user's place, as its tooltip says, and goes on, so that the next
-  steps have what they are about: see below): create a project (**File > New**, the menu kept open)
+  steps have what they are about: see below): create a project (**Project > New**, the menu kept open)
+  (or, on the start screen, its **Create new project** button, and no menu)
   with the **Vewlix 8 buttons** template, which the card, over the template manager's window, then
   asks to choose (that window closed without choosing, the step points at New again);
   add a variable in the Variables panel (Add a variable), then set its value (a step of its
@@ -208,13 +231,13 @@ template).
   Size row, scrolled into view, and its fx); drop it
   snapped on a hole's center and link its position to it (**Link**); add an effect to it
   in Properties (the step points at the Effects section, scrolled into view, and its +); save the project
-  and export a PDF, each step opening the File menu and pointing at its entry (Save,
+  and export a PDF, each step opening the Project menu and pointing at its entry (Save,
   Export...), the menu kept open while the step waits; then the template manager and the
   plugin manager, each in two steps: open it (Tools > Templates > **Manage templates...**,
   Tools > Plugins > **Manage plugins...**, the menu and its submenu kept open), and,
   over its window, which shows its **Available** tab (outside the tour the plugin
-  manager opens on Installed), what that tab offers to install (the official repository's
-  templates or plugins, Install, where in Preferences other repositories are added), and
+  manager opens on Installed), what that tab offers (the official repository's
+  templates or plugins, **Add to My templates** or **Install**, where in Preferences other repositories are added), and
   while the other tab is shown (**My templates**, or **Installed** for plugins), what it lists
   and what can be done with it instead. It goes on once the window is
   closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
@@ -259,7 +282,7 @@ template).
   says a project using the template gets them read-only);
   **Fit to trim
   line** (on once the page is the one Fit to trim line picks: A3 landscape for the sample
-  with A sizes, Tabloid landscape with US sizes); check it (the Checklist, which only tells); save it (File > **Save**); and a
+  with A sizes, Tabloid landscape with US sizes); check it (the Checklist, which only tells); save it (Project > **Save**); and a
   last card. Started in the template editor (New template, Help > Guided tour), it starts
   with a card of its own in the middle of the window, saying what a template is and what
   the tour does, then names the template; it counts its steps from there and has no Back
@@ -343,13 +366,22 @@ manager open meanwhile follows the changes.
   saved it: what this app doesn't know in it is left out, and saving would lose it. If it
   can't be read at all, the error asks to update the app. Projects without a `format` were
   saved by 0.36.1 or older.
-- **File > Open Recent** lists the last 10 projects; a missing one says so.
-- **File > New** opens the template manager to choose the project's template, from either
+- A project is read in the background: when that takes a moment (large images), a progress
+  window, as an export's, says what it is doing (reading the file, loading the images), with
+  the time taken and **Cancel**. The project open, or the start screen, stays until the new one
+  is read, and when it is canceled or can't be opened; nothing can be changed meanwhile, and of the
+  shortcuts only Quit's works. The same goes for a project opened with the app, and for one recovered after a
+  crash (canceled, its copy is offered again at the next start).
+- **Project > Open Recent** lists the last 10 projects; a missing one says so.
+- **Project > New** opens the template manager to choose the project's template, from either
   tab (see [Choosing the template of a project](#choosing-the-template-of-a-project)).
   The project open stays until the new one is created: closing the window keeps it, with its
   unsaved changes.
-- With unsaved changes, **New**, **Open**, **Open Recent** and closing the window first ask
-  whether to save them (Save, Don't save or Cancel). A value still being typed counts, in
+- **Project > Close** (Ctrl+W) goes back to the [start screen](#start-screen); the artwork
+  tour, if it runs, ends. It is off while a template is edited.
+- With unsaved changes, **New**, **Open**, **Open Recent**, **Close** and closing the
+  window first ask whether to save them (Save, Don't save or Cancel; Save and close, Close
+  without saving or Cancel when closing). A value still being typed counts, in
   the template editor too.
 - A project is self-contained: an image or pattern tile is read once, when it is added,
   and the project holds it from then on. Nothing a project (or a paste) names is read from
@@ -401,10 +433,12 @@ does not fit on the page is flagged.
   own color and visibility: one **trim line** (clips the artwork) and any number of **holes**
   elements (buttons, cutouts, fastener holes: left blank in the export unless turned off
   in [Preferences](#preferences)).
-- The **Template** panel shows the project's template ("Cosmox - T16", its description on
-  hover) and its version, with **Edit** at the right, and shows or hides each element's lines
+- The **Template** panel is titled with the project's template ("Cosmox - T16", its description on
+  hover) and its version, "(1.3)", with **Edit** at the right ("Template" alone in a project
+  without one); it shows or hides each element's lines
   and sets their color. A template with problems has a warning mark (red for errors, amber
-  for warnings), its tooltip listing them. **modified** says that the project changed its copy
+  for warnings), its tooltip listing them. **modified** ("*" when the word would cut the
+  name short) says that the project changed its copy
   since it took the template.
 - A project keeps the template it was created with: another one takes a new project (see
   [Choosing the template of a project](#choosing-the-template-of-a-project)). A project without
@@ -420,7 +454,7 @@ does not fit on the page is flagged.
 - A holes group the template's author made **Optional** (in the template editor, the
   group's Properties: for a mod's extra buttons, say, so one template serves both
   controllers) is shown or not with **Show optional elements**, a box in the Template
-  panel between the template's name and its elements (for all its optional groups at
+  panel above its elements (for all its optional groups at
   once), saved with the project. Not shown, their rows leave the list below it, and their
   holes are neither drawn, left blank in the export nor printed with the template lines, and neither snapped to nor offered as points to link positions to
   (a position already linked to one of them stays where it is, its link shown broken,
@@ -438,7 +472,8 @@ does not fit on the page is flagged.
   a controller that doesn't use them all. In the Template panel, the switch at the right of
   a holes element's row turns all its holes off or on; the arrow before its name unfolds its
   holes, by the name they were given in the template editor (else "Hole 7"), each with a
-  switch of its own. The row says how many are on ("7 of 8").
+  switch of its own. The row says how many are on ("7 of 8"). The trim line's row has only
+  its name, right after its color.
   Pointing at a hole's row draws it dotted on the canvas, even when it is off.
 - A hole that is off is neither drawn, left blank in the export (the artwork is printed over
   it) nor printed with the template lines, and neither snapped to nor offered as a point to
@@ -461,12 +496,11 @@ does not fit on the page is flagged.
   current directory; installed, `../share/artwork-creator/templates` from the executable.
   The guided tour's sample reference is found the same way, in a `tour` folder (see
   [Guided tour](#guided-tour)).
-  The app never changes them, so an update can replace them. They are a blank A4
-  landscape page and **Vewlix 8 buttons**, the one the guided tour uses: a 280 x 180 mm
-  panel with the Vewlix layout of 8 action buttons of 30 mm and a 24 mm lever hole. That
-  one is listed only while the guided tour is taken, and then alone (in the Template
-  panel and the question asked before deleting a template); a project using it still
-  opens with it.
+  The app never changes them, so an update can replace them. There is one, **Vewlix 8
+  buttons**, which the guided tour uses: a 280 x 180 mm
+  panel with the Vewlix layout of 8 action buttons of 30 mm and a 24 mm lever hole. It
+  is offered only while the artwork tour is taken, and then alone, in the Available tab; a
+  project using it still opens with it.
 - **Your** templates: the `templates` folder of the app's data folder
   (`~/.local/share/artwork-creator/templates` on Linux,
   `%APPDATA%\Artwork Creator\data\templates` on Windows). One of yours named like a
@@ -474,9 +508,8 @@ does not fit on the page is flagged.
 - Templates an older version installed read-only (the `installed-templates` folder of the
   app's data folder) are no longer read, nor deleted: a project made with one keeps its own
   copy (see [Template kept in the project](#template-kept-in-the-project)).
-- Editing a template provided with the app, or that only the project has, edits a copy, saved
-  into your templates under a new name, or as the next version of a template of a repository
-  (see [Template editor](#template-editor)); the project uses the copy from then on.
+- A template provided with the app is never changed: a project edits its own copy, or one in
+  your templates (see [Editing the project's template](#editing-the-projects-template)).
 - The templates are listed at startup and again after the app changes them (an import, an
   install, a save, a delete), when the template manager opens, and when the app's window
   gets the focus back (not while a template is edited), so that templates added, changed
@@ -487,7 +520,7 @@ does not fit on the page is flagged.
 
 - **Export template...** writes a template into a zip file: its `template.json`, its
   drawings and its reference, in a folder named like the template's. In the template
-  editor, **File > Export template...** (the shortcut of Export…) exports the template being
+  editor, **Project > Export template...** (the shortcut of Export…) exports the template being
   edited, as saved: with unsaved changes, or before its first save (a new template, or the
   copy of one that can't be changed), a popup asks first: **Save and export** or
   **Cancel**. Otherwise, **Export** on a card of the template manager's My templates tab
@@ -522,7 +555,7 @@ does not fit on the page is flagged.
 
 ### Template repositories
 
-**Tools > Templates > Manage templates...** opens the template manager, to install templates
+**Tools > Templates > Manage templates...** opens the template manager, to use templates
 shared in a template repository (an index, `templates.json`, and a zip and a thumbnail per
 version; see [docs/template-repository.md](template-repository.md)).
 **Import template...**, at the top right of the window, imports a zip (see
@@ -541,7 +574,8 @@ template** does.
   model ("Cosmox · T16") and its description, each on one line, cut short (in full on
   hover). Then its version
   (followed by **Verified**, a check in the tip color, when it was printed and checked on
-  the controller: see `verified` in [Template file format](#template-file-format)), with
+  the controller: see `verified` in [Template file format](#template-file-format); the check
+  alone when the card has no room for the word), with
   its icon buttons at its right, each told in its tooltip. The card of the template the
   open project uses has a thicker border in the selection color, and its name's tooltip
   says so.
@@ -555,6 +589,17 @@ template** does.
   - **Edit** (a pencil) closes the window and opens the template in the template editor, as
     **Edit template...** does for the project's. Saved, the project takes it only if it is the
     project's template.
+  - **Compare** (a frame split by a divider) shows it on the canvas beside a version of the
+    repository it comes from. It is there for a template with a source (`imported.json`:
+    installed from a repository, made as a new version of one, or pushed) when that repository is
+    listed in Preferences and offers the template; a local one served by `make serve` stands in
+    for the one it is published as, when that one isn't listed or doesn't have the template
+    yet. A dialog asks which version, the latest picked; **Compare** downloads it, a spinner
+    meanwhile, or says why it can't, and **Cancel** (Esc) closes it. The window is then hidden and
+    the canvas shows the repository's version left of a divider, yours right of it, with all
+    their holes; it only shows them, and nothing is installed. **End comparison**, at the bottom
+    of the canvas, or Esc comes back to the window. When both have the very same files, a toast says so
+    instead. It works without a project open too.
   - **Open folder** (a folder) shows the template's folder in the file manager.
   - **Push to repository** (an arrow going down into a tray; only
     while a push target answers) writes the template into a
@@ -584,9 +629,8 @@ template** does.
     was pushed elsewhere), and the Available tab downloads that repository's index again.
   - **Export** (an arrow going up out of a tray) writes it into a zip file (see
     [Importing and exporting templates](#importing-and-exporting-templates)).
-  - **Delete** (a trash can) asks first, as **Delete template...** does, and when
-    the open project uses the template, which template it uses instead (projects keep
-    their own copy).
+  - **Delete** (a trash can) asks first, as **Delete template...** does, and says, when
+    the open project uses the template, that it keeps its own copy.
 
   The previews are read in the background, a spinner in their place meanwhile, and again
   when the templates are listed again.
@@ -597,16 +641,16 @@ template** does.
   to see templates released since the window opened), as cards (see below), the latest released first:
   thumbnail, name, vendor and model, description (cut short, as on one of yours),
   latest version (with **Verified** when the index marks it
-  so, `"verified": true`), and "Installed" at the right of its name when any version of it
-  is installed (its page tells which). A card opens the template's page: its thumbnail large, the
+  so, `"verified": true`), and "In My templates" at the right of its name when any version of it
+  is there (its page tells which; a person alone, told on hover, when the name leaves no room). A card opens the template's page: its thumbnail large, the
   version to install (the latest by default; a drop-down lists those that work in this
   version of the app, and the installed ones that aren't offered, such as one of yours in the
   works: picking one shows its preview in place of the thumbnail, to compare them, with
-  **Install** grayed out; **Verified** and an **Installed** badge beside it when the one picked
+  **Add to My templates** grayed out; **Verified** and an **In My templates** badge beside it when the one picked
   is), what changed in each version (each verified or installed one marked so; the installed
-  ones that aren't offered are listed too), and **Install**. The badge has the marks of
-  where that version is installed, told on hover: a person (yours)
-  or the app's icon (provided). The installed versions of a template are those installed or
+  ones that aren't offered are listed too), and **Add to My templates**. The badge has the marks of
+  where that version is, told on hover: a person (yours)
+  or the app's icon (provided; "Provided with the app" when it is only that). The installed versions of a template are those installed or
   made from it, and the provided ones of the same vendor and name.
 - When a repository's list, or a template to install, can't be downloaded, the error has
   **Retry** and **Import template...** under it.
@@ -621,7 +665,7 @@ template** does.
   for all). They complete what is typed, as the template properties' do, the Vendor field
   with the vendors of the tab's templates and the Model field with the models of the
   vendor typed (of all when none is); their ▾ button lists them.
-- **Install** downloads the zip, checks its size and SHA-256 against the index, and imports
+- **Add to My templates** downloads the zip, checks its size and SHA-256 against the index, and imports
   it as **Import template...** does (see above): checked first, added to your templates, and
   asked about when one of the same folder, or vendor and name, is installed. The window
   stays open; closing it during the download doesn't stop the install (opened again, it
@@ -651,15 +695,18 @@ template** does.
 
 ### Choosing the template of a project
 
-**File > New** opens the template manager, titled "New project: choose its template", on its
+**Project > New** opens the template manager, titled "New project: choose its template", on its
 Available tab, once unsaved changes are saved or given up:
 
-- **Create project** takes the place of **Install** on a template's page, and of the buttons on
+- **Create project** takes the place of **Add to My templates** on a template's page, and of the buttons on
   each card of My templates. An installed version the repository doesn't offer can be chosen
   too. **New template** isn't there; **Import template...** is: the template imported goes into
   your templates, and My templates is shown to choose it.
 - A template of a repository is downloaded and checked, then the project keeps its copy: it is
   not installed. The project records the repository and the template's id there.
+- Until a template is chosen or the window closed (its close button or Esc), the menus and
+  keyboard shortcuts do nothing, but Import template's and Quit's; a click beside the window
+  doesn't close it.
 - The project open is replaced only once the new one can be created. Closing the window, also
   during the download (which is then canceled), leaves it as it was, and so does a template that
   can't be downloaded or used: the window says why and stays open.
@@ -672,7 +719,7 @@ Available tab, once unsaved changes are saved or given up:
 - **Choose template...** in the Template panel of a project without a template opens the same
   window, titled "Choose the template of this project": **Use template** takes the place of
   Create project, and gives the template to the project open. The window closes by itself if
-  the project gets a template meanwhile (Redo, or another project opened).
+  the project gets a template meanwhile.
 
 ### Template kept in the project
 
@@ -682,11 +729,29 @@ Available tab, once unsaved changes are saved or given up:
 - When the installed template of the same folder differs from that copy, now or after its
   files change on disk, a popup says so, with both versions, and offers to **Compare** them
   (the project's copy left of a divider on the canvas, the installed one right of it; drag
-  the divider, and choose from the bar at the bottom of the canvas), **Use installed** (the
-  project takes it and keeps it; Undo goes back), or **Keep project's** (not asked again
+  the divider, and choose from the bar at the bottom of the canvas), **Use current version** (the
+  project takes it and keeps it; Undo goes back), or **Keep project's version** (not asked again
   for that installed version, even once the project is reopened: the choice is saved with
   the project, and Undo takes it back). Esc decides later: the Template panel then has a
   **Review...** button that brings the popup back.
+- The same popup offers a new version just made of the project's template (see
+  [Editing the project's template](#editing-the-projects-template)). Kept, the new version stays
+  in your templates.
+- When a project is opened, a new version of its template is looked for in the background, in
+  the repository it comes from, if you list it in Preferences: nothing is read from another
+  one. A later version that works in this version of the app is downloaded and checked, not
+  installed, then a toast says so, and the Template panel has a note, both with **Review...**,
+  which opens the same popup: **Compare**, **Use new version** (the project takes it, and its
+  page when it has another; Undo goes back) or **Keep project's version** (not asked again for
+  that version, saved with the project). When it can't be looked for (no network), nothing is
+  said. One of your templates that differs is offered first.
+- A project that didn't record the repository of its template (saved by an older version)
+  gets it then, when the template's folder name, vendor and name are all those of one in a
+  repository you list; not when it is one of your own. It is no change to save or undo, and
+  is written the next time the project is saved.
+- The popup warns when the changes made to the template in the project would be lost, and
+  lists the layers with links that would break (to a hole's place or a variable the other
+  version doesn't have), which would keep their last values.
 - When the project's template isn't installed at all (never, deleted, or the project comes
   from another computer), the project goes on with its copy, as the Template panel shows it.
 
@@ -703,7 +768,7 @@ error or warning mark, with its problems under it, errors first (click one about
 to select it). The properties' problems are shown under their fields in Template
 properties (outlined in red, the message right under each), so Properties only says to
 look there. The panel can't be hidden. A
-template with errors can't be saved or exported: **File > Save** and **File > Export
+template with errors can't be saved or exported: **Project > Save** and **Project > Export
 template…** are disabled (their tooltips say why), and so is Save in the dialog asked
 when editing ends with unsaved changes; their shortcuts show an error toast
 instead. What is checked:
@@ -721,8 +786,9 @@ instead. What is checked:
 
 ## Template editor
 
-- **Edit** (a pencil, or two sheets when it edits a copy) beside the template's name in the Template panel, or **Tools > Templates >
-  Edit template...**, opens the project's template; **Tools > Templates > New template** a
+- **Edit** (a pencil) beside the template's name in the Template panel, or **Tools > Templates >
+  Edit template...**, edits the project's template, once told where the changes go (see
+  [Editing the project's template](#editing-the-projects-template)); **Tools > Templates > New template** a
   new one at once, without asking anything: untitled, with the Template properties panel
   open and its name field in hand, to be typed in. The project is put aside and the template opens in the window, under a colored
   bar saying which one, with **Back to project** (ends editing, asking to save first).
@@ -733,26 +799,47 @@ instead. What is checked:
   windows of their own too, and of the shortcuts only Quit's works; the questions
   that come with opening a template (which shape is the trim line, simplifying its
   polygons) come once it is read.
-  **File > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
+  **Project > Save** (Ctrl+S) saves the template. They are grayed out, and their shortcuts do
   nothing, while the template manager is open or an imported template waits for a choice.
-- A template provided with the app can't be changed: editing it first says so and asks
-  (**Edit a copy** or Cancel), then edits a copy, named "Copy of name" unless you change the
-  name there, that saving puts into your templates; the project uses the copy from then
-  on. A copy is named "Copy of name", or "Copy (2) of name" and so on when that name is
-  taken. A template only the project has is copied the same way; when it comes from a
-  repository, as the project recorded, it asks what the copy is:
-  **New version** (the default: its name and its id in the repository kept, its version one
-  up, no longer verified) or **Different template** (named there, without an id). When one of
-  your templates is a version of it already, **Open yours** takes the place of New version:
-  one at most is the version in the works.
 - The template is shown centered on its page, as a project shows it.
-- A project that uses the template takes the saved version when editing ends (Undo goes
-  back).
 - Saving one of your templates changed (its guides don't count) without changing its
   version asks once while it is edited whether to increase it: **Increase to x.y+1**
   (1.2 to 1.3) saves it with that version, **Keep x.y** saves it as it is, Cancel (or
   Esc) doesn't save. A new template, or a copy not saved yet, isn't asked; a new first
   number (2.0) is set in the Version field.
+
+### Editing the project's template
+
+**Edit** on the project's template asks where the changes go. Whatever is picked, what is
+edited starts from the project's own copy, with the changes already made in the project
+(but the original, which is edited itself):
+
+- **Only this project** (the default): saving puts the changes into the project's own copy,
+  and the project shows them when editing ends, as one step to undo. The project's file has
+  them once the project is saved. The Template panel then says **modified**. The bar says
+  "(only for this project)". Your templates and other projects don't change, and the installed
+  template the copy was made from isn't offered in its place.
+- **The original**, when the project's template is one of yours: changes it in your templates.
+  When editing ends, the project takes the saved version (Undo goes back); if the project had
+  changes of its own, which that would lose, it is asked first (see
+  [Template kept in the project](#template-kept-in-the-project)).
+- **New version**, when it comes from a repository, as the project recorded, and the original
+  isn't yours: a copy in your templates with its name and its id in the repository kept, its
+  version one up, no longer verified. When one of your templates is a version of it already,
+  **Open yours** takes its place: one at most is the version in the works. When editing ends, a
+  popup asks whether the project uses the version saved, with **Compare**, **Use new
+  version** and **Keep project's version**; Esc decides later (**Review...** in the Template
+  panel).
+- **Different template**: a copy in your templates, named there ("Copy of name", or "Copy (2)
+  of name" and so on when that name is taken), without an id. The project keeps its template
+  and isn't asked.
+
+While a local repository takes pushes (see **Push to repository** in
+[Template repositories](#template-repositories)), New version and Different template also say what pushing
+the copy does; it is asked in the background as the question opens.
+
+A project doesn't keep the template's reference: a copy has it only when the installed
+template has the very same files.
 
 ### Template properties panel
 
@@ -802,8 +889,8 @@ Shown only while a template is edited:
   starts at its version. **Compare** (beside Source) shows that source on the canvas left
   of a divider, the template being edited right of it; it only shows them (**End
   comparison**, at the bottom of the canvas, Esc, or Compare again, ends it). It is available when the source is installed.
-- **Open folder**: the template's folder in the file manager (a new template has one once
-  saved, the copy of a provided one shows the provided folder until then).
+- **Open folder**: the template's folder in the file manager (it has one once
+  saved in your templates).
 - **Delete...**, in red: once saved in your templates, after confirming; editing ends. When
   the open project uses it, the dialog says that it keeps its own copy.
 - Outside the template editor, **Tools > Templates > Delete template...** deletes the
@@ -2362,7 +2449,7 @@ per sheet.
 
 ## Export
 
-**File > Export…** (Ctrl+E) exports PNG, PDF and/or SVG. The Export window only asks
+**Project > Export…** (Ctrl+E) exports PNG, PDF and/or SVG. The Export window only asks
 for the **formats**, saved with the project, with a preview; the rest is set
 in [Preferences](#preferences).
 
@@ -2381,7 +2468,7 @@ in [Preferences](#preferences).
 
 ## Printing
 
-**File > Print…** (Ctrl+P) prints straight from the app, at true size, with the
+**Project > Print…** (Ctrl+P) prints straight from the app, at true size, with the
 settings in **Edit > Preferences > Printing**.
 
 - The Print window shows the same preview as the Export window; **Cancel** or Esc closes
@@ -2416,7 +2503,7 @@ default:
   Edit, Export, Delete, Open folder, Check), About, Guided tour and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
-- While you type in a text field, only the File commands work, and only with Ctrl or Alt
+- While you type in a text field, only the Project commands work, and only with Ctrl or Alt
   held.
 - The keys are kept between sessions; menus and tooltips show the current ones.
 
@@ -2424,7 +2511,7 @@ The default keys:
 
 | Action | Shortcut |
 |---|---|
-| New / Open / Save project | Ctrl+N / Ctrl+O / Ctrl+S |
+| New / Open / Save / Close project | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+W |
 | Export | Ctrl+E |
 | Print | Ctrl+P |
 | Preferences | Ctrl+, |

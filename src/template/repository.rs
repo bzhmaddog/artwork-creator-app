@@ -124,6 +124,12 @@ impl Entry {
         }
     }
 
+    /// The newest version offered here, if it is later than `version`.
+    pub fn newer_than(&self, version: Option<&str>) -> Option<&Version> {
+        let newest = self.offered().into_iter().next()?;
+        (version_parts(&newest.version) > version.and_then(version_parts)).then_some(newest)
+    }
+
     /// The versions offered here, the newest first: those this app meets the needs of,
     /// up to `latest`.
     pub fn offered(&self) -> Vec<&Version> {

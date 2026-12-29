@@ -1,4 +1,4 @@
-//! File menu actions: new, open and save projects, recovery copies, recent
+//! Project menu actions: new, open and save projects, recovery copies, recent
 //! projects, file dialogs, and leaving a modified project.
 
 use super::*;
@@ -230,7 +230,7 @@ impl ArtworkApp {
     /// Closes the window or replaces the project, first asking whether to save it when
     /// it has unsaved changes.
     pub(super) fn leave(&mut self, ctx: &egui::Context, leave: Leave) {
-        if self.dirty {
+        if self.dirty && !self.no_project {
             self.confirm_leave = Some(leave);
         } else {
             self.leave_now(ctx, leave);
@@ -241,6 +241,7 @@ impl ArtworkApp {
     pub(super) fn leave_now(&mut self, ctx: &egui::Context, leave: Leave) {
         match leave {
             Leave::Close => self.closing = true,
+            Leave::CloseProject => self.close_project(),
             Leave::New => self.new_project(),
             Leave::Open => self.open_project(ctx),
             Leave::OpenPath(path) => self.open_project_path(ctx, path),
@@ -249,31 +250,23 @@ impl ArtworkApp {
     }
 
     /// Opens the first copy left by a crash, as the project it was made from with its
-    /// changes unsaved. A copy that can't be opened is kept, to be offered again at the
-    /// next start.
+    /// changes unsaved (see `project_read`). A copy that can't be opened, or whose opening is
+    /// canceled, is kept, to be offered again at the next start.
     pub(super) fn recover(&mut self, ctx: &egui::Context) {
         if self.orphans.is_empty() {
             return;
         }
         let orphan = self.orphans.remove(0);
-        let copy = orphan.copy_path();
-        self.open_project_path(ctx, copy.clone());
-        self.recent.remove(&copy);
-        if self.project_path.as_deref() != Some(copy.as_path()) {
-            return;
-        }
-        self.project_path = orphan.info.original.clone();
-        self.last_saved = self.project_path.as_deref().and_then(modified_time);
-        self.history.mark_unsaved();
-        self.dirty = true;
-        self.autosave
-            .adopt(orphan, self.history.key(), &self.export_settings);
+        self.load_project(ctx, orphan.copy_path(), Some(orphan));
     }
 
     /// The question asked at the start for each copy left by a crash: recover it, keep
     /// it for later, or delete it.
     pub(super) fn recovery_modal(&mut self, ctx: &egui::Context) {
-        if self.confirm_leave.is_some() || self.leave_after_save.is_some() {
+        if self.confirm_leave.is_some()
+            || self.leave_after_save.is_some()
+            || self.project_load.is_some()
+        {
             return;
         }
         let Some(orphan) = self.orphans.first() else {
@@ -366,16 +359,36 @@ impl ArtworkApp {
     }
 
     /// Starts an empty project with its template: `copy`, of folder `id`.
-    fn start_project(&mut self, id: String, copy: TemplateCopy) {
-        self.doc = Document {
+    pub(super) fn start_project(&mut self, id: String, copy: TemplateCopy) {
+        self.no_project = false;
+        self.replace_project(Document {
             template: Some(id),
             template_copy: Some(copy),
             ..Document::default()
-        };
+        });
+    }
+
+    /// Closes the project, saved or its changes let go: back to the start screen.
+    fn close_project(&mut self) {
+        // The artwork tour's steps are about a project.
+        if (self.tour).is_some_and(|t| t.tour() == crate::ui::tour::Tour::Artwork) {
+            self.tour = None;
+        }
+        self.no_project = true;
+        self.replace_project(Document::default());
+        self.after_switching_documents();
+    }
+
+    /// Puts `doc`, never saved, in place of the project's document, with nothing left of the
+    /// project open before.
+    fn replace_project(&mut self, doc: Document) {
+        self.doc = doc;
         self.selected = None;
         self.project_path = None;
         // Nothing of the last project's to follow.
         self.template = None;
+        self.offered_version = None;
+        self.forget_template_version();
         self.load_template();
         self.refuse_installed_other();
         self.use_template_page();
@@ -434,74 +447,6 @@ impl ArtworkApp {
         }
     }
 
-    /// Loads a project and its images. Missing images are reported and drawn crossed out.
-    pub(super) fn open_project_path(&mut self, ctx: &egui::Context, path: PathBuf) {
-        match project::load(&path) {
-            Ok(project::Loaded { doc, export, newer }) => {
-                if let Some(version) = newer {
-                    self.messages
-                        .push(tr!("PROJECT_FROM_NEWER_APP", version = version));
-                }
-                self.doc = doc;
-                // Its choices of what to export, with the app's print settings.
-                self.export_settings = self.export_settings.with_choices_of(&export);
-                self.saved_export = self.export_settings.clone();
-                let mut missing = Vec::new();
-                self.doc.for_each_layer_mut(|layer| {
-                    if layer.is_drawn() {
-                        return;
-                    }
-                    if Self::load_image(ctx, layer).is_err() {
-                        layer.broken = true;
-                        missing.push(layer.source.display().to_string());
-                    }
-                });
-                // Pattern tiles; a missing one leaves its color or gradient.
-                self.doc.for_each_pattern_mut(|p| {
-                    if p.load().is_err() {
-                        missing.push(p.source.display().to_string());
-                    }
-                });
-                if !missing.is_empty() {
-                    self.messages
-                        .push(tr!("IMAGES_NOT_LOADED", files = missing.join("\n")));
-                }
-                // Text and shapes are laid out now, so opening doesn't count as a change.
-                shape::sync(ctx, &mut self.doc, true);
-                text::sync(ctx, &mut self.doc, &self.fonts);
-                let mut fonts = Vec::new();
-                for leaf in self.doc.leaves() {
-                    if let Some(t) = leaf.layer.text.as_ref().filter(|_| leaf.layer.broken)
-                        && !fonts.contains(&t.family)
-                    {
-                        fonts.push(t.family.clone());
-                    }
-                }
-                if !fonts.is_empty() {
-                    self.messages
-                        .push(tr!("FONTS_NOT_INSTALLED", fonts = fonts.join("\n")));
-                }
-                self.update_plugin_versions();
-                // Its own copy of its template, placed as that says.
-                self.postponed_fingerprint = None;
-                self.load_template();
-                self.selected = None;
-                self.recent.add(&path);
-                self.last_saved = modified_time(&path);
-                self.project_path = Some(path);
-                self.canvas.fit_pending = true;
-                self.dirty = false;
-                self.applied.clear();
-                self.history.reset(&self.doc);
-            }
-            Err(e) => {
-                // A file that can't be opened has no place in Open Recent.
-                self.recent.remove(&path);
-                self.messages.push(e);
-            }
-        }
-    }
-
     /// Saves to the current file, or asks for one (always with `save_as`).
     pub(super) fn save_project(&mut self, ctx: &egui::Context, save_as: bool) {
         match (&self.project_path, save_as) {
@@ -545,7 +490,7 @@ impl ArtworkApp {
             .unwrap_or_else(|| tr!("UNTITLED_PROJECT").into())
     }
 
-    /// Entries of File > Open Recent. Projects that are missing (e.g. on an unplugged
+    /// Entries of Project > Open Recent. Projects that are missing (e.g. on an unplugged
     /// drive) stay listed but grayed out.
     pub(super) fn recent_menu(&mut self, ui: &mut egui::Ui) {
         let mut open = None;
@@ -594,7 +539,11 @@ impl ArtworkApp {
             self.leave(ctx, Leave::Close);
             return;
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.closing {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.dirty
+            && !self.no_project
+            && !self.closing
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_leave = Some(Leave::Close);
         }
@@ -604,7 +553,7 @@ impl ArtworkApp {
     /// save, don't save or cancel.
     pub(super) fn close_modal(&mut self, ctx: &egui::Context) {
         if let Some(leave) = self.confirm_leave.clone() {
-            let closing = leave == Leave::Close;
+            let closing = matches!(leave, Leave::Close | Leave::CloseProject);
             let (mut save, mut discard, mut cancel) = (false, false, false);
             let response = dialog(ctx, "confirm_leave").show(ctx, |ui| {
                 ui.set_max_width(420.0);
@@ -622,7 +571,7 @@ impl ArtworkApp {
                 );
                 // Save (and close) at the right edge, Cancel (back to the project) on its
                 // left, the one that loses work apart at the left. Closing, both buttons
-                // that close the app say so.
+                // that close the app or the project say so.
                 let (save_label, discard_label) = if closing {
                     (tr!("SAVE_AND_CLOSE"), tr!("CLOSE_WITHOUT_SAVING"))
                 } else {

@@ -210,6 +210,13 @@ impl ArtworkApp {
         self.dirty |= cleared;
     }
 
+    /// A fixed panel's own title (see `Contents::title`): the Template panel's.
+    pub(super) fn panel_title(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<bool> {
+        (id == PanelId::Template)
+            .then(|| self.template_title(ui))
+            .flatten()
+    }
+
     /// A panel's contents.
     pub(super) fn panel_body(&mut self, ui: &mut egui::Ui, id: PanelId) {
         match id {
@@ -324,6 +331,11 @@ impl ArtworkApp {
 
     /// Bottom bar: zoom, page size, cursor position and warnings.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, elements: &[PlacedElement]) {
+        if self.shows_start_screen() {
+            // Empty, as high as ever: no page to tell about.
+            ui.label("");
+            return;
+        }
         ui.horizontal(|ui| {
             if ui
                 .small_button("−")
@@ -436,6 +448,10 @@ impl ArtworkApp {
             ui.weak(tr!("LAST_AUTOSAVED", age = i18n::time_ago(t)))
                 .on_hover_text(tr!("LAST_AUTOSAVED_HINT"));
             ui.separator();
+        }
+        // Two templates compared from the start screen: no project to save.
+        if self.no_project {
+            return;
         }
         let saved = match self.last_saved {
             Some(t) => tr!("LAST_SAVED", age = i18n::time_ago(t)),

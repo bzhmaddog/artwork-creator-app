@@ -87,7 +87,7 @@ impl PendingImport {
         let text = if self.edited {
             tr!("TEMPLATE_EDITED_SINCE_IMPORT_TEXT", name = name)
         } else if self.can_replace() {
-            tr!("TEMPLATE_ALREADY_INSTALLED_TEXT", name = name)
+            tr!("TEMPLATE_ALREADY_MINE_TEXT", name = name)
         } else {
             tr!("TEMPLATE_ALREADY_PROVIDED_TEXT", name = name)
         };
@@ -127,6 +127,11 @@ impl PendingImport {
         (Step::Ask(self), error)
     }
 
+    /// Whether both are compared on the canvas.
+    pub(super) fn is_comparing(&self) -> bool {
+        self.comparing.is_some()
+    }
+
     /// While comparing: the installed template left of the divider, the imported one
     /// right of it, both placed on the page of `doc`.
     pub(super) fn compare(&self, doc: &Document) -> Option<canvas::Compare> {
@@ -139,7 +144,7 @@ impl PendingImport {
             elements: render::placed_without(doc, imported, &all),
             colors: canvas::element_colors(imported),
             labels: [
-                tr!("COMPARE_INSTALLED_LABEL", version = installed_version),
+                tr!("COMPARE_CURRENT_LABEL", version = installed_version),
                 tr!("COMPARE_IMPORTED_LABEL", version = imported_version),
             ],
             on_left: false,
@@ -208,7 +213,7 @@ fn edited_since_import(installed: &TemplateEntry, imported: &Imported) -> bool {
 }
 
 /// `installed` has the very same files as `imported`.
-fn files_match(installed: &TemplateEntry, imported: &Imported) -> bool {
+pub(super) fn files_match(installed: &TemplateEntry, imported: &Imported) -> bool {
     template::archive::files(installed)
         .is_ok_and(|f| f.fingerprint() == imported.files.fingerprint())
 }
@@ -234,13 +239,13 @@ pub(super) fn import_exists_body(
 ) -> ImportChoice {
     let mut choice = ImportChoice::default();
     ui.set_width(420.0);
-    ui.strong(tr!("TEMPLATE_ALREADY_INSTALLED_TITLE"));
+    ui.strong(tr!("TEMPLATE_ALREADY_THERE_TITLE"));
     ui.add_space(TEXT_GAP);
     ui.label(text);
     ui.add_space(BLOCK_GAP);
     let grid = egui::Grid::new("import_versions").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
     grid.show(ui, |ui| {
-        ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
+        ui.label(tr!("TEMPLATE_CURRENT_VERSION"));
         ui.strong(installed);
         ui.end_row();
         ui.label(tr!("TEMPLATE_IMPORTED_VERSION"));
@@ -357,7 +362,7 @@ fn export(entry: &TemplateEntry, path: &Path) -> Result<String, String> {
 }
 
 /// A version as shown, or "unknown".
-fn shown_version(v: Option<&String>) -> String {
+pub(super) fn shown_version(v: Option<&String>) -> String {
     v.cloned()
         .unwrap_or_else(|| tr!("TEMPLATE_VERSION_UNKNOWN").to_owned())
 }
@@ -440,7 +445,7 @@ impl ArtworkApp {
                     "TEMPLATE_SAME_FILES_TEXT",
                     name = pending.installed.full_name()
                 );
-                let title = tr!("TEMPLATE_ALREADY_INSTALLED_TITLE");
+                let title = tr!("TEMPLATE_ALREADY_THERE_TITLE");
                 (self.toasts).push(Toast::new("template_same", Intent::Info, title, &text));
             }
             Ok(pending) => self.compare_import(pending),
@@ -568,8 +573,9 @@ impl ArtworkApp {
             return self.installed(id);
         }
         match &self.editing {
+            Some(editing) if editing.for_project => editing.project_entry.as_ref(),
             Some(editing) => self.installed(editing.id.as_deref()?),
-            None => self.template_to_edit(),
+            None => self.current_entry(),
         }
     }
 

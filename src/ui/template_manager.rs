@@ -2,8 +2,9 @@
 //! the templates of a repository (the official one until removed, and those the user
 //! added) as cards. Its My templates tab shows the user's own: those made here, imported or
 //! installed from a repository, as cards with a preview drawn from each, the problems the
-//! template check finds, and buttons to edit, show, export, delete each and push it to a
-//! local template repository (`template::upload`). Both tabs show their cards as many to a
+//! template check finds, and buttons to edit, show, export, delete each, compare it with a
+//! version of the repository it comes from and push it to a local template repository
+//! (`template::upload`). Both tabs show their cards as many to a
 //! row as the window's width
 //! allows, the latest first, with a
 //! search box and Vendor and Model fields; selecting an available one shows it large
@@ -152,6 +153,22 @@ impl Job {
         let result = (self.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
         result.map_err(|e| tr!("TEMPLATE_DOWNLOAD_FAILED", template = self.name, error = e))
     }
+}
+
+/// The question asked before comparing one of the user's templates with the repository's
+/// (see `Manager::ask_compare`): with which version.
+struct CompareDialog {
+    /// The template's folder, and its name and version, as shown.
+    folder: String,
+    name: String,
+    /// The repository's address, the template there, and the version picked.
+    url: String,
+    entry: Entry,
+    version: String,
+    /// That version being downloaded, once Compare is clicked.
+    job: Option<Job>,
+    /// Why it couldn't be, as shown.
+    error: Option<String>,
 }
 
 /// The question asked before pushing a template (see `Manager::ask_push`): where to, and
@@ -303,6 +320,7 @@ pub struct Manager {
     probed: Vec<String>,
     push_dialog: Option<PushDialog>,
     replace: Option<Replace>,
+    compare: Option<CompareDialog>,
     /// The push the dialog asked for, until a frame with no other outcome gives it.
     pending_push: Option<Outcome>,
     /// The template being pushed, by folder: its card shows a spinner, and no other
@@ -331,6 +349,7 @@ pub struct Manager {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CardAction {
     Edit,
+    Compare,
     OpenFolder,
     Export,
     Push,
@@ -367,6 +386,9 @@ pub enum Outcome {
     /// Delete the installed template of this folder, once the user confirms; the window
     /// stays open.
     Delete(String),
+    /// Compare the user's template of this folder with the repository's version downloaded
+    /// (not installed); the window stays open, hidden meanwhile.
+    Compare(String, Box<Imported>),
     /// Push the user's template of this folder to a local template repository: at once
     /// to its source, else after asking where (`Manager::ask_push`); the window stays
     /// open.
@@ -469,6 +491,7 @@ impl Manager {
             probed: Vec::new(),
             push_dialog: None,
             replace: None,
+            compare: None,
             pending_push: None,
             pushing: None,
             import_key: None,
@@ -643,11 +666,20 @@ impl Manager {
         } else if self.pending_push.is_some() {
             ctx.request_repaint();
         }
+        // The same for a comparison whose download is over.
+        let free = matches!(outcome, Outcome::Open);
+        if let Some(compare) = self.compare_dialog(ctx, free) {
+            outcome = compare;
+        }
         if let Some((action, id)) = self.card.take()
             && matches!(outcome, Outcome::Open)
         {
             outcome = match action {
                 CardAction::Edit => Outcome::Edit(id),
+                CardAction::Compare => {
+                    self.ask_compare(&id);
+                    Outcome::Open
+                }
                 CardAction::OpenFolder => Outcome::OpenFolder(id),
                 CardAction::Export => Outcome::Export(id),
                 CardAction::Push => Outcome::Push(id),
@@ -655,7 +687,9 @@ impl Manager {
                 CardAction::Choose => Outcome::Choose(id),
             };
         }
-        if close || response.should_close() {
+        // A click beside the window (on the menu bar, say) doesn't give up a choice under way.
+        let beside = self.choosing.is_some() && response.backdrop_response.clicked();
+        if close || (response.should_close() && !beside) {
             outcome = match outcome {
                 Outcome::Open => Outcome::Closed,
                 other => other,
@@ -708,6 +742,7 @@ impl Manager {
             }
         }
         let busy = self.download.is_some()
+            || self.compare.as_ref().is_some_and(|d| d.job.is_some())
             || self.probing.is_some()
             || self
                 .repos
@@ -847,6 +882,116 @@ impl Manager {
         }
         if cancel || response.should_close() {
             self.replace = None;
+        }
+        None
+    }
+
+    /// The template of a repository that the user's template `t` is a version of, with that
+    /// repository's address, when it can be compared with it: the repository is listed and
+    /// offers a version. A local one stands in for the one it is published as, when that one
+    /// isn't listed or doesn't have the template yet.
+    fn in_repository(&self, t: &TemplateEntry) -> Option<(&str, &Entry)> {
+        let (repository, id) = self.ids.get(&t.folder)?;
+        let local = |url: &str| {
+            (self.push_targets.iter()).any(|p| p.published == *repository && p.index_url == url)
+        };
+        let find = |wanted: &dyn Fn(&str) -> bool| {
+            self.repos.iter().filter(|r| wanted(&r.url)).find_map(|r| {
+                let Fetch::Ready(index) = &r.index else {
+                    return None;
+                };
+                (index.templates.iter())
+                    .find(|e| e.id == *id && !e.offered().is_empty())
+                    .map(|e| (r.url.as_str(), e))
+            })
+        };
+        find(&|url| url == repository).or_else(|| find(&local))
+    }
+
+    /// Asks which version of the repository to compare the user's template of `folder` with,
+    /// the latest picked.
+    fn ask_compare(&mut self, folder: &str) {
+        let Some(t) = self.templates.iter().find(|t| t.id == folder) else {
+            return;
+        };
+        let Some((url, entry)) = self.in_repository(t) else {
+            return;
+        };
+        let Some(latest) = entry.offered().first().map(|v| v.version.clone()) else {
+            return;
+        };
+        self.compare = Some(CompareDialog {
+            folder: folder.to_owned(),
+            name: name_and_version(t),
+            url: url.to_owned(),
+            entry: entry.clone(),
+            version: latest,
+            job: None,
+            error: None,
+        });
+    }
+
+    /// The question of [Self::ask_compare], while open: Compare downloads the version
+    /// picked, a spinner meanwhile. Returns the comparison once it is downloaded, if it can
+    /// be given this frame (`free`).
+    fn compare_dialog(&mut self, ctx: &egui::Context, free: bool) -> Option<Outcome> {
+        let d = self.compare.as_mut()?;
+        if free && d.job.as_ref().is_some_and(Job::is_finished) {
+            match d.job.take()?.join() {
+                Ok(imported) => {
+                    let d = self.compare.take()?;
+                    return Some(Outcome::Compare(d.folder, Box::new(imported)));
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        let offered: Vec<String> = (d.entry.offered().iter())
+            .map(|v| v.version.clone())
+            .collect();
+        let shown = |i: usize, v: &str| match i {
+            0 => tr!("COMPARE_LATEST_VERSION", version = v),
+            _ => v.to_owned(),
+        };
+        let response = dialog(ctx, "compare_template").show(ctx, |ui| {
+            ui.set_min_width(PUSH_WIDTH);
+            ui.set_max_width(PUSH_WIDTH);
+            ui.strong(tr!("COMPARE_TEMPLATE_TITLE", name = d.name));
+            ui.add_space(BLOCK_GAP);
+            ui.horizontal(|ui| {
+                ui.label(tr!("COMPARE_REPOSITORY_VERSION"));
+                ui.add_enabled_ui(d.job.is_none(), |ui| {
+                    let picked = offered.iter().position(|v| *v == d.version).unwrap_or(0);
+                    egui::ComboBox::from_id_salt("compare_template_version")
+                        .width(VERSION_WIDTH)
+                        .selected_text(shown(picked, &d.version))
+                        .show_ui(ui, |ui| {
+                            for (i, v) in offered.iter().enumerate() {
+                                ui.selectable_value(&mut d.version, v.clone(), shown(i, v));
+                            }
+                        });
+                });
+                if d.job.is_some() {
+                    ui.spinner();
+                }
+            });
+            if let Some(error) = &d.error {
+                ui.add_space(BLOCK_GAP);
+                callout(ui, Tone::Warning, error);
+            }
+            crate::app::dialog_buttons(ui, tr!("COMPARE_TEMPLATES"), d.job.is_none())
+        });
+        let (compare, cancel) = response.inner;
+        if compare && let Some(v) = (d.entry.offered().into_iter()).find(|v| v.version == d.version)
+        {
+            d.error = None;
+            let (url, entry, v) = (d.url.clone(), d.entry.clone(), v.clone());
+            d.job = Some(Job {
+                name: entry.full_name(),
+                handle: std::thread::spawn(move || repository::download(&url, &entry, &v)),
+            });
+            ctx.request_repaint();
+        } else if cancel || response.should_close() {
+            self.compare = None;
         }
         None
     }
@@ -1241,12 +1386,15 @@ impl Manager {
 
     /// A version's row on its card: its version (with its marks when it isn't `alone` on
     /// the card, in bold for the one the project uses), and at the right its icon buttons:
-    /// Edit, Open folder, Push to repository (while a push target answers; a spinner while it is pushed), Export and Delete, each told on hover.
+    /// Edit, Compare (when a repository listed has it, see `in_repository`), Open folder, Push
+    /// to repository (while a push target answers; a spinner while it is pushed), Export and
+    /// Delete, each told on hover.
     /// While choosing a project's template, the button choosing it alone in their place.
     /// Returns the one clicked.
     fn version_row(&mut self, ui: &mut Ui, t: &TemplateEntry, alone: bool) -> Option<CardAction> {
         let mut action = None;
         let verified = self.verified.contains(&t.folder);
+        let compared = self.in_repository(t).is_some();
         let mut drawn = Vec::new();
         // Push to repository: while a push target answers, enabled while no push goes on;
         // `Some(None)`: this one is being pushed.
@@ -1257,7 +1405,12 @@ impl Manager {
         // One icon high, its version centered beside its buttons.
         let row = egui::vec2(ui.available_width(), crate::ui::tokens::ICON_TOOL);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
+        // With all its buttons, everything closer: they just fit in the narrowest card.
+        let crowded = push.is_some() && compared && self.choosing.is_none();
         ui.allocate_ui_with_layout(row, layout, |ui| {
+            if crowded {
+                ui.spacing_mut().item_spacing.x = TEXT_GAP;
+            }
             let version = t.version.as_deref();
             if alone {
                 if let Some(v) = version {
@@ -1270,9 +1423,14 @@ impl Manager {
                 }
                 self.marked(ui, t, text);
             }
-            // Among other versions, after the marks: no room for its word.
+            // Among other versions, after the marks, or beside many buttons on a narrow card: no
+            // room for its word.
             if verified {
-                verified_check(ui, alone && self.choosing.is_none());
+                let buttons = 4 + usize::from(push.is_some()) + usize::from(compared);
+                let taken = buttons as f32 * (crate::ui::tokens::ICON_TOOL + 2.0);
+                let room = ui.available_width() - taken;
+                let word = alone && self.choosing.is_none() && verified_width(ui) <= room;
+                verified_check(ui, word);
             }
             // Its buttons at the right, Delete... last.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1285,7 +1443,7 @@ impl Manager {
                     }
                     return;
                 }
-                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().item_spacing.x = if crowded { 0.0 } else { 2.0 };
                 let mut buttons = vec![
                     Some((
                         Tool::Delete,
@@ -1305,20 +1463,22 @@ impl Manager {
                     let tip = tr!("PUSH_TEMPLATE_HINT");
                     buttons.push(push.map(|on| (Tool::Push, on, tip, CardAction::Push)));
                 }
-                buttons.extend([
-                    Some((
-                        Tool::OpenFolder,
-                        true,
-                        tr!("OPEN_TEMPLATE_FOLDER_HINT"),
-                        CardAction::OpenFolder,
-                    )),
-                    Some((
-                        edit_icon(t.origin),
-                        true,
-                        tr!("EDIT_TEMPLATE_HINT"),
-                        CardAction::Edit,
-                    )),
-                ]);
+                buttons.push(Some((
+                    Tool::OpenFolder,
+                    true,
+                    tr!("OPEN_TEMPLATE_FOLDER_HINT"),
+                    CardAction::OpenFolder,
+                )));
+                if compared {
+                    let tip = tr!("COMPARE_WITH_REPOSITORY_HINT");
+                    buttons.push(Some((Tool::Compare, true, tip, CardAction::Compare)));
+                }
+                buttons.push(Some((
+                    Tool::Pencil,
+                    true,
+                    tr!("EDIT_TEMPLATE_HINT"),
+                    CardAction::Edit,
+                )));
                 for button in buttons {
                     let Some((tool, enabled, tip, act)) = button else {
                         let side = egui::Vec2::splat(crate::ui::tokens::ICON_TOOL);
@@ -1500,10 +1660,13 @@ impl Manager {
     }
 
     /// A template's card, `width` wide inside: its thumbnail, name, vendor and model,
-    /// description and latest version. "Installed" at the right of its name when any version
-    /// is, away from the latest, which may not be: its page tells which are.
+    /// description and latest version. "In My templates" at the right of its name when any
+    /// version is there, away from the latest, which may not be: its page tells which are. When
+    /// the name leaves no room for it, a person alone, told on hover.
     fn card(&mut self, ui: &mut Ui, url: &str, t: &Entry, width: f32) -> egui::Response {
-        let installed = !self.installs(url, t).is_empty();
+        let mine = (self.installs(url, t).iter()).any(|(_, o)| o.contains(&Origin::User));
+        // Where the person alone was drawn.
+        let mut person = None;
         let version = self.picked(url, t).cloned();
         let thumb = (version.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
@@ -1516,11 +1679,29 @@ impl Manager {
                 picture(ui, &thumb, width);
                 ui.add_space(TEXT_GAP);
                 let name = egui::Label::new(egui::RichText::new(&t.name).strong()).truncate();
-                if installed {
+                if mine {
+                    let mark = tr!("IN_MY_TEMPLATES_MARK");
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let wide = |text: &str| {
+                        let color = egui::Color32::PLACEHOLDER;
+                        let galley =
+                            (ui.painter()).layout_no_wrap(text.to_owned(), font.clone(), color);
+                        galley.size().x
+                    };
+                    let room = wide(&t.name) + wide(mark) + ui.spacing().item_spacing.x <= width;
                     let row = egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body));
                     let right = egui::Layout::right_to_left(egui::Align::Center);
                     ui.allocate_ui_with_layout(row, right, |ui| {
-                        ui.weak(tr!("TEMPLATE_INSTALLED_MARK"));
+                        if room {
+                            ui.weak(mark);
+                        } else {
+                            // No higher than the name.
+                            ui.spacing_mut().button_padding.y = 0.0;
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            let icon = crate::app::origin_mark(ui, Origin::User);
+                            let icon = egui::Button::new(icon).frame(false);
+                            person = Some(ui.add(icon.sense(egui::Sense::hover())).rect);
+                        }
                         // The name in the room left, from the left.
                         let left = egui::Layout::left_to_right(egui::Align::Center);
                         ui.with_layout(left, |ui| ui.add(name));
@@ -1549,7 +1730,15 @@ impl Manager {
             let radius = ui.visuals().widgets.hovered.corner_radius;
             (ui.painter()).rect_stroke(response.rect, radius, stroke, egui::StrokeKind::Inside);
         }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // The card takes the pointer: it tells what the person means.
+        let over = ui.ctx().pointer_hover_pos();
+        match person.zip(over) {
+            Some((person, at)) if person.contains(at) => {
+                response.on_hover_text(tr!("IN_MY_TEMPLATES_MARK"))
+            }
+            _ => response,
+        }
     }
 
     /// A template's page: its thumbnail large, what it is, the version to install, and
@@ -1641,9 +1830,9 @@ impl Manager {
                             install = ui
                                 .add_enabled(
                                     picked.is_some(),
-                                    egui::Button::new(tr!("INSTALL_TEMPLATE")),
+                                    egui::Button::new(tr!("ADD_TO_MY_TEMPLATES")),
                                 )
-                                .on_hover_text(tr!("INSTALL_TEMPLATE_HINT"))
+                                .on_hover_text(tr!("ADD_TO_MY_TEMPLATES_HINT"))
                                 .on_disabled_hover_text(tr!("TEMPLATE_VERSION_NOT_OFFERED_HINT"))
                                 .clicked();
                         }
@@ -1869,15 +2058,6 @@ fn picked_by(
     same(vendor, want_vendor) && same(model, want_model)
 }
 
-/// The icon of the button editing a template: a pencil for one of the user's, two sheets
-/// for one that can't be changed, of which it edits a copy.
-pub fn edit_icon(origin: Origin) -> Tool {
-    match origin {
-        Origin::User => Tool::Pencil,
-        _ => Tool::Duplicate,
-    }
-}
-
 /// A template's name and version, to tell which of several it is ("T16 1.3").
 pub fn name_and_version(t: &TemplateEntry) -> String {
     match &t.version {
@@ -2049,13 +2229,19 @@ fn fit(image: egui::Vec2, room: egui::Vec2) -> egui::Vec2 {
 }
 
 /// The badge of an installed version: the marks of where it is installed (`origins`: yours
-/// or provided), told on hover, and "Installed".
+/// or provided), told on hover, and "In My templates" (or that it is provided, when it is
+/// only that).
 fn installed_badge(ui: &mut Ui, origins: &[Origin]) -> egui::Response {
     let mut atoms = egui::Atoms::default();
     for o in origins {
         atoms.push_right(crate::app::origin_mark(ui, *o));
     }
-    atoms.push_right(egui::RichText::new(tr!("TEMPLATE_INSTALLED_MARK")).small());
+    let text = if origins.contains(&Origin::User) {
+        tr!("IN_MY_TEMPLATES_MARK")
+    } else {
+        tr!("TEMPLATE_PROVIDED_MARK")
+    };
+    atoms.push_right(egui::RichText::new(text).small());
     let fill = ui.visuals().widgets.inactive.weak_bg_fill;
     let badge = egui::Button::new(atoms)
         .small()
@@ -2092,6 +2278,15 @@ fn origin_hint(origin: Origin) -> &'static str {
 /// in the tip color, saying on hover what it means.
 pub fn verified_mark(ui: &mut Ui) -> egui::Response {
     verified_check(ui, true)
+}
+
+/// The width of [`verified_mark`], with the gap after it.
+fn verified_width(ui: &Ui) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let word = tr!("TEMPLATE_VERIFIED").to_owned();
+    let word = (ui.painter()).layout_no_wrap(word, font, egui::Color32::PLACEHOLDER);
+    let check = ui.text_style_height(&egui::TextStyle::Body);
+    check + 2.0 + word.size().x + ui.spacing().item_spacing.x
 }
 
 /// [`verified_mark`], its word left out unless `word`: the check alone, told on hover.
@@ -2648,6 +2843,8 @@ mod tests {
                 CardAction::Export => matches!(&outcome, Outcome::Export(i) if *i == id),
                 CardAction::Delete => matches!(&outcome, Outcome::Delete(i) if *i == id),
                 CardAction::Push => matches!(&outcome, Outcome::Push(i) if *i == id),
+                // Only for one of a repository.
+                CardAction::Compare => false,
                 CardAction::Choose => matches!(&outcome, Outcome::Choose(i) if *i == id),
             };
             if expected {
@@ -2750,7 +2947,7 @@ mod tests {
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Cosmox - T16").is_some());
         assert!(find(&texts, "First release").is_some());
-        let install = find(&texts, tr!("INSTALL_TEMPLATE")).unwrap();
+        let install = find(&texts, tr!("ADD_TO_MY_TEMPLATES")).unwrap();
         click(&ctx, &mut m, install.center());
         // Closing the window hands the download to the app; opening it again gives it back.
         let job = m.take_download().expect("not downloading");
@@ -2773,7 +2970,7 @@ mod tests {
         // same download, given to create the project with, not to install.
         m.choosing = Some(ChoiceFor::NewProject);
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, tr!("INSTALL_TEMPLATE")).is_none());
+        assert!(find(&texts, tr!("ADD_TO_MY_TEMPLATES")).is_none());
         let create = find(&texts, tr!("CREATE_PROJECT")).unwrap();
         click(&ctx, &mut m, create.center());
         let outcome = wait(&ctx, &mut m, |o, m| {
@@ -3003,6 +3200,194 @@ mod tests {
         m.pushing = Some("acme pad".into());
         frame(&ctx, &mut m, Vec::new());
         assert!(pushes(&m).is_empty());
+    }
+
+    /// The window on its My templates tab with a version of `cosmox-t16`, of a repository
+    /// that offers two others, served from `base` (empty: not served).
+    fn compare_scene(ctx: &egui::Context, base: &str, zip: &[u8]) -> Manager {
+        let d = listed(String::new(), zip);
+        let file = serde_json::json!({"url": "t16.zip", "sha256": d.sha256, "size": d.size});
+        let index = serde_json::json!({
+            "format": 1, "name": "Local",
+            "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox",
+                "versions": [{"version": "1.0", "file": file}, {"version": "1.1", "file": file}]}]
+        });
+        let url = format!("{base}templates.json");
+        let mut m = push_scene(ctx);
+        m.repos.push(Repo {
+            index: Fetch::Ready(repository::parse(&index.to_string(), &url).unwrap()),
+            url: url.clone(),
+        });
+        let folder = m.templates[0].folder.clone();
+        m.ids.insert(folder, (url, "cosmox-t16".into()));
+        m
+    }
+
+    fn compare_button(m: &Manager) -> Option<egui::Rect> {
+        (m.card_buttons.iter())
+            .find(|(_, a, _)| *a == CardAction::Compare)
+            .map(|(_, _, r)| *r)
+    }
+
+    #[test]
+    fn a_template_of_a_repository_is_compared_with_the_version_picked() {
+        let dir = crate::files::scratch::dir().unwrap();
+        let path = dir.join("compare-t16.zip");
+        crate::template::archive::export(&crate::template::tests::t16(), &path).unwrap();
+        let zip = std::fs::read(&path).unwrap();
+        let base = serve(vec![("t16.zip", zip.clone())]);
+        let ctx = egui::Context::default();
+        let mut m = compare_scene(&ctx, &base, &zip);
+        frame(&ctx, &mut m, Vec::new());
+        let button = compare_button(&m).expect("its button");
+        click(&ctx, &mut m, button.center());
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let latest = tr!("COMPARE_LATEST_VERSION", version = "1.1");
+        assert!(find(&texts, &latest).is_some(), "{texts:?}");
+        m.compare.as_mut().unwrap().version = "1.0".into();
+        let compare = find(&texts, tr!("COMPARE_TEMPLATES")).unwrap();
+        click(&ctx, &mut m, compare.center());
+        let outcome = wait(&ctx, &mut m, |o, _| !matches!(o, Outcome::Open));
+        assert!(matches!(outcome, Outcome::Compare(id, _) if id == "acme pad"));
+        assert!(m.compare.is_none());
+    }
+
+    #[test]
+    fn a_failed_comparison_is_told_and_can_be_canceled() {
+        let ctx = egui::Context::default();
+        // Nothing answers there.
+        let mut m = compare_scene(&ctx, "http://127.0.0.1:1/", b"unique to this test");
+        m.ask_compare("acme pad");
+        for _ in 0..2 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let compare = find(&texts, tr!("COMPARE_TEMPLATES")).unwrap();
+        click(&ctx, &mut m, compare.center());
+        wait(&ctx, &mut m, |_, m| {
+            m.compare.as_ref().is_some_and(|d| d.error.is_some())
+        });
+        for _ in 0..2 {
+            frame(&ctx, &mut m, Vec::new());
+        }
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let cancel = find(&texts, tr!("CANCEL")).unwrap();
+        click(&ctx, &mut m, cancel.center());
+        assert!(m.compare.is_none());
+    }
+
+    #[test]
+    fn only_a_template_a_listed_repository_offers_can_be_compared() {
+        let ctx = egui::Context::default();
+        let mut m = compare_scene(&ctx, "http://127.0.0.1:1/", b"zip");
+        let mine = m.templates[0].clone();
+        assert!(m.in_repository(&mine).is_some());
+        // Known by the address its local server publishes at, not listed itself.
+        let of = |url: &str| (url.to_owned(), "cosmox-t16".to_owned());
+        m.ids.insert(mine.folder.clone(), of(repository::OFFICIAL));
+        assert!(m.in_repository(&mine).is_none());
+        m.push_targets = vec![push_target(1, &["cosmox-t16"])];
+        assert!(m.in_repository(&mine).is_some());
+        // Not one without a repository.
+        m.ids.clear();
+        frame(&ctx, &mut m, Vec::new());
+        assert!(m.in_repository(&mine).is_none() && compare_button(&m).is_none());
+    }
+
+    /// A template of the Available tab named `name`, one of the user's too.
+    fn card_scene(name: &str) -> (Manager, Entry) {
+        let d = listed(String::new(), b"zip");
+        let index = serde_json::json!({
+            "format": 1, "name": "Local",
+            "templates": [{"id": "cosmox-t16", "name": name, "vendor": "Cosmox",
+                "versions": [{"version": "1.0",
+                    "file": {"url": "t16.zip", "sha256": d.sha256, "size": d.size}}]}]
+        });
+        let url = "http://127.0.0.1:1/templates.json";
+        let entry = repository::parse(&index.to_string(), url)
+            .unwrap()
+            .templates[0]
+            .clone();
+        let mut m = Manager::with(Repositories::read_from(None));
+        let mut mine = crate::template::tests::t16();
+        mine.origin = Origin::User;
+        m.set_installed(&[mine]);
+        m.installed[0].of = Some((url.into(), "cosmox-t16".into()));
+        (m, entry)
+    }
+
+    #[test]
+    fn a_card_says_in_my_templates_or_shows_the_person_alone_beside_a_long_name() {
+        let ctx = egui::Context::default();
+        let said = |name: &str| {
+            let (mut m, entry) = card_scene(name);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                m.card(ui, "http://127.0.0.1:1/templates.json", &entry, CARD_WIDTH);
+            });
+            out.textures_delta.clear();
+            (out.shapes.iter()).any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text() == tr!("IN_MY_TEMPLATES_MARK"),
+                _ => false,
+            })
+        };
+        assert!(said("T16"));
+        assert!(!said("A controller with quite a long name"));
+    }
+
+    /// Draws two cards of the Available tab, to look at their mark:
+    /// `AVAILABLE_CARDS=out.png cargo test available_cards_image -- --ignored`.
+    #[test]
+    #[ignore]
+    fn available_cards_image() {
+        let Ok(path) = std::env::var("AVAILABLE_CARDS") else {
+            return;
+        };
+        let scenes = ["T16", "A controller with quite a long name"].map(card_scene);
+        let scenes = std::cell::RefCell::new(scenes);
+        crate::ui::preview::render(&path, egui::vec2(460.0, 240.0), |ui| {
+            ui.horizontal_top(|ui| {
+                for (m, entry) in scenes.borrow_mut().iter_mut() {
+                    ui.push_id(entry.name.clone(), |ui| {
+                        m.card(ui, "http://127.0.0.1:1/templates.json", entry, CARD_WIDTH);
+                    });
+                }
+            });
+        });
+    }
+
+    /// Draws a card with all its buttons and the question of Compare, to look at them:
+    /// `COMPARE_DIALOG=out.png cargo test compare_dialog_image -- --ignored`.
+    #[test]
+    #[ignore]
+    fn compare_dialog_image() {
+        let Ok(path) = std::env::var("COMPARE_DIALOG") else {
+            return;
+        };
+        let mut m = compare_scene(&egui::Context::default(), "http://127.0.0.1:1/", b"zip");
+        m.push_targets = vec![push_target(1, &[])];
+        let mine = m.templates[0].clone();
+        m.verified.insert(mine.folder.clone());
+        let m = std::cell::RefCell::new(m);
+        crate::ui::preview::render(&path, egui::vec2(260.0, 260.0), |ui| {
+            let mut m = m.borrow_mut();
+            m.installed_card(
+                ui,
+                std::slice::from_ref(&mine),
+                CARD_MIN_WIDTH - 2.0 * CARD_MARGIN,
+            );
+        });
+        m.borrow_mut().ask_compare("acme pad");
+        // A card as wide as they usually are.
+        let wide = path.replace(".png", "-wide.png");
+        crate::ui::preview::render(&wide, egui::vec2(300.0, 300.0), |ui| {
+            let mut m = m.borrow_mut();
+            m.installed_card(ui, std::slice::from_ref(&mine), 250.0);
+        });
+        let path = path.replace(".png", "-dialog.png");
+        crate::ui::preview::render(&path, egui::vec2(420.0, 200.0), |ui| {
+            m.borrow_mut().compare_dialog(ui.ctx(), true);
+        });
     }
 
     #[test]
@@ -3252,7 +3637,7 @@ mod tests {
         assert_eq!(local.origin, Origin::User);
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(m.previews.contains_key(&local.folder));
-        let install = find(&texts, tr!("INSTALL_TEMPLATE")).unwrap();
+        let install = find(&texts, tr!("ADD_TO_MY_TEMPLATES")).unwrap();
         click(&ctx, &mut m, install.center());
         assert!(m.download.is_none());
         // Not installed any more: the latest offered again.
@@ -3271,7 +3656,7 @@ mod tests {
         };
         // How many badges.
         let badges = |texts: &[(String, egui::Rect)]| {
-            let mark = tr!("TEMPLATE_INSTALLED_MARK");
+            let mark = tr!("IN_MY_TEMPLATES_MARK");
             texts.iter().filter(|(t, _)| t == mark).count()
         };
         m.installed = vec![
@@ -3290,7 +3675,7 @@ mod tests {
         assert_eq!(badges(&shown), 1);
         let name = find(&shown, "Pad").unwrap();
         let mark = (shown.iter())
-            .rfind(|(t, _)| t == tr!("TEMPLATE_INSTALLED_MARK"))
+            .rfind(|(t, _)| t == tr!("IN_MY_TEMPLATES_MARK"))
             .unwrap()
             .1;
         assert!((mark.center().y - name.center().y).abs() < 2.0 && mark.left() > name.right());
@@ -3316,7 +3701,8 @@ mod tests {
         m.selected = Some("acme-pad".into());
         let shown = texts(&mut m);
         assert!(find(&shown, "1.2").is_some(), "{shown:?}");
-        assert_eq!(badges(&shown), 4, "{shown:?}");
+        assert_eq!(badges(&shown), 3, "{shown:?}");
+        assert!(find(&shown, tr!("TEMPLATE_PROVIDED_MARK")).is_some());
     }
 
     /// Draws the Available tab's cards and a template's page, to look at them:

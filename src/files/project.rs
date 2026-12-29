@@ -685,7 +685,7 @@ mod tests {
             url: "https://example.com/templates.json".into(),
             id: "test-stick".into(),
         });
-        copy.refused_fingerprint = Some("refused".into());
+        copy.refused_fingerprints = vec!["refused".into()];
         let doc = Document {
             template: Some(installed.id.clone()),
             template_copy: Some(copy.clone()),
@@ -696,14 +696,14 @@ mod tests {
         let back = load(&path).unwrap().doc.template_copy.unwrap();
         assert_eq!(back.taken_fingerprint, copy.taken_fingerprint);
         assert_eq!(back.repository, copy.repository);
-        assert_eq!(back.refused_fingerprint, copy.refused_fingerprint);
+        assert_eq!(back.refused_fingerprints, copy.refused_fingerprints);
         // A project saved before they were recorded opens without them.
         let old: TemplateCopy =
             serde_json::from_str(r#"{ "version": "1.0", "fingerprint": "f" }"#).unwrap();
         assert_eq!(old.fingerprint, "f");
         assert_eq!(old.taken_fingerprint, None);
         assert_eq!(old.repository, None);
-        assert_eq!(old.refused_fingerprint, None);
+        assert!(old.refused_fingerprints.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
