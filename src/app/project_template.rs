@@ -1,4 +1,4 @@
-//! Choosing the project's template, comparing it with the installed one and
+//! The project's template: the Template panel, comparing it with the installed one and
 //! linking layers to template points.
 
 use egui::collapsing_header::CollapsingState;
@@ -6,177 +6,13 @@ use egui::collapsing_header::CollapsingState;
 use super::*;
 use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, DIALOG_MARGIN, DIALOG_ROW_GAP, TEXT_GAP};
 
-/// The key of the toast offering to install a project's template.
-pub(super) const TEMPLATE_INSTALL_TOAST: &str = "template_install";
-
-/// The field picking a template, showing `current`: a list of `templates` by vendor, only
-/// as wide as its longest choice. Returns the folder of the one picked, or `chosen` as it
-/// was, and the field.
-pub(crate) fn template_selector(
-    ui: &mut egui::Ui,
-    current: &str,
-    templates: &[TemplateEntry],
-    chosen: &Option<String>,
-) -> (Option<String>, egui::Response) {
-    let mut choice = chosen.clone();
-    // A field as wide as the panel, like a combo box, opening a list only as wide as
-    // its longest choice.
-    let arrow = egui::Atom::paint(egui::Vec2::splat(ui.spacing().icon_width), |ui, args| {
-        let r = args.rect;
-        let (w, h) = (r.width() * 0.7, r.height() * 0.45);
-        let c = r.center();
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                c + egui::vec2(-w / 2.0, -h / 2.0),
-                c + egui::vec2(w / 2.0, -h / 2.0),
-                c + egui::vec2(0.0, h / 2.0),
-            ],
-            ui.visuals().widgets.inactive.fg_stroke.color,
-            egui::Stroke::NONE,
-        ));
-    });
-    let field = ui.add(
-        egui::Button::new((egui::RichText::new(current), egui::Atom::grow(), arrow))
-            .truncate()
-            .min_size(egui::vec2(ui.available_width(), 0.0)),
-    );
-    // Wide enough for the longest choice, its version and the space between them.
-    let list_width = {
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let width = |text: &str| {
-            ui.painter()
-                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE)
-                .size()
-                .x
-        };
-        let names = std::iter::once(width(tr!("NO_TEMPLATE"))).chain(templates.iter().map(|t| {
-            let indent = if t.vendor.is_some() {
-                ui.spacing().indent
-            } else {
-                0.0
-            };
-            let vendor = t.vendor.as_deref().map_or(0.0, width);
-            (indent + width(&t.name)).max(vendor)
-        }));
-        let versions = templates
-            .iter()
-            .filter_map(|t| t.version.as_deref())
-            .map(width)
-            .fold(0.0, f32::max);
-        // Each template's origin has a mark before its name.
-        let origin = 14.0 + ui.spacing().item_spacing.x;
-        // A template with problems has a mark after its name.
-        let mark = if templates.iter().any(|t| !t.problems.is_empty()) {
-            14.0 + ui.spacing().item_spacing.x
-        } else {
-            0.0
-        };
-        names.fold(0.0, f32::max)
-            + origin
-            + mark
-            + versions
-            + 2.0 * ui.spacing().button_padding.x
-            + 3.0 * ui.spacing().item_spacing.x
-    };
-    egui::Popup::menu(&field)
-        .width(list_width.min(field.rect.width()))
-        .show(|ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            // Each choice as wide as the list, all of it clickable; `indent` sets its
-            // text in, inside the row; the mark of its origin before it; a mark after it when the template diagnostic
-            // found problems, listed in its tooltip; its version, if any, at its right
-            // end.
-            let mut row = |ui: &mut egui::Ui,
-                           id: Option<String>,
-                           text: &str,
-                           version: Option<&str>,
-                           indent: f32,
-                           origin: Option<template::Origin>,
-                           problems: &[Problem]| {
-                let gap = egui::Atom::paint(egui::vec2(indent, 0.0), |_, _| {});
-                let origin_mark = origin_mark(ui, origin);
-                let version = egui::RichText::new(version.unwrap_or_default()).weak();
-                let worst = if crate::template::check::has_errors(problems) {
-                    Severity::Error
-                } else {
-                    Severity::Warning
-                };
-                let mark = if problems.is_empty() {
-                    egui::Atom::paint(egui::Vec2::ZERO, |_, _| {})
-                } else {
-                    crate::ui::callout::warning_mark(problem_color(ui, worst))
-                };
-                let button = egui::Button::selectable(
-                    choice == id,
-                    (gap, origin_mark, text, mark, egui::Atom::grow(), version),
-                )
-                .min_size(egui::vec2(ui.available_width(), 0.0));
-                let mut response = ui.add(button);
-                if origin.is_some() || !problems.is_empty() {
-                    response = response.on_hover_ui(|ui| {
-                        match origin {
-                            Some(template::Origin::Provided) => {
-                                ui.label(tr!("TEMPLATE_PROVIDED_HINT"));
-                            }
-                            Some(template::Origin::User) => {
-                                ui.label(tr!("TEMPLATE_USER_HINT"));
-                            }
-                            Some(template::Origin::Installed) => {
-                                ui.label(tr!("TEMPLATE_READ_ONLY_HINT"));
-                            }
-                            Some(template::Origin::Project) => {
-                                ui.label(tr!("TEMPLATE_PROJECT_HINT"));
-                            }
-                            None => {}
-                        }
-                        if !problems.is_empty() {
-                            problems_tooltip(ui, problems);
-                        }
-                    });
-                }
-                if response.clicked() {
-                    choice = id;
-                }
-            };
-            row(ui, None, tr!("NO_TEMPLATE"), None, 0.0, None, &[]);
-            // Listed by vendor (see `template::scan`): each vendor's name over its
-            // models, set in a little.
-            let mut vendor: Option<String> = None;
-            for t in templates {
-                let key = t.vendor.as_ref().map(|v| v.to_lowercase());
-                if key.is_some() && key != vendor {
-                    ui.add_space(TEXT_GAP);
-                    ui.weak(t.vendor.as_deref().unwrap_or_default());
-                }
-                vendor = key;
-                let indent = if t.vendor.is_some() {
-                    ui.spacing().indent
-                } else {
-                    0.0
-                };
-                row(
-                    ui,
-                    Some(t.id.clone()),
-                    &t.name,
-                    t.version.as_deref(),
-                    indent,
-                    Some(t.origin),
-                    &t.problems,
-                );
-            }
-        });
-    (choice, field)
-}
-
-/// The mark before a template's name in the template list: the app's icon for a
-/// template provided with it, a person for one of the user's, a padlock for one installed
-/// read-only, a sheet for one only the project keeps; drawn, so it shows
-/// whatever the font has. Without an origin, an empty space as wide, to line names up.
-pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> egui::Atom<'static> {
+/// The mark of where a template is: the app's icon for one provided with it, a person for
+/// one of the user's, a sheet for one only the project keeps; drawn, so it shows whatever
+/// the font has.
+pub(crate) fn origin_mark(ui: &egui::Ui, origin: template::Origin) -> egui::Atom<'static> {
     let size = egui::Vec2::splat(14.0);
     match origin {
-        None => egui::Atom::paint(size, |_, _| {}),
-        Some(template::Origin::Provided) => {
+        template::Origin::Provided => {
             const PNG: &[u8] = include_bytes!("../../assets/icon/png/artwork-creator-32.png");
             // Loaded once, kept in the context's memory.
             let id = egui::Id::unique("template_provided_icon");
@@ -206,7 +42,7 @@ pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> eg
                 ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
             })
         }
-        Some(template::Origin::User) => egui::Atom::paint(size, |ui, args| {
+        template::Origin::User => egui::Atom::paint(size, |ui, args| {
             // Lucide's user, filled: a head over shoulders.
             let color = ui.visuals().widgets.inactive.fg_stroke.color;
             let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
@@ -216,17 +52,7 @@ pub(crate) fn origin_mark(ui: &egui::Ui, origin: Option<template::Origin>) -> eg
             shoulders.insert(0, (3.5, 22.0));
             g.fill(&shoulders, color);
         }),
-        Some(template::Origin::Installed) => egui::Atom::paint(size, |ui, args| {
-            // A padlock (Lucide's lock), its body filled.
-            let color = ui.visuals().widgets.inactive.fg_stroke.color;
-            let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
-            g.rect_fill((3.0, 11.0), (21.0, 22.0), 2.0, color);
-            let mut shackle = vec![(7.0, 11.0)];
-            shackle.extend(g.arc_points((12.0, 7.0), 5.0, 180.0, 360.0));
-            shackle.push((17.0, 11.0));
-            g.line(&shackle);
-        }),
-        Some(template::Origin::Project) => egui::Atom::paint(size, |ui, args| {
+        template::Origin::Project => egui::Atom::paint(size, |ui, args| {
             // Lucide's file: a sheet with a folded corner, the project's file.
             let color = ui.visuals().widgets.inactive.fg_stroke.color;
             let g = crate::ui::icon::Grid::mark(ui.painter(), args.rect, color);
@@ -353,10 +179,10 @@ pub(super) fn problem_rows(
     clicked
 }
 
-/// The bar under the canvas while comparing templates: two large buttons, Use installed
+/// The bar under the canvas while comparing templates: two large buttons, Use current
 /// (the main one, in the accent color) right of Keep project's, in a frame outlined in
-/// the accent color. Returns which was clicked: (keep, use installed).
-pub(super) fn compare_bar_body(ui: &mut egui::Ui) -> (bool, bool) {
+/// the accent color. Returns which was clicked: (keep, use the other version).
+pub(super) fn compare_bar_body(ui: &mut egui::Ui, kind: OfferKind) -> (bool, bool) {
     let accent = ui.visuals().selection.bg_fill;
     let frame = egui::Frame::popup(ui.style())
         .inner_margin(egui::Margin::same(DIALOG_MARGIN))
@@ -380,12 +206,13 @@ pub(super) fn compare_bar_body(ui: &mut egui::Ui) -> (bool, bool) {
                 let use_installed = ui
                     .add(
                         egui::Button::new(
-                            text(tr_noop!("USE_INSTALLED_TEMPLATE"))
+                            egui::RichText::new(kind.use_label())
+                                .size(16.0)
                                 .color(ui.visuals().selection.stroke.color),
                         )
                         .fill(accent),
                     )
-                    .on_hover_text(tr!("USE_INSTALLED_TEMPLATE_HINT"))
+                    .on_hover_text(tr!("USE_CURRENT_TEMPLATE_HINT"))
                     .clicked();
                 (keep, use_installed)
             })
@@ -394,34 +221,133 @@ pub(super) fn compare_bar_body(ui: &mut egui::Ui) -> (bool, bool) {
         .inner
 }
 
-/// The popup asking what to do with a changed installed template: what changed, both
-/// versions, and the buttons. Returns which was clicked: (compare, keep the project's,
-/// use the installed one).
-pub(super) fn template_differs_body(
-    ui: &mut egui::Ui,
-    name: &str,
-    project: &str,
-    installed: &str,
-) -> (bool, bool, bool) {
+/// What a template the project may take in place of its copy is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OfferKind {
+    /// The installed template of the same folder, changed.
+    Changed,
+    /// A new version the user just made of it.
+    Made,
+    /// A new version found in its repository.
+    Released,
+}
+
+impl OfferKind {
+    /// What the popup and the Template panel's note say first.
+    fn title(self) -> &'static str {
+        match self {
+            Self::Changed => tr!("TEMPLATE_DIFFERS_TITLE"),
+            Self::Made => tr!("NEW_TEMPLATE_VERSION_TITLE"),
+            Self::Released => tr!("TEMPLATE_RELEASED_TITLE"),
+        }
+    }
+
+    /// The button taking it.
+    fn use_label(self) -> &'static str {
+        match self {
+            Self::Changed => tr!("USE_CURRENT_TEMPLATE"),
+            Self::Made | Self::Released => tr!("USE_NEW_TEMPLATE_VERSION"),
+        }
+    }
+}
+
+/// What the popup about a template offered says.
+pub(super) struct Offer<'a> {
+    pub kind: OfferKind,
+    /// The project's template.
+    pub name: &'a str,
+    /// The version of its copy, and the one offered.
+    pub project: &'a str,
+    pub offered: &'a str,
+    /// The project changed its copy: that would be lost.
+    pub modified: bool,
+    /// The links that would break, by layer.
+    pub links: &'a [String],
+}
+
+/// The links of `doc`'s layers to what its template, `old`, has and `new` doesn't (a hole's
+/// place, a variable): a line for each layer that has some.
+pub(super) fn links_lost(
+    doc: &Document,
+    old: Option<&Template>,
+    new: &Template,
+    variables: &[variables::Variable],
+) -> Vec<String> {
+    let names = |t: Option<&Template>, vars: &[variables::Variable]| {
+        let mut with = Document {
+            variables: doc.variables.clone(),
+            template_variables: vars.to_vec(),
+            holes_off: doc.holes_off.clone(),
+            ..Default::default()
+        };
+        if let Some(t) = t {
+            with.holes_off.follow(old, t);
+            with.template_points = (t.elements.iter())
+                .flat_map(|e| e.points.iter().filter(|(id, _)| with.point_on(e, id)))
+                .cloned()
+                .collect();
+        }
+        with.all_variables()
+    };
+    let before = names(old, &doc.template_variables);
+    let after = names(Some(new), variables);
+    (doc.leaves().into_iter())
+        .filter_map(|leaf| {
+            let broken = variables::broken_links(leaf.layer, &before);
+            let mut gone = variables::broken_links(leaf.layer, &after);
+            gone.retain(|name| !broken.contains(name));
+            (!gone.is_empty()).then(|| format!("{}: {}", leaf.layer.name, gone.join(", ")))
+        })
+        .collect()
+}
+
+/// The popup asking what to do with a template offered in place of the project's: what it
+/// is, both versions, what taking it would lose, and the buttons. Returns which was clicked:
+/// (compare, keep the project's, use the one offered).
+pub(super) fn template_differs_body(ui: &mut egui::Ui, offer: &Offer) -> (bool, bool, bool) {
+    use crate::ui::callout::{Tone, callout_small};
     let (mut compare, mut keep, mut use_installed) = (false, false, false);
     ui.set_width(420.0);
-    ui.strong(tr!("TEMPLATE_DIFFERS_TITLE"));
+    ui.strong(offer.kind.title());
     ui.add_space(TEXT_GAP);
-    ui.label(tr!("TEMPLATE_DIFFERS_TEXT", name = name));
+    ui.label(match offer.kind {
+        OfferKind::Changed => tr!("TEMPLATE_DIFFERS_TEXT", name = offer.name),
+        OfferKind::Made => tr!("NEW_TEMPLATE_VERSION_TEXT", name = offer.name),
+        OfferKind::Released => tr!("TEMPLATE_RELEASED_TEXT", name = offer.name),
+    });
     ui.add_space(BLOCK_GAP);
     let grid = egui::Grid::new("template_versions").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
     grid.show(ui, |ui| {
         ui.label(tr!("TEMPLATE_PROJECT_VERSION"));
-        ui.strong(project);
+        ui.strong(offer.project);
         ui.end_row();
-        ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
-        ui.strong(installed);
+        ui.label(match offer.kind {
+            OfferKind::Changed => tr!("TEMPLATE_CURRENT_VERSION"),
+            _ => tr!("TEMPLATE_NEW_VERSION"),
+        });
+        ui.strong(offer.offered);
         ui.end_row();
     });
+    if offer.modified {
+        ui.add_space(BLOCK_GAP);
+        callout_small(ui, Tone::Warning, tr!("TEMPLATE_CHANGES_LOST"));
+    }
+    if !offer.links.is_empty() {
+        ui.add_space(BLOCK_GAP);
+        callout_small(ui, Tone::Warning, tr!("TEMPLATE_LINKS_LOST"));
+        ui.add_space(TEXT_GAP);
+        egui::ScrollArea::vertical()
+            .max_height(120.0)
+            .show(ui, |ui| {
+                for link in offer.links {
+                    ui.add(egui::Label::new(link).wrap());
+                }
+            });
+    }
     dialog_button_row(ui, |ui| {
         use_installed = ui
-            .button(tr!("USE_INSTALLED_TEMPLATE"))
-            .on_hover_text(tr!("USE_INSTALLED_TEMPLATE_HINT"))
+            .button(offer.kind.use_label())
+            .on_hover_text(tr!("USE_CURRENT_TEMPLATE_HINT"))
             .clicked();
         keep = ui
             .button(tr!("KEEP_PROJECT_TEMPLATE"))
@@ -438,60 +364,17 @@ pub(super) fn template_differs_body(
 }
 
 impl ArtworkApp {
-    /// Whether making `id` the project's template removes the links to the one in use: no
-    /// template, or one that has nothing to do with it, neither another version nor a copy.
-    /// One that can't be read says nothing: the links stay.
-    fn unlinks_template(&self, id: Option<&str>) -> bool {
-        let Some(id) = id else {
-            return true;
-        };
-        if self.doc.template.as_deref() == Some(id) {
-            return false;
-        }
-        let (Some(new), Some(entry), Some(old)) =
-            (self.installed(id), &self.template_entry, &self.template)
-        else {
-            return false;
-        };
-        !new.is_related_to(entry)
-            && template::load(new)
-                .is_ok_and(|new| !crate::document::holes_off::same_holes(old, &new))
-    }
-
-    /// The ids of the shapes of the project's template, those left out of the project too.
-    fn template_shape_ids(&self) -> Vec<String> {
-        (self.template.iter().flat_map(|t| &t.elements))
-            .flat_map(|e| e.points.iter().map(|(id, _)| id.clone()))
-            .collect()
-    }
-
-    /// Picks an installed template by folder id, as `take_template` does. For one that has
-    /// nothing to do with the template in use, removes the links to that one first: shapes
-    /// of the same id would take them. The holes turned off are on again, too.
-    pub(super) fn select_template(&mut self, id: Option<String>) {
-        if self.unlinks_template(id.as_deref()) {
-            let shapes = self.template_shape_ids();
-            variables::unlink_template(&mut self.doc, &shapes);
-            // The fields left linked were not changed by hand.
-            self.applied.clear();
-            let off = self.doc.holes_off.take();
-            if id.is_some() {
-                self.tell_holes_back_on(&off);
-            }
-        }
-        self.take_template(id);
-    }
-
     /// Makes the installed template of folder `id` the project's: it gets its own copy of
     /// it, then uses it. The links to the one in use stay.
     pub(super) fn take_template(&mut self, id: Option<String>) {
+        self.offered_version = None;
         self.doc.template = id.clone();
         self.doc.template_copy = None;
         if let Some(id) = &id {
             match self.installed(id).map(TemplateCopy::of) {
                 Some(Ok(copy)) => self.doc.template_copy = Some(copy),
                 Some(Err(e)) => self.messages.push(e),
-                None => self.messages.push(tr!("TEMPLATE_NOT_INSTALLED", id = id)),
+                None => self.messages.push(tr!("TEMPLATE_NOT_FOUND", id = id)),
             }
         }
         self.load_template();
@@ -500,8 +383,6 @@ impl ArtworkApp {
     /// Loads the project's copy of its template. A project saved before projects kept
     /// their template gets a copy of the installed one, kept from then on.
     pub(super) fn load_template(&mut self) {
-        // A change of template asked about was for the template replaced here.
-        self.ask_template_change = None;
         let old = self.template.take();
         self.template_entry = None;
         self.doc.template_variables.clear();
@@ -520,7 +401,7 @@ impl ArtworkApp {
             .is_none_or(|c| c.files.is_empty())
         {
             let Some(installed) = self.installed(&id) else {
-                self.messages.push(tr!("TEMPLATE_NOT_INSTALLED", id = id));
+                self.messages.push(tr!("TEMPLATE_NOT_FOUND", id = id));
                 return;
             };
             let fresh = match TemplateCopy::of(installed) {
@@ -542,8 +423,8 @@ impl ArtworkApp {
                 return;
             }
         };
-        let Some(entry) = entry else {
-            self.messages.push(tr!("TEMPLATE_NOT_INSTALLED", id = id));
+        let Some(mut entry) = entry else {
+            self.messages.push(tr!("TEMPLATE_NOT_FOUND", id = id));
             return;
         };
         if let Some(e) = &entry.config_error {
@@ -559,6 +440,8 @@ impl ArtworkApp {
                 self.template = Some(t);
                 // Its variables, which the project's layers can use.
                 self.doc.template_variables = entry.config.variables.clone();
+                // Marked in the Template panel.
+                entry.problems = template::check::check_entry(&entry);
                 self.template_entry = Some(entry);
             }
             Err(e) => self.messages.push(e),
@@ -598,14 +481,118 @@ impl ArtworkApp {
     /// its fingerprint.
     pub(super) fn installed_differs(&self) -> Option<String> {
         let fp = self.installed_fingerprint.clone()?;
-        (Some(&fp) != self.copy_fingerprint().as_ref()
-            && self.kept_fingerprint.as_ref() != Some(&fp))
-        .then_some(fp)
+        let copy = self.doc.template_copy.as_ref();
+        (!copy.is_some_and(|c| c.knows(&fp))).then_some(fp)
+    }
+
+    /// The version found in the repository is later than the project's copy, still of the
+    /// same template (and was not set aside): its fingerprint.
+    fn released_differs(&self) -> Option<String> {
+        let released = &self.released.as_ref()?.copy;
+        let copy = self.doc.template_copy.as_ref()?;
+        let parts = |c: &TemplateCopy| {
+            (c.version.as_deref()).and_then(crate::render::effects::repository::version_parts)
+        };
+        let fp = &released.fingerprint;
+        (released.repository == copy.repository && parts(released) > parts(copy) && !copy.knows(fp))
+            .then(|| fp.clone())
+    }
+
+    /// The template the project may take in place of its copy, one at a time: what it is, and
+    /// its fingerprint.
+    pub(super) fn offer(&self) -> Option<(OfferKind, String)> {
+        let installed = if self.offered_version.is_some() {
+            OfferKind::Made
+        } else {
+            OfferKind::Changed
+        };
+        (self.installed_differs().map(|fp| (installed, fp)))
+            .or_else(|| Some((OfferKind::Released, self.released_differs()?)))
+    }
+
+    /// The offer waits for the user to ask for it.
+    fn offer_is_put_off(&self, kind: OfferKind, fp: &String) -> bool {
+        match kind {
+            OfferKind::Released => !self.released.as_ref().is_some_and(|r| r.review),
+            _ => self.postponed_fingerprint.as_ref() == Some(fp),
+        }
+    }
+
+    /// Puts the offer off, or shows it again.
+    fn put_offer_off(&mut self, kind: OfferKind, fp: String, off: bool) {
+        match kind {
+            OfferKind::Released => {
+                if let Some(released) = &mut self.released {
+                    released.review = !off;
+                }
+            }
+            _ => self.postponed_fingerprint = off.then_some(fp),
+        }
+    }
+
+    /// The installed template compared with the project's copy: the new version just made of
+    /// it, else the one of the same folder.
+    fn compared_installed(&self) -> Option<&TemplateEntry> {
+        let id = (self.offered_version.as_ref()).or(self.doc.template.as_ref())?;
+        self.installed(id)
+    }
+
+    /// The template of the [`Self::offer`].
+    fn offered_entry(&self) -> Option<&TemplateEntry> {
+        match self.offer()?.0 {
+            OfferKind::Released => self.released.as_ref().map(|r| &r.entry),
+            _ => self.compared_installed(),
+        }
+    }
+
+    /// Gives the project the version found in the repository, and its page when it has
+    /// another. Undo brings the copy back.
+    fn use_released_template(&mut self) {
+        let Some(copy) = self.released.as_ref().map(|r| r.copy.clone()) else {
+            return;
+        };
+        let page = self.current_entry().map(|e| e.page);
+        if let Some(from) = &copy.repository {
+            self.doc.template = Some(from.id.clone());
+        }
+        self.doc.template_copy = Some(copy);
+        self.load_template();
+        self.refuse_installed_other();
+        if self.current_entry().map(|e| e.page) != page {
+            self.use_template_page();
+        }
+    }
+
+    /// The links of the layers the version offered would break, computed once while the
+    /// popup is open.
+    fn offer_links(&mut self, fp: &str) -> Vec<String> {
+        if let Some((of, links)) = &self.offer_links
+            && of == fp
+        {
+            return links.clone();
+        }
+        let links = (self.offered_entry())
+            .and_then(|e| Some((e, template::load(e).ok()?)))
+            .map(|(e, new)| {
+                links_lost(&self.doc, self.template.as_ref(), &new, &e.config.variables)
+            })
+            .unwrap_or_default();
+        self.offer_links = Some((fp.to_owned(), links.clone()));
+        links
     }
 
     /// Replaces the project's copy of its template with the installed one, placed as it
     /// says. Undo brings the copy back.
     pub(super) fn use_installed_template(&mut self) {
+        if let Some(id) = self.offered_version.take() {
+            // Its page too, when the new version has another.
+            let page = self.current_entry().map(|e| e.page);
+            self.take_template(Some(id));
+            if self.current_entry().map(|e| e.page) != page {
+                self.use_template_page();
+            }
+            return;
+        }
         let Some(id) = self.doc.template.clone() else {
             return;
         };
@@ -621,12 +608,7 @@ impl ArtworkApp {
 
     /// Starts comparing the installed template with the project's copy on the canvas.
     pub(super) fn compare_installed_template(&mut self) {
-        let Some(entry) = self
-            .doc
-            .template
-            .as_deref()
-            .and_then(|id| self.installed(id))
-        else {
+        let Some(entry) = self.offered_entry() else {
             return;
         };
         match template::load(entry) {
@@ -638,122 +620,99 @@ impl ArtworkApp {
     /// In the Template panel, after the user put off deciding about the installed
     /// template: a reminder, and a button to open the popup again.
     pub(super) fn template_differs_note(&mut self, ui: &mut egui::Ui) {
-        let Some(fp) = self.installed_differs() else {
+        let Some((kind, fp)) = self.offer() else {
             self.comparing = None;
             return;
         };
-        if self.postponed_fingerprint.as_ref() != Some(&fp) || self.comparing.is_some() {
+        if !self.offer_is_put_off(kind, &fp) || self.comparing.is_some() {
             return;
         }
-        ui.add_space(BLOCK_GAP);
-        crate::ui::callout::callout_small(
-            ui,
-            crate::ui::callout::Tone::Info,
-            tr!("TEMPLATE_DIFFERS_TITLE"),
-        );
+        crate::ui::callout::callout_small(ui, crate::ui::callout::Tone::Info, kind.title());
         ui.add_space(BLOCK_GAP);
         if ui.button(tr!("REVIEW_TEMPLATE_CHANGE")).clicked() {
-            self.postponed_fingerprint = None;
+            self.put_offer_off(kind, fp, false);
         }
+        ui.add_space(BLOCK_GAP);
     }
 
     /// The popup asking what to do when the installed template differs from the
     /// project's copy: compare them on the canvas, keep the project's, or use the
     /// installed one. Esc puts it off (see `template_differs_note`).
     pub(super) fn template_differs_modal(&mut self, ctx: &egui::Context) {
-        let Some(fp) = self.installed_differs().filter(|_| self.editing.is_none()) else {
+        let Some((kind, fp)) = self.offer().filter(|_| self.editing.is_none()) else {
+            self.offer_links = None;
             return;
         };
         if self.comparing.is_some()
-            || self.postponed_fingerprint.as_ref() == Some(&fp)
+            || self.offer_is_put_off(kind, &fp)
             || !self.messages.is_empty()
             || !self.orphans.is_empty()
             || self.confirm_leave.is_some()
             || self.pending_import.is_some()
-            || self.import_mode.is_some()
+            || self.template_compare.is_some()
         {
+            self.offer_links = None;
             return;
         }
-        let (project, installed) = self.template_versions();
+        let (project, offered) = self.template_versions();
+        let links = self.offer_links(&fp);
+        let modified = (self.doc.template_copy.as_ref()).is_some_and(TemplateCopy::is_modified);
         let name = self
             .current_entry()
             .map(TemplateEntry::full_name)
             .unwrap_or_default();
         let response = dialog(ctx, "template_differs").show(ctx, |ui| {
-            template_differs_body(ui, &name, &project, &installed)
+            template_differs_body(
+                ui,
+                &Offer {
+                    kind,
+                    name: &name,
+                    project: &project,
+                    offered: &offered,
+                    modified,
+                    links: &links,
+                },
+            )
         });
         let (compare, keep, use_installed) = response.inner;
         self.template_choice(compare, keep, use_installed, fp.clone());
         if response.should_close() && !(compare || keep || use_installed) {
-            self.postponed_fingerprint = Some(fp);
+            self.put_offer_off(kind, fp, true);
         }
-    }
-
-    /// The toast offering to install the template of the project just opened, which is
-    /// not installed, from the project's copy of it: its Install button does (see
-    /// `toasts`); letting it go leaves it for the next time the project is opened.
-    pub(super) fn template_install_offer(&mut self) {
-        if self.editing.is_some() {
-            return;
-        }
-        let Some(id) = self.offer_install.take() else {
-            return;
-        };
-        // Still the project's template, still not installed.
-        if self.doc.template.as_ref() != Some(&id) || self.installed(&id).is_some() {
-            return;
-        }
-        let name = self
-            .current_entry()
-            .map(TemplateEntry::full_name)
-            .unwrap_or_else(|| id.clone());
-        let text = tr!("INSTALL_PROJECT_TEMPLATE_TEXT", name = name);
-        let title = tr!("TEMPLATE_NOT_INSTALLED_TITLE");
-        let toast = Toast::new(TEMPLATE_INSTALL_TOAST, Intent::Info, title, &text);
-        self.toasts.push(toast.action(tr!("INSTALL_TEMPLATE")));
-        self.install_toast = Some(id);
-    }
-
-    /// Writes the project's copy of its template, of folder `id`, into the user's
-    /// templates, where it is listed from then on.
-    pub(super) fn install_project_template(&mut self, id: &str) {
-        let Some(dir) = self.user_templates_dir.clone() else {
-            return self
-                .messages
-                .push(tr!("NO_USER_TEMPLATES_FOLDER").to_owned());
-        };
-        let Some(copy) = &self.doc.template_copy else {
-            return;
-        };
-        // A plain folder name: it comes from the project file.
-        let Some(name) = template::normal_path(id).filter(|p| p.components().count() == 1) else {
-            return;
-        };
-        if let Err(e) = copy.files.write_into(&dir.join(name)) {
-            return self.messages.push(e);
-        }
-        self.rescan_templates();
     }
 
     /// While comparing the templates: a bar at the bottom of the canvas with the popup's
-    /// choices (the labels at the top of the canvas say which side is which).
-    pub(super) fn compare_bar(&mut self, ctx: &egui::Context) {
-        let Some(fp) = self.installed_differs().filter(|_| {
-            self.comparing.is_some() && self.editing.is_none() && self.pending_import.is_none()
+    /// choices (the labels at the top of the canvas say which side is which); Esc goes back to
+    /// the popup. `typing`: a text field had the keyboard as the frame began, so Esc was its.
+    pub(super) fn compare_bar(&mut self, ctx: &egui::Context, typing: bool) {
+        let Some((kind, fp)) = self.offer().filter(|_| {
+            self.comparing.is_some()
+                && self.editing.is_none()
+                && self.pending_import.is_none()
+                && self.template_compare.is_none()
         }) else {
             return;
         };
+        if !typing
+            && !ctx.egui_wants_keyboard_input()
+            && self.messages.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.comparing = None;
+            self.put_offer_off(kind, fp, false);
+            return;
+        }
         let rect = self.canvas.rect;
         let (mut keep, mut use_installed) = (false, false);
         egui::Area::new(egui::Id::unique("compare_bar"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
             .order(egui::Order::Middle)
-            .show(ctx, |ui| (keep, use_installed) = compare_bar_body(ui));
+            .show(ctx, |ui| (keep, use_installed) = compare_bar_body(ui, kind));
         self.template_choice(false, keep, use_installed, fp);
     }
 
-    /// Carries out a choice about the installed template of fingerprint `fp`.
+    /// Carries out a choice about the template offered, of fingerprint `fp`.
     pub(super) fn template_choice(
         &mut self,
         compare: bool,
@@ -764,12 +723,23 @@ impl ArtworkApp {
         if compare {
             self.compare_installed_template();
         }
-        if keep {
-            self.kept_fingerprint = Some(fp);
+        if keep && self.offered_version.take().is_some() {
+            // It stays in the user's templates.
+            self.refresh_installed();
+            self.comparing = None;
+        } else if keep {
+            // Saved with the project, which has changes to save then.
+            if let Some(copy) = &mut self.doc.template_copy {
+                copy.refuse(fp);
+                self.dirty = true;
+            }
             self.comparing = None;
         }
         if use_installed {
-            self.use_installed_template();
+            match self.offer() {
+                Some((OfferKind::Released, _)) => self.use_released_template(),
+                _ => self.use_installed_template(),
+            }
         }
     }
 
@@ -785,12 +755,7 @@ impl ArtworkApp {
             .template_copy
             .as_ref()
             .and_then(|c| c.version.as_ref());
-        let installed = self
-            .doc
-            .template
-            .as_deref()
-            .and_then(|id| self.installed(id))
-            .and_then(|e| e.version.as_ref());
+        let installed = self.offered_entry().and_then(|e| e.version.as_ref());
         (shown(project), shown(installed))
     }
 
@@ -835,74 +800,37 @@ impl ArtworkApp {
         self.template_entry.as_ref()
     }
 
-    /// Makes `id` the project's template (`None`: none) and takes its page, unless it is
-    /// already. When layers or variables follow the template in use, asks first: their links
-    /// are removed (see `unlinks_template`), or those to what the new one lacks break.
-    pub(super) fn change_template(&mut self, id: Option<String>) {
-        if id == self.doc.template {
-            return;
-        }
-        let unlinks = self.unlinks_template(id.as_deref());
-        if self.template_followers(unlinks) != (0, 0) {
-            self.ask_template_change = Some(id);
-            self.template_change_unlinks = unlinks;
-            return;
-        }
-        self.select_template(id);
-        self.use_template_page();
+    /// Whether the project has no template it can use, and can choose one, once: a project
+    /// started without one, or saved before projects kept their template.
+    pub(super) fn can_choose_template(&self) -> bool {
+        self.editing.is_none() && self.template.is_none()
     }
 
-    /// How many layers and variables a change of template concerns: those linked to the one
-    /// in use, if it removes the links (`unlinks`), else those whose links work now.
-    fn template_followers(&mut self, unlinks: bool) -> (usize, usize) {
-        if unlinks {
-            let shapes = self.template_shape_ids();
-            variables::template_links(&mut self.doc, &shapes)
-        } else {
-            variables::template_dependents(&self.doc)
-        }
+    /// Opens the template manager to choose the template of the project open, which has none.
+    pub(super) fn choose_project_template(&mut self) {
+        self.open_template_chooser(ChoiceFor::OpenProject);
     }
 
-    /// Asks whether to change the template when layers or variables follow the one in use:
-    /// says how many, and what happens to their links.
-    pub(super) fn template_change_modal(&mut self, ctx: &egui::Context) {
-        if self.ask_template_change.is_none() {
-            return;
-        }
-        let unlinks = self.template_change_unlinks;
-        let (layers, vars) = self.template_followers(unlinks);
-        let Some(id) = &self.ask_template_change else {
-            return;
-        };
-        let name = (id.as_ref())
-            .and_then(|id| self.installed(id))
-            .map_or_else(|| tr!("NO_TEMPLATE").to_string(), TemplateEntry::full_name);
-        let (mut change, mut done) = (false, false);
-        let response = dialog(ctx, "template_change").show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.strong(tr!("CHANGE_TEMPLATE_TITLE", name = name));
-            ui.add_space(TEXT_GAP);
-            if layers > 0 {
-                ui.label(tr_n!("CHANGE_TEMPLATE_LAYERS", layers));
-            }
-            if vars > 0 {
-                ui.label(tr_n!("CHANGE_TEMPLATE_VARIABLES", vars));
-            }
-            ui.label(if unlinks {
-                tr!("CHANGE_TEMPLATE_UNLINK_INFO")
-            } else {
-                tr!("CHANGE_TEMPLATE_INFO")
-            });
-            let (ok, cancel) = dialog_buttons(ui, tr!("CHANGE_TEMPLATE_BUTTON"), true);
-            change = ok;
-            done = ok || cancel;
-        });
-        if change && let Some(id) = self.ask_template_change.take() {
-            self.select_template(id);
+    /// Gives the project open, which has none, its template: `copy`, of folder `id`. Undo
+    /// takes it back.
+    pub(super) fn give_template(&mut self, id: String, copy: TemplateCopy) {
+        // One whose template is missing was made for its page, and keeps it.
+        let new = self.doc.template.is_none();
+        self.doc.template = Some(id);
+        self.doc.template_copy = Some(copy);
+        self.load_template();
+        self.refuse_installed_other();
+        if new {
             self.use_template_page();
         }
-        if done || response.should_close() {
-            self.ask_template_change = None;
+    }
+
+    /// One of the user's templates of the same folder as the one just chosen, but that
+    /// differs, isn't the one they chose: not offered in its place, until it changes.
+    pub(super) fn refuse_installed_other(&mut self) {
+        let other = self.installed_differs();
+        if let (Some(copy), Some(other)) = (&mut self.doc.template_copy, other) {
+            copy.refuse(other);
         }
     }
 
@@ -955,9 +883,19 @@ impl ArtworkApp {
         }
         let result = match outcome {
             Outcome::Open | Outcome::Canceled => Ok(()),
-            Outcome::Delete { replacement } => self.delete_template(replacement),
+            Outcome::Delete => self.delete_template(),
+            Outcome::EditForProject => {
+                self.edit_project_template(None);
+                Ok(())
+            }
+            Outcome::EditOriginal => {
+                if let Some(id) = self.original_template().map(|e| e.id.clone()) {
+                    self.edit_installed(id);
+                }
+                Ok(())
+            }
             Outcome::EditCopy(copy) => {
-                self.edit_template(Some(copy));
+                self.edit_project_template(Some(copy));
                 Ok(())
             }
             Outcome::EditMine(id) => {
@@ -968,10 +906,9 @@ impl ArtworkApp {
         if let Err(e) = result {
             self.messages.push(e);
         }
-        // Done with the template picked in the template manager, deleted or edited or not.
+        // Done with the template picked in the template manager, deleted or not.
         if self.template_dialog.is_none() {
             self.delete_target = None;
-            self.edit_target = None;
         }
     }
 
@@ -983,12 +920,7 @@ impl ArtworkApp {
             return;
         }
         self.last_template_check = Instant::now();
-        let Some(entry) = self
-            .doc
-            .template
-            .as_deref()
-            .and_then(|id| self.installed(id))
-        else {
+        let Some(entry) = self.compared_installed() else {
             return;
         };
         if entry.stamp() == self.template_stamp {
@@ -1023,11 +955,7 @@ impl ArtworkApp {
     /// Reads again the installed template of the project's: its stamp, its fingerprint,
     /// and what is compared with it.
     pub(super) fn refresh_installed(&mut self) {
-        let installed = self
-            .doc
-            .template
-            .as_deref()
-            .and_then(|id| self.installed(id));
+        let installed = self.compared_installed();
         let stamp = installed.map(TemplateEntry::stamp).unwrap_or_default();
         let fingerprint = installed
             .and_then(|e| template::TemplateFiles::read(e).ok())
@@ -1036,17 +964,16 @@ impl ArtworkApp {
         self.installed_fingerprint = fingerprint;
         if self.comparing.is_some() {
             self.comparing = None;
-            if self.installed_differs().is_some() {
+            if self.offer().is_some() {
                 self.compare_installed_template();
             }
         }
     }
 
-    /// The templates of the three templates folders.
+    /// The templates of both templates folders.
     pub(super) fn scan_templates(&self) -> Vec<TemplateEntry> {
         template::scan_all(
             self.templates_dir.as_deref(),
-            self.installed_templates_dir.as_deref(),
             self.user_templates_dir.as_deref(),
         )
     }
@@ -1055,71 +982,52 @@ impl ArtworkApp {
     pub(super) fn rescan_templates(&mut self) {
         self.templates = self.scan_templates();
         self.refresh_installed();
-        let listed = self.listed_templates();
         if let Some(manager) = &mut self.template_manager {
-            manager.set_templates(&listed);
-            manager.set_installed(&self.templates);
+            manager.set_templates(&self.templates);
         }
-        // A project whose template could not be found may find it now.
-        if self.template.is_none() {
+        // A project whose template could not be found may find it now. Not when it is still
+        // missing, or when its own copy can't be used: that was said when it was opened.
+        let kept = (self.doc.template_copy.as_ref()).is_some_and(|c| !c.files.is_empty());
+        let found = (self.doc.template.as_deref()).is_some_and(|id| self.installed(id).is_some());
+        if self.template.is_none() && !kept && found {
             self.load_template();
         }
     }
 
-    /// The Template panel: the template to work on, and its elements' lines on the
+    /// The Template panel's title: the project's template, its version and its marks, with
+    /// Edit at the right. Whether it was clicked, to fold the panel; `None` without a
+    /// template, the panel then titled as the others are.
+    pub(super) fn template_title(&mut self, ui: &mut egui::Ui) -> Option<bool> {
+        self.current_entry()?;
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let clicked = ui.with_layout(layout, |ui| {
+            self.edit_template_button(ui);
+            let modified = (self.doc.template_copy.as_ref()).is_some_and(|c| c.is_modified());
+            (self.current_entry()).is_some_and(|entry| template_name(ui, entry, modified))
+        });
+        Some(clicked.inner)
+    }
+
+    /// The Template panel's contents: the template's elements, and their lines on the
     /// canvas. How it sits on the page comes from the template itself.
     pub(super) fn template_panel(&mut self, ui: &mut egui::Ui) {
-        // The template in use, with its version: the project's copy's.
-        let current = self
-            .current_entry()
-            .map(|t| match &t.version {
-                Some(v) => tr!("TEMPLATE_WITH_VERSION", name = t.full_name(), version = v),
-                None => t.full_name(),
-            })
-            .unwrap_or_else(|| tr!("NO_TEMPLATE").into());
-        // The field, with Edit at its right; the field takes the rest of the width.
-        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-        let mut choice = self.doc.template.clone();
-        // A template the project keeps but that isn't installed is listed too, as the
-        // project's.
-        let project_only = match (&self.doc.template, self.current_entry()) {
-            (Some(id), Some(entry)) if self.installed(id).is_none() => Some(TemplateEntry {
-                id: id.clone(),
-                origin: template::Origin::Project,
-                ..entry.clone()
-            }),
-            _ => None,
-        };
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                self.edit_template_button(ui);
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let listed: std::borrow::Cow<[TemplateEntry]> = match &project_only {
-                        Some(entry) => {
-                            let mut list = self.listed_templates();
-                            list.push(entry.clone());
-                            template::sort_entries(&mut list);
-                            list.into()
-                        }
-                        None => self.listed_templates().into(),
-                    };
-                    let (picked, field) =
-                        template_selector(ui, &current, &listed, &self.doc.template);
-                    choice = picked;
-                    // The guided tour's step picking a template points here.
-                    let anchor = crate::ui::tour::Anchor::TemplatePicker;
-                    crate::ui::tour::mark_scrolled(ui, anchor, field.rect);
-                });
-            },
-        );
-        self.change_template(choice);
+        if self.can_choose_template() {
+            ui.weak(tr!("NO_PROJECT_TEMPLATE"));
+            ui.add_space(TEXT_GAP);
+            let choose = egui::Button::new(tr!("CHOOSE_PROJECT_TEMPLATE"));
+            if ui
+                .add_enabled(self.can_start_template_editing(), choose)
+                .on_hover_text(tr!("CHOOSE_PROJECT_TEMPLATE_HINT"))
+                .clicked()
+            {
+                self.choose_project_template();
+            }
+            return;
+        }
         self.template_differs_note(ui);
         let Some(t) = &self.template else {
             return;
         };
-        ui.add_space(BLOCK_GAP);
         // Its optional holes (a mod's, say), all in the project or all out.
         let optional: Vec<&String> = (t.elements.iter())
             .filter(|e| e.optional)
@@ -1173,7 +1081,7 @@ impl ArtworkApp {
                 let name = translate(&e.name);
                 if holes {
                     fold.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
-                } else {
+                } else if e.kind == ElementKind::Holes {
                     // The names line up.
                     ui.add_space(ui.spacing().indent + ui.spacing().item_spacing.x);
                 }
@@ -1186,7 +1094,7 @@ impl ArtworkApp {
                             on if on == n => ui.weak(tr_n!("HOLE_COUNT", n)),
                             on => ui.weak(tr!("HOLES_ON_COUNT", on = on, n = n)),
                         };
-                    } else {
+                    } else if e.kind == ElementKind::Holes {
                         ui.add_space(crate::ui::switch::WIDTH + ui.spacing().item_spacing.x);
                         ui.weak(tr_n!("SHAPE_COUNT", n));
                     }
@@ -1226,6 +1134,67 @@ impl ArtworkApp {
             ui.spacing_mut().indent = indent;
         }
     }
+}
+
+/// The name of the project's template `entry` and its version, "Cosmox - T16 (1.3)", in a
+/// right to left row: at the right, a mark when it has problems and a word when the project
+/// `modified` it, "*" when the word would cut the name. The name is cut short when there is no room, its version kept, and told in
+/// full on hover with what it is. Returns whether it was clicked.
+fn template_name(ui: &mut egui::Ui, entry: &TemplateEntry, modified: bool) -> bool {
+    let name = entry.full_name();
+    let heading = egui::TextStyle::Heading.resolve(ui.style());
+    let weak = ui.visuals().weak_text_color();
+    let measure = |ui: &egui::Ui, text: String, font: &egui::FontId| {
+        ui.painter().layout_no_wrap(text, font.clone(), weak)
+    };
+    let version = (entry.version.as_ref()).map(|v| measure(ui, format!("({v})"), &heading));
+    // The room the version takes is not the name's.
+    let version_room = (version.as_ref()).map_or(0.0, |v| v.size().x + TEXT_GAP);
+    if modified {
+        let word = tr!("TEMPLATE_MODIFIED_MARK");
+        let body = egui::TextStyle::Body.resolve(ui.style());
+        let gap = ui.spacing().item_spacing.x;
+        let mut needed = measure(ui, name.clone(), &heading).size().x + version_room;
+        needed += gap + measure(ui, word.to_owned(), &body).size().x;
+        if !entry.problems.is_empty() {
+            needed += gap + ui.spacing().interact_size.y;
+        }
+        let fits = needed <= ui.available_width();
+        ui.weak(if fits { word } else { "*" })
+            .on_hover_text(tr!("TEMPLATE_MODIFIED_HINT"));
+    }
+    if !entry.problems.is_empty() {
+        let worst = if crate::template::check::has_errors(&entry.problems) {
+            Severity::Error
+        } else {
+            Severity::Warning
+        };
+        crate::ui::callout::warning_icon(ui, problem_color(ui, worst))
+            .on_hover_ui(|ui| problems_tooltip(ui, &entry.problems));
+    }
+    let row = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = TEXT_GAP;
+        let room = (ui.available_width() - version_room).max(0.0);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            let title = egui::RichText::new(&name).heading();
+            let label = egui::Label::new(title).truncate();
+            ui.add(label.show_tooltip_when_elided(false));
+        });
+        if let Some(version) = version {
+            ui.label(version);
+        }
+    });
+    // The whole title, not its texts alone: as on the other panels.
+    let id = ui.scope_id().with("template_title");
+    ui.interact(row.response.rect, id, egui::Sense::click())
+        .on_hover_ui(|ui| {
+            ui.label(&name);
+            if let Some(d) = (entry.config.description.as_deref()).filter(|d| !d.is_empty()) {
+                ui.weak(d);
+            }
+        })
+        .clicked()
 }
 
 /// The switch turning the hole `i` of the element `e`, or all of them, on or off in the

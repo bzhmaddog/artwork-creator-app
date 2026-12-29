@@ -3434,6 +3434,24 @@ fn a_selected_group_moves_when_dragged_from_an_empty_spot_in_its_box() {
 }
 
 #[test]
+fn nothing_is_changed_on_a_canvas_only_seen() {
+    let (mut doc, mut c) = group_canvas(false);
+    c.state.view_only = true;
+    let (from, to) = (c.screen([100.0, 60.0]), c.screen([110.0, 70.0]));
+    c.drag(&mut doc, from, to);
+    assert!(near(center_of(&doc, 3), [60.0, 60.0]));
+    // Nor is a guide dragged out of a ruler, or anything else picked.
+    let (ruler, page) = (c.on_ruler(true, 60.0), c.screen([50.0, 60.0]));
+    c.drag(&mut doc, ruler, page);
+    assert!(doc.guides.is_empty());
+    c.click(&mut doc, page);
+    assert_eq!(c.selected, Some(10));
+    c.state.view_only = false;
+    c.drag(&mut doc, from, to);
+    assert!(near(center_of(&doc, 3), [70.0, 70.0]));
+}
+
+#[test]
 fn a_layer_on_top_inside_a_selected_group_s_box_is_still_grabbed() {
     let (mut doc, mut c) = group_canvas(false);
     // Layer 5, outside the group, on top between its squares.

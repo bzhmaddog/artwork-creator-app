@@ -1,10 +1,7 @@
-//! Importing and exporting templates as zip files (see `template::archive`). An import
-//! asks first how the template is installed: read-only (in the installed templates
-//! folder; editing it makes a copy) or as an editable copy (in the user's templates).
-//! One of a template already installed, by folder or by name, then asks whether it goes
-//! beside it or, for one installed the same way, replaces it, and can compare them on the
-//! canvas. An editable copy of one of the user's own templates (a zip of it exported) is
-//! matched with it, so it can replace it.
+//! Importing and exporting templates as zip files (see `template::archive`). An import goes
+//! into the user's templates. One of a template already there, by folder or by name, asks
+//! whether it goes beside it or replaces it, and can compare them on the canvas. One of the
+//! user's own templates (a zip of it exported) is matched with it, so it can replace it.
 
 use super::*;
 use crate::template::archive::Imported;
@@ -15,15 +12,6 @@ use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, DIALOG_MARGIN, DIALOG_ROW_GAP, TE
 pub(super) enum Import {
     Archive(PathBuf),
     Downloaded(Box<Imported>),
-}
-
-/// A checked import waiting for the user to choose how it is installed.
-pub(super) struct ImportMode {
-    imported: Imported,
-    /// Read-only, else an editable copy (the default).
-    read_only: bool,
-    /// This version is installed read-only already: only an editable copy can be made.
-    installed: bool,
 }
 
 /// A checked import of a template already installed, waiting for the user's choice.
@@ -61,16 +49,14 @@ pub(super) enum Step {
 
 impl PendingImport {
     /// The import waits for the user when an installed template (not the project's own
-    /// copy) has its folder name, or else its vendor and name; otherwise it is given back.
-    /// One installed as the import will be, which it can replace, comes first. The user's
-    /// own version of a template installed read-only doesn't count (see `own_version`).
+    /// copy) is the same one (see `same_template`); otherwise it is given back.
+    /// One of the user's, which it can replace, comes first.
     pub(super) fn new(
         imported: Imported,
         templates: &[TemplateEntry],
     ) -> Result<Self, Box<Imported>> {
-        let target = target_origin(&imported);
-        let same = same_template(templates, &imported, |t| t.origin == target)
-            .or_else(|| same_template(templates, &imported, |t| !own_version(t, &imported)));
+        let same = same_template(templates, &imported, |t| t.origin == template::Origin::User)
+            .or_else(|| same_template(templates, &imported, |_| true));
         match same {
             Some(t) => Ok(Self {
                 same_files: files_match(t, &imported),
@@ -88,26 +74,22 @@ impl PendingImport {
         }
     }
 
-    /// Only a template installed as the import will be can be replaced: one of the
-    /// user's by an editable copy, one installed read-only by a read-only import. A
-    /// provided one stays. One of the user's isn't replaced by a template from a
-    /// repository unless it is an earlier copy of it left as installed: edits are never
-    /// lost to an update (see `edited_since_import`).
+    /// Only one of the user's can be replaced, not a provided one. It isn't replaced by a
+    /// template from a repository unless it is an earlier copy of it left as installed:
+    /// edits are never lost to an update (see `edited_since_import`).
     fn can_replace(&self) -> bool {
-        self.installed.origin == target_origin(&self.imported) && !self.edited
+        self.installed.origin == template::Origin::User && !self.edited
     }
 
     /// What the popup and the comparison bar say about the installed template.
     fn text(&self) -> String {
         let name = self.installed.full_name();
-        let text = match self.installed.origin {
-            _ if self.edited => {
-                tr!("TEMPLATE_EDITED_SINCE_IMPORT_TEXT", name = name)
-            }
-            _ if self.can_replace() => tr!("TEMPLATE_ALREADY_INSTALLED_TEXT", name = name),
-            template::Origin::User => tr!("TEMPLATE_ALREADY_EDITABLE_TEXT", name = name),
-            template::Origin::Installed => tr!("TEMPLATE_ALREADY_READ_ONLY_TEXT", name = name),
-            _ => tr!("TEMPLATE_ALREADY_PROVIDED_TEXT", name = name),
+        let text = if self.edited {
+            tr!("TEMPLATE_EDITED_SINCE_IMPORT_TEXT", name = name)
+        } else if self.can_replace() {
+            tr!("TEMPLATE_ALREADY_MINE_TEXT", name = name)
+        } else {
+            tr!("TEMPLATE_ALREADY_PROVIDED_TEXT", name = name)
         };
         text.to_owned()
     }
@@ -145,6 +127,11 @@ impl PendingImport {
         (Step::Ask(self), error)
     }
 
+    /// Whether both are compared on the canvas.
+    pub(super) fn is_comparing(&self) -> bool {
+        self.comparing.is_some()
+    }
+
     /// While comparing: the installed template left of the divider, the imported one
     /// right of it, both placed on the page of `doc`.
     pub(super) fn compare(&self, doc: &Document) -> Option<canvas::Compare> {
@@ -157,7 +144,7 @@ impl PendingImport {
             elements: render::placed_without(doc, imported, &all),
             colors: canvas::element_colors(imported),
             labels: [
-                tr!("COMPARE_INSTALLED_LABEL", version = installed_version),
+                tr!("COMPARE_CURRENT_LABEL", version = installed_version),
                 tr!("COMPARE_IMPORTED_LABEL", version = imported_version),
             ],
             on_left: false,
@@ -185,30 +172,13 @@ pub(super) fn install(
         .map(|t| t.id.clone())
         .collect();
     template::archive::install(imported, dir, replace, &taken)?;
-    Ok(if imported.read_only {
-        tr!(
-            "TEMPLATE_IMPORTED_READ_ONLY_TEXT",
-            name = imported.full_name()
-        )
-    } else {
-        tr!("TEMPLATE_IMPORTED_TEXT", name = imported.full_name())
-    })
-}
-
-/// The name of an editable copy of the template `name`: "T16 - imported". One named so
-/// already (a copy exported, then imported again) keeps its name.
-fn imported_name(name: &str) -> String {
-    let named = tr!("TEMPLATE_IMPORTED_NAME", name = name).to_owned();
-    let suffix = tr!("TEMPLATE_IMPORTED_NAME", name = "").to_owned();
-    if name.trim().ends_with(suffix.trim()) {
-        name.to_owned()
-    } else {
-        named
-    }
+    Ok(tr!("TEMPLATE_IMPORTED_TEXT", name = imported.full_name()))
 }
 
 /// The installed template (not the project's own copy) among `templates` that `keep`
-/// keeps and that has the folder name of `imported`, or else its vendor and name.
+/// keeps and that is a version of the same template of a repository as `imported` (whatever
+/// its name: older versions of the app added " - imported"), or else has its folder name,
+/// or else its vendor and name.
 fn same_template<'a>(
     templates: &'a [TemplateEntry],
     imported: &Imported,
@@ -220,62 +190,17 @@ fn same_template<'a>(
             .iter()
             .filter(|t| t.origin != template::Origin::Project && keep(t))
     };
-    installed()
-        .find(|t| t.id.eq_ignore_ascii_case(&imported.id))
+    (imported.copied_from.as_ref())
+        .and_then(|of| {
+            installed().find(|t| template::archive::repository_id(t).as_ref() == Some(of))
+        })
+        .or_else(|| installed().find(|t| t.id.eq_ignore_ascii_case(&imported.id)))
         .or_else(|| {
             installed().find(|t| {
                 key(t.vendor.as_deref()) == key(imported.vendor.as_deref())
                     && t.name.trim().eq_ignore_ascii_case(imported.name.trim())
             })
         })
-}
-
-/// The version `imported` is of its template is installed read-only already: from the same
-/// repository, or under the same vendor and name when either has none.
-fn installed_read_only(templates: &[TemplateEntry], imported: &Imported) -> bool {
-    let of = (imported.source.as_ref()).map(|s| (s.repository.clone(), s.id.clone()));
-    let key = |vendor: Option<&str>, name: &str| {
-        [vendor.unwrap_or_default(), name].map(|s| s.trim().to_lowercase())
-    };
-    let name = key(imported.vendor.as_deref(), &imported.name);
-    (templates.iter())
-        .filter(|t| t.origin == template::Origin::Installed)
-        .filter(|t| t.version.is_some() && t.version == imported.version)
-        .any(|t| match (template::archive::repository_id(t), &of) {
-            (Some(theirs), Some(of)) => theirs == *of,
-            _ => key(t.vendor.as_deref(), &t.name) == name,
-        })
-}
-
-/// `installed` is the user's own version of the template `imported` is, from the same
-/// repository, and `imported` is installed read-only: they go side by side, under the same
-/// name, as the versions of one template.
-fn own_version(installed: &TemplateEntry, imported: &Imported) -> bool {
-    let of = (imported.source.as_ref()).map(|s| (s.repository.clone(), s.id.clone()));
-    imported.read_only
-        && installed.origin == template::Origin::User
-        && of.is_some()
-        && template::archive::repository_id(installed) == of
-}
-
-/// Makes `imported` an editable copy: the user's, no longer the template it was imported
-/// from, so without its source (its repository and id are kept, as `copied_from`). Named "T16 - imported", not to be taken for the T16
-/// installed, unless it is a zip of one of the user's own templates (picked by hand, so
-/// with no repository behind it, and of the same folder or name as one of theirs): it
-/// keeps its name then, to be offered to replace it. One downloaded from a repository is
-/// always renamed, so that it is never offered in place of the user's own work.
-fn make_editable_copy(imported: &mut Imported, templates: &[TemplateEntry]) -> Result<(), String> {
-    let source = imported.source.take();
-    let downloaded = source.is_some();
-    imported.downloaded |= downloaded;
-    if let Some(source) = source {
-        imported.copied_from = Some((source.repository, source.id));
-    }
-    let users = |t: &TemplateEntry| t.origin == template::Origin::User;
-    if !downloaded && same_template(templates, imported, users).is_some() {
-        return Ok(());
-    }
-    imported.rename(&imported_name(&imported.name))
 }
 
 /// `installed`, which `imported` would replace, is one of the user's, and `imported`
@@ -288,61 +213,9 @@ fn edited_since_import(installed: &TemplateEntry, imported: &Imported) -> bool {
 }
 
 /// `installed` has the very same files as `imported`.
-fn files_match(installed: &TemplateEntry, imported: &Imported) -> bool {
+pub(super) fn files_match(installed: &TemplateEntry, imported: &Imported) -> bool {
     template::archive::files(installed)
         .is_ok_and(|f| f.fingerprint() == imported.files.fingerprint())
-}
-
-/// Where `imported` goes: among the templates installed read-only, or the user's.
-fn target_origin(imported: &Imported) -> template::Origin {
-    if imported.read_only {
-        template::Origin::Installed
-    } else {
-        template::Origin::User
-    }
-}
-
-/// The popup asking how a template is imported: read-only or as an editable copy, each
-/// with what it means; Cancel and Import at the right. `installed`: this version is
-/// installed read-only already, so that choice is grayed out and says so. Returns
-/// (import, cancel).
-pub(super) fn import_mode_body(
-    ui: &mut egui::Ui,
-    name: &str,
-    version: &str,
-    installed: bool,
-    read_only: &mut bool,
-) -> (bool, bool) {
-    ui.set_width(420.0);
-    ui.strong(tr!(
-        "IMPORT_TEMPLATE_MODE_TITLE",
-        name = name,
-        version = version
-    ));
-    let read_only_hint = if installed {
-        tr!("IMPORT_TEMPLATE_READ_ONLY_INSTALLED", version = version)
-    } else {
-        tr!("IMPORT_TEMPLATE_READ_ONLY_HINT").to_owned()
-    };
-    for (value, enabled, label, hint) in [
-        (
-            true,
-            !installed,
-            tr!("IMPORT_TEMPLATE_READ_ONLY"),
-            read_only_hint.as_str(),
-        ),
-        (
-            false,
-            true,
-            tr!("IMPORT_TEMPLATE_EDITABLE"),
-            tr!("IMPORT_TEMPLATE_EDITABLE_HINT"),
-        ),
-    ] {
-        ui.add_space(BLOCK_GAP);
-        ui.add_enabled_ui(enabled, |ui| ui.radio_value(read_only, value, label));
-        ui.indent(label, |ui| ui.weak(hint));
-    }
-    crate::app::dialog_buttons(ui, tr!("IMPORT_TEMPLATE_BUTTON"), true)
 }
 
 /// The popup asking to save the template `name` before exporting it: Cancel and Save and
@@ -366,13 +239,13 @@ pub(super) fn import_exists_body(
 ) -> ImportChoice {
     let mut choice = ImportChoice::default();
     ui.set_width(420.0);
-    ui.strong(tr!("TEMPLATE_ALREADY_INSTALLED_TITLE"));
+    ui.strong(tr!("TEMPLATE_ALREADY_THERE_TITLE"));
     ui.add_space(TEXT_GAP);
     ui.label(text);
     ui.add_space(BLOCK_GAP);
     let grid = egui::Grid::new("import_versions").spacing([COLUMN_GAP, DIALOG_ROW_GAP]);
     grid.show(ui, |ui| {
-        ui.label(tr!("TEMPLATE_INSTALLED_VERSION"));
+        ui.label(tr!("TEMPLATE_CURRENT_VERSION"));
         ui.strong(installed);
         ui.end_row();
         ui.label(tr!("TEMPLATE_IMPORTED_VERSION"));
@@ -489,7 +362,7 @@ fn export(entry: &TemplateEntry, path: &Path) -> Result<String, String> {
 }
 
 /// A version as shown, or "unknown".
-fn shown_version(v: Option<&String>) -> String {
+pub(super) fn shown_version(v: Option<&String>) -> String {
     v.cloned()
         .unwrap_or_else(|| tr!("TEMPLATE_VERSION_UNKNOWN").to_owned())
 }
@@ -538,10 +411,11 @@ impl ArtworkApp {
         (self.toasts).push(Toast::new("template_not_imported", Intent::Error, title, e));
     }
 
-    /// Imports the archives waiting, until one waits for the user's choice.
-    fn next_import(&mut self) {
+    /// Imports the archives waiting, until one waits for the user's choice. Not while a
+    /// template is edited (a download can end then): called again each frame.
+    pub(super) fn next_import(&mut self) {
         while self.pending_import.is_none()
-            && self.import_mode.is_none()
+            && self.editing.is_none()
             && !self.import_queue.is_empty()
         {
             match self.import_queue.remove(0) {
@@ -561,31 +435,17 @@ impl ArtworkApp {
         }
     }
 
-    /// `imported`, read and checked: the user is asked how to install it first, which
-    /// gives the name it is installed under (see `import_as`).
+    /// `imported`, read and checked, against the installed templates (see
+    /// `same_template`): nothing to do when the one it matches has the very same files,
+    /// compared with it when its files differ.
     fn import_checked(&mut self, imported: Imported) {
-        self.ask_import_mode(imported);
-    }
-
-    fn ask_import_mode(&mut self, imported: Imported) {
-        self.import_mode = Some(ImportMode {
-            installed: installed_read_only(&self.templates, &imported),
-            imported,
-            read_only: false,
-        });
-    }
-
-    /// `imported`, its mode chosen, checked against the installed templates under the name it is installed under
-    /// ("T16 - imported" for an editable copy): nothing to do when one of the same folder
-    /// or name has the very same files, compared with it when its files differ.
-    fn import_as(&mut self, imported: Imported) {
         match PendingImport::new(imported, &self.templates) {
             Ok(pending) if pending.same_files => {
                 let text = tr!(
                     "TEMPLATE_SAME_FILES_TEXT",
                     name = pending.installed.full_name()
                 );
-                let title = tr!("TEMPLATE_ALREADY_INSTALLED_TITLE");
+                let title = tr!("TEMPLATE_ALREADY_THERE_TITLE");
                 (self.toasts).push(Toast::new("template_same", Intent::Info, title, &text));
             }
             Ok(pending) => self.compare_import(pending),
@@ -608,53 +468,18 @@ impl ArtworkApp {
         }
     }
 
-    /// The popup asking how a template is imported. Esc cancels the import.
-    pub(super) fn import_mode_modal(&mut self, ctx: &egui::Context) {
-        let blocked = self.editing.is_some()
-            || !self.messages.is_empty()
-            || !self.orphans.is_empty()
-            || self.confirm_leave.is_some()
-            || self.overwrite.is_some();
-        let Some(mode) = self.import_mode.as_mut().filter(|_| !blocked) else {
-            return;
-        };
-        let name = mode.imported.full_name();
-        let version = shown_version(mode.imported.version.as_ref());
-        let response = dialog(ctx, "template_import_mode").show(ctx, |ui| {
-            import_mode_body(ui, &name, &version, mode.installed, &mut mode.read_only)
-        });
-        let (import, cancel) = response.inner;
-        if import {
-            let ImportMode {
-                mut imported,
-                read_only,
-                ..
-            } = self.import_mode.take().unwrap();
-            imported.read_only = read_only;
-            let renamed = match read_only {
-                true => Ok(()),
-                false => make_editable_copy(&mut imported, &self.templates),
-            };
-            match renamed {
-                Ok(()) => self.import_as(imported),
-                Err(e) => self.import_failed(&e),
-            }
-        } else if cancel || response.should_close() {
-            self.import_mode = None;
-        }
-        self.next_import();
-    }
-
     /// Installs `imported` (see `install`), then lists it.
     fn install_import(&mut self, imported: &Imported, replace: Option<&TemplateEntry>) {
-        let dir = if imported.read_only {
-            self.installed_templates_dir.clone()
-        } else {
-            self.user_templates_dir.clone()
-        };
+        let dir = self.user_templates_dir.clone();
         match install(dir.as_deref(), &self.templates, imported, replace) {
             Ok(text) => {
                 self.rescan_templates();
+                // Where it can be chosen for the new project.
+                if let Some(manager) = &mut self.template_manager
+                    && manager.choosing().is_some()
+                {
+                    manager.show_mine();
+                }
                 let title = tr!("TEMPLATE_IMPORTED_TITLE");
                 (self.toasts).push(Toast::new(
                     "template_imported",
@@ -748,8 +573,12 @@ impl ArtworkApp {
             return self.installed(id);
         }
         match &self.editing {
+            // Not changed yet: as the project has it.
+            Some(editing) if editing.for_project => {
+                (editing.project_entry.as_ref()).or(editing.copy_of.as_ref())
+            }
             Some(editing) => self.installed(editing.id.as_deref()?),
-            None => self.template_to_edit(),
+            None => self.current_entry(),
         }
     }
 
@@ -890,99 +719,6 @@ mod tests {
             t.origin = template::Origin::Project;
         }
         assert!(PendingImport::new(imported, &templates).is_err());
-    }
-
-    #[test]
-    fn a_version_installed_read_only_is_only_imported_as_a_copy() {
-        let (templates, mut imported) = setup("import-installed");
-        let dir =
-            std::env::temp_dir().join(format!("artwork-import-installed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = |repository: &str| template::repository::Source {
-            repository: repository.into(),
-            id: "cosmox-t16".into(),
-            version: "1.2".into(),
-            fingerprint: String::new(),
-            verified: false,
-        };
-        let mut t = templates.iter().find(|t| t.name == "T16").unwrap().clone();
-        t.origin = template::Origin::Installed;
-        t.version = Some("1.2".into());
-        t.folder = dir.clone();
-        source("https://example.com/t.json").write(&dir).unwrap();
-        imported.version = Some("1.2".into());
-        imported.source = Some(source("https://example.com/t.json"));
-        let is = |t: &TemplateEntry, i: &Imported| installed_read_only(std::slice::from_ref(t), i);
-        assert!(is(&t, &imported));
-        // Another repository's, and a zip of it.
-        imported.source = Some(source("https://other.example/t.json"));
-        assert!(!is(&t, &imported));
-        imported.source = None;
-        assert!(is(&t, &imported));
-        // Another version, or the user's own.
-        imported.version = Some("1.3".into());
-        assert!(!is(&t, &imported));
-        imported.version = Some("1.2".into());
-        t.origin = template::Origin::User;
-        assert!(!is(&t, &imported));
-        std::fs::remove_dir_all(&dir).ok();
-        // The popup says so in place of what read-only means, and a click changes nothing.
-        let ctx = egui::Context::default();
-        let read_only = std::cell::Cell::new(false);
-        let popup = |ctx: &egui::Context| {
-            egui::Area::new(egui::Id::unique("popup")).show(ctx, |ui| {
-                let mut value = read_only.get();
-                import_mode_body(ui, "Cosmox - T16", "1.2", true, &mut value);
-                read_only.set(value);
-            });
-        };
-        let texts = testing::settle(&ctx, popup);
-        let said = tr!("IMPORT_TEMPLATE_READ_ONLY_INSTALLED", version = "1.2");
-        assert!(texts.iter().any(|(t, _)| *t == said), "{texts:?}");
-        testing::click(&ctx, tr!("IMPORT_TEMPLATE_READ_ONLY"), popup);
-        assert!(!read_only.get());
-    }
-
-    #[test]
-    fn a_read_only_version_goes_beside_the_user_s_own_unasked() {
-        let (templates, mut imported) = setup("import-version");
-        let dir =
-            std::env::temp_dir().join(format!("artwork-import-version-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // The user's own T16, a version of the repository's.
-        let mut mine = templates.iter().find(|t| t.name == "T16").unwrap().clone();
-        mine.id = "Cosmox - mine".into();
-        mine.origin = template::Origin::User;
-        mine.folder = dir.clone();
-        let of = |repository: &str| template::archive::ImportedMarker {
-            fingerprint: None,
-            repository: Some(repository.into()),
-            id: Some("cosmox-t16".into()),
-        };
-        of("https://example.com/templates.json")
-            .write(&dir)
-            .unwrap();
-        imported.id = "cosmox-t16".into();
-        imported.read_only = true;
-        imported.source = Some(template::repository::Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "cosmox-t16".into(),
-            version: "1.2".into(),
-            fingerprint: String::new(),
-            verified: false,
-        });
-        let result = PendingImport::new(imported, std::slice::from_ref(&mine));
-        let Err(imported) = result else {
-            panic!("asked about the user's own version")
-        };
-        // One of the same name from another repository is another template: asked.
-        of("https://elsewhere.com/templates.json")
-            .write(&dir)
-            .unwrap();
-        let p = pending(std::slice::from_ref(&mine), *imported);
-        assert_eq!(p.installed.id, mine.id);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1170,9 +906,6 @@ mod tests {
         for can_replace in [true, false] {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let popup = import_exists_body(ui, "Cosmox - T16", "1.0", "1.1", can_replace);
-                let mut read_only = true;
-                let mode = import_mode_body(ui, "Cosmox - T16", "1.1", false, &mut read_only);
-                assert_eq!(mode, (false, false));
                 let bar = import_compare_bar_body(ui, "Cosmox - T16", can_replace);
                 assert_eq!(popup, ImportChoice::default());
                 assert_eq!(bar, ImportChoice::default());
@@ -1207,54 +940,44 @@ mod tests {
     }
 
     #[test]
-    fn an_editable_copy_is_checked_under_its_imported_name() {
-        let (templates, mut imported) = setup("import-editable-match");
-        imported
-            .rename(&imported_name(&imported.name.clone()))
-            .unwrap();
-        // "T16 - imported" isn't the T16 installed.
-        let Err(imported) = PendingImport::new(imported, &templates) else {
-            panic!("matched the T16")
+    fn a_download_keeps_its_name_and_matches_an_earlier_one_renamed() {
+        let of = Some(("https://example.com/t.json".into(), "cosmox-t16".into()));
+        let download = |name: &str| {
+            let (_, mut imported) = setup(name);
+            imported.downloaded = true;
+            imported.copied_from = of.clone();
+            imported
         };
-        // Once installed, the same import has its very same files.
+        let users = |dir: &Path| {
+            let mut found = template::scan(dir);
+            (found.iter_mut()).for_each(|t| t.origin = template::Origin::User);
+            found
+        };
         let dir = std::env::temp_dir().join(format!("artwork-import-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        template::archive::install(&imported, &dir, None, &[]).unwrap();
-        let installed = template::scan(&dir);
-        let again = PendingImport::new(*imported, &installed).map(|p| p.same_files);
+        // Installed by an older version of the app, which added " - imported".
+        let mut old = download("import-old-name");
+        old.rename("T16 - imported").unwrap();
+        let folder = template::archive::install(&old, &dir, None, &[]).unwrap();
+        let p = pending(&users(&dir), download("import-new-name"));
+        assert_eq!(p.imported.name, "T16");
+        assert_eq!(p.installed.name, "T16 - imported");
+        assert!(p.can_replace() && !p.same_files);
+        // Replaced, it loses the suffix but keeps its folder, which projects name.
+        install(Some(&dir), &[], &p.imported, Some(&p.installed)).unwrap();
+        let installed = users(&dir);
+        let again = pending(&installed, download("import-same-name"));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(matches!(again, Ok(true)));
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].name, "T16");
+        assert_eq!(installed[0].folder, folder);
+        assert!(again.same_files);
     }
 
     #[test]
-    fn an_editable_copy_is_named_as_imported_once() {
-        let named = imported_name("T16");
-        assert_eq!(named, tr!("TEMPLATE_IMPORTED_NAME", name = "T16"));
-        assert_ne!(named, "T16");
-        assert_eq!(imported_name(&named), named);
-        // Renamed, a template from a repository loses its source.
-        let (_, mut imported) = setup("import-editable-name");
-        imported.source = Some(crate::template::repository::Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "cosmox-t16".into(),
-            version: "1.0".into(),
-            fingerprint: String::new(),
-            verified: false,
-        });
-        imported.rename(&imported_name("T16")).unwrap();
-        assert_eq!(imported.name, named);
-        assert_eq!(imported.id, format!("Cosmox - {named}"));
-        assert!(imported.source.is_none());
-    }
-
-    #[test]
-    fn an_editable_copy_of_a_users_template_keeps_its_name_to_replace_it() {
+    fn one_of_the_users_templates_is_matched_first_and_never_lost_to_a_download() {
         let (mut templates, imported) = setup("import-own");
-        // Only the T16 provided: renamed, not to be taken for it.
-        let (_, mut copy) = setup("import-own-copy");
-        make_editable_copy(&mut copy, &templates).unwrap();
-        assert_eq!(copy.name, imported_name("T16"));
         // One of the user's of that name, in another folder than the provided one of the
         // same folder name.
         let mut mine = (templates.iter())
@@ -1263,65 +986,60 @@ mod tests {
             .clone();
         (mine.id, mine.origin) = ("my T16".into(), template::Origin::User);
         templates.push(mine);
-        // Downloaded from a repository: renamed all the same, never offered in place of
-        // the user's own work, and without its source.
-        let (_, mut downloaded) = setup("import-own-downloaded");
-        downloaded.source = Some(crate::template::repository::Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "cosmox-t16".into(),
-            version: "1.0".into(),
-            fingerprint: String::new(),
-            verified: false,
-        });
-        make_editable_copy(&mut downloaded, &templates).unwrap();
-        assert_eq!(downloaded.name, imported_name("T16"));
-        assert!(downloaded.source.is_none());
-        assert_eq!(
-            downloaded.copied_from,
-            Some((
-                "https://example.com/templates.json".to_owned(),
-                "cosmox-t16".to_owned()
-            ))
-        );
-        // A zip picked by hand: kept as it is, it is offered to replace the user's.
-        let mut imported = imported;
-        make_editable_copy(&mut imported, &templates).unwrap();
-        assert_eq!(imported.name, "T16");
+        // A zip picked by hand can replace it.
         let p = pending(&templates, imported);
         assert_eq!(p.installed.id, "my T16");
         assert!(p.can_replace());
+        // A download can only go beside the user's own work.
+        let (_, mut downloaded) = setup("import-own-downloaded");
+        downloaded.downloaded = true;
+        let p = pending(&templates, downloaded);
+        assert_eq!(p.installed.id, "my T16");
+        assert!(!p.can_replace());
     }
 
     #[test]
-    fn only_a_template_installed_the_same_way_can_be_replaced() {
+    fn only_one_of_the_users_templates_can_be_replaced() {
         let (templates, imported) = setup("import-mode");
         let mut p = pending(&templates, imported);
-        for (installed, read_only, can) in [
-            (template::Origin::User, false, true),
-            (template::Origin::User, true, false),
-            (template::Origin::Installed, true, true),
-            (template::Origin::Installed, false, false),
-            (template::Origin::Provided, true, false),
-            (template::Origin::Provided, false, false),
+        for (installed, can) in [
+            (template::Origin::User, true),
+            (template::Origin::Provided, false),
         ] {
             p.installed.origin = installed;
-            p.imported.read_only = read_only;
-            assert_eq!(p.can_replace(), can, "{installed:?} read-only {read_only}");
+            assert_eq!(p.can_replace(), can, "{installed:?}");
             assert!(p.text().contains(&p.installed.full_name()));
         }
-        // Read-only, it is told so once installed.
-        p.imported.read_only = true;
-        let dir = std::env::temp_dir().join(format!("artwork-import-ro-{}", std::process::id()));
+    }
+
+    #[test]
+    fn a_download_is_installed_unasked_once_no_template_is_edited() {
+        let (_, mut imported) = setup("import-unasked");
+        imported.downloaded = true;
+        imported.copied_from = Some(("https://example.com/t.json".into(), "cosmox-t16".into()));
+        let dir = std::env::temp_dir().join(format!("artwork-unasked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let text = install(Some(&dir), &[], &p.imported, None);
+        let mut app = ArtworkApp::for_tests();
+        app.user_templates_dir = Some(dir.clone());
+        app.new_template();
+        assert!(app.editing.is_some());
+        app.import_downloaded(imported);
+        assert!(app.templates.is_empty(), "waits for the editing to end");
+        app.end_template_editing_now();
+        app.next_import();
+        let listed: Vec<_> = (app.templates.iter())
+            .map(|t| {
+                (
+                    t.name.clone(),
+                    t.origin,
+                    template::archive::repository_id(t),
+                )
+            })
+            .collect();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            text.unwrap(),
-            tr!(
-                "TEMPLATE_IMPORTED_READ_ONLY_TEXT",
-                name = p.imported.full_name()
-            )
-        );
+        let of = ("https://example.com/t.json".into(), "cosmox-t16".into());
+        let expected = ("T16".to_owned(), template::Origin::User, Some(of));
+        assert_eq!(listed, [expected]);
     }
 }

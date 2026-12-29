@@ -1,7 +1,7 @@
 use super::dialogs::DIALOG_MARGIN;
 use super::file::{project_save_path, template_archive_path};
 use super::project_template::{
-    compare_bar_body, problem_color, problems_tooltip, template_differs_body,
+    Offer, compare_bar_body, problem_color, problems_tooltip, template_differs_body,
 };
 use super::template_import::{import_compare_bar_body, import_exists_body};
 use super::*;
@@ -23,55 +23,6 @@ fn the_templates_are_listed_again_when_the_window_gets_the_focus_back() {
     app.editing = None;
     testing::frame(&ctx, focus, |ctx| app.rescan_on_focus(ctx));
     assert!(listed(&app));
-}
-
-#[test]
-fn changing_the_template_asks_first_when_layers_follow_it() {
-    let mut app = ArtworkApp::for_tests();
-    app.user_templates_dir = Some(crate::template::tests::fixtures_dir());
-    let ctx = egui::Context::default();
-    let focus = vec![egui::Event::WindowFocused(true)];
-    testing::frame(&ctx, focus, |ctx| app.rescan_on_focus(ctx));
-    // Nothing follows the template: changed at once.
-    app.change_template(Some("cosmox - T16".into()));
-    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
-    assert!(app.ask_template_change.is_none());
-    // A layer linked to one of its shapes: asked first, the template kept meanwhile.
-    let mut layer = crate::document::shape::new_layer(
-        1,
-        crate::document::shape::ShapeKind::Ellipse,
-        [0.0, 0.0],
-    );
-    (layer.bindings).insert(crate::document::variables::Field::X, "b_1_x".into());
-    app.doc
-        .layers
-        .push(crate::document::Node::Layer(Box::new(layer)));
-    app.doc.template_points = vec![("b-1".into(), [40.0, 60.0])];
-    app.change_template(None);
-    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
-    assert_eq!(app.ask_template_change, Some(None));
-    // The popup says how many follow it; Cancel keeps the template.
-    let texts = testing::settle(&ctx, |ctx| app.template_change_modal(ctx));
-    let layers = tr_n!("CHANGE_TEMPLATE_LAYERS", 1);
-    assert!(texts.iter().any(|(t, _)| *t == layers), "{texts:?}");
-    testing::click(&ctx, tr!("CANCEL"), |ctx| app.template_change_modal(ctx));
-    assert!(app.ask_template_change.is_none());
-    assert_eq!(app.doc.template.as_deref(), Some("cosmox - T16"));
-    // Change template changes it.
-    app.change_template(None);
-    let button = tr!("CHANGE_TEMPLATE_BUTTON");
-    testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
-    assert!(app.ask_template_change.is_none());
-    assert_eq!(app.doc.template, None);
-    assert!(app.doc.leaves()[0].layer.bindings.is_empty(), "unlinked");
-    // Picking the template in use again asks nothing.
-    app.change_template(None);
-    assert!(app.ask_template_change.is_none());
-    // A change asked about is dropped when the project's template is replaced meanwhile
-    // (another project opened, an undo).
-    app.ask_template_change = Some(Some("cosmox - T16".into()));
-    app.load_template();
-    assert!(app.ask_template_change.is_none());
 }
 
 #[test]
@@ -248,7 +199,8 @@ fn a_reference_larger_than_the_gpu_takes_is_shown_smaller_and_smoothed() {
 fn app_with_t16() -> (ArtworkApp, crate::template::TemplateElement) {
     let mut app = ArtworkApp::for_tests();
     app.templates = template::scan(&crate::template::tests::fixtures_dir());
-    app.change_template(Some("cosmox - T16".into()));
+    app.take_template(Some("cosmox - T16".into()));
+    app.use_template_page();
     let t = app.template.as_ref().expect("loaded");
     let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
     let e = t.elements.iter().find(holes).unwrap().clone();
@@ -335,7 +287,7 @@ fn holes_stay_off_in_a_renamed_copy_of_the_template() {
     app.doc.holes_off.set(&e, Some(0), false);
     app.doc.holes_off.set(&e, Some(1), false);
     let id = copy.file_name().unwrap().to_string_lossy().into_owned();
-    app.select_template(Some(id));
+    app.take_template(Some(id));
     let on = |app: &ArtworkApp| -> Vec<usize> {
         let t = app.template.as_ref().expect("loaded");
         let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
@@ -349,7 +301,7 @@ fn holes_stay_off_in_a_renamed_copy_of_the_template() {
     assert_eq!(on(&app), [0, 1]);
     assert!(!app.toasts.is_up("holes_back_on"));
     // A template without them: said, and nothing is off.
-    app.select_template(Some("test-stick".into()));
+    app.take_template(Some("test-stick".into()));
     assert!(app.doc.holes_off.is_empty());
     assert!(app.toasts.is_up("holes_back_on"));
     std::fs::remove_dir_all(&dir).ok();
@@ -381,40 +333,6 @@ fn app_linked_to_t16() -> (ArtworkApp, [String; 2]) {
 }
 
 #[test]
-fn another_template_removes_the_links_to_the_one_before() {
-    use crate::document::variables::Field;
-    let (mut app, _) = app_linked_to_t16();
-    let holes = |e: &&crate::template::TemplateElement| e.kind == ElementKind::Holes;
-    let e = (app.template.as_ref().unwrap().elements.iter())
-        .find(holes)
-        .unwrap()
-        .clone();
-    // The linked hole turned off: its link, broken meanwhile, goes too, asked first.
-    app.doc.holes_off.set(&e, Some(0), false);
-    app.change_template(Some("test-stick".into()));
-    assert_eq!(app.ask_template_change, Some(Some("test-stick".into())));
-    let ctx = egui::Context::default();
-    let texts = testing::settle(&ctx, |ctx| app.template_change_modal(ctx));
-    let shown = |text: &str| texts.iter().any(|(t, _)| t == text);
-    assert!(shown(tr!("CHANGE_TEMPLATE_UNLINK_INFO")), "{texts:?}");
-    assert!(shown(&tr_n!("CHANGE_TEMPLATE_LAYERS", 1)), "{texts:?}");
-    let button = tr!("CHANGE_TEMPLATE_BUTTON");
-    testing::click(&ctx, button, |ctx| app.template_change_modal(ctx));
-    assert_eq!(app.doc.template.as_deref(), Some("test-stick"));
-    let layer = app.doc.leaves()[0].layer;
-    assert_eq!(layer.transform.center, [12.0, 34.0]);
-    let left: Vec<&Field> = layer.bindings.keys().collect();
-    assert_eq!(left, [&Field::Width]);
-    let var = &app.doc.variables[0];
-    assert_eq!(
-        (var.formula.as_deref(), var.value.number()),
-        (None, Some(7.0))
-    );
-    assert!(app.doc.holes_off.is_empty());
-    assert!(app.toasts.is_up("holes_back_on"));
-}
-
-#[test]
 fn a_version_or_a_copy_of_the_template_keeps_the_links() {
     use crate::document::variables::Field;
     let (mut app, [x, var]) = app_linked_to_t16();
@@ -443,22 +361,68 @@ fn a_version_or_a_copy_of_the_template_keeps_the_links() {
     let copy = source.duplicate(&dir, "Mine", None, &[]).unwrap();
     let id = copy.file_name().unwrap().to_string_lossy().into_owned();
     app.templates.extend(template::scan(&dir));
-    app.select_template(Some(id.clone()));
+    app.take_template(Some(id.clone()));
     assert_eq!(app.doc.template, Some(id));
     linked(&app);
-    // One drawn otherwise that says it was made from the T16.
-    let mut other = stick;
-    (other.id, other.name) = ("other".into(), "Other".into());
-    other.config.source = Some(template::TemplateSource {
-        name: "t16".into(),
-        vendor: source.vendor.clone(),
-        version: "1.0".into(),
-    });
-    assert!(other.is_related_to(&source) && source.is_related_to(&other));
-    app.select_template(Some("cosmox - T16".into()));
-    app.templates.push(other);
-    app.select_template(Some("other".into()));
-    linked(&app);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_project_records_the_repository_its_template_comes_from() {
+    let dir = std::env::temp_dir().join(format!("artwork-from-repo-{}", std::process::id()));
+    let folder = dir.join("mine");
+    let fixture = crate::template::tests::fixture();
+    let files = template::TemplateFiles::read(&fixture).unwrap();
+    files.write_into(&folder).unwrap();
+    template::archive::ImportedMarker {
+        fingerprint: None,
+        repository: Some("https://example.com/templates.json".into()),
+        id: Some("test-stick".into()),
+    }
+    .write(&folder)
+    .unwrap();
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan_all(None, Some(&dir));
+    app.take_template(Some("mine".into()));
+    let from = app.doc.template_copy.as_ref().unwrap().repository.clone();
+    let from = from.expect("recorded");
+    assert_eq!(from.url, "https://example.com/templates.json");
+    assert_eq!(from.id, "test-stick");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_version_refused_is_not_offered_again_once_the_project_is_reopened() {
+    let (mut app, _) = app_with_t16();
+    let dir = std::env::temp_dir().join(format!("artwork-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The installed template of the same folder is another one.
+    let mut version = app.installed("test-stick").unwrap().clone();
+    version.id = "cosmox - T16".into();
+    app.templates.retain(|t| t.id != version.id);
+    app.templates.push(version.clone());
+    app.refresh_installed();
+    let fp = app.installed_differs().expect("another version");
+    app.dirty = false;
+    app.template_choice(false, true, false, fp.clone());
+    assert_eq!(app.installed_differs(), None);
+    assert!(app.dirty, "the choice is to be saved");
+    let path = dir.join("p.artwork");
+    crate::files::project::save(&app.doc, &app.export_settings, &path).unwrap();
+
+    let mut app = ArtworkApp::for_tests();
+    app.templates = vec![version];
+    app.open_project_now(&egui::Context::default(), path);
+    assert_eq!(app.installed_fingerprint, Some(fp.clone()));
+    assert_eq!(app.installed_differs(), None);
+    // Another version is offered.
+    app.installed_fingerprint = Some("later".into());
+    assert_eq!(app.installed_differs().as_deref(), Some("later"));
+    // Used after all, nothing is refused any more.
+    app.installed_fingerprint = Some(fp);
+    app.use_installed_template();
+    let copy = app.doc.template_copy.as_ref().unwrap();
+    assert!(copy.refused_fingerprints.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -507,31 +471,6 @@ fn template_holes_preview() {
         fold.set_open(true);
         fold.store(ui.ctx());
         app.borrow_mut().template_panel(ui);
-    });
-}
-
-/// Draws the template selector with its list open, to look at it:
-/// `TEMPLATE_SELECTOR_PREVIEW=out.png cargo test template_selector_preview -- --ignored`.
-#[test]
-#[ignore]
-fn template_selector_preview() {
-    let Ok(path) = std::env::var("TEMPLATE_SELECTOR_PREVIEW") else {
-        return;
-    };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
-    let mut templates = template::scan(&dir);
-    // One of each origin, to see their marks; the project's own one chosen.
-    if let Some(last) = templates.last_mut() {
-        last.origin = template::Origin::User;
-    }
-    if let Some(first) = templates.first_mut() {
-        first.origin = template::Origin::Project;
-    }
-    let chosen = templates.first().map(|t| t.id.clone());
-    crate::ui::preview::render(&path, egui::vec2(320.0, 200.0), |ui| {
-        ui.set_width(300.0);
-        let (_, field) = template_selector(ui, "Cosmox - T16 (1.0)", &templates, &chosen);
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&field));
     });
 }
 
@@ -621,9 +560,23 @@ fn compare_bar_preview() {
         ui.add_space(20.0);
         ui.horizontal(|ui| {
             ui.add_space(20.0);
-            compare_bar_body(ui);
+            compare_bar_body(ui, OfferKind::Changed);
         });
     });
+}
+
+/// A new version of the T16, whose use would lose changes and links.
+fn offer() -> Offer<'static> {
+    static LINKS: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| vec!["Logo: holes_3_x, holes_3_y".to_owned()]);
+    Offer {
+        kind: OfferKind::Released,
+        name: "Cosmox - T16",
+        project: "1.0",
+        offered: "1.1",
+        modified: true,
+        links: &LINKS,
+    }
 }
 
 /// Draws the popup about a changed installed template, to look at it:
@@ -637,9 +590,7 @@ fn template_differs_preview() {
     crate::ui::preview::render(&path, egui::vec2(520.0, 260.0), |ui| {
         egui::Frame::window(ui.style())
             .inner_margin(egui::Margin::same(DIALOG_MARGIN))
-            .show(ui, |ui| {
-                template_differs_body(ui, "Cosmox - T16", "1.0", "1.1")
-            });
+            .show(ui, |ui| template_differs_body(ui, &offer()));
     });
 }
 
@@ -728,9 +679,9 @@ fn every_dialog_has_the_same_room_above_its_buttons() {
         ),
         (
             |ui| {
-                template_differs_body(ui, "Cosmox - T16", "1.0", "1.1");
+                template_differs_body(ui, &offer());
             },
-            "1.1",
+            "Logo: holes_3_x, holes_3_y",
             tr!("KEEP_PROJECT_TEMPLATE"),
         ),
         (
@@ -854,7 +805,7 @@ fn project_save_path_adds_archive_extension() {
 }
 
 #[test]
-fn each_origin_has_its_mark_and_none_an_empty_space_as_wide() {
+fn each_origin_has_its_mark_all_as_wide() {
     let ctx = egui::Context::default();
     let mut widths = Vec::new();
     // Twice: the provided template's icon is loaded once, then kept.
@@ -862,11 +813,9 @@ fn each_origin_has_its_mark_and_none_an_empty_space_as_wide() {
         widths.clear();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             for origin in [
-                None,
-                Some(template::Origin::Provided),
-                Some(template::Origin::Installed),
-                Some(template::Origin::User),
-                Some(template::Origin::Project),
+                template::Origin::Provided,
+                template::Origin::User,
+                template::Origin::Project,
             ] {
                 let mark = origin_mark(ui, origin);
                 let button = egui::Button::new(mark).frame(false);
@@ -1064,7 +1013,7 @@ fn the_template_tour_opens_tools_and_templates_for_new_template() {
     );
     assert!(
         !texts.iter().any(|(t, _)| t == tr!("SAVE")),
-        "not the File menu"
+        "not the Project menu"
     );
 }
 
@@ -1113,7 +1062,7 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
     let texts = menus(&mut app);
     assert!(has(&texts, tr!("MANAGE_TEMPLATES")), "{texts:?}");
     assert!(has(&texts, tr!("TOUR_MANAGE_TEMPLATES_TITLE")));
-    assert!(!has(&texts, tr!("SAVE")), "not the File menu");
+    assert!(!has(&texts, tr!("SAVE")), "not the Project menu");
     testing::frame(&ctx, Vec::new(), |ctx| {
         app.run_command(ctx, Command::ManageTemplates)
     });
@@ -1177,13 +1126,13 @@ fn the_artwork_tour_opens_the_template_and_plugin_managers_on_their_available_ta
     // Then the offer of the template tour.
     let texts = windows(&mut app);
     assert!(has(&texts, tr!("TOUR_TAKE_TEMPLATE_TOUR")), "{texts:?}");
-    // Outside the tour, they open on their Installed tab.
+    // Outside the tour, the plugin manager opens on its Installed tab.
     app.tour = None;
     testing::frame(&ctx, Vec::new(), |ctx| {
         app.run_command(ctx, Command::ManageTemplates);
         app.run_command(ctx, Command::ManagePlugins);
     });
-    assert!(!app.template_manager.as_ref().unwrap().on_available());
+    assert!(app.template_manager.as_ref().unwrap().on_available());
     assert!(!app.plugin_manager.as_ref().unwrap().on_available());
 }
 
@@ -1576,6 +1525,160 @@ fn skip_fills_in_the_name_and_description_left_empty() {
 }
 
 #[test]
+fn the_artwork_tour_creates_its_project_in_the_template_manager() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.templates_dir = Some(dir);
+    app.rescan_templates();
+    let show = |app: &mut ArtworkApp| {
+        let mut all = |ctx: &egui::Context| {
+            egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+            app.templates_window(ctx);
+            app.tour_frame(ctx);
+        };
+        testing::settle(&ctx, &mut all);
+        testing::settle(&ctx, &mut all)
+    };
+    let has = |texts: &[(String, egui::Rect)], text: &str| texts.iter().any(|(t, _)| t == text);
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    testing::click(&ctx, tr!("TOUR_NEXT"), |ctx| app.tour_frame(ctx));
+    // File is opened for New.
+    assert_eq!(app.tour_menu_entry(&ctx), Some(Command::NewProject));
+    let texts = show(&mut app);
+    assert!(has(&texts, tr!("NEW_PROJECT")), "{texts:?}");
+    assert!(has(&texts, tr!("TOUR_NEW_PROJECT_TITLE")), "{texts:?}");
+    let new = |app: &mut ArtworkApp| {
+        // Nothing to save, as the app finds at the end of each frame.
+        app.dirty = app.is_modified();
+        testing::frame(&ctx, Vec::new(), |ctx| {
+            app.run_command(ctx, Command::NewProject)
+        });
+    };
+    new(&mut app);
+    assert_eq!(app.tour_menu_entry(&ctx), None, "the menu isn't kept open");
+    let texts = show(&mut app);
+    assert!(has(&texts, tr!("TOUR_PICK_TEMPLATE_TITLE")), "{texts:?}");
+    // Closed without choosing: back to New.
+    app.close_template_manager();
+    let texts = show(&mut app);
+    assert!(has(&texts, tr!("TOUR_NEW_PROJECT_TITLE")), "{texts:?}");
+    // The tour's template chosen: on to the next step.
+    new(&mut app);
+    testing::click(&ctx, tr!("CREATE_PROJECT"), |ctx| app.templates_window(ctx));
+    assert!(app.template_manager.is_none());
+    assert_eq!(app.doc.template.as_deref(), Some(TEMPLATE_ID));
+    show(&mut app);
+    assert_eq!(app.tour_goal(), Some(Goal::Variable));
+}
+
+/// The T16 downloaded from a repository, as the template manager gives it.
+fn t16_downloaded(name: &str) -> crate::template::archive::Imported {
+    let dir = std::env::temp_dir().join(format!("artwork-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let zip = dir.join("t16.zip");
+    crate::template::archive::export(&crate::template::tests::t16(), &zip).unwrap();
+    let mut imported = crate::template::archive::import(&zip).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    imported.id = "cosmox-t16".into();
+    imported.downloaded = true;
+    imported.copied_from = Some(("https://example.com/t.json".into(), "cosmox-t16".into()));
+    imported
+}
+
+/// An app with a project with a layer, saved, choosing the template of a new one.
+fn choosing_app(ctx: &egui::Context) -> ArtworkApp {
+    let mut app = ArtworkApp::for_tests();
+    app.add_shape(ctx, ShapeKind::Ellipse);
+    app.project_path = Some("old.artwork".into());
+    app.template_manager = Some(crate::ui::template_manager::Manager::for_tests_to_choose(
+        &app.templates,
+    ));
+    app
+}
+
+#[test]
+fn a_project_is_created_with_a_template_downloaded_but_not_installed() {
+    let ctx = egui::Context::default();
+    let mut app = choosing_app(&ctx);
+    let manager = app.template_manager.as_mut().unwrap();
+    manager.downloads(t16_downloaded("create-project"));
+    for _ in 0..200 {
+        testing::frame(&ctx, Vec::new(), |ctx| app.templates_window(ctx));
+        if app.template_manager.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.template_manager.is_none(), "not created");
+    assert!(app.messages.is_empty(), "{:?}", app.messages);
+    assert!(app.doc.layers.is_empty() && app.project_path.is_none());
+    assert!(app.template.is_some());
+    assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+    let copy = app.doc.template_copy.as_ref().unwrap();
+    let of = copy.repository.as_ref().unwrap();
+    assert_eq!(
+        (of.url.as_str(), of.id.as_str()),
+        ("https://example.com/t.json", "cosmox-t16")
+    );
+    assert_eq!(copy.taken_fingerprint.as_ref(), Some(&copy.fingerprint));
+    // The same as one taken from the installed template.
+    let installed = TemplateCopy::of(&crate::template::tests::t16()).unwrap();
+    assert_eq!(copy.fingerprint, installed.fingerprint);
+    // Nothing to save nor to undo, and nothing installed.
+    assert!(!app.dirty && !app.history.can_undo());
+    assert!(app.templates.is_empty() && app.pending_import.is_none());
+}
+
+#[test]
+fn a_new_project_canceled_or_failed_leaves_the_one_open() {
+    let ctx = egui::Context::default();
+    // Closed while downloading: the download isn't installed either.
+    let mut app = choosing_app(&ctx);
+    let manager = app.template_manager.as_mut().unwrap();
+    manager.downloads(t16_downloaded("cancel-project"));
+    app.close_template_manager();
+    assert!(app.template_download.is_none());
+    assert_eq!(app.doc.layers.len(), 1);
+    // A template that can't be used: said in the window, which stays.
+    let mut app = choosing_app(&ctx);
+    app.use_chosen_template("empty".into(), Ok(TemplateCopy::default()));
+    let manager = app.template_manager.as_ref().expect("closed");
+    assert!(manager.error().is_some());
+    assert_eq!(app.doc.layers.len(), 1);
+    assert_eq!(app.project_path, Some("old.artwork".into()));
+}
+
+#[test]
+fn another_template_of_the_same_folder_is_not_offered_in_place_of_the_one_chosen() {
+    let mut app = ArtworkApp::for_tests();
+    let mut mine = crate::template::tests::t16();
+    mine.id = "cosmox-t16".into();
+    app.templates = vec![mine];
+    // Another version: its version changed.
+    let mut imported = t16_downloaded("other-version");
+    imported.rename("T16 newer").unwrap();
+    imported.id = "cosmox-t16".into();
+    let copy = TemplateCopy::of_download(&imported);
+    app.use_chosen_template("cosmox-t16".into(), copy);
+    assert!(app.installed_fingerprint.is_some());
+    assert_eq!(app.installed_differs(), None);
+    assert!(!app.dirty);
+}
+
+#[test]
+fn new_project_asks_to_save_before_its_template_is_chosen() {
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.dirty = true;
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        app.run_command(ctx, Command::NewProject)
+    });
+    assert!(app.confirm_leave.is_some() && app.template_manager.is_none());
+}
+
+#[test]
 fn the_tour_goes_on_once_what_a_step_asks_is_done() {
     use crate::ui::tour::{Goal, TEMPLATE_ID};
     let ctx = egui::Context::default();
@@ -1669,7 +1772,7 @@ fn a_new_template_during_the_artwork_tour_takes_the_template_tour_the_first_time
 }
 
 #[test]
-fn the_tour_opens_the_file_menu_for_its_save_step_and_steps_aside_for_export() {
+fn the_tour_opens_the_project_menu_for_its_save_step_and_steps_aside_for_export() {
     use crate::ui::tour::{Running, Tour};
     let ctx = egui::Context::default();
     let mut app = ArtworkApp::for_tests();
@@ -1691,41 +1794,147 @@ fn the_tour_opens_the_file_menu_for_its_save_step_and_steps_aside_for_export() {
 }
 
 #[test]
-fn the_tour_template_is_listed_only_during_the_tour_and_then_alone() {
+fn the_tour_template_is_given_only_during_the_tour() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
     let ctx = egui::Context::default();
     let mut app = ArtworkApp::for_tests();
     app.templates = template::scan(&dir);
-    let ids = |app: &ArtworkApp| -> Vec<String> {
-        app.listed_templates().into_iter().map(|t| t.id).collect()
-    };
-    let tour_id = crate::ui::tour::TEMPLATE_ID.to_owned();
-    assert!(app.templates.iter().any(|t| t.id == tour_id), "provided");
-    assert!(!ids(&app).contains(&tour_id) && !ids(&app).is_empty());
+    assert!(app.tour_template().is_none());
     testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
-    assert_eq!(ids(&app), vec![tour_id]);
+    let of_tour = app.tour_template().map(|t| t.id);
+    assert_eq!(of_tour.as_deref(), Some(crate::ui::tour::TEMPLATE_ID));
+}
+
+/// The Template panel's texts.
+fn template_panel_texts(ctx: &egui::Context, app: &mut ArtworkApp) -> Vec<String> {
+    let texts = testing::settle(ctx, |ctx| {
+        egui::Area::new(egui::Id::unique("panel"))
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(300.0);
+                ui.horizontal(|ui| app.template_title(ui));
+                app.template_panel(ui);
+            });
+    });
+    texts.into_iter().map(|(t, _)| t).collect()
 }
 
 #[test]
-fn the_tour_template_alone_is_offered_everywhere_templates_are_listed_during_the_tour() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+fn the_template_panel_shows_the_template_its_version_and_whether_it_was_modified() {
+    let (mut app, _) = app_with_t16();
+    let ctx = egui::Context::default();
+    let entry = app.current_entry().unwrap();
+    let (name, version) = (entry.full_name(), entry.version.clone().unwrap());
+    let texts = template_panel_texts(&ctx, &mut app);
+    let has = |texts: &[String], text: &str| texts.iter().any(|t| t == text);
+    assert!(
+        has(&texts, &name) && has(&texts, &format!("({version})")),
+        "{texts:?}"
+    );
+    assert!(!has(&texts, tr!("TEMPLATE_MODIFIED_MARK")), "{texts:?}");
+    // Nothing to choose: a project keeps its template.
+    assert!(!has(&texts, tr!("CHOOSE_PROJECT_TEMPLATE")), "{texts:?}");
+    // Changed since the project took it.
+    app.doc.template_copy.as_mut().unwrap().fingerprint = "other".into();
+    let texts = template_panel_texts(&ctx, &mut app);
+    assert!(has(&texts, tr!("TEMPLATE_MODIFIED_MARK")), "{texts:?}");
+    // Not known in a project of an older version.
+    app.doc.template_copy.as_mut().unwrap().taken_fingerprint = None;
+    let texts = template_panel_texts(&ctx, &mut app);
+    assert!(!has(&texts, tr!("TEMPLATE_MODIFIED_MARK")), "{texts:?}");
+}
+
+#[test]
+fn a_project_without_a_template_chooses_one_once() {
     let ctx = egui::Context::default();
     let mut app = ArtworkApp::for_tests();
-    app.templates = template::scan(&dir);
-    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
-    // The Template panel's list: the tour's template alone.
-    let texts = testing::settle(&ctx, |ctx| {
-        egui::Area::new(egui::Id::unique("panel")).show(ctx, |ui| app.template_panel(ui));
-    });
-    assert!(!texts.is_empty());
-    // The manager, opened and listed again: the same.
-    testing::frame(&ctx, Vec::new(), |ctx| {
-        app.run_command(ctx, Command::ManageTemplates)
-    });
-    assert!(app.template_manager.is_some());
+    app.add_shape(&ctx, ShapeKind::Ellipse);
+    app.project_path = Some("old.artwork".into());
+    app.history.reset(&app.doc);
+    let texts = template_panel_texts(&ctx, &mut app);
+    let choose = tr!("CHOOSE_PROJECT_TEMPLATE");
+    assert!(texts.iter().any(|t| t == choose), "{texts:?}");
+    app.choose_project_template();
+    assert_eq!(app.choosing_for(), Some(ChoiceFor::OpenProject));
+    // One that can't be used: said in the window, the project as it was.
+    app.use_chosen_template("empty".into(), Ok(TemplateCopy::default()));
+    assert!(app.template_manager.as_ref().unwrap().error().is_some());
+    assert!(app.doc.template.is_none() && app.doc.template_copy.is_none());
+    // Given to the project open, which stays.
+    let copy = TemplateCopy::of_download(&t16_downloaded("open-project"));
+    app.use_chosen_template("cosmox-t16".into(), copy);
+    assert!(app.template_manager.is_none() && app.template.is_some());
+    assert_eq!(app.doc.layers.len(), 1);
+    assert_eq!(app.project_path, Some("old.artwork".into()));
+    assert!(app.dirty);
+    let texts = template_panel_texts(&ctx, &mut app);
+    assert!(!texts.iter().any(|t| t == choose), "{texts:?}");
+    // Undo takes it back: one can be chosen again.
+    app.history.update(&app.doc, true);
+    app.undo();
+    assert!(app.doc.template.is_none() && app.can_choose_template());
+    assert_eq!(app.doc.layers.len(), 1);
+}
+
+#[test]
+fn the_choice_of_the_project_s_template_ends_once_it_has_one() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = app_with_t16();
+    let copy = app.doc.template_copy.clone();
+    (app.doc.template, app.doc.template_copy) = (None, None);
+    app.load_template();
+    app.choose_project_template();
+    // Redo, say.
+    (app.doc.template, app.doc.template_copy) = (Some("cosmox - T16".into()), copy);
+    app.load_template();
+    testing::frame(&ctx, Vec::new(), |ctx| app.templates_window(ctx));
+    assert!(app.template_manager.is_none());
+}
+
+#[test]
+fn a_project_whose_template_is_missing_keeps_its_page_and_links() {
+    use crate::document::variables::Field;
+    let (mut app, [x, _]) = app_linked_to_t16();
+    let copy = app.doc.template_copy.take().unwrap();
+    app.templates.clear();
+    app.load_template();
+    assert!(app.can_choose_template());
+    // Said once: not again when the templates are listed again, as to choose one.
+    assert_eq!(app.messages.len(), 1);
+    app.messages.clear();
+    app.choose_project_template();
     app.rescan_templates();
-    // The question before deleting the template in use offers no other template then.
-    app.ask_delete_template();
+    assert!(app.messages.is_empty(), "{:?}", app.messages);
+    app.close_template_manager();
+    app.doc.page = PageSize::A3;
+    app.give_template("cosmox - T16".into(), copy);
+    assert!(app.template.is_some());
+    assert_eq!(app.doc.page, PageSize::A3);
+    let layer = app.doc.leaves()[0].layer;
+    assert_eq!(layer.bindings.get(&Field::X), Some(&x));
+}
+
+#[test]
+fn deleting_the_template_of_the_project_leaves_it_its_copy() {
+    let dir = std::env::temp_dir().join(format!("artwork-delete-used-{}", std::process::id()));
+    let folder = dir.join("mine");
+    let files = template::TemplateFiles::read(&crate::template::tests::fixture()).unwrap();
+    files.write_into(&folder).unwrap();
+    let mut app = ArtworkApp::for_tests();
+    app.user_templates_dir = Some(dir.clone());
+    app.rescan_templates();
+    app.take_template(Some("mine".into()));
+    app.ask_delete_installed("mine".into());
+    let asked = app.template_dialog.take();
+    assert!(matches!(
+        asked,
+        Some(crate::ui::template::Dialog::Delete { in_use: true, .. })
+    ));
+    app.delete_template().unwrap();
+    assert!(!folder.exists() && app.installed("mine").is_none());
+    assert_eq!(app.doc.template.as_deref(), Some("mine"));
+    assert!(app.template.is_some() && app.messages.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -2406,4 +2615,189 @@ fn a_tall_page_s_preview_leaves_the_export_window_s_buttons_on_screen() {
         .unwrap()
         .1;
     assert!(button.bottom() < window.bottom(), "{button:?}");
+}
+
+#[test]
+fn a_template_without_the_hole_a_layer_follows_says_the_link_is_lost() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = app_with_t16();
+    app.add_shape(&ctx, ShapeKind::Ellipse);
+    let points = |t: &Template| -> Vec<(String, P2)> {
+        t.elements.iter().flat_map(|e| e.points.clone()).collect()
+    };
+    let (id, _) = points(app.template.as_ref().unwrap())[0].clone();
+    let [x, _] = variables::point_names(&id);
+    let layer = app.doc.leaves()[0].layer.id;
+    let layer = app.doc.layer_mut(layer).unwrap();
+    layer.name = "Logo".into();
+    layer.bindings.insert(variables::Field::X, x.clone());
+    let old = app.template.as_ref().unwrap();
+    let lost = |new: &Template| super::project_template::links_lost(&app.doc, Some(old), new, &[]);
+    assert!(lost(old).is_empty());
+    let mut new = old.clone();
+    for e in &mut new.elements {
+        e.points.retain(|(p, _)| *p != id);
+    }
+    assert_eq!(lost(&new), [format!("Logo: {x}")]);
+}
+
+/// The left side with its panels, as the app draws it.
+fn left_side(app: &mut ArtworkApp, ui: &mut egui::Ui) {
+    let mut panels = std::mem::take(&mut app.panels);
+    panels.begin_frame(ui.max_rect());
+    panels.show_dock(ui, crate::ui::panels::Side::Left, app);
+    app.panels = panels;
+}
+
+#[test]
+fn the_template_is_the_title_of_its_panel_which_folds_and_edits_it() {
+    let (mut app, _) = app_with_t16();
+    let ctx = egui::Context::default();
+    let frame = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| left_side(app, ui));
+        out.textures_delta.clear();
+        (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let click = |app: &mut ArtworkApp, pos: egui::Pos2| {
+        frame(app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, vec![button]);
+        }
+        frame(app, Vec::new())
+    };
+    let name = app.current_entry().unwrap().full_name();
+    let shown = click(&mut app, egui::pos2(900.0, 600.0));
+    let find = |shown: &[(String, egui::Rect)], text: &str| {
+        shown.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+    };
+    let title = find(&shown, &name).expect("the title");
+    // In place of the panel's name, above the others.
+    let page = find(&shown, PanelId::Page.title()).unwrap();
+    assert!(title.top() < page.top());
+    let named =
+        |(t, r): &(String, egui::Rect)| t == PanelId::Template.title() && r.top() < page.top();
+    assert!(!shown.iter().any(named), "{shown:?}");
+    assert!(!app.panels.is_folded(PanelId::Template));
+    click(&mut app, title.center());
+    assert!(app.panels.is_folded(PanelId::Template));
+    // Edit, at the right, where the others have their menu.
+    let side = app.panels.docked_width(crate::ui::panels::Side::Left);
+    click(&mut app, egui::pos2(side - 18.0, title.center().y));
+    assert!(matches!(
+        app.template_dialog,
+        Some(crate::ui::template::Dialog::Edit { .. })
+    ));
+    assert!(app.panels.is_folded(PanelId::Template), "still folded");
+}
+
+/// Draws the left side with its panels, to look at the Template panel's title:
+/// `LEFT_SIDE=out.png cargo test left_side_preview -- --ignored`.
+#[test]
+#[ignore]
+fn left_side_preview() {
+    let Ok(path) = std::env::var("LEFT_SIDE") else {
+        return;
+    };
+    let (mut app, _) = app_with_t16();
+    app.doc.template_copy.as_mut().unwrap().fingerprint = "other".into();
+    let app = std::cell::RefCell::new(app);
+    crate::ui::preview::render(&path, egui::vec2(420.0, 420.0), |ui| {
+        left_side(&mut app.borrow_mut(), ui);
+    });
+}
+
+#[test]
+fn only_its_window_works_while_a_template_is_chosen() {
+    let ctx = egui::Context::default();
+    let mut app = choosing_app(&ctx);
+    let window = |app: &mut ArtworkApp, events: Vec<egui::Event>| {
+        testing::frame(&ctx, events, |ctx| {
+            app.shortcuts(ctx);
+            egui::Area::new(egui::Id::unique("menus")).show(ctx, |ui| app.menu_bar(ui));
+            app.templates_window(ctx);
+        });
+    };
+    let click = |app: &mut ArtworkApp| {
+        let pos = egui::pos2(8.0, 8.0);
+        window(app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            window(app, vec![button]);
+        }
+        window(app, Vec::new());
+    };
+    window(&mut app, Vec::new());
+    window(&mut app, Vec::new());
+    // The menu bar, beside the window.
+    click(&mut app);
+    assert!(app.choosing_template(), "closed by a click beside it");
+    assert!(!egui::Popup::is_any_open(&ctx), "a menu opened");
+    // The shortcuts, on the project behind it.
+    for command in [
+        Command::Preferences,
+        Command::OpenProject,
+        Command::Undo,
+        Command::ManageTemplates,
+        Command::Tour,
+    ] {
+        app.run_command(&ctx, command);
+    }
+    window(&mut app, vec![egui::Event::Paste("text".into())]);
+    assert!(app.choosing_template() && app.preferences.is_none() && app.tour.is_none());
+    assert!(!app.browser.is_open() && app.confirm_leave.is_none());
+    assert_eq!(app.doc.layers.len(), 1);
+    // Files dropped, and the panels, in windows of their own too.
+    let svg = std::env::temp_dir().join(format!("artwork-choosing-{}.svg", std::process::id()));
+    let shape = "<svg xmlns='http://www.w3.org/2000/svg' width='9mm' height='9mm' \
+                 viewBox='0 0 9 9'><rect width='9' height='9'/></svg>";
+    std::fs::write(&svg, shape).unwrap();
+    app.add_dropped(&ctx, vec![svg.clone()]);
+    assert_eq!(app.doc.layers.len(), 1);
+    let mut enabled = true;
+    testing::frame(&ctx, Vec::new(), |ctx| {
+        egui::Area::new(egui::Id::unique("panel")).show(ctx, |ui| {
+            crate::ui::panels::Contents::contents(&mut app, ui, PanelId::Page);
+            enabled = ui.is_enabled();
+        });
+    });
+    assert!(!enabled, "the panels");
+    // Managing the templates, a click beside the window closes it, as other windows.
+    app.template_manager = Some(crate::ui::template_manager::Manager::for_tests(
+        &app.templates,
+    ));
+    window(&mut app, Vec::new());
+    window(&mut app, Vec::new());
+    click(&mut app);
+    assert!(app.template_manager.is_none());
+    // Files can be dropped again.
+    app.add_dropped(&ctx, vec![svg.clone()]);
+    std::fs::remove_file(&svg).ok();
+    assert_eq!(app.doc.layers.len(), 2);
 }

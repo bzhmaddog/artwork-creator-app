@@ -1,10 +1,48 @@
 //! The template editing mode: starting, saving and leaving it, its panels and
 //! the check of the edited template.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 use crate::template::detect::ProblemText;
-use crate::ui::template::CopyAs;
+use crate::ui::template::{CopyAs, EditChoice};
 use crate::ui::tokens::{BLOCK_GAP, DIALOG_MARGIN, TEXT_GAP};
+
+/// The bar at the bottom of the canvas (`rect`) while it only shows two templates compared:
+/// End comparison, `hint` told on hover. Returns whether it was clicked, or Esc pressed.
+/// `typing`: a text field had the keyboard as the frame began, so Esc was its.
+pub(super) fn end_compare_bar(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    hint: &str,
+    typing: bool,
+) -> bool {
+    let mut end = false;
+    egui::Area::new(egui::Id::unique("end_compare_bar"))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let accent = ui.visuals().selection.bg_fill;
+            egui::Frame::popup(ui.style())
+                .inner_margin(egui::Margin::same(DIALOG_MARGIN))
+                .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
+                .show(ui, |ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(16.0, 8.0);
+                    end = ui
+                        .button(egui::RichText::new(tr!("END_COMPARE")).size(16.0))
+                        .on_hover_text(crate::ui::shortcuts::with_key(
+                            hint,
+                            Some(&"Esc".to_owned()),
+                        ))
+                        .clicked();
+                });
+        });
+    // Not while typing in a field, which Esc leaves.
+    end || (!typing
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+}
 
 /// What follows a save held by the question about the template's version.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -467,33 +505,8 @@ impl ArtworkApp {
         if !self.editing.as_ref().is_some_and(|e| e.comparing.is_some()) {
             return;
         }
-        let rect = self.canvas.rect;
-        let mut end = false;
-        egui::Area::new(egui::Id::unique("source_compare_bar"))
-            .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, 16.0))
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                let accent = ui.visuals().selection.bg_fill;
-                egui::Frame::popup(ui.style())
-                    .inner_margin(egui::Margin::same(DIALOG_MARGIN))
-                    .stroke(egui::Stroke::new(crate::ui::tokens::STROKE, accent))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().button_padding = egui::vec2(16.0, 8.0);
-                        end = ui
-                            .button(egui::RichText::new(tr!("END_COMPARE")).size(16.0))
-                            .on_hover_text(crate::ui::shortcuts::with_key(
-                                tr!("END_COMPARE_HINT"),
-                                Some(&"Esc".to_owned()),
-                            ))
-                            .clicked();
-                    });
-            });
-        // Not while typing in a field, which Esc leaves.
-        end |= !typing
-            && !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        if end {
+        let hint = tr!("END_COMPARE_HINT");
+        if end_compare_bar(ctx, self.canvas.rect, hint, typing) {
             self.toggle_source_compare();
         }
     }
@@ -514,22 +527,22 @@ impl ArtworkApp {
     pub(super) fn hidden_panels(&self) -> &'static [PanelId] {
         if self.editing.is_some() {
             &Self::HIDDEN_WHILE_EDITING
+        } else if self.on_start_screen() {
+            &PanelId::ALL
         } else {
             &Self::ONLY_WHILE_EDITING
         }
     }
 
-    /// The template "Edit template" opens: the installed one the project uses, or its
-    /// own copy when it isn't installed.
-    pub(super) fn template_to_edit(&self) -> Option<&TemplateEntry> {
-        if let Some(id) = &self.edit_target {
-            return self.installed(id);
-        }
-        self.doc
-            .template
-            .as_deref()
-            .and_then(|id| self.installed(id))
-            .or_else(|| self.current_entry())
+    /// The user's template the project's is, if it is one of theirs: installed in the same
+    /// folder, and not another one's that only shares its name.
+    pub(super) fn original_template(&self) -> Option<&TemplateEntry> {
+        let entry = (self.installed(self.doc.template.as_deref()?))
+            .filter(|e| e.origin == template::Origin::User)?;
+        let from = (self.doc.template_copy.as_ref()).and_then(|c| c.repository.as_ref());
+        let of = template::archive::repository_id(entry);
+        from.is_none_or(|r| of == Some((r.url.clone(), r.id.clone())))
+            .then_some(entry)
     }
 
     /// The name of a copy of the template `name` of `vendor`: "Copy of name", or "Copy
@@ -538,47 +551,78 @@ impl ArtworkApp {
         copy_name(&self.templates, name, vendor)
     }
 
-    /// Edits the project's template in the window. A provided template, or one the
-    /// project alone has, is copied into the user's templates when saved, named as a copy.
-    /// A copy is edited only once the user agreed to it and said what it is (`copy`): asked
-    /// first.
-    pub(super) fn edit_template(&mut self, copy: Option<CopyAs>) {
-        let Some(entry) = self.template_to_edit() else {
+    /// Asks how to edit the project's template: only for the project, the user's own it
+    /// comes from, or as a copy in the user's templates.
+    pub(super) fn edit_template(&mut self) {
+        let Some(entry) = self.current_entry() else {
             return;
         };
-        let user = entry.origin == template::Origin::User
-            && self
-                .installed(&entry.id)
-                .is_some_and(|e| e.folder == entry.folder);
-        if !user && copy.is_none() {
-            // Provided or installed read-only, else only in the project.
-            let installed = self
-                .installed(&entry.id)
-                .is_some_and(|e| e.folder == entry.folder);
-            let origin = if installed {
-                entry.origin
-            } else {
-                template::Origin::Project
-            };
-            let version = installed.then(|| self.next_version_of(entry)).flatten();
-            self.template_dialog = Some(crate::ui::template::Dialog::EditCopy {
-                name: entry.full_name(),
-                copy: self.copy_name(&entry.name, entry.vendor.as_deref()),
-                origin,
-                as_version: version.is_some(),
-                version,
+        let original =
+            (self.original_template()).map(crate::ui::template_manager::name_and_version);
+        // The original is the version in the works already.
+        let version = if original.is_none() {
+            self.next_version_of(entry)
+        } else {
+            None
+        };
+        self.template_dialog = Some(crate::ui::template::Dialog::Edit {
+            name: entry.full_name(),
+            copy: self.copy_name(&entry.name, entry.vendor.as_deref()),
+            original,
+            version,
+            choice: EditChoice::Project,
+            pushes: self.local_repository_takes_pushes(),
+        });
+    }
+
+    /// Asks in the background whether a local repository the user lists takes pushes: true
+    /// once one says so.
+    fn local_repository_takes_pushes(&self) -> Arc<AtomicBool> {
+        let pushes = Arc::new(AtomicBool::new(false));
+        if self.online {
+            let pushes = pushes.clone();
+            std::thread::spawn(move || {
+                let urls = template::repository::Repositories::read().list();
+                let any = !template::upload::targets(&urls).is_empty();
+                pushes.store(any, Ordering::Relaxed);
             });
+        }
+        pushes
+    }
+
+    /// Edits the project's template in the window, with the changes made to it in the
+    /// project: for the project alone, or as `copy`, put into the user's templates when
+    /// saved.
+    pub(super) fn edit_project_template(&mut self, copy: Option<CopyAs>) {
+        if !self.can_start_template_editing() {
             return;
         }
+        let Some(own) = self.current_entry() else {
+            return;
+        };
+        let modified = (self.doc.template_copy.as_ref()).is_some_and(TemplateCopy::is_modified);
+        // The installed one with the very same files has its reference too, which projects
+        // don't keep.
+        let fingerprint = self.copy_fingerprint();
+        let same = |e: &&TemplateEntry| {
+            let files = template::TemplateFiles::read(e).ok();
+            files.map(|f| f.fingerprint()) == fingerprint
+        };
+        let entry = (self.doc.template.as_deref())
+            .and_then(|id| self.installed(id))
+            .filter(same)
+            .unwrap_or(own)
+            .clone();
         let mut config = entry.config.clone();
+        config.reference = config.reference.filter(|r| {
+            template::normal_path(&r.file).is_some_and(|file| entry.folder.join(file).is_file())
+        });
         let mut version_of = None;
-        let (id, copy_of) = if user {
-            (Some(entry.id.clone()), None)
-        } else {
+        if let Some(copy) = &copy {
             config.vendor = entry.vendor.clone();
             // Said where it comes from (when that is fully known); its own versions
             // start from its source's.
-            config.source = template::TemplateSource::of(entry);
+            config.source = template::TemplateSource::of(&entry);
             config.version = Some(
                 entry
                     .version
@@ -587,45 +631,50 @@ impl ArtworkApp {
                     .unwrap_or_else(|| template::FIRST_VERSION.to_owned()),
             );
             // The same files at the same version: verified if its source is.
-            config.verified = entry.verified();
+            config.verified = entry.verified() && !modified;
             match copy {
-                Some(CopyAs::Other(name)) => config.name = Some(name),
+                CopyAs::Other(name) => config.name = Some(name.clone()),
                 // The same template, one version up: not verified yet.
-                _ => {
+                CopyAs::NextVersion => {
                     config.name = Some(entry.name.clone());
                     config.version = (config.version.as_deref())
                         .and_then(template::next_version)
                         .or(config.version);
                     config.verified = false;
-                    version_of = template::archive::repository_id(entry);
+                    version_of = self.repository_of(own);
                 }
             }
-            (None, Some(entry.clone()))
-        };
+        }
         // The editor at once, empty, while the template is read on a thread of its own
         // (a large reference takes a moment): see [Self::template_load_window].
-        let entry = entry.clone();
-        // What saving it unchanged gives is worked out on that thread too.
-        let installed = id.as_deref().and_then(|id| self.installed(id)).cloned();
-        // Saved, the project takes it only if it is the project's template: not one
-        // picked in the template manager that the project doesn't use.
-        let from =
-            (self.doc.template.clone()).filter(|t| self.edit_target.is_none() || *t == entry.id);
-        self.edit_target = None;
         let empty = crate::template::edit::new_document(config.clone());
-        if !self.begin_template_editing(id, copy_of, from, empty, (None, None)) {
+        if !self.begin_template_editing(None, Some(entry.clone()), None, empty, (None, None)) {
             return;
         }
         if let Some(editing) = &mut self.editing {
-            editing.loading = Some(LoadJob::start(entry, config, installed));
+            editing.for_project = copy.is_none();
+            editing.offer = copy == Some(CopyAs::NextVersion);
             editing.version_of = version_of;
+            editing.loading = Some(read_job(entry, config, None));
         }
+    }
+
+    /// Which template of which repository `entry` is a version of: as the project recorded
+    /// when it took it, for its own copy, else as its folder says.
+    fn repository_of(&self, entry: &TemplateEntry) -> Option<(String, String)> {
+        let own = || {
+            (self.current_entry()).filter(|e| e.folder == entry.folder)?;
+            let from = self.doc.template_copy.as_ref()?.repository.as_ref()?;
+            // It comes from the project file.
+            template::upload::is_valid_id(&from.id).then(|| (from.url.clone(), from.id.clone()))
+        };
+        own().or_else(|| template::archive::repository_id(entry))
     }
 
     /// The next version of `entry`, a template of a repository, for the Edit a copy dialog
     /// to offer; or the user's template that is a version of it already.
     fn next_version_of(&self, entry: &TemplateEntry) -> Option<crate::ui::template::NextVersion> {
-        let of = template::archive::repository_id(entry)?;
+        let of = self.repository_of(entry)?;
         // The latest, should there be several.
         let mine = (self.templates.iter())
             .filter(|t| t.origin == template::Origin::User)
@@ -643,22 +692,16 @@ impl ArtworkApp {
             .unwrap_or_else(|| template::FIRST_VERSION.to_owned());
         Some(crate::ui::template::NextVersion {
             name: format!("{} {next}", entry.name),
-            id: of.1,
             mine,
         })
     }
 
-    /// Edits the user's template of folder `id`, a version of the template that was to be
-    /// edited, instead of a copy of that one: when that is the project's, the project takes
-    /// it once saved, as it takes a copy.
+    /// Edits the user's template of folder `id`, a version of the project's, instead of making
+    /// a copy: offered to the project when editing ends, once saved.
     pub(super) fn edit_mine_instead(&mut self, id: String) {
-        let from = (self.doc.template.clone())
-            .filter(|t| self.edit_target.as_ref().is_none_or(|target| target == t));
         self.edit_installed(id);
-        if let Some(editing) = &mut self.editing
-            && from.is_some()
-        {
-            editing.from = from;
+        if let Some(editing) = &mut self.editing {
+            editing.offer = true;
         }
     }
 
@@ -691,12 +734,13 @@ impl ArtworkApp {
         self.editing.as_ref().is_some_and(|e| e.loading.is_some())
     }
 
-    /// Nothing can be done but answer the question at hand: while the template opened is
-    /// read, or while Center the panel asks which shape is the panel (the reference must
+    /// Nothing can be done but answer the question at hand: while the project or the template
+    /// opened is read, or while Center the panel asks which shape is the panel (the reference must
     /// stay as it was read for it), or whether to straighten the reference is asked. Panels, menus, the canvas, shortcuts and dropped files
     /// do nothing meanwhile.
     pub(super) fn app_locked(&self) -> bool {
         self.template_loading()
+            || self.project_load.is_some()
             || self
                 .editing
                 .as_ref()
@@ -816,17 +860,39 @@ impl ArtworkApp {
         });
     }
 
-    /// Edits the installed template `id`, picked in the template manager, as Edit
-    /// template... edits the project's: a provided or read-only one as a copy, asked first.
+    /// Edits the user's template of folder `id` itself. When it is the project's, in the
+    /// version the project has, the project takes it once saved.
     pub(super) fn edit_installed(&mut self, id: String) {
-        if !self.can_start_template_editing() || self.installed(&id).is_none() {
+        if !self.can_start_template_editing() {
             return;
         }
-        self.edit_target = Some(id);
-        self.edit_template(None);
-        // Asked about a copy first: kept until answered (see `template_dialog_modal`).
-        if self.template_dialog.is_none() {
-            self.edit_target = None;
+        let Some(entry) = (self.installed(&id))
+            .filter(|e| e.origin == template::Origin::User)
+            .cloned()
+        else {
+            return;
+        };
+        // The project's own copy may be another version: asked then, once editing ends,
+        // whether it takes this one (see `template_differs_modal`).
+        let same_as_copy = |e: &&TemplateEntry| {
+            (self.doc.template_copy.as_ref()).is_none_or(|copy| {
+                template::TemplateFiles::read(e)
+                    .is_ok_and(|files| files.fingerprint() == copy.fingerprint)
+            })
+        };
+        let from = (self.original_template())
+            .filter(|e| e.id == id)
+            .filter(same_as_copy)
+            .map(|e| e.id.clone());
+        let config = entry.config.clone();
+        let empty = crate::template::edit::new_document(config.clone());
+        if !self.begin_template_editing(Some(id), None, from, empty, (None, None)) {
+            return;
+        }
+        if let Some(editing) = &mut self.editing {
+            // What saving it unchanged gives is worked out on that thread too.
+            let installed = Some(entry.clone());
+            editing.loading = Some(read_job(entry, config, installed));
         }
     }
 
@@ -900,6 +966,9 @@ impl ArtworkApp {
         self.editing = Some(TemplateEditing {
             id,
             copy_of,
+            for_project: false,
+            project_entry: None,
+            offer: false,
             version_of: None,
             from,
             config_before,
@@ -943,8 +1012,73 @@ impl ArtworkApp {
         true
     }
 
+    /// Saves the template edited for the project into the project's own copy of it, which its
+    /// file then holds once the project is saved. The project shows it when editing ends.
+    fn save_into_project(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        // As the project has it already.
+        if !self.is_modified() {
+            return;
+        }
+        let Some(editing) = &self.editing else {
+            return;
+        };
+        let (Some(copy), Some(source)) = (&editing.project.template_copy, &editing.copy_of) else {
+            return;
+        };
+        let doc = &self.doc;
+        let saved = (|| {
+            let folder = match &editing.project_entry {
+                Some(entry) => entry.folder.clone(),
+                None => {
+                    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let folder = (crate::files::scratch::dir()?.join("project-template"))
+                        .join(n.to_string())
+                        .join(&source.id);
+                    // What the editor doesn't write is kept.
+                    copy.files.write_into(&folder)?;
+                    folder
+                }
+            };
+            let saved = crate::template::edit::save(doc, &folder)?;
+            let entry = template::read_entry(&folder)
+                .ok_or_else(|| tr!("TEMPLATE_NOT_FOUND", id = source.id))?;
+            let copy = copy.changed_to(&entry)?;
+            Ok::<_, String>((saved, entry, copy))
+        })();
+        match saved {
+            Ok((saved, entry, copy)) => {
+                self.template_saved(&entry.folder, saved);
+                if let Some(editing) = &mut self.editing {
+                    editing.project.template_copy = Some(copy);
+                    editing.project_entry = Some(entry);
+                    editing.saved = true;
+                    editing.last_saved = Some(SystemTime::now());
+                }
+            }
+            Err(e) => self.messages.push(e),
+        }
+    }
+
+    /// The template edited is now `saved` in `folder`: edited on from there.
+    fn template_saved(&mut self, folder: &Path, saved: crate::template::edit::Saved) {
+        // The reference read from the template's copy, not the file chosen.
+        crate::template::edit::use_saved_reference(&mut self.doc, folder, &saved.config);
+        // The files it lists now: the next save deletes those it no longer does.
+        // Its shapes and groups keep their ids.
+        if let Some(e) = &mut self.doc.edited_template {
+            e.config = saved.config;
+            e.shape_ids = saved.shape_ids;
+            e.group_ids = saved.group_ids;
+        }
+        self.history.mark_saved(&self.doc);
+        self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
+        self.layers_panel.saved_reference = crate::ui::layers::saved_reference(&self.doc);
+        self.dirty = self.is_modified();
+    }
+
     /// Writes the template being edited into its folder of the user's templates (a new
-    /// one into a new folder, named after it).
+    /// one into a new folder, named after it), or into the project when it is edited for it.
     pub(super) fn save_template_edit(&mut self) {
         let Some(editing) = &self.editing else {
             return;
@@ -952,11 +1086,6 @@ impl ArtworkApp {
         if editing.version_question.is_some() {
             return;
         }
-        let Some(dir) = self.user_templates_dir.clone() else {
-            self.messages
-                .push(tr!("NO_USER_TEMPLATES_FOLDER").to_owned());
-            return;
-        };
         let Some(config) = crate::template::edit::config(&self.doc).cloned() else {
             return;
         };
@@ -975,6 +1104,15 @@ impl ArtworkApp {
                 .push(tr!("TEMPLATE_SAVE_CHECK_FAILS").to_owned());
             return;
         }
+        if self.editing.as_ref().is_some_and(|e| e.for_project) {
+            self.save_into_project();
+            return;
+        }
+        let Some(dir) = self.user_templates_dir.clone() else {
+            self.messages
+                .push(tr!("NO_USER_TEMPLATES_FOLDER").to_owned());
+            return;
+        };
         // Changed without a new version: asked whether to increase it, once it can be
         // saved.
         if self.version_question_due() {
@@ -990,7 +1128,7 @@ impl ArtworkApp {
             let taken: Vec<String> = self.templates.iter().map(|t| t.id.clone()).collect();
             template::unique_folder_name(&edited_name(&self.doc), &taken, &dir)
         });
-        // A provided template: its files copied first, so what the editor doesn't
+        // A copy: the files of its source first, so what the editor doesn't
         // write is kept.
         let folder = match (&editing.id, &editing.copy_of) {
             (None, Some(source)) => {
@@ -1011,18 +1149,7 @@ impl ArtworkApp {
             .map_or(id, |f| f.to_string_lossy().into_owned());
         match crate::template::edit::save(&self.doc, &folder) {
             Ok(saved) => {
-                // The reference read from the template's copy, not the file chosen.
-                crate::template::edit::use_saved_reference(&mut self.doc, &folder, &saved.config);
-                // The files it lists now: the next save deletes those it no longer does.
-                // Its shapes and groups keep their ids.
-                if let Some(e) = &mut self.doc.edited_template {
-                    e.config = saved.config;
-                    e.shape_ids = saved.shape_ids;
-                    e.group_ids = saved.group_ids;
-                }
-                self.history.mark_saved(&self.doc);
-                self.layers_panel.saved_shapes = crate::ui::layers::saved_shapes(&self.doc);
-                self.layers_panel.saved_reference = crate::ui::layers::saved_reference(&self.doc);
+                self.template_saved(&folder, saved);
                 if let Some(editing) = &mut self.editing {
                     // The next version of a template of a repository: pushed there as it.
                     if let Some((repository, id)) = editing.version_of.take() {
@@ -1157,8 +1284,9 @@ impl ArtworkApp {
         }
     }
 
-    /// Ends editing the template, saved or not: the project comes back. When it uses
-    /// the template saved, it takes the saved version (Undo goes back).
+    /// Ends editing the template, saved or not: the project comes back, with what was saved
+    /// for it or in the user's template it uses (Undo goes back). A new version made of its
+    /// template is offered to it.
     pub(super) fn end_template_editing_now(&mut self) {
         let Some(editing) = self.editing.take() else {
             return;
@@ -1171,22 +1299,26 @@ impl ArtworkApp {
         self.selected = editing.selected;
         self.after_switching_documents();
         self.rescan_templates();
-        // The project uses the template saved: the saved version, or the copy made of a
-        // provided one.
-        if editing.saved
-            && editing.id.is_some()
-            && editing.from.is_some()
-            && self.doc.template == editing.from
-        {
-            if editing.from == editing.id {
-                self.use_installed_template();
-            } else {
-                // A copy of the project's template, however much it was edited.
-                self.take_template(editing.id.clone());
-            }
+        if editing.saved && editing.for_project {
+            // Its own copy, as saved: one step to undo.
+            self.load_template();
             if config.page != editing.config_before.page {
                 self.use_template_page();
             }
+        } else if editing.saved && editing.from.is_some() && self.doc.template == editing.from {
+            // The project's: it takes the saved version, unless that would lose the changes
+            // made in the project: asked then (see `template_differs_modal`).
+            if !(self.doc.template_copy.as_ref()).is_some_and(TemplateCopy::is_modified) {
+                self.use_installed_template();
+                if config.page != editing.config_before.page {
+                    self.use_template_page();
+                }
+            }
+        } else if editing.saved && editing.offer {
+            // A new version of it: the project keeps its own unless told otherwise.
+            self.offered_version = editing.id;
+            self.postponed_fingerprint = None;
+            self.refresh_installed();
         }
         // Closing the window ended it: on with closing, the project now.
         self.quit_after_editing = editing.then_quit;
@@ -1201,6 +1333,7 @@ impl ArtworkApp {
         let accent = ui.visuals().selection.bg_fill;
         let on_accent = ui.visuals().selection.stroke.color;
         let copy_of = editing.copy_of.as_ref().map(|e| e.full_name());
+        let for_project = editing.for_project;
         let mut close = false;
         egui::Frame::NONE
             .fill(accent)
@@ -1212,7 +1345,11 @@ impl ArtworkApp {
                             .strong()
                             .color(on_accent),
                     );
-                    if let Some(source) = &copy_of {
+                    if for_project {
+                        let text = egui::RichText::new(tr!("EDITING_PROJECT_TEMPLATE"));
+                        ui.label(text.color(on_accent))
+                            .on_hover_text(tr!("EDITING_PROJECT_TEMPLATE_HINT"));
+                    } else if let Some(source) = &copy_of {
                         ui.label(
                             egui::RichText::new(tr!("EDITING_TEMPLATE_COPY", name = source))
                                 .color(on_accent),
@@ -1220,10 +1357,15 @@ impl ArtworkApp {
                         .on_hover_text(tr!("EDITING_TEMPLATE_COPY_HINT"));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui
-                            .button(tr!("CLOSE_TEMPLATE"))
-                            .on_hover_text(tr!("CLOSE_TEMPLATE_HINT"))
-                            .clicked();
+                        let (label, hint) = if self.no_project {
+                            (
+                                tr!("CLOSE_TEMPLATE_TO_START"),
+                                tr!("CLOSE_TEMPLATE_TO_START_HINT"),
+                            )
+                        } else {
+                            (tr!("CLOSE_TEMPLATE"), tr!("CLOSE_TEMPLATE_HINT"))
+                        };
+                        close = ui.button(label).on_hover_text(hint).clicked();
                     });
                 });
             });
@@ -1338,14 +1480,11 @@ impl ArtworkApp {
             .filter(|e| e.origin == template::Origin::User)
     }
 
-    /// The folder of the template being edited: its saved one in your templates, or the
-    /// provided template it is a copy of until saved. `None` for a new one not saved yet.
+    /// The folder of the template being edited, in your templates. `None` for one not saved
+    /// there yet, or edited for the project alone.
     pub(super) fn edited_template_folder(&self) -> Option<&Path> {
-        let editing = self.editing.as_ref()?;
-        match editing.id.as_deref() {
-            Some(id) => self.installed(id).map(|e| e.folder.as_path()),
-            None => editing.copy_of.as_ref().map(|e| e.folder.as_path()),
-        }
+        let id = self.editing.as_ref()?.id.as_deref()?;
+        self.installed(id).map(|e| e.folder.as_path())
     }
 
     /// Shows the folder of the template being edited in the system's file manager.
@@ -1357,9 +1496,9 @@ impl ArtworkApp {
         }
     }
 
-    /// The template Delete acts on: the user template being edited (a provided or
-    /// read-only one is edited as a copy, which isn't installed until saved), else the
-    /// project's template, installed in any folder.
+    /// The template Delete acts on: the user template being edited (a provided
+    /// one is edited as a copy, which isn't installed until saved), else the project's
+    /// template.
     pub(super) fn template_to_delete(&self) -> Option<&TemplateEntry> {
         if let Some(id) = &self.delete_target {
             return self.installed(id).filter(|e| e.can_be_deleted());
@@ -1372,41 +1511,18 @@ impl ArtworkApp {
     }
 
     /// Deletes the template being edited, and ends editing it, or the project's template.
-    /// Projects that use it keep their own copy of it.
-    pub(super) fn delete_template(&mut self, replacement: Option<String>) -> Result<(), String> {
+    /// Projects that use it, the one open too, keep their own copy of it.
+    pub(super) fn delete_template(&mut self) -> Result<(), String> {
         let entry = self
             .template_to_delete()
             .ok_or_else(|| tr!("NO_TEMPLATE_TO_DELETE").to_owned())?;
-        let project_uses = self.doc.template.as_deref() == Some(entry.id.as_str());
         entry.delete()?;
-        if self.editing.is_none() {
-            self.rescan_templates();
-            // One picked in the template manager that the project doesn't use: done.
-            if self.delete_target.is_some() && !project_uses {
-                return Ok(());
-            }
-            // The project's: it takes the one chosen in the dialog (Undo goes back).
-            let page = replacement.is_some();
-            self.select_template(replacement);
-            if page {
-                self.use_template_page();
-            }
-            return Ok(());
-        }
-        let in_use = self.project_uses_edited_template();
         if let Some(editing) = &mut self.editing {
             // Nothing left for the project to take.
             editing.saved = false;
-        }
-        self.end_template_editing_now();
-        // The project used it: the template chosen in the dialog now, with its page, or
-        // none (Undo goes back).
-        if in_use {
-            let page = replacement.is_some();
-            self.select_template(replacement);
-            if page {
-                self.use_template_page();
-            }
+            self.end_template_editing_now();
+        } else {
+            self.rescan_templates();
         }
         Ok(())
     }
@@ -1419,7 +1535,7 @@ impl ArtworkApp {
     }
 
     /// The question asked before deleting the installed template `id`, picked in the
-    /// template manager; with the template the project uses instead, when it uses it.
+    /// template manager.
     pub(super) fn ask_delete_installed(&mut self, id: String) {
         if self.editing.is_some() {
             return;
@@ -1428,15 +1544,9 @@ impl ArtworkApp {
             return;
         };
         let in_use = self.doc.template.as_deref() == Some(id.as_str());
-        let others = in_use.then(|| {
-            (self.listed_templates().into_iter())
-                .filter(|t| t.id != id)
-                .collect()
-        });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {
             name: entry.full_name(),
-            others,
-            replacement: None,
+            in_use,
         });
         self.delete_target = Some(id);
     }
@@ -1447,16 +1557,9 @@ impl ArtworkApp {
         let Some(entry) = self.template_to_delete() else {
             return;
         };
-        // What the project may use instead: any other template.
-        let others = in_use.then(|| {
-            (self.listed_templates().into_iter())
-                .filter(|t| t.id != entry.id)
-                .collect()
-        });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {
             name: entry.full_name(),
-            others,
-            replacement: None,
+            in_use,
         });
     }
 
@@ -2515,29 +2618,21 @@ impl ArtworkApp {
     /// waits for the user's choice, or the template manager is open (editing would start
     /// under it).
     pub(super) fn can_start_template_editing(&self) -> bool {
-        self.editing.is_none()
-            && self.pending_import.is_none()
-            && self.import_mode.is_none()
-            && self.template_manager.is_none()
+        self.editing.is_none() && self.pending_import.is_none() && self.template_manager.is_none()
     }
 
-    /// The Template panel's Edit button, next to the template field: a pencil, or two
-    /// sheets for a template that can't be changed, copied into the user's templates when
-    /// saved.
+    /// The Template panel's Edit button, at the right of its title, where the other panels
+    /// have their menu.
     pub(super) fn edit_template_button(&mut self, ui: &mut egui::Ui) {
-        let Some(entry) = self.template_to_edit() else {
+        if self.current_entry().is_none() {
             return;
-        };
+        }
         let keys = self.shortcuts.texts(ui.ctx());
-        let hint = match entry.origin {
-            template::Origin::User => tr!("EDIT_TEMPLATE_HINT"),
-            template::Origin::Installed => tr!("EDIT_INSTALLED_TEMPLATE_HINT"),
-            _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
-        };
-        let icon = crate::ui::template_manager::edit_icon(entry.origin);
+        let icon = crate::ui::layers::Tool::Pencil;
         let can = self.can_start_template_editing();
+        let hint = tr!("EDIT_PROJECT_TEMPLATE_HINT");
         let tip = crate::ui::shortcuts::with_key(hint, keys.get(&Command::EditTemplate));
-        if crate::ui::layers::tool_button(ui, icon, can, &tip) {
+        if crate::ui::layers::field_icon(ui, icon, can, &tip).clicked() {
             self.run_command(ui.ctx(), Command::EditTemplate);
         }
     }
@@ -3269,84 +3364,19 @@ impl Drop for ConvertJob {
     }
 }
 
-/// A template opened for editing, read on a thread of its own (see
-/// [ArtworkApp::poll_template_load]): canceled when dropped (editing ended).
-pub(super) struct LoadJob {
-    job: Option<std::thread::JoinHandle<Result<Option<ReadTemplate>, String>>>,
-    progress: export::Progress,
-    started: Instant,
-}
-
-impl Drop for LoadJob {
-    fn drop(&mut self) {
-        self.progress.cancel();
-    }
-}
-
-/// What reading a template for the editor gave.
-pub(super) enum Loaded {
-    Read(Box<ReadTemplate>),
-    Canceled,
-    /// Why it couldn't be read.
-    Failed(String),
-}
-
-impl LoadJob {
-    /// Starts reading the template `entry` for the editor, with settings `config`, on a
-    /// thread of its own (see [read_for_editing]); `installed`, the user's template it
-    /// saves over, if any.
-    pub(super) fn start(
-        entry: TemplateEntry,
-        config: template::TemplateConfig,
-        installed: Option<TemplateEntry>,
-    ) -> Self {
-        let progress = export::Progress::default();
-        let shared = progress.clone();
-        let job = std::thread::spawn(move || {
-            read_for_editing(&entry, config, installed.as_ref(), &shared)
-        });
-        Self {
-            job: Some(job),
-            progress,
-            started: Instant::now(),
-        }
-    }
-
-    /// What reading gave, once its thread has finished; `None` while it runs. Canceled
-    /// once Cancel was clicked, even when the thread had read it all by then.
-    pub(super) fn poll(&mut self) -> Option<Loaded> {
-        if self.job.as_ref().is_some_and(|j| !j.is_finished()) {
-            return None;
-        }
-        let canceled = self.progress.is_canceled();
-        Some(match self.job.take().map(std::thread::JoinHandle::join) {
-            Some(Ok(Ok(Some(_)))) if canceled => Loaded::Canceled,
-            Some(Ok(Ok(Some(read)))) => Loaded::Read(Box::new(read)),
-            Some(Ok(Ok(None))) => Loaded::Canceled,
-            Some(Ok(Err(e))) => Loaded::Failed(e),
-            Some(Err(_)) | None => {
-                Loaded::Failed(tr!("OPEN_TEMPLATE_FAILED_UNEXPECTEDLY").to_owned())
-            }
-        })
-    }
-
-    /// The window shown while it runs, as while exporting: what it is doing, a progress
-    /// bar, the time taken and Cancel (back to the project). Modal: nothing can be changed
-    /// meanwhile.
-    pub(super) fn window(&self, ctx: &egui::Context) {
-        let (fraction, stage) = self.progress.get();
-        let canceling = self.progress.is_canceled();
-        let seconds = self.started.elapsed().as_secs_f32();
-        let title = tr!("OPEN_TEMPLATE_PROGRESS_TITLE");
-        let mut cancel = false;
-        crate::app::dialog(ctx, "template-load-progress").show(ctx, |ui| {
-            let progress = (stage.as_str(), fraction);
-            cancel = crate::ui::progress::window(ui, title, progress, seconds, canceling);
-        });
-        if cancel {
-            self.progress.cancel();
-        }
-    }
+/// Starts reading the template `entry` for the editor, with settings `config`, on a thread of
+/// its own (see [read_for_editing] and [ArtworkApp::poll_template_load]); `installed`, the
+/// user's template it saves over, if any.
+fn read_job(
+    entry: TemplateEntry,
+    config: template::TemplateConfig,
+    installed: Option<TemplateEntry>,
+) -> LoadJob<ReadTemplate> {
+    LoadJob::start(
+        tr!("OPEN_TEMPLATE_PROGRESS_TITLE"),
+        tr!("OPEN_TEMPLATE_FAILED_UNEXPECTEDLY"),
+        move |progress| read_for_editing(&entry, config, installed.as_ref(), progress),
+    )
 }
 
 /// A template read for the editor by [read_for_editing].
@@ -3798,7 +3828,7 @@ mod tests {
     }
 
     /// The job's result once its thread has finished.
-    fn finished(job: &mut super::LoadJob) -> super::Loaded {
+    fn finished(job: &mut LoadJob<super::ReadTemplate>) -> super::Loaded<super::ReadTemplate> {
         let deadline = Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if let Some(loaded) = job.poll() {
@@ -3812,19 +3842,19 @@ mod tests {
     /// A job whose thread gives `result`.
     fn job_giving(
         result: impl FnOnce() -> Result<Option<super::ReadTemplate>, String> + Send + 'static,
-    ) -> super::LoadJob {
-        super::LoadJob {
-            job: Some(std::thread::spawn(result)),
-            progress: export::Progress::default(),
-            started: Instant::now(),
-        }
+    ) -> LoadJob<super::ReadTemplate> {
+        LoadJob::start(
+            tr!("OPEN_TEMPLATE_PROGRESS_TITLE"),
+            tr!("OPEN_TEMPLATE_FAILED_UNEXPECTEDLY"),
+            |_| result(),
+        )
     }
 
     #[test]
     fn a_template_read_in_the_background_comes_with_its_reference_texture() {
         let dir = std::env::temp_dir().join(format!("artwork-load-job-{}", std::process::id()));
         let entry = template_with_reference(&dir);
-        let mut job = super::LoadJob::start(entry.clone(), entry.config.clone(), None);
+        let mut job = super::read_job(entry.clone(), entry.config.clone(), None);
         let loaded = finished(&mut job);
         let _ = std::fs::remove_dir_all(&dir);
         let super::Loaded::Read(read) = loaded else {
@@ -3836,7 +3866,7 @@ mod tests {
         assert!(l.texture.is_some() && !l.broken);
         assert!(toast.is_none() && message.is_none());
         // Dropped (editing ended): canceled.
-        let progress = job.progress.clone();
+        let progress = job.progress();
         drop(job);
         assert!(progress.is_canceled());
     }
@@ -3903,14 +3933,14 @@ mod tests {
                 opened_fingerprint: None,
             }))
         });
-        job.progress.cancel();
+        job.progress().cancel();
         assert!(matches!(finished(&mut job), super::Loaded::Canceled));
     }
 
     #[test]
     fn the_progress_window_says_what_is_read_and_cancel_stops_it() {
         let job = job_giving(|| Ok(None));
-        job.progress.set(tr!("OPEN_TEMPLATE_STEP_REFERENCE"), 0.5);
+        job.progress().set(tr!("OPEN_TEMPLATE_STEP_REFERENCE"), 0.5);
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let mut texts = Vec::new();
@@ -3964,7 +3994,7 @@ mod tests {
             ]
         );
         // Canceled: said so.
-        assert!(job.progress.is_canceled());
+        assert!(job.progress().is_canceled());
         assert_eq!(texts[1].0, tr!("EXPORT_CANCELING"));
     }
 
@@ -5435,7 +5465,6 @@ mod tests {
             assert_eq!(editing.id.as_deref(), Some("my stick"));
             // Saved, the project keeps its own template.
             assert_eq!(editing.from, None);
-            assert!(app.edit_target.is_none());
         }
 
         #[test]
@@ -5447,75 +5476,275 @@ mod tests {
         }
 
         #[test]
-        fn a_provided_template_is_edited_as_a_copy_once_asked() {
+        fn only_the_users_templates_are_edited_themselves() {
             let mut app = app(None);
             app.edit_installed("cosmox - T16".into());
-            assert!(app.editing.is_none());
-            assert!(matches!(
-                app.template_dialog,
-                Some(crate::ui::template::Dialog::EditCopy { .. })
-            ));
-            assert_eq!(app.edit_target.as_deref(), Some("cosmox - T16"));
-            // As the dialog's Edit copy does.
-            app.edit_template(Some(CopyAs::Other("Copy of T16".into())));
-            let editing = app.editing.as_ref().expect("editing");
-            assert_eq!(
-                editing.copy_of.as_ref().map(|e| e.id.as_str()),
-                Some("cosmox - T16")
-            );
-            assert_eq!(editing.from, None);
-            assert!(app.edit_target.is_none());
+            assert!(app.editing.is_none() && app.template_dialog.is_none());
         }
 
-        /// The T16 installed read-only from a repository, in an app whose templates are in
-        /// `dir`.
-        fn app_with_installed(dir: &Path) -> ArtworkApp {
-            i18n::set(i18n::Language::English);
-            let _ = std::fs::remove_dir_all(dir);
-            let t16 = crate::template::tests::t16();
-            let folder = dir.join("installed").join("cosmox-t16");
-            template::TemplateFiles::read(&t16)
-                .unwrap()
-                .write_into(&folder)
-                .unwrap();
-            template::repository::Source {
-                repository: "https://example.com/templates.json".into(),
-                id: "cosmox-t16".into(),
-                version: "1.2".into(),
-                fingerprint: String::new(),
-                verified: false,
+        /// Waits for the template opened to be read.
+        fn read(app: &mut ArtworkApp) {
+            let ctx = egui::Context::default();
+            while app.editing.as_ref().is_some_and(|e| e.loading.is_some()) {
+                std::thread::sleep(Duration::from_millis(5));
+                app.poll_template_load(&ctx);
             }
-            .write(&folder)
-            .unwrap();
-            let mut entry = template::read_entry(&folder).unwrap();
-            entry.origin = template::Origin::Installed;
+            assert!(app.editing.is_some(), "{:?}", app.messages);
+        }
+
+        /// Changes the template edited and saves it.
+        fn change(app: &mut ArtworkApp, description: &str) {
+            let edited = app.doc.edited_template.as_mut().unwrap();
+            edited.config.description = Some(description.into());
+            app.history.update(&app.doc, true);
+            app.dirty = app.is_modified();
+            app.save_template_edit();
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
+            assert!(!app.dirty, "saved");
+        }
+
+        #[test]
+        fn a_change_for_the_project_alone_is_one_step_and_marks_it_modified() {
+            let dir = std::env::temp_dir().join(format!("artwork-own-{}", std::process::id()));
+            let mut app = app_with_project_s(&dir);
+            app.history.reset(&app.doc);
+            let before = app.doc.template_copy.clone().unwrap();
+            app.edit_project_template(None);
+            read(&mut app);
+            // Saved twice, still one step.
+            change(&mut app, "One");
+            change(&mut app, "Two");
+            app.end_template_editing();
+            assert!(app.editing.is_none());
+            let copy = app.doc.template_copy.clone().unwrap();
+            assert!(copy.is_modified());
+            assert_eq!(copy.taken_fingerprint, before.taken_fingerprint);
+            assert_eq!(copy.repository, before.repository);
+            let description =
+                |app: &ArtworkApp| app.current_entry().unwrap().config.description.clone();
+            assert_eq!(description(&app).as_deref(), Some("Two"));
+            assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+            // Nothing of it in the user's templates, nor offered.
+            assert!(!dir.join("mine").exists() && app.templates.is_empty());
+            assert_eq!(app.installed_differs(), None);
+            app.history.update(&app.doc, true);
+            assert!(app.is_modified());
+            app.undo();
+            assert!(!app.is_modified());
+            assert_ne!(description(&app).as_deref(), Some("Two"));
+            assert!(!app.doc.template_copy.as_ref().unwrap().is_modified());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_change_for_the_project_alone_not_saved_leaves_it_as_it_was() {
+            let dir = std::env::temp_dir().join(format!("artwork-unsaved-{}", std::process::id()));
+            let mut app = app_with_project_s(&dir);
+            let before = app.copy_fingerprint();
+            app.edit_project_template(None);
+            read(&mut app);
+            // Nothing changed: nothing to save, and it isn't written otherwise.
+            app.save_template_edit();
+            assert!(!app.editing.as_ref().unwrap().saved);
+            app.end_template_editing_now();
+            assert_eq!(app.copy_fingerprint(), before);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_change_made_in_the_project_is_kept_in_its_file_and_its_copies() {
+            let dir = std::env::temp_dir().join(format!("artwork-kept-{}", std::process::id()));
+            let mut app = app_with_project_s(&dir);
+            app.edit_project_template(None);
+            read(&mut app);
+            change(&mut app, "Changed here");
+            app.end_template_editing();
+            let path = dir.join("p.artwork");
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::files::project::save(&app.doc, &app.export_settings, &path).unwrap();
             let mut app = ArtworkApp::for_tests();
             app.user_templates_dir = Some(dir.join("mine"));
-            app.doc.template = Some(entry.id.clone());
-            app.templates = vec![entry];
+            app.open_project_now(&egui::Context::default(), path);
+            assert!(app.doc.template_copy.as_ref().unwrap().is_modified());
+            // A copy has the change too, and isn't said verified.
+            app.edit_project_template(Some(CopyAs::Other("Mine".into())));
+            read(&mut app);
+            let config = crate::template::edit::config(&app.doc).unwrap();
+            assert_eq!(config.description.as_deref(), Some("Changed here"));
+            assert!(!config.verified);
+            change(&mut app, "A copy");
+            app.end_template_editing();
+            // The project keeps its own, and isn't asked.
+            assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+            assert!(app.offered_version.is_none() && app.installed_differs().is_none());
+            assert_eq!(app.templates.len(), 1);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_new_version_is_offered_to_the_project_which_keeps_its_own_by_default() {
+            let dir = std::env::temp_dir().join(format!("artwork-offer-{}", std::process::id()));
+            let make = |name: &str| {
+                let mut app = app_with_project_s(&dir.join(name));
+                app.edit_project_template(Some(CopyAs::NextVersion));
+                read(&mut app);
+                change(&mut app, "Next");
+                app.end_template_editing();
+                assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+                let fp = app.installed_differs().expect("offered");
+                (app, fp)
+            };
+            let ctx = egui::Context::default();
+            let (mut app, fp) = make("keep");
+            let texts = testing::settle(&ctx, |ctx| app.template_differs_modal(ctx));
+            let title = tr!("NEW_TEMPLATE_VERSION_TITLE");
+            assert!(texts.iter().any(|(t, _)| t == title), "{texts:?}");
+            app.template_choice(false, true, false, fp);
+            assert_eq!(app.installed_differs(), None);
+            assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+            // Compared, then used.
+            let (mut app, fp) = make("use");
+            app.history.reset(&app.doc);
+            app.template_choice(true, false, false, fp.clone());
+            assert!(app.comparing.is_some());
+            app.template_choice(false, false, true, fp);
+            assert_ne!(app.doc.template.as_deref(), Some("cosmox-t16"));
+            assert_eq!(app.installed_differs(), None);
+            let copy = app.doc.template_copy.as_ref().unwrap();
+            assert_eq!(copy.repository.as_ref().unwrap().id, "cosmox-t16");
+            app.history.update(&app.doc, true);
+            app.undo();
+            assert_eq!(app.doc.template.as_deref(), Some("cosmox-t16"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_original_changed_is_taken_unless_the_project_has_changes_of_its_own() {
+            let dir = std::env::temp_dir().join(format!("artwork-original-{}", std::process::id()));
+            for modified in [false, true] {
+                let _ = std::fs::remove_dir_all(&dir);
+                let files = template::TemplateFiles::read(&crate::template::tests::t16()).unwrap();
+                files.write_into(&dir.join("mine")).unwrap();
+                let mut app = ArtworkApp::for_tests();
+                app.user_templates_dir = Some(dir.clone());
+                app.rescan_templates();
+                app.take_template(Some("mine".into()));
+                app.edit_template();
+                assert!(matches!(
+                    app.template_dialog.take(),
+                    Some(crate::ui::template::Dialog::Edit {
+                        original: Some(_),
+                        choice: EditChoice::Project,
+                        ..
+                    })
+                ));
+                if modified {
+                    app.edit_project_template(None);
+                    read(&mut app);
+                    change(&mut app, "Mine alone");
+                    app.end_template_editing();
+                    assert_eq!(app.installed_differs(), None, "the one it was made from");
+                }
+                app.edit_installed("mine".into());
+                read(&mut app);
+                // Not asked about its version here.
+                app.editing.as_mut().unwrap().opened_fingerprint = None;
+                change(&mut app, "The original");
+                app.end_template_editing();
+                let entry = app.current_entry().unwrap();
+                let description = entry.config.description.as_deref();
+                let expected = if modified {
+                    "Mine alone"
+                } else {
+                    "The original"
+                };
+                assert_eq!(description, Some(expected));
+                assert_eq!(app.installed_differs().is_some(), modified, "asked");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_original_changed_is_only_offered_to_a_project_with_another_version_of_it() {
+            let dir = std::env::temp_dir().join(format!("artwork-older-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let files = template::TemplateFiles::read(&crate::template::tests::t16()).unwrap();
+            files.write_into(&dir.join("mine")).unwrap();
+            let mut app = ArtworkApp::for_tests();
+            app.user_templates_dir = Some(dir.clone());
+            app.rescan_templates();
+            app.take_template(Some("mine".into()));
+            // The project took another version, and refused the user's.
+            let own = app.doc.template_copy.as_mut().unwrap();
+            let refused = std::mem::replace(&mut own.fingerprint, "later".into());
+            own.taken_fingerprint = Some("later".into());
+            own.refuse(refused);
+            assert_eq!(app.installed_differs(), None);
+            app.edit_installed("mine".into());
+            assert_eq!(app.editing.as_ref().unwrap().from, None);
+            read(&mut app);
+            // Not asked about its version here.
+            app.editing.as_mut().unwrap().opened_fingerprint = None;
+            change(&mut app, "The original");
+            app.end_template_editing();
+            assert_eq!(app.copy_fingerprint().as_deref(), Some("later"));
+            assert!(app.installed_differs().is_some(), "asked");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_project_s_template_is_exported_unchanged_while_edited_for_it() {
+            let dir = std::env::temp_dir().join(format!("artwork-as-is-{}", std::process::id()));
+            let mut app = app_with_project_s(&dir);
+            app.edit_project_template(None);
+            read(&mut app);
+            let entry = app.template_to_export().expect("the project's");
+            assert_eq!(entry.id, "cosmox-t16");
+            // Once changed and saved, what was saved.
+            change(&mut app, "Changed here");
+            let entry = app.template_to_export().unwrap();
+            assert_eq!(entry.config.description.as_deref(), Some("Changed here"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        /// A project keeping the T16 of a repository, not installed, in an app whose
+        /// templates are in `dir`.
+        fn app_with_project_s(dir: &Path) -> ArtworkApp {
+            i18n::set(i18n::Language::English);
+            let _ = std::fs::remove_dir_all(dir);
+            let mut copy = TemplateCopy::of(&crate::template::tests::t16()).unwrap();
+            copy.repository = Some(crate::document::RepositoryTemplate {
+                url: "https://example.com/templates.json".into(),
+                id: "cosmox-t16".into(),
+            });
+            let mut app = ArtworkApp::for_tests();
+            app.user_templates_dir = Some(dir.join("mine"));
+            app.doc.template = Some("cosmox-t16".into());
+            app.doc.template_copy = Some(copy);
+            app.load_template();
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
             app
         }
 
         #[test]
         fn the_next_version_keeps_the_template_s_name_and_id() {
             let dir = std::env::temp_dir().join(format!("artwork-next-{}", std::process::id()));
-            let mut app = app_with_installed(&dir);
-            let of = template::archive::repository_id(&app.templates[0]);
-            let before = (
-                app.templates[0].name.clone(),
-                app.templates[0].version.clone(),
-            );
-            app.edit_installed("cosmox-t16".into());
-            let Some(crate::ui::template::Dialog::EditCopy {
+            let mut app = app_with_project_s(&dir);
+            let entry = app.current_entry().unwrap().clone();
+            let of = app.repository_of(&entry);
+            assert!(of.is_some());
+            let before = (entry.name.clone(), entry.version.clone());
+            app.edit_template();
+            let Some(crate::ui::template::Dialog::Edit {
                 version: Some(next),
-                as_version: true,
+                original: None,
                 ..
             }) = &app.template_dialog
             else {
                 panic!("the next version isn't offered");
             };
-            assert!(next.mine.is_none() && next.id == "cosmox-t16");
-            app.edit_template(Some(CopyAs::NextVersion));
+            assert!(next.mine.is_none());
+            app.edit_project_template(Some(CopyAs::NextVersion));
             let ctx = egui::Context::default();
             while app.editing.as_ref().is_some_and(|e| e.loading.is_some()) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -5532,8 +5761,9 @@ mod tests {
             assert_eq!(mine.version, template::next_version(&before.1.unwrap()));
             assert_eq!(template::archive::repository_id(&mine), of);
             // From then on that one is offered, not a second.
-            let entry = app_with_installed(&dir.join("again")).templates.remove(0);
-            app.templates = vec![entry.clone(), mine];
+            let mut app = app_with_project_s(&dir.join("again"));
+            app.templates = vec![mine];
+            let entry = app.current_entry().unwrap().clone();
             let offered = app.next_version_of(&entry).unwrap();
             assert_eq!(offered.mine.map(|(folder, _)| folder), Some(id));
             let _ = std::fs::remove_dir_all(&dir);
@@ -5542,8 +5772,8 @@ mod tests {
         #[test]
         fn a_different_template_takes_no_id() {
             let dir = std::env::temp_dir().join(format!("artwork-other-{}", std::process::id()));
-            let mut app = app_with_installed(&dir);
-            app.edit_template(Some(CopyAs::Other("Copy of T16".into())));
+            let mut app = app_with_project_s(&dir);
+            app.edit_project_template(Some(CopyAs::Other("Copy of T16".into())));
             assert!(app.editing.as_ref().unwrap().version_of.is_none());
             let _ = std::fs::remove_dir_all(&dir);
         }

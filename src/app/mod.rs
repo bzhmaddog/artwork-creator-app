@@ -2,15 +2,20 @@ mod add;
 mod commands;
 mod dialogs;
 mod file;
+mod load_job;
 mod output;
 mod panels;
 mod preferences;
+mod project_load;
 mod project_template;
+mod start_screen;
+mod template_compare;
 mod template_edit;
 mod template_import;
 mod template_perspective;
 mod template_tilt;
 mod template_turn;
+mod template_version;
 mod tour;
 mod version_check;
 pub use dialogs::set_interaction;
@@ -20,10 +25,9 @@ pub(crate) use dialogs::{
 };
 use dialogs::{menu_entry, orientation_picker, padded, panel_grid};
 use file::modified_time;
-use project_template::checklist;
-pub(crate) use project_template::{
-    origin_mark, problem_color, problems_tooltip, template_selector,
-};
+use load_job::{LoadJob, Loaded};
+use project_template::{OfferKind, checklist};
+pub(crate) use project_template::{origin_mark, problem_color, problems_tooltip};
 use template_edit::edited_name;
 
 use std::hash::{Hash, Hasher};
@@ -54,6 +58,7 @@ use crate::ui::file_dialog::{self, FileBrowser, Filter, Purpose, Request};
 use crate::ui::layers::{self, Edit, LayersPanel};
 use crate::ui::panels::{PanelId, Side};
 use crate::ui::shortcuts::{Command, Shortcuts};
+use crate::ui::template_manager::ChoiceFor;
 use crate::ui::toast::{Intent, Toast};
 use crate::ui::variables as variables_ui;
 
@@ -126,14 +131,14 @@ type ExportJob = JoinHandle<Result<Vec<PathBuf>, String>>;
 
 /// The application: the open project, its template, and all UI state.
 pub struct ArtworkApp {
+    /// No project is open: `doc` is empty and nothing shows it (see `start_screen`).
+    no_project: bool,
     doc: Document,
     templates: Vec<TemplateEntry>,
     /// The provided templates' folder, next to the executable.
     templates_dir: Option<PathBuf>,
     /// The user's templates folder, in the app's data folder.
     user_templates_dir: Option<PathBuf>,
-    /// The folder of the templates imported read-only.
-    installed_templates_dir: Option<PathBuf>,
     /// Duplicating, changing or deleting a template.
     template_dialog: Option<crate::ui::template::Dialog>,
     /// The installed template the Delete dialog is about, picked in the template manager;
@@ -142,9 +147,6 @@ pub struct ArtworkApp {
     /// The installed template being exported, picked in the template manager; `None` for
     /// the template being edited, or the project's.
     export_target: Option<String>,
-    /// The installed template to edit, picked in the template manager, while the dialog
-    /// asking to edit a copy of it is open; `None` for the project's.
-    edit_target: Option<String>,
     /// A template being edited instead of the project.
     editing: Option<TemplateEditing>,
     /// Template editing was ended to close the window: close it, asking about the
@@ -156,22 +158,28 @@ pub struct ArtworkApp {
     template_entry: Option<TemplateEntry>,
     /// The fingerprint of the installed template of the same name, when there is one.
     installed_fingerprint: Option<String>,
-    /// An installed version the user chose not to use: it is not offered again.
-    kept_fingerprint: Option<String>,
     /// An installed version the user will decide about later: no popup for it, only a
     /// note in the Template panel.
     postponed_fingerprint: Option<String>,
-    /// The template of the project just opened, which is not installed: the user is
-    /// asked whether to install the project's copy of it.
-    offer_install: Option<String>,
-    /// The template the toast offering to install it is up for.
-    install_toast: Option<String>,
+    /// The folder of the new version of the project's template just made in the user's
+    /// templates, offered to the project in place of its own until answered.
+    offered_version: Option<String>,
+    /// The new version of the project's template found in its repository.
+    released: Option<template_version::Released>,
+    /// Looking for one, from the project's opening until it's done.
+    version_job: Option<template_version::VersionJob>,
+    /// The links the version offered would break, by its fingerprint, while the popup
+    /// about it is open.
+    offer_links: Option<(String, Vec<String>)>,
+    /// Look for new versions of templates in their repositories (not in the tests).
+    online: bool,
     /// The installed template, loaded to compare it with the project's copy on the canvas.
     comparing: Option<(TemplateEntry, Template)>,
     /// An import of a template already installed, until the user chooses what to do.
     pending_import: Option<template_import::PendingImport>,
-    /// A checked import waiting for the user to choose how it is installed.
-    import_mode: Option<template_import::ImportMode>,
+    /// One of the user's templates compared on the canvas with the repository's version,
+    /// from the template manager, hidden meanwhile.
+    template_compare: Option<template_compare::TemplateCompare>,
     /// Template archives dropped together, imported after the pending one.
     import_queue: Vec<template_import::Import>,
     canvas: CanvasState,
@@ -185,7 +193,7 @@ pub struct ArtworkApp {
     clipboard: Clipboard,
     /// What linked fields were last set to, to tell when one is changed by hand.
     applied: variables::Applied,
-    /// Recently opened or saved projects, for File > Open Recent.
+    /// Recently opened or saved projects, for Project > Open Recent.
     recent: RecentFiles,
     /// The formats to export, chosen in the Export window and saved with the project, and the print settings, set in Preferences and kept with them (see
     /// `ExportSettings`).
@@ -251,11 +259,6 @@ pub struct ArtworkApp {
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
     /// Tools > Plugins > Manage plugins, while open.
     plugin_manager: Option<crate::ui::plugins::Manager>,
-    /// The template picked (`None`: no template), waiting for the user to confirm, as
-    /// layers or variables follow the one in use (see `change_template`).
-    ask_template_change: Option<Option<String>>,
-    /// That change removes the links to the template in use (see `unlinks_template`).
-    template_change_unlinks: bool,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
     /// A template being downloaded to install, its manager closed: installed once
@@ -303,6 +306,8 @@ pub struct ArtworkApp {
     /// What to do once the project is saved (Save in the unsaved changes question, with
     /// a file still to choose).
     leave_after_save: Option<Leave>,
+    /// The project being opened, read on a thread of its own: the one open stays until then.
+    project_load: Option<project_load::ProjectLoad>,
     /// Closing is agreed: let the next close request through.
     closing: bool,
     /// Copies of the project with unsaved changes, for recovery after a crash.
@@ -346,16 +351,22 @@ const PRINT_SETTINGS_KEY: &str = "print_settings";
 /// A template being edited in the window (see `template::edit`), the project set aside
 /// meanwhile.
 struct TemplateEditing {
-    /// Its folder in the user's templates; `None` until a new template or the copy of a
-    /// provided one is first saved.
+    /// Its folder in the user's templates; `None` until a new template or a copy is first
+    /// saved, and for the project's own.
     id: Option<String>,
-    /// The provided template it was opened from: never changed, it is copied into the
-    /// user's templates when first saved.
+    /// The project's template it was opened from, which stays: it is copied into the user's
+    /// templates when first saved (but `for_project`).
     copy_of: Option<TemplateEntry>,
+    /// Edited for the project alone: saved into its own copy.
+    for_project: bool,
+    /// While edited for the project: the template as last saved, in a folder of its own.
+    project_entry: Option<TemplateEntry>,
+    /// Once saved, offered to the project when editing ends: a new version of its template.
+    offer: bool,
     /// The copy is the next version of a template of a repository: that repository's index
     /// address and its id there, recorded when it is first saved.
     version_of: Option<(String, String)>,
-    /// The project's template it was opened from: the project takes the saved version.
+    /// The project's template, when it is the one edited: the project takes the saved version.
     from: Option<String>,
     /// Its settings when editing began (they are in the edited document).
     config_before: template::TemplateConfig,
@@ -399,7 +410,7 @@ struct TemplateEditing {
     converting: Option<template_edit::ConvertJob>,
     /// The template opened, being read on a thread of its own: the editor shows it once
     /// read.
-    loading: Option<template_edit::LoadJob>,
+    loading: Option<LoadJob<template_edit::ReadTemplate>>,
     /// The question whether to add to the template's shapes or replace them
     /// (`confirm_detect`) was asked by Import shapes: the answer opens its file dialog.
     import_asked: bool,
@@ -457,9 +468,11 @@ struct TemplateEditing {
 enum Leave {
     /// Closing the window.
     Close,
-    /// File > New.
+    /// Project > Close: back to the start screen.
+    CloseProject,
+    /// Project > New.
     New,
-    /// File > Open: the dialog to choose a project.
+    /// Project > Open: the dialog to choose a project.
     Open,
     /// Opening this project, from Open Recent.
     OpenPath(PathBuf),
@@ -482,7 +495,6 @@ struct Overwrite {
 struct Startup {
     templates_dir: Option<PathBuf>,
     user_templates_dir: Option<PathBuf>,
-    installed_templates_dir: Option<PathBuf>,
     templates: Vec<TemplateEntry>,
     version_check: Option<JoinHandle<Option<String>>>,
     plugin_check:
@@ -492,6 +504,10 @@ struct Startup {
     /// The recovery copies left by a session that didn't end.
     orphans: Vec<crate::files::recovery::Orphan>,
     native_dialogs: bool,
+    /// Look for new versions of the projects' templates.
+    online: bool,
+    /// Start without a project (the tests start with an empty one).
+    no_project: bool,
     /// Take each editor's guided tour the first time it shows, unless taken already.
     tours: bool,
 }
@@ -517,17 +533,11 @@ impl ArtworkApp {
         );
         let templates_dir = template::templates_dir();
         let user_templates_dir = template::user_templates_dir();
-        let installed_templates_dir = template::installed_templates_dir();
-        let templates = template::scan_all(
-            templates_dir.as_deref(),
-            installed_templates_dir.as_deref(),
-            user_templates_dir.as_deref(),
-        );
+        let templates = template::scan_all(templates_dir.as_deref(), user_templates_dir.as_deref());
         let recovery = crate::files::recovery::root();
         let startup = Startup {
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             templates,
             version_check: version_check::start(version_check::Channel::load(cc.storage)),
             plugin_check: crate::ui::plugins::check_updates(),
@@ -536,6 +546,8 @@ impl ArtworkApp {
                 .unwrap_or_default(),
             recovery,
             native_dialogs: file_dialog::native_available(),
+            online: true,
+            no_project: true,
             tours: true,
         };
         let mut app = Self::with(cc.storage, startup);
@@ -553,13 +565,14 @@ impl ArtworkApp {
         let Startup {
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             templates,
             version_check,
             plugin_check,
             recovery,
             orphans,
             native_dialogs,
+            online,
+            no_project,
             tours,
         } = startup;
         let language = i18n::Preference::load(storage);
@@ -570,37 +583,29 @@ impl ArtworkApp {
         let page_presets = storage
             .and_then(|s| eframe::get_value(s, crate::document::PagePresets::STORAGE_KEY))
             .unwrap_or_default();
-        let mut toasts = crate::ui::toast::Toasts::default();
-        if templates.is_empty() {
-            toasts.push(Toast::new(
-                "no_templates",
-                Intent::Warning,
-                tr!("NO_TEMPLATES_FOUND_TITLE"),
-                tr!("NO_TEMPLATES_FOUND"),
-            ));
-        }
         let mut app = Self {
+            no_project,
             doc: Document::default(),
             templates,
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             template_dialog: None,
             delete_target: None,
             export_target: None,
-            edit_target: None,
             editing: None,
             quit_after_editing: false,
             template: None,
             template_entry: None,
             installed_fingerprint: None,
-            kept_fingerprint: None,
             postponed_fingerprint: None,
-            offer_install: None,
-            install_toast: None,
+            offered_version: None,
+            released: None,
+            version_job: None,
+            offer_links: None,
+            online,
             comparing: None,
             pending_import: None,
-            import_mode: None,
+            template_compare: None,
             import_queue: Vec::new(),
             canvas: CanvasState::load(storage),
             layers_panel: LayersPanel::default(),
@@ -648,8 +653,6 @@ impl ArtworkApp {
             shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
             plugin_manager: None,
-            ask_template_change: None,
-            template_change_unlinks: false,
             template_manager: None,
             template_download: None,
             template_push: None,
@@ -663,11 +666,12 @@ impl ArtworkApp {
             version_check,
             plugin_check,
             plugin_updates: None,
-            toasts,
+            toasts: Default::default(),
             restarting: false,
             confirm_leave: None,
             about: false,
             leave_after_save: None,
+            project_load: None,
             closing: false,
             autosave: crate::files::recovery::Autosave::new(
                 recovery,
@@ -881,11 +885,12 @@ impl ArtworkApp {
             Some(_) => tr!("EDITING_TEMPLATE", name = edited_name(&self.doc)),
             None => self.project_name(),
         };
-        let title = format!(
-            "{}{} - Artwork Creator",
-            name,
-            if self.dirty { "*" } else { "" }
-        );
+        let title = if self.on_start_screen() {
+            "Artwork Creator".to_owned()
+        } else {
+            let mark = if self.dirty { "*" } else { "" };
+            format!("{name}{mark} - Artwork Creator")
+        };
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -894,11 +899,15 @@ impl ArtworkApp {
 }
 
 impl crate::ui::panels::Contents for ArtworkApp {
+    fn title(&mut self, ui: &mut egui::Ui, id: PanelId) -> Option<bool> {
+        self.panel_title(ui, id)
+    }
+
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) {
         // Nothing changes while the template opened is read, not even in a panel's own
         // window, which the progress window doesn't cover; nor while a question locks
-        // the app.
-        if self.app_locked() {
+        // the app, a template is chosen or templates are compared.
+        if self.app_locked() || self.project_locked() {
             ui.disable();
         }
         self.panel_body(ui, id);
@@ -1019,6 +1028,7 @@ impl eframe::App for ArtworkApp {
         self.poll_tilt(&ctx);
         self.poll_dwg_conversion(&ctx);
         self.poll_template_load(&ctx);
+        self.poll_project_load(&ctx);
         self.watch_template(&ctx);
         self.rescan_on_focus(&ctx);
         // Undo, redo or a reload may have changed effects or images.
@@ -1028,8 +1038,9 @@ impl eframe::App for ArtworkApp {
 
         let locked = self.app_locked();
         use crate::ui::tour::{self, Anchor};
+        let comparing = self.comparing_templates();
         let menus = egui::Panel::top("menu_bar").show(ui, |ui| {
-            if locked {
+            if locked || comparing {
                 ui.disable();
             }
             self.menu_bar(ui)
@@ -1103,6 +1114,9 @@ impl eframe::App for ArtworkApp {
                 .pending_import
                 .as_ref()
                 .and_then(|p| p.compare(&self.doc)),
+            None if self.template_compare.is_some() => {
+                (self.template_compare.as_ref()).map(|c| c.on_canvas(&self.doc))
+            }
             Some(Some((name, t))) => Some(canvas::Compare {
                 elements: render::placed_elements(&self.doc, t),
                 colors: canvas::element_colors(t),
@@ -1121,18 +1135,29 @@ impl eframe::App for ArtworkApp {
                     colors,
                     labels: [
                         tr!("COMPARE_PROJECT_LABEL", version = project),
-                        tr!("COMPARE_INSTALLED_LABEL", version = installed),
+                        match self.offer() {
+                            Some((OfferKind::Changed, _)) | None => {
+                                tr!("COMPARE_CURRENT_LABEL", version = installed)
+                            }
+                            Some(_) => tr!("COMPARE_NEW_LABEL", version = installed),
+                        },
                     ],
                     on_left: false,
                     own: None,
                 }
             }),
         };
+        // The project is behind the templates compared.
+        self.canvas.view_only = self.project_locked();
         let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app; but the corners
             // and the divider dragged to fix the reference.
             if locked && !self.perspective_open() && !self.tilt_asked() {
                 ui.disable();
+            }
+            if self.shows_start_screen() {
+                self.start_screen(ui);
+                return;
             }
             self.dirty |= canvas::show(
                 ui,
@@ -1159,6 +1184,7 @@ impl eframe::App for ArtworkApp {
         self.detect_progress_window(&ctx);
         self.dwg_progress_window(&ctx);
         self.template_load_window(&ctx);
+        self.project_load_window(&ctx);
         // Under the file dialog it opens to choose the DWG converter.
         self.preferences_window(&ctx);
         if let Some((purpose, paths)) = self.browser.show(&ctx) {
@@ -1176,15 +1202,14 @@ impl eframe::App for ArtworkApp {
         self.template_push_done(&ctx);
         // Under the popup asking about a template it installs.
         self.templates_window(&ctx);
-        self.import_mode_modal(&ctx);
+        self.next_import();
         self.import_modal(&ctx);
-        self.template_install_offer();
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
-        self.template_change_modal(&ctx);
-        self.compare_bar(&ctx);
+        self.compare_bar(&ctx, typing);
         self.import_compare_bar(&ctx, typing);
         self.source_compare_bar(&ctx, typing);
+        self.template_compare_bar(&ctx, typing);
         self.close_modal(&ctx);
         self.template_end_modal(&ctx);
         self.template_detect_modal(&ctx);
@@ -1206,6 +1231,7 @@ impl eframe::App for ArtworkApp {
         self.offer_plugins();
         self.plugin_updates(&ctx);
         self.app_update(&ctx);
+        self.template_version_found(&ctx);
         self.shortcuts_window(&ctx);
         self.plugins_window(&ctx);
         if crate::render::effects::registry().generation() != self.plugin_generation {
@@ -1250,7 +1276,7 @@ impl eframe::App for ArtworkApp {
             }
         }
         self.history.update(&self.doc, finished);
-        self.dirty = self.is_modified();
+        self.dirty = self.is_modified() && !self.on_start_screen();
         self.update_title(&ctx);
         let project = crate::files::recovery::Project {
             doc: &self.doc,
@@ -1261,6 +1287,7 @@ impl eframe::App for ArtworkApp {
             modified: self.dirty,
         };
         // Recovery copies are of the project, not of a template being edited.
+        // Without a project, nothing is modified: the copy of the one closed goes.
         if self.editing.is_none()
             && let Some(e) = self.autosave.tick(&ctx, project, !finished)
         {
@@ -1285,6 +1312,26 @@ pub(super) mod testing {
         /// dialogs (see [Startup]).
         pub(in crate::app) fn for_tests() -> Self {
             Self::with(None, Startup::default())
+        }
+
+        /// Opens the project at `path`, waiting until it is read.
+        pub(in crate::app) fn open_project_now(
+            &mut self,
+            ctx: &egui::Context,
+            path: std::path::PathBuf,
+        ) {
+            self.open_project_path(ctx, path);
+            self.wait_for_project(ctx);
+        }
+
+        /// Waits until the project being opened is read.
+        pub(in crate::app) fn wait_for_project(&mut self, ctx: &egui::Context) {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while self.project_load.is_some() {
+                assert!(std::time::Instant::now() < end, "still opening");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                self.poll_project_load(ctx);
+            }
         }
     }
 

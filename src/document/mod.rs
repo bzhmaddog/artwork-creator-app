@@ -1286,20 +1286,105 @@ pub struct TemplateCopy {
     pub version: Option<String>,
     /// Of its files (see `TemplateFiles::fingerprint`): tells it from another version.
     pub fingerprint: String,
+    /// The fingerprint its files had when the project took it: they were changed in the
+    /// project since if `fingerprint` differs. Unknown in a project saved before it was
+    /// recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_fingerprint: Option<String>,
+    /// The template of a repository it is a version of, if it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryTemplate>,
+    /// The fingerprints of the other versions the user chose not to use ("Keep project's"):
+    /// they are not offered again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_fingerprints: Vec<String>,
     /// Its files; empty for a project saved before projects kept their template.
     #[serde(skip)]
     pub files: crate::template::TemplateFiles,
+}
+
+/// A template of a template repository, whatever its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryTemplate {
+    /// The address of the repository's index. A project can come from anyone: nothing is
+    /// downloaded from it unless the user lists that repository.
+    pub url: String,
+    /// The template's id there.
+    pub id: String,
 }
 
 impl TemplateCopy {
     /// A copy of an installed template.
     pub fn of(entry: &crate::template::TemplateEntry) -> Result<Self, String> {
         let files = crate::template::TemplateFiles::read(entry)?;
+        let fingerprint = files.fingerprint();
         Ok(Self {
             version: entry.version.clone(),
-            fingerprint: files.fingerprint(),
+            taken_fingerprint: Some(fingerprint.clone()),
+            fingerprint,
+            repository: crate::template::archive::repository_id(entry)
+                .map(|(url, id)| RepositoryTemplate { url, id }),
+            refused_fingerprints: Vec::new(),
             files,
         })
+    }
+
+    /// A copy of a template downloaded from a repository, which isn't installed.
+    pub fn of_download(imported: &crate::template::archive::Imported) -> Result<Self, String> {
+        // Read as an installed one is: only the files a project keeps.
+        let folder = imported.files.unpack(&imported.id)?;
+        let entry = crate::template::read_entry(&folder)
+            .ok_or_else(|| tr!("TEMPLATE_NOT_FOUND", id = imported.id))?;
+        Ok(Self {
+            repository: (imported.copied_from.clone())
+                .map(|(url, id)| RepositoryTemplate { url, id }),
+            ..Self::of(&entry)?
+        })
+    }
+
+    /// This copy once changed in the project: `entry`, as edited from it. It stays the version
+    /// of the same template of the same repository.
+    pub fn changed_to(&self, entry: &crate::template::TemplateEntry) -> Result<Self, String> {
+        let files = crate::template::TemplateFiles::read(entry)?;
+        Ok(Self {
+            version: entry.version.clone(),
+            // Not recorded by an older version of the app: unchanged until now.
+            taken_fingerprint: (self.taken_fingerprint.clone())
+                .or_else(|| Some(self.fingerprint.clone())),
+            fingerprint: files.fingerprint(),
+            repository: self.repository.clone(),
+            refused_fingerprints: self.refused_fingerprints.clone(),
+            files,
+        })
+    }
+
+    /// Another version, of this fingerprint, isn't to be offered again.
+    pub fn refuse(&mut self, fingerprint: String) {
+        if !self.refused_fingerprints.contains(&fingerprint) {
+            self.refused_fingerprints.push(fingerprint);
+        }
+    }
+
+    /// Whether the version of this fingerprint is no news: the one it is, the one it was
+    /// before the project changed it, or one refused.
+    pub fn knows(&self, fingerprint: &String) -> bool {
+        self.fingerprint == *fingerprint
+            || self.taken_fingerprint.as_ref() == Some(fingerprint)
+            || self.refused_fingerprints.contains(fingerprint)
+    }
+
+    /// Whether its files were changed in the project since it took them.
+    pub fn is_modified(&self) -> bool {
+        (self.taken_fingerprint.as_ref()).is_some_and(|taken| *taken != self.fingerprint)
+    }
+
+    /// Checks that a project can use it as its template `id`: its files can be written out
+    /// and read. Otherwise, why not.
+    pub fn check(&self, id: &str) -> Result<(), String> {
+        let folder = self.files.unpack(id)?;
+        let entry = crate::template::read_entry(&folder)
+            .ok_or_else(|| tr!("TEMPLATE_NOT_FOUND", id = id))?;
+        crate::template::load(&entry).map(|_| ())
     }
 }
 

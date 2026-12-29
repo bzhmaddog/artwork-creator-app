@@ -412,6 +412,8 @@ pub struct CanvasState {
     /// The reference compared with it straightened or corrected, before that is answered:
     /// nothing else is done on the canvas then. Set by the app.
     pub before_after: Option<BeforeAfter>,
+    /// Seen, moved around and compared, but nothing on it can be changed.
+    pub view_only: bool,
     /// What Scale measures: the sub-tool picked last.
     pub measure_kind: MeasureKind,
     /// Shapes proposed but not added yet (Detect shapes' choices), as closed rings on the
@@ -497,6 +499,7 @@ impl Default for CanvasState {
             measure: None,
             corners: None,
             before_after: None,
+            view_only: false,
             measure_kind: MeasureKind::Distance,
             proposed: Vec::new(),
             pointed: None,
@@ -728,6 +731,7 @@ pub fn show(
         && state.guide_drag.is_none()
         && state.corners.is_none()
         && state.before_after.is_none()
+        && !state.view_only
     {
         changed |= ruler_input(ui, doc, state, full, rect);
     }
@@ -742,7 +746,8 @@ pub fn show(
         state.brushes.tool = None;
         state.eyedropper = false;
     }
-    let active = active_tool(doc, *selected, &state.brushes).filter(|_| !state.eyedropper);
+    let active = active_tool(doc, *selected, &state.brushes)
+        .filter(|_| !state.eyedropper && !state.view_only);
     if active.is_none() {
         state.painting.clear();
     }
@@ -754,7 +759,7 @@ pub fn show(
         changed |= paint_input(ui, doc, *selected, state, cam, rect, &response, tool);
     }
     // The eyedropper takes the left button too.
-    let dropper = state.eyedropper && !space && doc.edited_template.is_none();
+    let dropper = state.eyedropper && !space && doc.edited_template.is_none() && !state.view_only;
     if dropper {
         state.typing = None;
         state.drawing = None;
@@ -769,7 +774,8 @@ pub fn show(
         !space && measure::input(ui, doc, &mut state.measure, cam, rect, &response, hover);
     // So do the corners of the panel, for its perspective.
     let cornering = corners::input(ui, &mut state.corners, cam, rect, &response, hover, space)
-        || state.before_after.is_some();
+        || state.before_after.is_some()
+        || state.view_only;
     let measuring = measuring || cornering;
     if measuring {
         state.typing = None;

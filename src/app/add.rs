@@ -58,8 +58,13 @@ impl ArtworkApp {
     /// texture.
     pub(super) fn load_image(ctx: &egui::Context, layer: &mut Layer) -> Result<(), String> {
         let color = Self::decode_image(layer)?;
-        layer.texture = Some(ctx.load_texture(format!("layer-{}", layer.id), color, IMAGE_TEXTURE));
+        Self::set_image_texture(ctx, layer, color);
         Ok(())
+    }
+
+    /// Makes the texture of `layer` of `color`, as [Self::decode_image] gave it.
+    pub(super) fn set_image_texture(ctx: &egui::Context, layer: &mut Layer, color: ColorImage) {
+        layer.texture = Some(ctx.load_texture(format!("layer-{}", layer.id), color, IMAGE_TEXTURE));
     }
 
     /// What [Self::load_image] does but make the texture, which only the UI thread can: the
@@ -282,6 +287,21 @@ impl ArtworkApp {
                     text,
                 ));
             }
+        }
+        // Only templates while one is chosen or some are compared.
+        if self.project_locked() {
+            return;
+        }
+        if self.on_start_screen() {
+            if !paths.is_empty() {
+                self.toasts.push(Toast::new(
+                    "no_project",
+                    Intent::Warning,
+                    tr!("NO_PROJECT_OPEN_TITLE"),
+                    tr!("NO_PROJECT_OPEN_TEXT"),
+                ));
+            }
+            return;
         }
         let (svgs, images): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
             p.extension()

@@ -192,8 +192,7 @@ pub struct TemplateConfig {
     pub version: Option<String>,
     /// This version was printed and checked on the controller: it fits. Tied to
     /// `version`: the template properties clear it when the version changes. Not
-    /// written when false. An installed template's repository can say so too
-    /// (`repository::Source::verified`).
+    /// written when false.
     #[serde(skip_serializing_if = "is_false")]
     pub verified: bool,
     /// The template this one was made from, for a copy. One lacking its name or version
@@ -471,9 +470,6 @@ pub enum Origin {
     Provided,
     /// In the user's templates folder: can be changed and deleted.
     User,
-    /// Imported read-only (from a zip or a repository), in the installed templates
-    /// folder: as a provided one, editing it makes a copy into the user's templates.
-    Installed,
     /// Not installed: only the copy the open project keeps (listed with the others while
     /// the project is open).
     Project,
@@ -516,30 +512,10 @@ impl TemplateEntry {
         }
     }
 
-    /// Whether it says it is the same template as `other` (a version of it), a copy of
-    /// it, or a copy of the same one: by their vendors and names, and their sources'.
-    pub fn is_related_to(&self, other: &Self) -> bool {
-        let names = |e: &Self| -> Vec<(String, String)> {
-            let key = |vendor: &Option<String>, name: &str| {
-                let vendor = vendor.as_deref().unwrap_or_default();
-                (vendor.trim().to_lowercase(), name.trim().to_lowercase())
-            };
-            std::iter::once(key(&e.vendor, &e.name))
-                .chain(e.config.source.iter().map(|s| key(&s.vendor, &s.name)))
-                .collect()
-        };
-        let others = names(other);
-        names(self).iter().any(|n| others.contains(n))
-    }
-
     /// Its version was printed and checked on the controller, as its `template.json`
-    /// says or, for one installed from a repository, as the repository said when it was
-    /// installed (its `source.json`: a version can be marked there after its release).
+    /// says.
     pub fn verified(&self) -> bool {
         self.config.verified
-            || (self.origin == Origin::Installed
-                && crate::template::repository::Source::read(&self.folder)
-                    .is_some_and(|s| s.verified))
     }
 
     /// Path of the folder's `template.json`.
@@ -556,10 +532,10 @@ impl TemplateEntry {
             .collect()
     }
 
-    /// Whether it can be deleted: one of the user's, or one imported read-only. Not one
-    /// provided with the app, which the app never changes, nor the project's own copy.
+    /// Whether it can be deleted: one of the user's. Not one provided with the app, which
+    /// the app never changes, nor the project's own copy.
     pub fn can_be_deleted(&self) -> bool {
-        matches!(self.origin, Origin::User | Origin::Installed)
+        self.origin == Origin::User
     }
 
     /// Deletes its folder, when it can be deleted (see `can_be_deleted`).
@@ -770,6 +746,10 @@ impl TemplateFiles {
     /// copies that differ only in their guides each open with their own) and returns it,
     /// to be read as an installed template is.
     pub fn unpack(&self, id: &str) -> Result<PathBuf, String> {
+        // One at a time: the same files may be asked for on several threads (the search for
+        // a new version has its own), and are never written while another reads them.
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let id = normal_path(id)
             .filter(|p| p.components().count() == 1)
             .unwrap_or_else(|| PathBuf::from("template"));
@@ -1132,26 +1112,16 @@ pub fn user_templates_dir() -> Option<PathBuf> {
     crate::data_dir().map(|d| d.join("templates"))
 }
 
-/// The folder of the templates imported read-only, in the app's data folder; it may not
-/// exist yet. The app alone writes there.
-pub fn installed_templates_dir() -> Option<PathBuf> {
-    crate::data_dir().map(|d| d.join("installed-templates"))
-}
-
 /// Lists every subfolder that is a template, sorted by display name.
 #[cfg_attr(not(test), allow(dead_code))] // Tests read one folder of templates.
 pub fn scan(dir: &Path) -> Vec<TemplateEntry> {
-    scan_all(Some(dir), None, None)
+    scan_all(Some(dir), None)
 }
 
-/// Lists the templates of the three folders, sorted by display name, each checked
-/// (`TemplateEntry::problems`). A user template hides an installed or a provided one of
-/// the same folder name, an installed one a provided one.
-pub fn scan_all(
-    provided: Option<&Path>,
-    installed: Option<&Path>,
-    user: Option<&Path>,
-) -> Vec<TemplateEntry> {
+/// Lists the templates of both folders, sorted by display name, each checked
+/// (`TemplateEntry::problems`). A user template hides a provided one of the same folder
+/// name.
+pub fn scan_all(provided: Option<&Path>, user: Option<&Path>) -> Vec<TemplateEntry> {
     let read = |dir: &Path, origin: Origin| -> Vec<TemplateEntry> {
         let Ok(read) = std::fs::read_dir(dir) else {
             return Vec::new();
@@ -1173,12 +1143,10 @@ pub fn scan_all(
             .collect()
     };
     let mut out = user.map(|d| read(d, Origin::User)).unwrap_or_default();
-    for (dir, origin) in [(installed, Origin::Installed), (provided, Origin::Provided)] {
-        let found = dir.map(|d| read(d, origin)).unwrap_or_default();
-        let hidden = |t: &TemplateEntry| out.iter().any(|o| o.id == t.id);
-        let shown: Vec<TemplateEntry> = found.into_iter().filter(|t| !hidden(t)).collect();
-        out.extend(shown);
-    }
+    let provided = (provided.map(|d| read(d, Origin::Provided))).unwrap_or_default();
+    let hidden = |t: &TemplateEntry| out.iter().any(|o| o.id == t.id);
+    let shown: Vec<TemplateEntry> = provided.into_iter().filter(|t| !hidden(t)).collect();
+    out.extend(shown);
     sort_entries(&mut out);
     out
 }
@@ -1616,6 +1584,23 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn a_template_unpacked_on_several_threads_is_whole_for_each() {
+        let files = TemplateFiles::read(&t16()).unwrap();
+        for round in 0..20 {
+            let id = format!("threads-{round}");
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        let dir = files.unpack(&id).unwrap();
+                        let entry = read_entry(&dir).unwrap();
+                        assert_eq!(entry.config_error, None);
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
     fn a_project_copy_installs_as_the_same_template() {
         let source = fixture();
         let files = TemplateFiles::read(&source).unwrap();
@@ -1838,32 +1823,10 @@ pub(crate) mod tests {
                 .unwrap()
                 .verified
         );
-        // One installed from a repository: as its template.json or its source.json says.
-        let dir = std::env::temp_dir().join(format!("artwork-verified-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let mut t = t16();
         assert!(!t.verified());
         t.config.verified = true;
         assert!(t.verified());
-        t.origin = Origin::Installed;
-        t.folder = dir.clone();
-        assert!(t.verified());
-        t.config.verified = false;
-        assert!(!t.verified());
-        let mut source = crate::template::repository::Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "cosmox-t16".into(),
-            version: "1.0".into(),
-            fingerprint: String::new(),
-            verified: true,
-        };
-        source.write(&dir).unwrap();
-        t.config.verified = false;
-        assert!(t.verified());
-        source.verified = false;
-        source.write(&dir).unwrap();
-        assert!(!t.verified());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1910,7 +1873,7 @@ pub(crate) mod tests {
             .unwrap();
         // "Me - Stick" is taken (by a provided template, say): the copy is numbered.
         assert_eq!(folder, user.join("Me - Stick (2)"));
-        let all = scan_all(None, None, Some(&user));
+        let all = scan_all(None, Some(&user));
         assert_eq!(all.len(), 1);
         let copy = &all[0];
         assert_eq!(copy.origin, Origin::User);
@@ -1928,10 +1891,7 @@ pub(crate) mod tests {
         assert!(!provided.can_be_deleted());
         assert!(provided.delete().is_err());
         assert!(provided.folder.is_dir());
-        // One imported read-only can, as the user's own.
-        let mut read_only = copy.clone();
-        read_only.origin = Origin::Installed;
-        read_only.delete().unwrap();
+        copy.delete().unwrap();
         assert!(!folder.exists());
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1940,11 +1900,7 @@ pub(crate) mod tests {
     fn user_template_hides_the_provided_one_of_the_same_folder() {
         let root = std::env::temp_dir().join(format!("artwork-hide-{}", std::process::id()));
         let dxf = &fixture().sources[0].path;
-        for (dir, name) in [
-            ("provided", "Shipped"),
-            ("installed", "Locked"),
-            ("user", "Mine"),
-        ] {
+        for (dir, name) in [("provided", "Shipped"), ("user", "Mine")] {
             let folder = root.join(dir).join("stick");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::copy(dxf, folder.join("a.dxf")).unwrap();
@@ -1954,19 +1910,17 @@ pub(crate) mod tests {
             )
             .unwrap();
         }
-        let (provided, installed) = (root.join("provided"), root.join("installed"));
-        let all = scan_all(Some(&provided), Some(&installed), Some(&root.join("user")));
+        let provided = root.join("provided");
+        let all = scan_all(Some(&provided), Some(&root.join("user")));
         assert_eq!(all.len(), 1);
         assert_eq!(
             (all[0].name.as_str(), all[0].origin),
             ("Mine", Origin::User)
         );
-        // A template installed read-only hides a provided one.
-        let all = scan_all(Some(&provided), Some(&installed), None);
-        assert_eq!(all.len(), 1);
+        let all = scan_all(Some(&provided), None);
         assert_eq!(
             (all[0].name.as_str(), all[0].origin),
-            ("Locked", Origin::Installed)
+            ("Shipped", Origin::Provided)
         );
         std::fs::remove_dir_all(&root).ok();
     }
@@ -2099,18 +2053,6 @@ pub(crate) mod tests {
                     e.polylines.len()
                 };
                 assert_eq!((holes("Action buttons"), holes("Lever")), (8, 1));
-            }
-            if entry.id == "blank - A4 landscape" {
-                let [w, h] = t.size_mm;
-                assert!(
-                    (w - 297.0).abs() < 0.01 && (h - 210.0).abs() < 0.01,
-                    "{w} x {h}"
-                );
-                let outline = &t.elements[0].polylines;
-                assert!(
-                    outline.len() == 1 && outline[0].closed,
-                    "one closed rectangle"
-                );
             }
         }
     }

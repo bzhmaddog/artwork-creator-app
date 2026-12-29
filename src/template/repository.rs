@@ -43,8 +43,6 @@ const MAX_INDEX: u64 = 4 << 20;
 /// Largest thumbnail and zip downloaded: a template is far smaller.
 const MAX_THUMBNAIL: u64 = 4 << 20;
 const MAX_ZIP: u64 = 64 << 20;
-/// The file an installed template's folder gets, saying where it was installed from.
-pub const SOURCE_FILE: &str = "source.json";
 
 /// A repository's index of templates.
 #[derive(Clone, Debug, Deserialize)]
@@ -124,6 +122,12 @@ impl Entry {
             Some(v) => format!("{v} - {}", self.name),
             None => self.name.clone(),
         }
+    }
+
+    /// The newest version offered here, if it is later than `version`.
+    pub fn newer_than(&self, version: Option<&str>) -> Option<&Version> {
+        let newest = self.offered().into_iter().next()?;
+        (version_parts(&newest.version) > version.and_then(version_parts)).then_some(newest)
     }
 
     /// The versions offered here, the newest first: those this app meets the needs of,
@@ -382,48 +386,9 @@ pub fn download(
     let mut imported = imported?;
     // Installed under its id, the same on every computer, whatever the zip's name.
     imported.id = entry.id.clone();
-    imported.source = Some(Source {
-        repository: super::upload::published(url),
-        id: entry.id.clone(),
-        version: version.version.clone(),
-        fingerprint: String::new(),
-        verified: version.verified,
-    });
+    imported.downloaded = true;
+    imported.copied_from = Some((super::upload::published(url), entry.id.clone()));
     Ok(imported)
-}
-
-/// Where an installed template comes from: its `source.json`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Source {
-    /// The address of the index it was installed from; for a local server of a repository,
-    /// the address that is published at (see `upload::published`).
-    pub repository: String,
-    /// Its id there.
-    pub id: String,
-    pub version: String,
-    /// `TemplateFiles::fingerprint` of its files as installed: they changed since if it
-    /// differs.
-    pub fingerprint: String,
-    /// The repository said the version installed was verified (printed and checked on the
-    /// controller) when it was installed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub verified: bool,
-}
-
-impl Source {
-    /// The `source.json` of the template in `folder`, if it has one that reads.
-    pub fn read(folder: &Path) -> Option<Self> {
-        let data = std::fs::read(folder.join(SOURCE_FILE)).ok()?;
-        serde_json::from_slice(&data).ok()
-    }
-
-    /// Writes it into `folder`.
-    pub fn write(&self, folder: &Path) -> Result<(), String> {
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())? + "\n";
-        let path = folder.join(SOURCE_FILE);
-        std::fs::write(&path, json)
-            .map_err(|e| crate::i18n::tr!("CANNOT_WRITE_FILE", path = path.display(), e = e))
-    }
 }
 
 /// The template repositories the user lists, kept in `template-repositories.json` in the
@@ -547,18 +512,6 @@ mod tests {
             .map(|v| (v.version.as_str(), v.verified))
             .collect();
         assert_eq!(verified, [("1.1", true), ("1.0", false)]);
-        // source.json says so only when it was.
-        let mut source = Source {
-            repository: "https://example.com/templates.json".into(),
-            id: "a".into(),
-            version: "1.0".into(),
-            fingerprint: String::new(),
-            verified: false,
-        };
-        assert!(!serde_json::to_string(&source).unwrap().contains("verified"));
-        source.verified = true;
-        let json = serde_json::to_string(&source).unwrap();
-        assert!(serde_json::from_str::<Source>(&json).unwrap().verified);
     }
 
     #[test]
@@ -649,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn a_template_is_downloaded_checked_and_installed_with_its_source() {
+    fn a_template_is_downloaded_checked_and_installed_with_where_it_comes_from() {
         let dir =
             std::env::temp_dir().join(format!("artwork-template-download-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -687,19 +640,15 @@ mod tests {
         let imported = download(&url, entry, v).unwrap();
         assert_eq!(imported.id, "cosmox-t16");
         let folder = crate::template::archive::install(&imported, &dir, None, &[]).unwrap();
-        let source = Source::read(&folder).unwrap();
+        let marker = crate::template::archive::ImportedMarker::read(&folder).unwrap();
         // Another file than the one listed is refused.
         let mut wrong = v.clone();
         wrong.file.sha256 = SHA.into();
         let refused = download(&url, entry, &wrong);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(folder.file_name().unwrap(), "cosmox-t16");
-        assert_eq!(
-            (source.repository.as_str(), source.id.as_str()),
-            (url.as_str(), "cosmox-t16")
-        );
-        assert_eq!(source.version, "1.0");
-        assert_eq!(source.fingerprint, imported.files.fingerprint());
+        assert_eq!(marker.source(), Some((url.as_str(), "cosmox-t16")));
+        assert_eq!(marker.fingerprint, Some(imported.files.fingerprint()));
         assert!(refused.is_err());
     }
 }

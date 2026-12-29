@@ -7,13 +7,14 @@
 //! button at the right of its title) docks it, floats it, opens it in its own window or
 //! hides it; View > Panels shows hidden panels again and resets the layout. A docked panel
 //! is folded or takes the height its contents need, and the side scrolls as a whole, but for
-//! Properties and the Checklist, which stay in place above or below what scrolls ([`PanelId::is_static`]).
+//! Properties, the Checklist and Template, which stay in place above or below what scrolls
+//! ([`PanelId::is_static`]); the last two can't be moved ([`PanelId::is_fixed`]).
 //!
 //! The app draws the panels' contents; this module keeps the layout, draws the titles and
 //! handles the drag.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -82,7 +83,7 @@ impl PanelId {
 
     pub fn title(self) -> &'static str {
         // While a template is edited, the Layers panel lists its elements.
-        if self == PanelId::Layers && TEMPLATE_EDITING.load(Ordering::Relaxed) {
+        if self == PanelId::Layers && TEMPLATE_EDITING.get() {
             return translate(tr_noop!("ELEMENTS_SECTION"));
         }
         translate(match self {
@@ -264,8 +265,11 @@ struct Runtime {
     overhead: [f32; 2],
 }
 
-/// A template is being edited: set by the app each frame, read by [`PanelId::title`].
-static TEMPLATE_EDITING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// A template is being edited: set by the app each frame, read by [`PanelId::title`].
+    /// Of the UI thread's: tests running at the same time each have their own.
+    static TEMPLATE_EDITING: Cell<bool> = const { Cell::new(false) };
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Layout {
@@ -401,7 +405,7 @@ impl Layout {
     /// [`PanelId::title`]) and keeps Properties out of the left side ([`Self::allows`]).
     pub fn set_template_editing(&mut self, editing: bool) {
         self.runtime.editing = editing;
-        TEMPLATE_EDITING.store(editing, Ordering::Relaxed);
+        TEMPLATE_EDITING.set(editing);
     }
 
     /// Leaves out `ids` (shown again with an empty list), keeping whether they are open.
@@ -598,8 +602,16 @@ impl Layout {
     }
 
     /// The panel's title row: a fold arrow when docked, the title (dragged to move the
-    /// panel), its menu and, outside the sides, a button to hide it.
-    fn header(&mut self, ui: &mut Ui, id: PanelId, kind: Header, panel_rect: Rect) {
+    /// panel), its menu and, outside the sides, a button to hide it. After the arrow, a fixed
+    /// panel may have a title of its own (see [`Contents::title`]).
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        app: &mut dyn Contents,
+        id: PanelId,
+        kind: Header,
+        panel_rect: Rect,
+    ) {
         let multi = !ui.ctx().embed_viewports();
         ui.horizontal(|ui| {
             if kind == Header::Docked && id.folds() {
@@ -608,11 +620,21 @@ impl Layout {
                     self.entry_mut(id).folded = !folded;
                 }
             }
+            if id.is_fixed()
+                && let Some(clicked) = app.title(ui, id)
+            {
+                if clicked && id.folds() {
+                    let e = self.entry_mut(id);
+                    e.folded = !e.folded;
+                }
+                return;
+            }
             let movable = kind != Header::Window && !id.is_fixed();
-            let sense = if !movable {
-                Sense::hover()
-            } else {
-                Sense::click_and_drag()
+            let folds = kind == Header::Docked && id.folds();
+            let sense = match (movable, folds) {
+                (true, _) => Sense::click_and_drag(),
+                (false, true) => Sense::click(),
+                (false, false) => Sense::hover(),
             };
             let right = 2.0 * (ICON + ui.spacing().item_spacing.x);
             let width = (ui.available_width() - right).max(0.0);
@@ -626,13 +648,13 @@ impl Layout {
             let (rect, r) = ui.allocate_exact_size(vec2(width, galley.size().y), sense);
             ui.painter()
                 .galley(rect.left_top(), galley, ui.visuals().text_color());
+            // As on the sections inside the panels, a click on the title folds it.
+            if folds && r.clicked() {
+                let e = self.entry_mut(id);
+                e.folded = !e.folded;
+            }
             if movable {
                 let r = r.on_hover_text(tr!("PANEL_DRAG_HINT"));
-                // As on the sections inside the panels, a click on the title folds it.
-                if kind == Header::Docked && id.folds() && r.clicked() {
-                    let e = self.entry_mut(id);
-                    e.folded = !e.folded;
-                }
                 if r.hovered() && !r.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
@@ -871,6 +893,12 @@ pub trait Contents {
     /// [`PanelId::scrolls_itself`]) fits in the height `ui` has, unlimited when docked.
     fn contents(&mut self, ui: &mut Ui, id: PanelId);
 
+    /// Draws a fixed panel's own title, with its buttons, in the row `ui`: whether it was
+    /// clicked, to fold the panel; `None`, drawing nothing, for the usual title.
+    fn title(&mut self, _ui: &mut Ui, _id: PanelId) -> Option<bool> {
+        None
+    }
+
     /// Called on each frame of a panel's own window, e.g. for keyboard shortcuts.
     fn window_frame(&mut self, _ctx: &egui::Context) {}
 }
@@ -883,18 +911,18 @@ impl PanelId {
     }
 
     /// Always shown at the top of the left side, not to be dragged, put elsewhere nor
-    /// hidden: the Checklist, whose errors must not be missed. Its title has no menu, and
-    /// View > Panels leaves it out.
+    /// hidden: the Checklist, whose errors must not be missed, and Template, whose title is
+    /// the project's template (never both: one is for the template editor, the other for
+    /// projects). Its title has no menu, and View > Panels leaves it out.
     pub fn is_fixed(self) -> bool {
-        self == PanelId::TemplateCheck
+        matches!(self, PanelId::TemplateCheck | PanelId::Template)
     }
 
     /// Docked, it stays in place, out of what scrolls, to stay in sight: Properties, about
-    /// the element selected in the list or on the canvas, and the Checklist, about the
-    /// template being edited. Its contents scroll on their own when there is no room for
-    /// them.
+    /// the element selected in the list or on the canvas, and the fixed ones, about the
+    /// template. Its contents scroll on their own when there is no room for them.
     pub fn is_static(self) -> bool {
-        matches!(self, PanelId::Properties | PanelId::TemplateCheck)
+        self == PanelId::Properties || self.is_fixed()
     }
 
     /// Outside the sides, its contents have a part that scrolls (the layer list) and one
@@ -1068,7 +1096,7 @@ impl Layout {
         // The panel's size is known once drawn: as wide as the side, and a guess at its
         // height for the outline that follows a drag.
         let guess = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 200.0));
-        self.header(ui, id, Header::Docked, guess);
+        self.header(ui, app, id, Header::Docked, guess);
         let mut heights = (0.0, 0.0);
         if !self.is_folded(id) {
             ui.add_space(BODY_GAP);
@@ -1140,7 +1168,7 @@ impl Layout {
             }
             let shown = window.show(ctx, |ui| {
                 let rect = ui.max_rect();
-                self.header(ui, id, Header::Floating, rect);
+                self.header(ui, app, id, Header::Floating, rect);
                 ui.separator();
                 self.contents(ui, app, id);
             });
@@ -1171,7 +1199,7 @@ impl Layout {
                 app.window_frame(&ctx);
                 egui::CentralPanel::default().show(ui, |ui| {
                     let rect = ui.max_rect();
-                    self.header(ui, id, Header::Window, rect);
+                    self.header(ui, app, id, Header::Window, rect);
                     ui.separator();
                     self.contents(ui, app, id);
                 });
@@ -1285,6 +1313,14 @@ fn fold_arrow(ui: &mut Ui, folded: bool) -> Response {
 }
 
 #[cfg(test)]
+impl Layout {
+    /// The width of a side as drawn last, for the app's tests.
+    pub fn docked_width(&self, side: Side) -> f32 {
+        self.runtime.this.docks[side.index()].map_or(0.0, |r| r.width())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1362,13 +1398,13 @@ mod tests {
             [PanelId::Variables, PanelId::Layers, PanelId::Properties]
         );
         // Below the last one that scrolls: Properties stays at the bottom.
-        l.move_to(PanelId::Template, Target::Dock(Side::Right, None));
+        l.move_to(PanelId::Page, Target::Dock(Side::Right, None));
         assert_eq!(
             l.docked(Side::Right),
             [
                 PanelId::Variables,
                 PanelId::Layers,
-                PanelId::Template,
+                PanelId::Page,
                 PanelId::Properties
             ]
         );
@@ -1383,20 +1419,20 @@ mod tests {
                 PanelId::Properties,
                 PanelId::Variables,
                 PanelId::Layers,
-                PanelId::Template
+                PanelId::Page
             ]
         );
         assert_eq!(
             l.docked(Side::Left),
-            [PanelId::Page, PanelId::View, PanelId::ColorsInUse]
+            [PanelId::Template, PanelId::View, PanelId::ColorsInUse]
         );
-        // The left side can be emptied, and docked onto again.
-        for id in [PanelId::Page, PanelId::View, PanelId::ColorsInUse] {
+        // The left side can be emptied but for Template, and docked onto again.
+        for id in [PanelId::Template, PanelId::View, PanelId::ColorsInUse] {
             l.move_to(id, Target::Window);
         }
-        assert!(l.docked(Side::Left).is_empty());
+        assert_eq!(l.docked(Side::Left), [PanelId::Template]);
         l.move_to(PanelId::Page, Target::Dock(Side::Left, None));
-        assert_eq!(l.docked(Side::Left), [PanelId::Page]);
+        assert_eq!(l.docked(Side::Left), [PanelId::Template, PanelId::Page]);
     }
 
     #[test]
@@ -1434,7 +1470,10 @@ mod tests {
         back.normalize();
         // As the artwork editor shows it.
         back.set_hidden(&[PanelId::TemplateSettings, PanelId::TemplateCheck]);
-        assert_eq!(back.docked(Side::Left)[0], PanelId::Properties);
+        assert_eq!(
+            back.docked(Side::Left)[..2],
+            [PanelId::Template, PanelId::Properties]
+        );
         // A layout saved before a panel existed gets it in its default place.
         back.entries.retain(|e| e.id != PanelId::ColorsInUse);
         back.normalize();
@@ -1574,12 +1613,12 @@ mod tests {
         }
     }
 
-    /// Labels, and in Template a line wider than the left side's minimum width.
+    /// Labels, and in Page a line wider than the left side's minimum width.
     struct Wide;
 
     impl Contents for Wide {
         fn contents(&mut self, ui: &mut Ui, id: PanelId) {
-            if id == PanelId::Template {
+            if id == PanelId::Page {
                 ui.add_sized([320.0, 14.0], egui::Label::new("wide"));
             }
             Labels.contents(ui, id);
@@ -1661,14 +1700,14 @@ mod tests {
         assert!(short - tall >= bar, "{short} {tall} {bar}");
     }
 
-    /// Labels, and in Template a line `more` points wider than it is given.
+    /// Labels, and in Page a line `more` points wider than it is given.
     struct Greedy {
         more: f32,
     }
 
     impl Contents for Greedy {
         fn contents(&mut self, ui: &mut Ui, id: PanelId) {
-            if id == PanelId::Template {
+            if id == PanelId::Page {
                 ui.add_sized(
                     [ui.available_width() + self.more, 14.0],
                     egui::Label::new("x"),
@@ -1813,21 +1852,24 @@ mod tests {
             "drawn on the right"
         );
 
-        // Template, to the middle of the window: it floats where it was dropped.
-        let from = h.title(PanelId::Template);
+        // Page, to the middle of the window: it floats where it was dropped.
+        let from = h.title(PanelId::Page);
         h.drag(from, pos2(450.0, 300.0));
-        assert_eq!(h.layout.place(PanelId::Template), Place::Floating);
-        let title = h.title(PanelId::Template);
+        assert_eq!(h.layout.place(PanelId::Page), Place::Floating);
+        let title = h.title(PanelId::Page);
         assert!(
             (title.y - 300.0).abs() < 20.0,
             "floats under the pointer: {title:?}"
         );
 
         // Dragged by its title, the floating panel follows, then docks on the left.
-        let left_dock = h.find("Page line 0").unwrap();
-        // On Page's title, above its middle.
-        h.drag(title, pos2(left_dock.center().x, left_dock.top() - 8.0));
-        assert_eq!(h.layout.docked(Side::Left)[0], PanelId::Template);
+        // On View's title, above its middle.
+        let view = h.title(PanelId::View);
+        h.drag(title, view + vec2(40.0, -2.0));
+        assert_eq!(
+            h.layout.docked(Side::Left)[..3],
+            [PanelId::Template, PanelId::Page, PanelId::View]
+        );
     }
 
     #[test]
@@ -1841,13 +1883,17 @@ mod tests {
             h.layout.docked(Side::Left),
             [Template, View, Page, ColorsInUse, Variables]
         );
-        // Template, below the last panel: at the bottom.
-        let (from, to) = (h.title(Template), h.title(Variables) + vec2(0.0, 30.0));
+        // Page, below the last panel: at the bottom.
+        let (from, to) = (h.title(Page), h.title(Variables) + vec2(0.0, 30.0));
         h.drag(from, to);
         assert_eq!(
             h.layout.docked(Side::Left),
-            [View, Page, ColorsInUse, Variables, Template]
+            [Template, View, ColorsInUse, Variables, Page]
         );
+        // Template stays at the top.
+        let (from, to) = (h.title(Template), h.title(Variables) + vec2(0.0, 30.0));
+        h.drag(from, to);
+        assert_eq!(h.layout.docked(Side::Left)[0], Template);
         // Properties, onto Layers' title: above it.
         let (from, to) = (h.title(Properties), h.title(Layers));
         h.drag(from, to);
@@ -1915,11 +1961,12 @@ mod tests {
         assert!(h.find("Properties line 0").is_some());
         assert!(h.find("Properties line 59").is_none());
         // The wheel over the others scrolls them together, titles included.
-        let template = h.title(PanelId::Template);
-        wheel(&mut h, template);
+        let page = h.title(PanelId::Page);
+        wheel(&mut h, page);
         assert!(h.find("Layers line 0").is_some());
-        let after = h.find(PanelId::Template.title());
-        assert!(after.is_none_or(|r| r.bottom() < 0.0), "{after:?}");
+        let after = h.find(PanelId::Page.title());
+        let template = h.title(PanelId::Template);
+        assert!(after.is_none_or(|r| r.bottom() < template.y), "{after:?}");
         assert_eq!(h.title(PanelId::Properties), properties, "stays in place");
         assert!(h.find("Properties line 0").is_some());
         // Over Properties, it scrolls its contents under its title.
@@ -2065,8 +2112,7 @@ mod tests {
     fn properties_stays_out_of_the_left_side_while_a_template_is_edited() {
         use PanelId::*;
         let edited = |l: &mut Layout, editing: bool| {
-            // Not `set_template_editing`: the titles are shared with the other tests.
-            l.runtime.editing = editing;
+            l.set_template_editing(editing);
             l.set_hidden(if editing {
                 &[Template, Page, View, ColorsInUse]
             } else {
@@ -2082,7 +2128,7 @@ mod tests {
         assert_eq!(l.docked(Side::Right), [Layers, Properties]);
         // And back once done.
         edited(&mut l, false);
-        assert_eq!(l.docked(Side::Left)[0], Properties);
+        assert_eq!(l.docked(Side::Left)[..2], [Template, Properties]);
         assert_eq!(l.docked(Side::Right), [Layers]);
         // Also when other panels are moved meanwhile, one of them above it.
         edited(&mut l, true);
@@ -2096,7 +2142,7 @@ mod tests {
             [Layers, TemplateSettings, Properties]
         );
         edited(&mut l, false);
-        assert_eq!(l.docked(Side::Left)[0], Properties);
+        assert_eq!(l.docked(Side::Left)[..2], [Template, Properties]);
         // Neither the menu nor a drag docks it there.
         let mut l = Layout::default();
         edited(&mut l, true);
@@ -2146,9 +2192,9 @@ mod tests {
     #[test]
     fn a_panel_dragged_to_the_edge_scrolls_its_side() {
         let mut h = crowded();
-        // Template, held at the bottom of what scrolls: its last panel comes in sight.
+        // Page, held at the bottom of what scrolls: its last panel comes in sight.
         assert!(h.find("Layers line 0").is_none());
-        let from = h.title(PanelId::Template);
+        let from = h.title(PanelId::Page);
         let to = h.title(PanelId::Properties) - vec2(0.0, 30.0);
         h.pointer(from, None);
         h.pointer(from, Some(true));
@@ -2163,7 +2209,7 @@ mod tests {
         let left = h.layout.docked(Side::Left);
         assert_eq!(
             left[left.len() - 3..],
-            [PanelId::Layers, PanelId::Template, PanelId::Properties]
+            [PanelId::Layers, PanelId::Page, PanelId::Properties]
         );
     }
 

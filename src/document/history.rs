@@ -150,6 +150,23 @@ impl History {
         self.latest_key.clone_from(&self.current_key);
     }
 
+    /// Records in every step, done and undone, something that is no edit: `change` makes no
+    /// step, and what was saved still counts as saved.
+    pub fn amend(&mut self, change: impl Fn(&mut Document)) {
+        for doc in (self.undo.iter_mut())
+            .chain(&mut self.redo)
+            .chain([&mut self.current])
+        {
+            let saved = key(doc) == self.saved_key;
+            change(doc);
+            if saved {
+                self.saved_key = key(doc);
+            }
+        }
+        self.current_key = key(&self.current);
+        self.latest_key.clone_from(&self.current_key);
+    }
+
     /// The current state is what was last saved.
     pub fn mark_saved(&mut self, doc: &Document) {
         self.update(doc, true);

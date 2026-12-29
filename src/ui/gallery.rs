@@ -601,6 +601,7 @@ fn icon_gallery() {
                 (OpenFolder, "OpenFolder"),
                 (Export, "Export"),
                 (Push, "Push"),
+                (Compare, "Compare"),
                 (Paste, "Paste"),
                 (Refresh, "Refresh"),
             ] {
@@ -723,12 +724,11 @@ fn icon_gallery() {
             });
             for (name, origin) in [
                 ("origin provided", crate::template::Origin::Provided),
-                ("origin read-only", crate::template::Origin::Installed),
                 ("origin yours", crate::template::Origin::User),
                 ("origin project", crate::template::Origin::Project),
             ] {
                 icon_cell(ui, name, |ui| {
-                    let mark = crate::app::origin_mark(ui, Some(origin));
+                    let mark = crate::app::origin_mark(ui, origin);
                     let _ = ui.add(egui::Button::new(mark).frame(false));
                 });
             }
