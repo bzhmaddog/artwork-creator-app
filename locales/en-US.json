@@ -1288,6 +1288,7 @@
   "TOUR_SAVE_TEMPLATE_TITLE": "Save the template",
   "TOUR_SAVE_TEMPLATE": "Click Save: the template goes into your templates, ready for your projects. File > Export template makes a zip of it to share.",
   "TOUR_SKIP": "Skip",
+  "TOUR_SKIP_HINT": "Does this step for you and goes on",
   "TOUR_PICK_TEMPLATE_TITLE": "Pick a template",
   "TOUR_PICK_TEMPLATE": "A template is your controller's panel: its trim line and its holes. Open this list and pick Vewlix 8 buttons.",
   "TOUR_NEW_VARIABLE_TITLE": "Create a variable",

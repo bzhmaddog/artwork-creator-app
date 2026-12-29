@@ -18,6 +18,9 @@ pub(super) struct Baseline {
     effects: usize,
 }
 
+/// The value the tour gives its variable when that step is skipped, as its card suggests.
+const TOUR_LENGTH_MM: f32 = 32.0;
+
 impl Baseline {
     fn new(at: (Tour, usize), doc: &Document) -> Self {
         Self {
@@ -297,6 +300,135 @@ impl ArtworkApp {
         ctx.request_repaint();
     }
 
+    /// Does what a step skipped asks (`goal`, see [Goal::skip_does_it]) in the user's
+    /// place, for the steps after it. What the user made is kept: a template picked, a
+    /// name typed.
+    fn tour_do(&mut self, ctx: &egui::Context, goal: Goal) {
+        match goal {
+            Goal::Template => {
+                if self.doc.template.is_none() && self.installed(tour::TEMPLATE_ID).is_some() {
+                    self.change_template(Some(tour::TEMPLATE_ID.to_owned()));
+                }
+            }
+            Goal::Variable => self.tour_add_variable(),
+            Goal::VariableValue => {
+                self.tour_variable();
+                if let Some(v) = self.doc.variables.last_mut() {
+                    v.value = variables::Value::Length(TOUR_LENGTH_MM);
+                }
+            }
+            Goal::Layer => self.add_shape(ctx, ShapeKind::Ellipse),
+            Goal::Linked => self.tour_link(ctx),
+            Goal::Snapped => self.tour_place(ctx),
+            Goal::Effect => {
+                let registry = crate::render::effects::registry();
+                let id = self.tour_layer(ctx);
+                if let Some(effect) = registry.get("builtin.drop_shadow")
+                    && let Some(layer) = self.doc.layer_mut(id)
+                {
+                    let effect = crate::render::effects::EffectInstance::new(effect);
+                    layer.effects.push(effect.with_random_seeds());
+                }
+            }
+            Goal::Named => {
+                let config = crate::template::edit::config(&self.doc);
+                let empty = |v: Option<&String>| v.is_none_or(|v| v.trim().is_empty());
+                let (name, description) = (
+                    empty(config.and_then(|c| c.name.as_ref())),
+                    empty(config.and_then(|c| c.description.as_ref())),
+                );
+                if name {
+                    self.tour_fill_in(ctx, Asked::Name);
+                }
+                if description {
+                    self.tour_fill_in(ctx, Asked::Description);
+                }
+            }
+            _ => return,
+        }
+        self.dirty = true;
+        ctx.request_repaint();
+    }
+
+    /// Adds a length variable, as Add a variable does.
+    fn tour_add_variable(&mut self) {
+        let kind = variables::Kind::Length;
+        self.doc.variables.push(variables::Variable {
+            name: variables::new_name(&self.doc.all_variables(), kind),
+            value: kind.new_value(),
+            formula: None,
+        });
+    }
+
+    /// The name of the variable the tour is about: the last one, a length; a new one
+    /// if it isn't one, or was deleted.
+    fn tour_variable(&mut self) -> String {
+        let is_length = |v: &variables::Variable| {
+            v.formula.is_none() && v.value.kind() == variables::Kind::Length
+        };
+        if !self.doc.variables.last().is_some_and(is_length) {
+            self.tour_add_variable();
+        }
+        (self.doc.variables.last()).map_or_else(String::new, |v| v.name.clone())
+    }
+
+    /// The layer the tour is about: the selected one, as one just added is; a new shape
+    /// if none is, or it can't be moved.
+    fn tour_layer(&mut self, ctx: &egui::Context) -> u64 {
+        let usable = |l: &&Layer| !l.locked && !crate::document::background::is_fixed(l);
+        let selected = self.selected.and_then(|id| self.doc.layer(id));
+        if let Some(layer) = selected.filter(usable) {
+            return layer.id;
+        }
+        self.add_shape(ctx, ShapeKind::Ellipse);
+        self.selected.unwrap_or_default()
+    }
+
+    /// Links the layer's size to the variable, its proportions kept.
+    fn tour_link(&mut self, ctx: &egui::Context) {
+        let name = self.tour_variable();
+        let id = self.tour_layer(ctx);
+        let vars = self.doc.all_variables();
+        let Some(layer) = self.doc.layer_mut(id) else {
+            return;
+        };
+        let size = match layer.shape.as_deref() {
+            Some(s) => s.geometry_size(),
+            None => [0, 1].map(|a| layer.size_px[a] as f32 * layer.transform.scale[a]),
+        };
+        let fields = [variables::Field::Width, variables::Field::Height];
+        let before = fields.map(|f| layer.bindings.get(&f).cloned());
+        layer.bindings.insert(variables::Field::Width, name);
+        variables::link_aspect(&mut layer.bindings, before, size, &vars);
+    }
+
+    /// Puts the layer on the template's hole nearest to it, its position linked to it as
+    /// **Link** does.
+    fn tour_place(&mut self, ctx: &egui::Context) {
+        let id = self.tour_layer(ctx);
+        let Some(at) = self.doc.layer(id).map(|l| l.transform.center) else {
+            return;
+        };
+        let holes: Vec<&String> = (self.template.iter().flat_map(|t| &t.elements))
+            .filter(|e| e.kind == crate::template::ElementKind::Holes)
+            .flat_map(|e| e.points.iter().map(|(id, _)| id))
+            .collect();
+        let far = |p: &P2| (p[0] - at[0]).hypot(p[1] - at[1]);
+        let nearest = (self.doc.template_points.iter())
+            .filter(|(id, _)| holes.contains(&id))
+            .min_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)))
+            .cloned();
+        let Some((hole, center)) = nearest else {
+            return;
+        };
+        let [x, y] = variables::point_names(&hole);
+        if let Some(layer) = self.doc.layer_mut(id) {
+            layer.transform.center = center;
+            layer.bindings.insert(variables::Field::X, x);
+            layer.bindings.insert(variables::Field::Y, y);
+        }
+    }
+
     /// A new step's baseline, and on to the next step once its goal is done. While it
     /// waits, it looks again every so often: what it waits for (a value typed, a field
     /// left) may come with no frame after it.
@@ -373,7 +505,7 @@ impl ArtworkApp {
         let Some(running) = &mut self.tour else {
             return;
         };
-        let (step, goal) = (running.step(), running.goal());
+        let (step, goal, skip_does) = (running.step(), running.goal(), running.skip_does());
         match tour::show(ctx, running, &situation) {
             Outcome::Going => {}
             Outcome::Over => self.tour = None,
@@ -382,7 +514,11 @@ impl ArtworkApp {
         }
         // A step waiting for a window to be closed, skipped: the window is closed, as its
         // task asked.
+        // Any other task the app can do is done in the user's place.
         if self.tour.is_some_and(|t| t.step() > step) {
+            if let Some(goal) = skip_does {
+                self.tour_do(ctx, goal);
+            }
             match goal {
                 Some(Goal::TemplateManagerClosed) => self.close_template_manager(),
                 Some(Goal::PluginManagerClosed) => self.plugin_manager = None,

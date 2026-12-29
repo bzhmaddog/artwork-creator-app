@@ -197,7 +197,8 @@ template).
   for Manage plugins).
 - The artwork editor's tour makes a first artwork with the user, each step asking for
   something and going on by itself once it's done (its **Skip** button, in place of
-  Next, goes on without it): pick the **Vewlix 8 buttons** template in the Template panel;
+  Next, does it in the user's place, as its tooltip says, and goes on, so that the next
+  steps have what they are about: see below): pick the **Vewlix 8 buttons** template in the Template panel;
   add a variable in the Variables panel (Add a variable), then set its value (a step of its
   own, pointing at the new variable's value field, going on once it changed and the field
   is left); add a layer (a shape, or a
@@ -220,6 +221,13 @@ template).
   (the template already picked) goes on at once; but one come back to with **Back** is
   shown until what it asks changes (another template picked, then the tour's again), or
   its Skip is clicked.
+- **Skip** picks the tour's template (when the project has none), adds a length variable,
+  sets it to 32 mm, adds an ellipse, links the selected layer's size to the variable, puts
+  the layer on the nearest hole with its position linked to it, adds a Drop shadow; and in the
+  template tour, fills in the name and the description left empty. What a step needs and
+  isn't there any more (the variable deleted, no layer selected) is made again. The other
+  steps are only passed by (Save, Export, the managers, the reference and its shapes), and so
+  is one come back to with Back.
 - The template tour makes a first template with the user, from a sample reference: create
   it (Tools > Templates > **New template**; only when taken from the artwork tour's offer),
   its page A2 landscape, larger than the sample needs, so that **Fit to trim line** later

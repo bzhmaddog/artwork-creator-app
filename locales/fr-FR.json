@@ -1288,6 +1288,7 @@
   "TOUR_SAVE_TEMPLATE_TITLE": "Enregistrer le gabarit",
   "TOUR_SAVE_TEMPLATE": "Cliquez sur Enregistrer : le gabarit rejoint vos gabarits, prêt pour vos projets. Fichier > Exporter le gabarit en fait un zip à partager.",
   "TOUR_SKIP": "Passer",
+  "TOUR_SKIP_HINT": "Fait cette étape à votre place et continue",
   "TOUR_PICK_TEMPLATE_TITLE": "Choisir un gabarit",
   "TOUR_PICK_TEMPLATE": "Un gabarit est le panneau de votre manette : sa ligne de coupe et ses trous. Ouvrez cette liste et choisissez Vewlix 8 buttons.",
   "TOUR_NEW_VARIABLE_TITLE": "Créer une variable",

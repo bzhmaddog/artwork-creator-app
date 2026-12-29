@@ -1500,6 +1500,82 @@ fn the_tour_opens_the_panel_it_is_about_and_puts_it_back_after() {
 }
 
 #[test]
+fn skip_does_the_artwork_tour_s_steps_in_the_user_s_place() {
+    use crate::ui::tour::{Goal, TEMPLATE_ID};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.templates = template::scan(&dir);
+    testing::frame(&ctx, Vec::new(), |ctx| app.run_command(ctx, Command::Tour));
+    let click = |app: &mut ArtworkApp, text: &str| {
+        testing::click(&ctx, text, |ctx| app.tour_frame(ctx));
+    };
+    click(&mut app, tr!("TOUR_NEXT"));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.template.as_deref(), Some(TEMPLATE_ID));
+    assert!(app.template.is_some());
+    // As each frame of the app does.
+    app.doc.template_points = (app.template.iter().flat_map(|t| &t.elements))
+        .flat_map(|e| e.points.clone())
+        .collect();
+    assert_eq!(app.tour_goal(), Some(Goal::Variable));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables.len(), 1);
+    assert_eq!(app.tour_goal(), Some(Goal::VariableValue));
+    // Back, then Skip again: no second variable.
+    click(&mut app, tr!("TOUR_BACK"));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables.len(), 1);
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.variables[0].value, variables::Value::Length(32.0));
+    assert_eq!(app.tour_goal(), Some(Goal::Layer));
+    click(&mut app, tr!("TOUR_SKIP"));
+    let id = app.selected.expect("the shape added");
+    // The variable deleted meanwhile: made again to be used.
+    app.doc.variables.clear();
+    assert_eq!(app.tour_goal(), Some(Goal::Linked));
+    click(&mut app, tr!("TOUR_SKIP"));
+    let name = app.doc.variables[0].name.clone();
+    let layer = app.doc.layer(id).unwrap();
+    for field in [variables::Field::Width, variables::Field::Height] {
+        assert_eq!(layer.bindings.get(&field), Some(&name));
+    }
+    assert_eq!(app.tour_goal(), Some(Goal::Snapped));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert!(variables::follows_template(&app.doc));
+    let hole = &app.doc.layer(id).unwrap().bindings[&variables::Field::X];
+    assert!(!hole.starts_with("outline"), "{hole}");
+    assert_eq!(app.tour_goal(), Some(Goal::Effect));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert_eq!(app.doc.layer(id).unwrap().effects.len(), 1);
+    // Saving is the user's: only passed by.
+    assert_eq!(app.tour_goal(), Some(Goal::Saved));
+    click(&mut app, tr!("TOUR_SKIP"));
+    assert!(app.project_path.is_none() && app.dirty);
+    assert_eq!(app.tour_goal(), Some(Goal::ExportedPdf));
+}
+
+#[test]
+fn skip_fills_in_the_name_and_description_left_empty() {
+    use crate::ui::tour::{Editor, Goal, Running, Tour, asked_name};
+    let ctx = egui::Context::default();
+    let mut app = ArtworkApp::for_tests();
+    app.new_template();
+    let mut config = crate::template::edit::config(&app.doc).unwrap().clone();
+    config.name = Some("Mine".into());
+    crate::template::edit::set_config(&mut app.doc, config);
+    let mut running = Running::in_editor(Tour::Template, Editor::Template);
+    running.advance();
+    app.tour = Some(running);
+    assert_eq!(app.tour_goal(), Some(Goal::Named));
+    testing::click(&ctx, tr!("TOUR_SKIP"), |ctx| app.tour_frame(ctx));
+    let config = crate::template::edit::config(&app.doc).unwrap();
+    assert_eq!(config.name.as_deref(), Some("Mine"), "typed: kept");
+    assert_eq!(config.description.as_deref(), Some(asked_name().1));
+    assert_eq!(app.tour_goal(), Some(Goal::Reference));
+}
+
+#[test]
 fn the_tour_goes_on_once_what_a_step_asks_is_done() {
     use crate::ui::tour::{Goal, TEMPLATE_ID};
     let ctx = egui::Context::default();

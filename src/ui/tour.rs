@@ -304,6 +304,25 @@ pub enum Goal {
     PluginManagerClosed,
 }
 
+impl Goal {
+    /// Whether **Skip** does what the step asks in the user's place (see the app's
+    /// `tour_do`), so that the steps after it have what they are about; the others are
+    /// only passed by: they open a window, or ask where to write a file.
+    pub fn skip_does_it(self) -> bool {
+        matches!(
+            self,
+            Self::Template
+                | Self::Variable
+                | Self::VariableValue
+                | Self::Layer
+                | Self::Linked
+                | Self::Snapped
+                | Self::Effect
+                | Self::Named
+        )
+    }
+}
+
 /// What a step's card has besides Next, Back and End tour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Extra {
@@ -633,6 +652,8 @@ pub struct Running {
     /// Come back to with Back: the step doesn't go on by itself while its goal is still
     /// met as before (see [Self::held]).
     held: bool,
+    /// The furthest step it was at.
+    furthest: usize,
 }
 
 impl Running {
@@ -656,6 +677,7 @@ impl Running {
             step,
             first: step,
             held: false,
+            furthest: step,
         }
     }
 
@@ -669,6 +691,13 @@ impl Running {
     /// The step's goal isn't met any more: it goes on by itself again once it is.
     pub fn release(&mut self) {
         self.held = false;
+    }
+
+    /// What Skip does in the user's place at this step, if anything: nothing once the step
+    /// was passed (come back to with Back), its task being done already.
+    pub fn skip_does(self) -> Option<Goal> {
+        let first_time = self.step >= self.furthest;
+        self.goal().filter(|g| first_time && g.skip_does_it())
     }
 
     pub fn tour(self) -> Tour {
@@ -711,6 +740,7 @@ impl Running {
         let len = self.tour.steps().len();
         if let Some(next) = (self.step + 1..len).find(|&i| self.takes(i)) {
             self.step = next;
+            self.furthest = self.furthest.max(next);
         }
         self.held = false;
     }
@@ -1053,7 +1083,11 @@ fn card(ui: &mut egui::Ui, step: &Step, running: Running) -> Option<Clicked> {
                 (false, Some(_)) => tr!("TOUR_SKIP"),
                 (false, None) => tr!("TOUR_NEXT"),
             };
-            if ui.button(next).clicked() {
+            let mut button = ui.button(next);
+            if running.skip_does().is_some() {
+                button = button.on_hover_text(tr!("TOUR_SKIP_HINT"));
+            }
+            if button.clicked() {
                 clicked = Some(if finishes {
                     Clicked::End
                 } else {
@@ -1622,6 +1656,23 @@ mod tests {
         assert_eq!(from_offer.position(), (2, TEMPLATE.len() - 1));
         assert_eq!(from_offer.back_to(), None, "not back to the other editor");
         assert_eq!(Running::in_editor(Tour::Artwork, Editor::Artwork).step(), 0);
+    }
+
+    #[test]
+    fn skip_does_a_step_s_task_only_the_first_time() {
+        let mut running = Running::new(Tour::Artwork);
+        assert_eq!(running.skip_does(), None, "nothing asked");
+        running.advance();
+        assert_eq!(running.skip_does(), Some(Goal::Template));
+        running.advance();
+        running.step = running.back_to().unwrap();
+        assert_eq!(running.skip_does(), None, "come back to");
+        running.advance();
+        assert_eq!(running.skip_does(), Some(Goal::Variable));
+        // A file to write is the user's to place.
+        running.step = at_anchor(ARTWORK, Anchor::MenuEntry(Command::Save));
+        running.furthest = running.step;
+        assert_eq!(running.skip_does(), None);
     }
 
     #[test]
