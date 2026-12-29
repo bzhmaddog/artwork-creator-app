@@ -1,14 +1,17 @@
-//! The template manager (Tools > Templates > Manage templates...). Its Installed tab shows
-//! the templates installed, as cards with a preview drawn from each, the problems the
-//! template check finds, and buttons to use, edit, show, export or delete each (and push
-//! one of the user's to a local template repository: `template::upload`). Its Available
-//! tab shows
+//! The template manager (Tools > Templates > Manage templates...). Its Available tab shows
 //! the templates of a repository (the official one until removed, and those the user
-//! added) as cards. Both tabs show their cards as many to a row as the window's width
+//! added) as cards. Its My templates tab shows the user's own: those made here, imported or
+//! installed from a repository, as cards with a preview drawn from each, the problems the
+//! template check finds, and buttons to edit, show, export, delete each and push it to a
+//! local template repository (`template::upload`). Both tabs show their cards as many to a
+//! row as the window's width
 //! allows, the latest first, with a
 //! search box and Vendor and Model fields; selecting an available one shows it large
 //! with its versions, to install. Installing downloads its zip and hands it to the app,
 //! which imports it as a zip the user picked (asking first when it is installed already).
+//! New project opens it to choose the project's template (`Manager::to_choose`), and so
+//! does the Template panel of a project without one, from either tab: one downloaded for it
+//! isn't installed.
 //! Repositories are added and removed in Preferences (`ui::repositories::Editor`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -82,8 +85,8 @@ const PICTURE_PADDING: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tab {
-    Installed,
     Available,
+    Mine,
 }
 
 /// The preview of an installed template: its geometry being read, read, or unreadable.
@@ -129,6 +132,9 @@ struct Installed {
     template: TemplateEntry,
 }
 
+/// A template of a repository at a version: the repository's address, and both.
+type Offered = (String, Entry, Version);
+
 /// A template being downloaded, with its name. The app keeps it while the window is
 /// closed, so that the template is still installed (see `Manager::take_download`).
 pub struct Job {
@@ -144,7 +150,7 @@ impl Job {
     /// The template downloaded and checked, or why it couldn't be: the text to show.
     pub fn join(self) -> Result<Imported, String> {
         let result = (self.handle.join()).unwrap_or_else(|_| Err("stopped".into()));
-        result.map_err(|e| tr!("TEMPLATE_INSTALL_FAILED", template = self.name, error = e))
+        result.map_err(|e| tr!("TEMPLATE_DOWNLOAD_FAILED", template = self.name, error = e))
     }
 }
 
@@ -202,9 +208,44 @@ impl Replace {
 const PUSH_FIELD_WIDTH: f32 = 260.0;
 const PUSH_WIDTH: f32 = 350.0;
 
+/// What the window is open to choose a template for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceFor {
+    /// A new project, created with it.
+    NewProject,
+    /// The project open, which has none.
+    OpenProject,
+}
+
+impl ChoiceFor {
+    /// The window's title.
+    fn title(self) -> &'static str {
+        match self {
+            Self::NewProject => tr!("CHOOSE_TEMPLATE_TITLE"),
+            Self::OpenProject => tr!("CHOOSE_PROJECT_TEMPLATE_TITLE"),
+        }
+    }
+
+    /// The button choosing a template.
+    fn button(self, ui: &mut Ui, enabled: bool) -> egui::Response {
+        let (text, hint) = match self {
+            Self::NewProject => (tr!("CREATE_PROJECT"), tr!("CREATE_PROJECT_HINT")),
+            Self::OpenProject => (tr!("USE_TEMPLATE"), tr!("USE_TEMPLATE_HINT")),
+        };
+        ui.add_enabled(enabled, egui::Button::new(text))
+            .on_hover_text(hint)
+    }
+}
+
 /// The open window.
 pub struct Manager {
     tab: Tab,
+    /// Opened to choose a project's template: Create project, or Use template, takes the
+    /// place of what the window does with a template, and one downloaded isn't installed.
+    choosing: Option<ChoiceFor>,
+    /// While choosing during the artwork tour: the tour's template, alone in the Available
+    /// tab.
+    tour_template: Option<TemplateEntry>,
     settings: Repositories,
     repos: Vec<Repo>,
     /// The address of the repository whose templates are shown, if picked.
@@ -223,16 +264,22 @@ pub struct Manager {
     /// The thumbnails, by SHA-256.
     thumbs: HashMap<String, Thumb>,
     download: Option<Job>,
-    /// Why installing a template failed, as shown.
+    /// Why installing a template, or creating a project with it, failed, as shown.
     download_error: Option<String>,
+    /// The template whose download failed, for Retry.
+    failed_download: Option<Offered>,
+    /// The one being downloaded.
+    downloading: Option<Offered>,
+    /// Import template... was clicked under an error.
+    import_clicked: bool,
     installed: Vec<Installed>,
-    /// The templates installed (provided, read-only and yours), for the Installed tab.
+    /// The user's templates, for the My templates tab.
     templates: Vec<TemplateEntry>,
-    /// What the Installed tab's templates must contain, and the vendor and model they must
-    /// have, if typed.
-    installed_filter: String,
-    installed_vendor: String,
-    installed_model: String,
+    /// What the My templates tab's templates must contain, and the vendor and model they
+    /// must have, if typed.
+    mine_filter: String,
+    mine_vendor: String,
+    mine_model: String,
     /// When each installed template was last installed, updated or saved, by folder (see
     /// `changed`), read when they are listed: the latest are shown first.
     changed: HashMap<PathBuf, SystemTime>,
@@ -288,6 +335,8 @@ enum CardAction {
     Export,
     Push,
     Delete,
+    /// The project's template, while choosing it.
+    Choose,
 }
 
 /// What became of the window this frame.
@@ -296,14 +345,18 @@ pub enum Outcome {
     Closed,
     /// Install this template, downloaded and checked; the window stays open.
     Install(Box<Imported>),
+    /// The project's template is the installed one of this folder: the window was opened to
+    /// choose it (`Manager::to_choose`), and closes once the project has it.
+    Choose(String),
+    /// The same, with this template, downloaded and checked, not installed.
+    ChooseDownloaded(Box<Imported>),
     /// Import a template from a zip file (as Import template... does); the window stays
     /// open.
     Import,
     /// Start a new template in the template editor (as New template does); the window
     /// closes.
     New,
-    /// Edit the installed template of this folder in the template editor (a copy of a
-    /// provided or read-only one); the window closes.
+    /// Edit the user's template of this folder in the template editor; the window closes.
     Edit(String),
     /// Show the installed template of this folder in the file manager; the window stays
     /// open.
@@ -333,11 +386,6 @@ pub enum Outcome {
 impl Manager {
     /// The window, downloading the repositories' indexes; `templates` are those
     /// installed.
-    /// Shows its Available tab: opened by the guided tour, to present it.
-    pub fn open_available(&mut self) {
-        self.tab = Tab::Available;
-    }
-
     pub fn new(templates: &[TemplateEntry]) -> Self {
         let mut m = Self::with(Repositories::read());
         m.repos = (m.settings.list().into_iter())
@@ -351,10 +399,47 @@ impl Manager {
         m
     }
 
+    /// The window to choose the template of a project. With `tour`, the artwork tour's
+    /// template, it is alone in the Available tab, and no repository is read.
+    pub fn to_choose(
+        templates: &[TemplateEntry],
+        choice: ChoiceFor,
+        tour: Option<TemplateEntry>,
+    ) -> Self {
+        let mut m = if tour.is_some() {
+            let mut m = Self::with(Repositories::default());
+            m.set_templates(templates);
+            m
+        } else {
+            Self::new(templates)
+        };
+        m.choosing = Some(choice);
+        m.tour_template = tour;
+        m
+    }
+
+    /// What it was opened to choose the template of, if it was.
+    pub fn choosing(&self) -> Option<ChoiceFor> {
+        self.choosing
+    }
+
+    /// Shows `error` under the tabs: why the template chosen can't be used.
+    pub fn show_error(&mut self, error: String) {
+        self.download_error = Some(error);
+        self.failed_download = None;
+    }
+
+    /// Shows the My templates tab, for a template just added there.
+    pub fn show_mine(&mut self) {
+        self.tab = Tab::Mine;
+    }
+
     /// The window with these repositories, none downloaded.
     fn with(settings: Repositories) -> Self {
         Self {
-            tab: Tab::Installed,
+            tab: Tab::Available,
+            choosing: None,
+            tour_template: None,
             settings,
             repos: Vec::new(),
             source: String::new(),
@@ -366,11 +451,14 @@ impl Manager {
             thumbs: HashMap::new(),
             download: None,
             download_error: None,
+            failed_download: None,
+            downloading: None,
+            import_clicked: false,
             installed: Vec::new(),
             templates: Vec::new(),
-            installed_filter: String::new(),
-            installed_vendor: String::new(),
-            installed_model: String::new(),
+            mine_filter: String::new(),
+            mine_vendor: String::new(),
+            mine_model: String::new(),
             changed: HashMap::new(),
             previews: HashMap::new(),
             verified: Default::default(),
@@ -392,12 +480,13 @@ impl Manager {
         }
     }
 
-    /// The templates installed, listed again.
+    /// The templates installed, listed again: the user's for the My templates tab, all of
+    /// them for the Available tab to tell which are installed.
     pub fn set_templates(&mut self, templates: &[TemplateEntry]) {
         // Listed again: the previews of those whose files changed (or that are gone) are
         // read again; the others are kept.
         self.templates = (templates.iter())
-            .filter(|t| t.origin != Origin::Project)
+            .filter(|t| t.origin == Origin::User)
             .cloned()
             .collect();
         let changed: HashMap<PathBuf, SystemTime> = (self.templates.iter())
@@ -428,9 +517,8 @@ impl Manager {
             .collect();
     }
 
-    /// The templates installed, for the Available tab to tell which are installed: all of
-    /// them, also while the Installed tab shows only some (as during the guided tour).
-    pub fn set_installed(&mut self, templates: &[TemplateEntry]) {
+    /// The templates installed, for the Available tab to tell which are.
+    fn set_installed(&mut self, templates: &[TemplateEntry]) {
         let lower = |s: &str| s.trim().to_lowercase();
         self.installed = (templates.iter())
             .filter(|t| t.origin != Origin::Project)
@@ -464,14 +552,15 @@ impl Manager {
         let mut moved = offset;
         let response = modal.show(ctx, |ui| {
             ui.set_width(width);
-            close = repositories::title_bar(ui, tr!("TEMPLATES_TITLE"));
+            let title = (self.choosing).map_or(tr!("TEMPLATES_TITLE"), ChoiceFor::title);
+            close = repositories::title_bar(ui, title);
             moved = move_by_title(ui, offset);
             ui.add_space(TEXT_GAP);
             ui.horizontal(|ui| {
-                let installed = tr!("TEMPLATES_INSTALLED_TAB");
-                ui.selectable_value(&mut self.tab, Tab::Installed, installed);
                 let available = tr!("TEMPLATES_AVAILABLE_TAB");
                 ui.selectable_value(&mut self.tab, Tab::Available, available);
+                let mine = tr!("MY_TEMPLATES_TAB");
+                ui.selectable_value(&mut self.tab, Tab::Mine, mine);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = crate::ui::shortcuts::with_key(
                         tr!("IMPORT_TEMPLATE_HINT"),
@@ -488,7 +577,11 @@ impl Manager {
                         tr!("NEW_TEMPLATE_HINT"),
                         self.new_key.as_ref(),
                     );
-                    if ui.button(tr!("NEW_TEMPLATE")).on_hover_text(hint).clicked() {
+                    // Not while a project is being made: it would leave it for the template
+                    // editor.
+                    if self.choosing.is_none()
+                        && ui.button(tr!("NEW_TEMPLATE")).on_hover_text(hint).clicked()
+                    {
                         new = true;
                     }
                 });
@@ -497,7 +590,7 @@ impl Manager {
             let shown = ui.allocate_ui(egui::vec2(width, body), |ui| {
                 ui.set_min_size(egui::vec2(width, body));
                 match self.tab {
-                    Tab::Installed => self.installed_tab(ui),
+                    Tab::Mine => self.mine_tab(ui),
                     Tab::Available => self.available(ui),
                 }
             });
@@ -505,13 +598,19 @@ impl Manager {
             // the other tab while it is shown.
             let anchor = match self.tab {
                 Tab::Available => crate::ui::tour::Anchor::AvailableTemplates,
-                Tab::Installed => crate::ui::tour::Anchor::InstalledTemplates,
+                Tab::Mine => crate::ui::tour::Anchor::MyTemplates,
             };
             crate::ui::tour::mark_on(ctx, anchor, shown.response.rect, ui.layer_id());
             if let Some(text) = &self.download_error {
                 ui.add_space(BLOCK_GAP);
                 callout(ui, Tone::Warning, text);
+                if let Some((url, entry, version)) = self.failed_download.clone()
+                    && self.retry_or_import(ui)
+                {
+                    self.install(&url, &entry, version);
+                }
             }
+            import |= std::mem::take(&mut self.import_clicked);
             self.grip = resize_grip(ui, [width, body]);
         });
         // Above the window: shown after it.
@@ -553,6 +652,7 @@ impl Manager {
                 CardAction::Export => Outcome::Export(id),
                 CardAction::Push => Outcome::Push(id),
                 CardAction::Delete => Outcome::Delete(id),
+                CardAction::Choose => Outcome::Choose(id),
             };
         }
         if close || response.should_close() {
@@ -629,11 +729,31 @@ impl Manager {
         {
             return Outcome::Open;
         }
+        let downloaded = self.downloading.take();
         match self.download.take().unwrap().join() {
+            Ok(imported) if self.choosing.is_some() => {
+                return Outcome::ChooseDownloaded(Box::new(imported));
+            }
             Ok(imported) => return Outcome::Install(Box::new(imported)),
-            Err(e) => self.download_error = Some(e),
+            Err(e) => {
+                self.download_error = Some(e);
+                self.failed_download = downloaded;
+            }
         }
         Outcome::Open
+    }
+
+    /// Under an error of a download: Retry, and Import template..., which needs no network.
+    /// Returns whether Retry was clicked.
+    fn retry_or_import(&mut self, ui: &mut Ui) -> bool {
+        ui.add_space(TEXT_GAP);
+        ui.horizontal(|ui| {
+            let retry = ui.button(tr!("RETRY_DOWNLOAD")).clicked();
+            let import = ui.button(tr!("IMPORT_TEMPLATE"));
+            self.import_clicked |= import.on_hover_text(tr!("IMPORT_TEMPLATE_HINT")).clicked();
+            retry
+        })
+        .inner
     }
 
     /// The repositories were changed in Preferences, over this window: lists those of now.
@@ -891,7 +1011,7 @@ impl Manager {
     }
 
     /// The installed template to show for the version picked of `entry`, of the repository
-    /// at `url`, when that version is installed but not offered; yours before a read-only one.
+    /// at `url`, when that version is installed but not offered; yours before a provided one.
     fn picked_install(&self, url: &str, entry: &Entry) -> Option<TemplateEntry> {
         let want = self.versions.get(&(url.to_owned(), entry.id.clone()))?;
         if entry.offered().iter().any(|v| v.version == *want) {
@@ -904,8 +1024,8 @@ impl Manager {
     }
 
     /// The installed templates that are a version of `entry`, of the repository at `url`:
-    /// those installed or made from it, and the read-only and provided ones of the same
-    /// vendor and name; one of yours of that name may be anything.
+    /// those installed or made from it, and the provided ones of the same vendor and
+    /// name; one of yours of that name may be anything.
     fn installed_of(&self, url: &str, entry: &Entry) -> Vec<&Installed> {
         // A local one's templates are recorded with the address it is published at.
         let is_here = |repository: &str| {
@@ -928,7 +1048,7 @@ impl Manager {
 
     /// The installed versions of `entry`, of the repository at `url` (see `installed_of`),
     /// the latest first (one without a version last), each with where it is installed:
-    /// yours, then read-only, then provided.
+    /// yours, then provided.
     fn installs(&self, url: &str, entry: &Entry) -> Vec<(Option<String>, Vec<Origin>)> {
         let mut found: Vec<(Option<String>, Vec<Origin>)> = Vec::new();
         for i in self.installed_of(url, entry) {
@@ -945,27 +1065,26 @@ impl Manager {
         found
     }
 
-    /// The Installed tab: the templates installed (provided, read-only and yours) that
-    /// match the search and the Vendor and Model fields, as cards (see `card_rows`), one for
+    /// The My templates tab: the user's templates that match the search and the Vendor and Model fields, as cards (see `card_rows`), one for
     /// all the versions of a template of a repository (shown when any matches), the
     /// latest installed, updated or saved first, each with a preview of its page and
-    /// elements, its origin and its version.
-    fn installed_tab(&mut self, ui: &mut Ui) {
+    /// elements, and its version.
+    fn mine_tab(&mut self, ui: &mut Ui) {
         let pairs: Vec<_> = (self.templates.iter())
             .map(|t| (t.vendor.clone(), t.config.model.clone()))
             .collect();
         ui.horizontal(|ui| {
-            search_field(ui, &mut self.installed_filter);
+            search_field(ui, &mut self.mine_filter);
             vendor_model_fields(
                 ui,
-                "installed",
-                &mut self.installed_vendor,
-                &mut self.installed_model,
+                "mine",
+                &mut self.mine_vendor,
+                &mut self.mine_model,
                 &pairs,
             );
         });
         ui.add_space(BLOCK_GAP);
-        let filter = self.installed_filter.trim().to_lowercase();
+        let filter = self.mine_filter.trim().to_lowercase();
         let matches = |t: &TemplateEntry| {
             let (vendor, model) = (t.vendor.as_deref(), t.config.model.as_deref());
             let description = t.config.description.as_deref();
@@ -978,12 +1097,17 @@ impl Manager {
             ]
             .iter()
             .any(|s| s.unwrap_or_default().to_lowercase().contains(&filter));
-            found && picked_by(vendor, model, &self.installed_vendor, &self.installed_model)
+            found && picked_by(vendor, model, &self.mine_vendor, &self.mine_model)
         };
         let mut shown = self.groups();
         shown.retain(|group| group.iter().any(matches));
         if shown.is_empty() {
-            callout(ui, Tone::Info, tr!("NO_INSTALLED_TEMPLATES"));
+            let text = match (self.templates.is_empty(), self.choosing.is_some()) {
+                (true, false) => tr!("NO_TEMPLATES_OF_YOURS"),
+                (true, true) => tr!("NO_TEMPLATES_OF_YOURS_TO_CHOOSE"),
+                (false, _) => tr!("NO_TEMPLATES_OF_YOURS_MATCH"),
+            };
+            callout(ui, Tone::Info, text);
             return;
         }
         // The latest first; those of the same time (or none) by name.
@@ -1010,8 +1134,8 @@ impl Manager {
             });
     }
 
-    /// The installed templates, the versions of one template of a repository together, the
-    /// latest first (the user's before a read-only one of the same version).
+    /// The user's templates, the versions of one template of a repository together, the
+    /// latest first.
     fn groups(&self) -> Vec<Vec<TemplateEntry>> {
         let mut groups: Vec<Vec<TemplateEntry>> = Vec::new();
         for t in &self.templates {
@@ -1024,10 +1148,7 @@ impl Manager {
             }
         }
         for group in &mut groups {
-            group.sort_by_key(|t| {
-                let version = repository::version_parts_of(t);
-                (std::cmp::Reverse(version), t.origin != Origin::User)
-            });
+            group.sort_by_key(|t| std::cmp::Reverse(repository::version_parts_of(t)));
         }
         groups
     }
@@ -1035,8 +1156,7 @@ impl Manager {
     /// The card of an installed template, or of the `versions` of one, the latest first,
     /// `width` wide inside: the preview, name, vendor and model, and description of the
     /// latest, then a row for each version (see `version_row`). A template alone has the
-    /// mark of its origin before its name and that of its problems after it, all told on
-    /// hover; the versions of one have theirs in their rows. The border is in the selection
+    /// mark of its problems after its name, told on hover; the versions of one have theirs in their rows. The border is in the selection
     /// color when the project uses one of them. Returns the button clicked and its
     /// template's folder.
     fn installed_card(
@@ -1090,15 +1210,12 @@ impl Manager {
         clicked
     }
 
-    /// `text` (the name of `t`, or its version among others) after the mark of its origin,
-    /// the mark of its problems after it, as the template list shows them. Told on hover:
-    /// its origin, whether the project uses it, and its problems.
+    /// `text` (the name of `t`, or its version among others), the mark of its problems after
+    /// it. Told on hover: whether the project uses it, and its problems.
     fn marked(&self, ui: &mut Ui, t: &TemplateEntry, text: egui::RichText) {
-        let hint = origin_hint(t.origin);
-        let mark = crate::app::origin_mark(ui, Some(t.origin));
         let problems = &t.problems;
         let button = if problems.is_empty() {
-            egui::Button::new((mark, text))
+            egui::Button::new(text)
         } else {
             let worst = if crate::template::check::has_errors(problems) {
                 Severity::Error
@@ -1106,35 +1223,34 @@ impl Manager {
                 Severity::Warning
             };
             let color = crate::app::problem_color(ui, worst);
-            let warning = crate::ui::callout::warning_mark(color);
-            egui::Button::new((mark, text, warning))
+            egui::Button::new((text, crate::ui::callout::warning_mark(color)))
         };
-        ui.add(button.frame(false).truncate()).on_hover_ui(|ui| {
-            ui.label(hint);
-            if self.in_use.as_deref() == Some(t.id.as_str()) {
-                ui.label(tr!("TEMPLATE_IN_USE_HINT"));
-            }
-            if !problems.is_empty() {
-                crate::app::problems_tooltip(ui, problems);
-            }
-        });
+        let response = ui.add(button.frame(false).truncate());
+        let in_use = self.in_use.as_deref() == Some(t.id.as_str());
+        if in_use || !problems.is_empty() {
+            response.on_hover_ui(|ui| {
+                if in_use {
+                    ui.label(tr!("TEMPLATE_IN_USE_HINT"));
+                }
+                if !problems.is_empty() {
+                    crate::app::problems_tooltip(ui, problems);
+                }
+            });
+        }
     }
 
     /// A version's row on its card: its version (with its marks when it isn't `alone` on
     /// the card, in bold for the one the project uses), and at the right its icon buttons:
-    /// Edit, Open folder, Push to repository (one of the user's, while a push target
-    /// answers; a spinner while it is pushed), Export and Delete, each told on hover.
+    /// Edit, Open folder, Push to repository (while a push target answers; a spinner while it is pushed), Export and Delete, each told on hover.
+    /// While choosing a project's template, the button choosing it alone in their place.
     /// Returns the one clicked.
     fn version_row(&mut self, ui: &mut Ui, t: &TemplateEntry, alone: bool) -> Option<CardAction> {
         let mut action = None;
         let verified = self.verified.contains(&t.folder);
         let mut drawn = Vec::new();
-        // Push to repository: on one of the user's while a push target answers, enabled
-        // while no push goes on; `Some(None)`: this one is being pushed.
-        let push = (t.origin == Origin::User && !self.push_targets.is_empty()).then(|| match self
-            .pushing
-            .as_deref()
-        {
+        // Push to repository: while a push target answers, enabled while no push goes on;
+        // `Some(None)`: this one is being pushed.
+        let push = (!self.push_targets.is_empty()).then(|| match self.pushing.as_deref() {
             Some(id) if id == t.id => None,
             other => Some(other.is_none()),
         });
@@ -1156,24 +1272,27 @@ impl Manager {
             }
             // Among other versions, after the marks: no room for its word.
             if verified {
-                verified_check(ui, alone);
+                verified_check(ui, alone && self.choosing.is_none());
             }
             // Its buttons at the right, Delete... last.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(choice) = self.choosing {
+                    // One at a time: not while another is downloaded for it.
+                    let r = choice.button(ui, self.download.is_none());
+                    drawn.push((CardAction::Choose, r.rect));
+                    if r.clicked() {
+                        action = Some(CardAction::Choose);
+                    }
+                    return;
+                }
                 ui.spacing_mut().item_spacing.x = 2.0;
-                // Not one provided with the app: the app never changes those.
-                let deletable = t.can_be_deleted();
-                let tip = if deletable {
-                    tr!("DELETE_TEMPLATE_HINT")
-                } else {
-                    tr!("PROVIDED_TEMPLATE_NOT_DELETABLE_HINT")
-                };
-                let edit_tip = match t.origin {
-                    Origin::User => tr!("EDIT_TEMPLATE_HINT"),
-                    _ => tr!("EDIT_INSTALLED_TEMPLATE_COPY_HINT"),
-                };
                 let mut buttons = vec![
-                    Some((Tool::Delete, deletable, tip, CardAction::Delete)),
+                    Some((
+                        Tool::Delete,
+                        true,
+                        tr!("DELETE_TEMPLATE_HINT"),
+                        CardAction::Delete,
+                    )),
                     Some((
                         Tool::Export,
                         true,
@@ -1193,7 +1312,12 @@ impl Manager {
                         tr!("OPEN_TEMPLATE_FOLDER_HINT"),
                         CardAction::OpenFolder,
                     )),
-                    Some((edit_icon(t.origin), true, edit_tip, CardAction::Edit)),
+                    Some((
+                        edit_icon(t.origin),
+                        true,
+                        tr!("EDIT_TEMPLATE_HINT"),
+                        CardAction::Edit,
+                    )),
                 ]);
                 for button in buttons {
                     let Some((tool, enabled, tip, act)) = button else {
@@ -1229,6 +1353,13 @@ impl Manager {
 
     /// The Available tab: the templates of the repository picked.
     fn available(&mut self, ui: &mut Ui) {
+        if let Some(t) = self.tour_template.clone() {
+            let (_, width) = card_rows(ui);
+            if let Some(clicked) = self.installed_card(ui, &[t], width) {
+                self.card = Some(clicked);
+            }
+            return;
+        }
         let Some(current) = self.source().map(|r| r.url.clone()) else {
             callout(ui, Tone::Info, tr!("NO_TEMPLATES_WITHOUT_REPOSITORIES"));
             return;
@@ -1276,6 +1407,11 @@ impl Manager {
             Fetch::Failed(e) => {
                 let text = tr!("TEMPLATE_REPOSITORY_INVALID", url = r.url, error = e);
                 callout(ui, Tone::Warning, &text);
+                if self.retry_or_import(ui)
+                    && let Some(r) = self.repos.iter_mut().find(|r| r.url == current)
+                {
+                    r.index = Fetch::start(&current);
+                }
                 return;
             }
             Fetch::Ready(index) => index.clone(),
@@ -1496,6 +1632,11 @@ impl Manager {
                         ui.add_space(BLOCK_GAP);
                         if self.download.is_some() {
                             ui.spinner();
+                        } else if let Some(choice) = self.choosing {
+                            // One installed that isn't offered can be chosen too.
+                            install = choice
+                                .button(ui, picked.is_some() || local.is_some())
+                                .clicked();
                         } else {
                             install = ui
                                 .add_enabled(
@@ -1542,12 +1683,16 @@ impl Manager {
         }
         if install && let Some(v) = picked {
             self.install(url, t, v);
+        } else if install && let Some(local) = local {
+            self.card = Some((CardAction::Choose, local.id));
         }
     }
 
     /// Downloads `t` at `v`, of the repository at `url`, in the background.
     fn install(&mut self, url: &str, t: &Entry, v: Version) {
         self.download_error = None;
+        self.failed_download = None;
+        self.downloading = Some((url.to_owned(), t.clone(), v.clone()));
         let (url, entry) = (url.to_owned(), t.clone());
         let handle = std::thread::spawn(move || repository::download(&url, &entry, &v));
         self.download = Some(Job {
@@ -1818,10 +1963,11 @@ fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
     }
 }
 
-/// A spinner in the middle of `rect`.
-fn spinner(ui: &mut Ui, rect: egui::Rect) {
+/// A spinner in the middle of `rect`. Only painted, not a widget: the ids of the buttons
+/// after it stay the same once it is gone, or a click on one at that moment would be lost.
+fn spinner(ui: &Ui, rect: egui::Rect) {
     let spinner = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
-    ui.put(spinner, egui::Spinner::new());
+    egui::Spinner::new().paint_at(ui, spinner);
 }
 
 /// The preview of the installed template `t`, `width` wide in a white page-shaped frame:
@@ -1902,12 +2048,12 @@ fn fit(image: egui::Vec2, room: egui::Vec2) -> egui::Vec2 {
     image * (room.x / image.x).min(room.y / image.y)
 }
 
-/// The badge of an installed version: the marks of where it is installed (`origins`: yours,
-/// read-only, provided), told on hover, and "Installed".
+/// The badge of an installed version: the marks of where it is installed (`origins`: yours
+/// or provided), told on hover, and "Installed".
 fn installed_badge(ui: &mut Ui, origins: &[Origin]) -> egui::Response {
     let mut atoms = egui::Atoms::default();
     for o in origins {
-        atoms.push_right(crate::app::origin_mark(ui, Some(*o)));
+        atoms.push_right(crate::app::origin_mark(ui, *o));
     }
     atoms.push_right(egui::RichText::new(tr!("TEMPLATE_INSTALLED_MARK")).small());
     let fill = ui.visuals().widgets.inactive.weak_bg_fill;
@@ -1926,12 +2072,11 @@ fn installed_badge(ui: &mut Ui, origins: &[Origin]) -> egui::Response {
     })
 }
 
-/// The order the origins of a version are shown in: yours, read-only, provided.
+/// The order the origins of a version are shown in: yours, then provided.
 fn origin_rank(origin: Origin) -> u8 {
     match origin {
         Origin::User => 0,
-        Origin::Installed => 1,
-        _ => 2,
+        _ => 1,
     }
 }
 
@@ -1939,7 +2084,6 @@ fn origin_rank(origin: Origin) -> u8 {
 fn origin_hint(origin: Origin) -> &'static str {
     match origin {
         Origin::User => tr!("TEMPLATE_USER_HINT"),
-        Origin::Installed => tr!("TEMPLATE_READ_ONLY_HINT"),
         _ => tr!("TEMPLATE_PROVIDED_HINT"),
     }
 }
@@ -1979,6 +2123,14 @@ impl Manager {
         m.set_templates(templates);
         m
     }
+
+    /// The same, opened to choose the template of a new project, on its My templates tab.
+    pub fn for_tests_to_choose(templates: &[TemplateEntry]) -> Self {
+        let mut m = Self::for_tests(templates);
+        m.choosing = Some(ChoiceFor::NewProject);
+        m.tab = Tab::Mine;
+        m
+    }
 }
 
 // After the code the translation check reads (it stops at the first test attribute).
@@ -1987,6 +2139,19 @@ impl Manager {
     /// Whether it shows its Available tab.
     pub fn on_available(&self) -> bool {
         self.tab == Tab::Available
+    }
+
+    /// The error shown under the tabs.
+    pub fn error(&self) -> Option<&str> {
+        self.download_error.as_deref()
+    }
+
+    /// A download going on, for a test: `imported` once it is over.
+    pub fn downloads(&mut self, imported: Imported) {
+        self.download = Some(Job {
+            name: imported.full_name(),
+            handle: std::thread::spawn(move || Ok(imported)),
+        });
     }
 }
 
@@ -2126,8 +2291,8 @@ mod tests {
                 template_preview(ui, &t16, Shown::Ready(&template), CARD_WIDTH);
                 template_preview(ui, &t16, Shown::Loading, CARD_WIDTH);
             });
-            for origin in [Origin::Provided, Origin::Installed, Origin::User] {
-                let mark = crate::app::origin_mark(ui, Some(origin));
+            for origin in [Origin::Provided, Origin::Project, Origin::User] {
+                let mark = crate::app::origin_mark(ui, origin);
                 ui.add(egui::Button::new((mark, egui::RichText::new("T16").strong())).frame(false));
             }
             ui.horizontal_top(|ui| {
@@ -2165,10 +2330,11 @@ mod tests {
         assert_eq!(drawn(&template), all - shapes);
     }
 
-    /// The Installed tab's templates for the tests: the T16 the project uses, and some of
-    /// the user's, one with a problem.
+    /// The My templates tab for the tests: the T16 the project uses and others, one with a
+    /// problem.
     fn tab_scene() -> Manager {
-        let t16 = crate::template::tests::t16();
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::User;
         let template = crate::template::load(&t16).unwrap();
         let mut m = Manager::with(Repositories::read_from(None));
         let made = |id: &str, vendor: Option<&str>, model: Option<&str>, description: &str| {
@@ -2205,6 +2371,7 @@ mod tests {
             made("Snack", Some("Snack Box"), Some("Micro"), ""),
             made("Plain", None, None, "No vendor"),
         ];
+        m.tab = Tab::Mine;
         m.set_templates(&templates);
         m.in_use = Some(t16.id.clone());
         for t in &templates {
@@ -2213,25 +2380,21 @@ mod tests {
         m
     }
 
-    /// Draws the Installed tab with a few templates, to look at it:
-    /// `TEMPLATE_TAB=out.png cargo test installed_tab_image -- --ignored`.
+    /// Draws the My templates tab with a few templates, to look at it:
+    /// `TEMPLATE_TAB=out.png cargo test my_templates_tab_image -- --ignored`.
     #[test]
     #[ignore]
-    fn installed_tab_image() {
+    fn my_templates_tab_image() {
         let Ok(path) = std::env::var("TEMPLATE_TAB") else {
             return;
         };
         let mut m = tab_scene();
         // Three versions of a template, one of them verified and one with a problem.
-        for (i, (version, origin)) in [("1.3", Origin::User), ("1.2", Origin::Installed)]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, version) in ["1.3", "1.2"].into_iter().enumerate() {
             let mut t = m.templates[i].clone();
             t.id = format!("version {version}");
             t.name = "T16".into();
             t.folder = format!("/nowhere/{version}").into();
-            t.origin = origin;
             t.version = Some(version.into());
             let template = crate::template::load(&m.templates[0]).unwrap();
             (m.previews).insert(t.folder.clone(), Preview::Ready(template));
@@ -2251,7 +2414,7 @@ mod tests {
                 ui.push_id(width as u32, |ui| {
                     ui.allocate_ui(egui::vec2(width, 480.0), |ui| {
                         ui.set_width(width);
-                        m.borrow_mut().installed_tab(ui);
+                        m.borrow_mut().mine_tab(ui);
                     });
                 });
             }
@@ -2259,7 +2422,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cards_name_tells_its_origin_problems_and_use() {
+    fn a_cards_name_tells_its_problems_and_use() {
         let mut m = tab_scene();
         let ctx = egui::Context::default();
         // Tooltips at once: the frames here have no clock.
@@ -2286,27 +2449,28 @@ mod tests {
             "{texts:?}"
         );
         // The latest first, those of the same time by name; the vendor field narrows them.
-        m.installed_vendor = "hit box".into();
+        m.mine_vendor = "hit box".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "Hitbox v2").is_some() && find(&texts, "Snack").is_none());
     }
 
     #[test]
-    fn templates_not_shown_still_count_as_installed() {
-        let mut t16 = crate::template::tests::t16();
-        t16.origin = Origin::Installed;
+    fn a_provided_template_isn_t_listed_but_counts_as_installed() {
         let mut m = Manager::with(Repositories::read_from(None));
-        // The Installed tab shows none of them (as during the guided tour), but the
-        // Available tab still knows it is installed.
-        m.set_templates(&[]);
-        m.set_installed(std::slice::from_ref(&t16));
+        m.set_templates(&[crate::template::tests::t16()]);
         assert!(m.templates.is_empty());
         assert_eq!(m.installed.len(), 1);
+        m.tab = Tab::Mine;
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("NO_TEMPLATES_OF_YOURS")).is_some());
     }
 
     #[test]
     fn previews_are_kept_while_their_files_are_unchanged() {
-        let t16 = crate::template::tests::t16();
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::User;
         let template = crate::template::load(&t16).unwrap();
         let mut m = Manager::with(Repositories::read_from(None));
         m.set_templates(std::slice::from_ref(&t16));
@@ -2422,28 +2586,34 @@ mod tests {
         assert!(!picked_by(None, Some("T16"), "Cosmox", ""));
         assert!(!picked_by(Some("Cosmox"), None, "", "T16"));
         assert_eq!(distinct(["b", "A", "a", " ", "B "].into_iter()), ["A", "b"]);
-        // In the Installed tab, one vendor's templates only.
+        // In the My templates tab, one vendor's templates only.
         let mut m = Manager::with(Repositories::read_from(None));
-        let mut other = crate::template::tests::t16();
+        m.tab = Tab::Mine;
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::User;
+        let mut other = t16.clone();
         other.id = "other".into();
         other.name = "Other".into();
         other.vendor = Some("Hit Box".into());
-        m.set_templates(&[crate::template::tests::t16(), other]);
+        m.set_templates(&[t16, other]);
         let ctx = egui::Context::default();
         wait(&ctx, &mut m, |_, m| {
             (m.previews.values()).all(|p| matches!(p, Preview::Ready(_))) && !m.previews.is_empty()
         });
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "T16").is_some() && find(&texts, "Other").is_some());
-        m.installed_vendor = "hit box".into();
+        m.mine_vendor = "hit box".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "T16").is_none() && find(&texts, "Other").is_some());
     }
 
     #[test]
-    fn the_installed_tab_shows_each_template_with_its_preview() {
+    fn the_my_templates_tab_shows_each_template_with_its_preview() {
         let mut m = Manager::with(Repositories::read_from(None));
-        assert_eq!(m.tab, Tab::Installed);
+        assert_eq!(m.tab, Tab::Available);
+        m.tab = Tab::Mine;
+        let mut t16 = crate::template::tests::t16();
+        t16.origin = Origin::User;
         let mut mine = crate::template::tests::t16();
         mine.id = "my stick".into();
         mine.origin = Origin::User;
@@ -2451,7 +2621,7 @@ mod tests {
         let mut project = crate::template::tests::t16();
         project.origin = Origin::Project;
         project.name = "Project's own".into();
-        m.set_templates(&[crate::template::tests::t16(), mine, project]);
+        m.set_templates(&[t16, mine, project]);
         let ctx = egui::Context::default();
         wait(&ctx, &mut m, |_, m| {
             // Both are read from the T16's folder here.
@@ -2463,8 +2633,7 @@ mod tests {
         assert!(find(&texts, "My stick").is_some());
         // Not the project's own copy: it isn't installed.
         assert!(find(&texts, "Project's own").is_none());
-        // Each icon button asks the app for its action on its card's template; the provided
-        // one's Delete does nothing. The mark on the template the project uses isn't a
+        // Each icon button asks the app for its action on its card's template. The mark on the template the project uses isn't a
         // button.
         m.in_use = Some("cosmox - T16".into());
         frame(&ctx, &mut m, Vec::new());
@@ -2479,6 +2648,7 @@ mod tests {
                 CardAction::Export => matches!(&outcome, Outcome::Export(i) if *i == id),
                 CardAction::Delete => matches!(&outcome, Outcome::Delete(i) if *i == id),
                 CardAction::Push => matches!(&outcome, Outcome::Push(i) if *i == id),
+                CardAction::Choose => matches!(&outcome, Outcome::Choose(i) if *i == id),
             };
             if expected {
                 asked.push((id, action));
@@ -2486,14 +2656,13 @@ mod tests {
                 assert!(matches!(outcome, Outcome::Open), "{id} {action:?}");
             }
         }
-        assert!(!asked.contains(&("cosmox - T16".to_owned(), CardAction::Delete)));
-        assert_eq!(asked.len(), 7, "{asked:?}");
+        assert_eq!(asked.len(), 8, "{asked:?}");
         // New template, at the top.
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         let new = find(&texts, tr!("NEW_TEMPLATE")).unwrap();
         assert!(matches!(click(&ctx, &mut m, new.center()), Outcome::New));
         // The search leaves out what doesn't match.
-        m.installed_filter = "stick".into();
+        m.mine_filter = "stick".into();
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, "T16").is_none());
         assert!(find(&texts, "My stick").is_some());
@@ -2596,10 +2765,136 @@ mod tests {
             panic!("not installed")
         };
         assert_eq!(imported.id, "cosmox-t16");
-        let source = imported.source.unwrap();
-        assert_eq!(source.repository, url);
-        assert!(source.verified);
+        assert_eq!(
+            imported.copied_from,
+            Some((url.clone(), "cosmox-t16".to_owned()))
+        );
+        // Opened to choose a new project's template, the page's button creates it with the
+        // same download, given to create the project with, not to install.
+        m.choosing = Some(ChoiceFor::NewProject);
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("INSTALL_TEMPLATE")).is_none());
+        let create = find(&texts, tr!("CREATE_PROJECT")).unwrap();
+        click(&ctx, &mut m, create.center());
+        let outcome = wait(&ctx, &mut m, |o, m| {
+            !matches!(o, Outcome::Open) || m.download_error.is_some()
+        });
+        assert!(m.download_error.is_none(), "{:?}", m.download_error);
+        assert!(matches!(outcome, Outcome::ChooseDownloaded(i) if i.id == "cosmox-t16"));
     }
+
+    /// Draws the window as New project opens it (its My templates tab, then an Available
+    /// tab whose list can't be read), to look at it:
+    /// `CHOOSE_TEMPLATE=out.png cargo test choose_template_image -- --ignored`.
+    #[test]
+    #[ignore]
+    fn choose_template_image() {
+        let Ok(path) = std::env::var("CHOOSE_TEMPLATE") else {
+            return;
+        };
+        let mut m = tab_scene();
+        (m.choosing, m.in_use) = (Some(ChoiceFor::NewProject), None);
+        for t in &m.templates {
+            m.verified.insert(t.folder.clone());
+        }
+        m.repos.push(Repo {
+            index: Fetch::Failed("no network".into()),
+            url: "https://example.com/templates.json".into(),
+        });
+        let m = std::cell::RefCell::new(m);
+        crate::ui::preview::render(&path, egui::vec2(900.0, 1000.0), |ui| {
+            for width in [860.0, 440.0] {
+                ui.push_id(width as u32, |ui| {
+                    ui.allocate_ui(egui::vec2(width, 400.0), |ui| {
+                        ui.set_width(width);
+                        m.borrow_mut().mine_tab(ui);
+                    });
+                });
+            }
+            m.borrow_mut().available(ui);
+        });
+    }
+
+    #[test]
+    fn choosing_a_project_s_template_shows_only_create_project_on_each_card() {
+        let ctx = egui::Context::default();
+        let mut m = push_scene(&ctx);
+        m.choosing = Some(ChoiceFor::NewProject);
+        m.push_targets = vec![push_target(1, &[])];
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("CHOOSE_TEMPLATE_TITLE")).is_some());
+        assert!(find(&texts, tr!("NEW_TEMPLATE")).is_none());
+        assert!(find(&texts, tr!("IMPORT_TEMPLATE")).is_some());
+        let buttons = m.card_buttons.clone();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].1, CardAction::Choose);
+        let outcome = click(&ctx, &mut m, buttons[0].2.center());
+        assert!(matches!(outcome, Outcome::Choose(id) if id == "acme pad"));
+        // Without any of the user's: what else to do, New template not being there.
+        m.set_templates(&[]);
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        assert!(find(&texts, tr!("NO_TEMPLATES_OF_YOURS_TO_CHOOSE")).is_some());
+    }
+
+    #[test]
+    fn the_tour_s_template_is_alone_and_needs_no_repository() {
+        let ctx = egui::Context::default();
+        let t16 = crate::template::tests::t16();
+        let mut m = Manager::to_choose(&[], ChoiceFor::NewProject, Some(t16.clone()));
+        assert!(m.repos.is_empty() && m.on_available());
+        wait(&ctx, &mut m, |_, m| {
+            (m.previews.values()).all(|p| matches!(p, Preview::Ready(_))) && !m.previews.is_empty()
+        });
+        frame(&ctx, &mut m, Vec::new());
+        let buttons = m.card_buttons.clone();
+        assert_eq!(buttons.len(), 1);
+        let outcome = click(&ctx, &mut m, buttons[0].2.center());
+        assert!(matches!(outcome, Outcome::Choose(id) if id == t16.id));
+    }
+
+    #[test]
+    fn a_failed_download_offers_to_retry_or_to_import() {
+        let ctx = egui::Context::default();
+        let mut m = Manager::with(Repositories::read_from(None));
+        // Nothing answers there.
+        let url = "http://127.0.0.1:9/templates.json".to_owned();
+        m.repos.push(Repo {
+            index: Fetch::Failed("no network".into()),
+            url: url.clone(),
+        });
+        // The list itself.
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        let retry = find(&texts, tr!("RETRY_DOWNLOAD")).unwrap();
+        click(&ctx, &mut m, retry.center());
+        assert!(matches!(m.repos[0].index, Fetch::Loading(_)));
+        // A template of it.
+        let index = serde_json::json!({
+            "format": 1, "name": "Local",
+            "templates": [{"id": "cosmox-t16", "name": "T16", "vendor": "Cosmox",
+                "description": "", "versions": [{"version": "1.0",
+                    "file": {"url": "t16.zip", "sha256": "0".repeat(64), "size": 1}}]}]
+        });
+        let index = repository::parse(&index.to_string(), &url).unwrap();
+        let entry = index.templates[0].clone();
+        m.repos[0].index = Fetch::Ready(index);
+        m.install(&url, &entry, entry.versions[0].clone());
+        wait(&ctx, &mut m, |_, m| m.download_error.is_some());
+        frame(&ctx, &mut m, Vec::new());
+        let (_, texts) = frame(&ctx, &mut m, Vec::new());
+        // Under the error: the other one is at the top of the window.
+        let import = (texts.iter().rev())
+            .find(|(t, _)| t == tr!("IMPORT_TEMPLATE"))
+            .unwrap();
+        assert!(matches!(
+            click(&ctx, &mut m, import.1.center()),
+            Outcome::Import
+        ));
+        let retry = find(&texts, tr!("RETRY_DOWNLOAD")).unwrap();
+        click(&ctx, &mut m, retry.center());
+        assert!(m.download.is_some() && m.download_error.is_none());
+    }
+
     #[test]
     fn the_refresh_button_downloads_the_repository_s_list_again() {
         let dir =
@@ -2657,8 +2952,8 @@ mod tests {
         }
     }
 
-    /// The window on its Installed tab with a provided template, one installed read-only
-    /// and one of the user's ("Acme Pad", folder "acme pad"), previews read.
+    /// The window on its My templates tab with one ("Acme Pad", folder "acme pad"), its
+    /// preview read.
     fn push_scene(ctx: &egui::Context) -> Manager {
         let mut m = Manager::with(Repositories::read_from(None));
         let mut mine = crate::template::tests::t16();
@@ -2666,10 +2961,8 @@ mod tests {
         mine.origin = Origin::User;
         mine.vendor = Some("Acme".into());
         mine.name = "Pad".into();
-        let mut read_only = crate::template::tests::t16();
-        read_only.id = "read only".into();
-        read_only.origin = Origin::Installed;
-        m.set_templates(&[crate::template::tests::t16(), mine, read_only]);
+        m.tab = Tab::Mine;
+        m.set_templates(&[crate::template::tests::t16(), mine]);
         wait(ctx, &mut m, |_, m| {
             (m.previews.values()).all(|p| matches!(p, Preview::Ready(_))) && !m.previews.is_empty()
         });
@@ -2684,7 +2977,7 @@ mod tests {
     }
 
     #[test]
-    fn the_push_button_shows_only_on_editable_cards_with_a_target() {
+    fn the_push_button_shows_only_with_a_target() {
         let ctx = egui::Context::default();
         let mut m = push_scene(&ctx);
         frame(&ctx, &mut m, Vec::new());
@@ -2878,12 +3171,12 @@ mod tests {
             template: crate::template::tests::t16(),
             key: ("acme".into(), "pad".into()),
             version: Some("1.0".into()),
-            origin: Origin::Installed,
+            origin: Origin::Provided,
             of: Some((target.published.clone(), "acme-pad".into())),
         }];
         assert!(m.installs(&target.index_url, entry).is_empty());
         m.push_targets = vec![target.clone()];
-        let found = vec![(Some("1.0".to_owned()), vec![Origin::Installed])];
+        let found = vec![(Some("1.0".to_owned()), vec![Origin::Provided])];
         assert_eq!(m.installs(&target.index_url, entry), found);
         // Another repository's template of that id isn't it.
         assert!(m.installs("https://other.example/t.json", entry).is_empty());
@@ -2928,7 +3221,7 @@ mod tests {
         let (mut m, url) = available_scene();
         let ctx = egui::Context::default();
         m.installed = vec![
-            install_of("1.11", Origin::Installed, Some(url)),
+            install_of("1.11", Origin::Provided, Some(url)),
             install_of("1.11", Origin::User, Some(url)),
         ];
         m.selected = Some("acme-pad".into());
@@ -2969,21 +3262,21 @@ mod tests {
     }
 
     #[test]
-    fn installed_versions_have_a_badge_locked_or_editable() {
+    fn installed_versions_have_a_badge_yours_or_provided() {
         let (mut m, url) = available_scene();
         let ctx = egui::Context::default();
         let texts = |m: &mut Manager| {
             frame(&ctx, m, Vec::new());
             frame(&ctx, m, Vec::new()).1
         };
-        // How many badges, without the Installed tab's name.
+        // How many badges.
         let badges = |texts: &[(String, egui::Rect)]| {
             let mark = tr!("TEMPLATE_INSTALLED_MARK");
-            texts.iter().filter(|(t, _)| t == mark).count() - 1
+            texts.iter().filter(|(t, _)| t == mark).count()
         };
         m.installed = vec![
             install_of("1.2", Origin::Provided, None),
-            install_of("1.9", Origin::Installed, Some(url)),
+            install_of("1.9", Origin::Provided, Some(url)),
             install_of("1.9", Origin::User, Some(url)),
             install_of("1.10", Origin::User, Some(url)),
             // One of the user's that isn't known to be a version of it doesn't count.
@@ -3015,7 +3308,7 @@ mod tests {
             m.installs(url, &entry),
             [
                 (version("1.10"), vec![Origin::User]),
-                (version("1.9"), vec![Origin::User, Origin::Installed]),
+                (version("1.9"), vec![Origin::User, Origin::Provided]),
                 (version("1.2"), vec![Origin::Provided]),
             ]
         );
@@ -3037,7 +3330,7 @@ mod tests {
         let (mut m, url) = available_scene();
         m.installed = vec![
             install_of("1.2", Origin::Provided, None),
-            install_of("1.9", Origin::Installed, Some(url)),
+            install_of("1.9", Origin::Provided, Some(url)),
             install_of("1.9", Origin::User, Some(url)),
         ];
         let m = std::cell::RefCell::new(m);
@@ -3087,22 +3380,22 @@ mod tests {
     #[test]
     fn the_versions_of_a_template_share_a_card() {
         let t16 = crate::template::tests::t16();
-        let made = |id: &str, origin, version: &str| {
+        let made = |id: &str, version: &str| {
             let mut t = t16.clone();
             t.id = id.into();
             t.folder = format!("/nowhere/{id}").into();
-            t.origin = origin;
+            t.origin = Origin::User;
             t.version = Some(version.into());
             t
         };
         let mut m = Manager::with(Repositories::read_from(None));
         m.templates = vec![
-            made("installed", Origin::Installed, "1.9"),
-            made("alone", Origin::User, "1.2"),
-            made("mine", Origin::User, "1.10"),
-            made("elsewhere", Origin::User, "1.0"),
+            made("older", "1.9"),
+            made("alone", "1.2"),
+            made("mine", "1.10"),
+            made("elsewhere", "1.0"),
         ];
-        for (id, repository) in [("installed", "a"), ("mine", "a"), ("elsewhere", "b")] {
+        for (id, repository) in [("older", "a"), ("mine", "a"), ("elsewhere", "b")] {
             let of = (repository.to_owned(), "cosmox-t16".to_owned());
             m.ids.insert(format!("/nowhere/{id}").into(), of);
         }
@@ -3112,16 +3405,17 @@ mod tests {
         // The latest first; one without an id, or of another repository, by itself.
         assert_eq!(
             ids,
-            [vec!["mine", "installed"], vec!["alone"], vec!["elsewhere"]]
+            [vec!["mine", "older"], vec!["alone"], vec!["elsewhere"]]
         );
         // Each version has its buttons.
+        m.tab = Tab::Mine;
         let ctx = egui::Context::default();
         frame(&ctx, &mut m, Vec::new());
         let edits: Vec<&str> = (m.card_buttons.iter())
             .filter(|(_, a, _)| *a == CardAction::Edit)
             .map(|(id, _, _)| id.as_str())
             .collect();
-        assert!(edits.contains(&"mine") && edits.contains(&"installed"));
+        assert!(edits.contains(&"mine") && edits.contains(&"older"));
     }
 
     #[test]
@@ -3195,9 +3489,9 @@ mod tests {
         m.tab = Tab::Available;
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
         assert!(find(&texts, tr!("NO_TEMPLATES_WITHOUT_REPOSITORIES")).is_some());
-        m.tab = Tab::Installed;
+        m.tab = Tab::Mine;
         let (_, texts) = frame(&ctx, &mut m, Vec::new());
-        assert!(find(&texts, tr!("NO_INSTALLED_TEMPLATES")).is_some());
+        assert!(find(&texts, tr!("NO_TEMPLATES_OF_YOURS")).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

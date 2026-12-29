@@ -12,7 +12,7 @@
 //!
 //! Color buttons are linked to color variables by name (see `colors`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -1201,90 +1201,6 @@ pub fn shift_positions(doc: &mut Document, d: [f32; 2]) {
     });
 }
 
-/// What in `doc` follows its template: how many layers have a field, color or text linked
-/// to the template's variables or shape positions (a link that works with them and
-/// wouldn't without), and how many project variables are computed from the template's.
-/// Another template breaks the links to what it lacks.
-pub fn template_dependents(doc: &Document) -> (usize, usize) {
-    fn walk(nodes: &[Node], all: &[Variable], own: &[Variable]) -> usize {
-        nodes
-            .iter()
-            .map(|n| match n {
-                Node::Group(g) => walk(&g.children, all, own),
-                Node::Layer(l) => {
-                    let broken = broken_links(l, all);
-                    usize::from(
-                        broken_links(l, own)
-                            .iter()
-                            .any(|name| !broken.contains(name)),
-                    )
-                }
-            })
-            .sum()
-    }
-    let variables = (doc.variables.iter())
-        .filter(|v| v.formula.as_deref().is_some_and(uses_variables))
-        .filter(|v| matches!(inherited(v, &doc.template_variables), Some(Ok(_))))
-        .count();
-    let layers = walk(&doc.layers, &doc.all_variables(), &doc.variables);
-    (layers, variables)
-}
-
-/// The names formulas know the template by: its variables, and the positions of its
-/// shapes, those of ids `shapes` and those on the page now. Not those a project variable
-/// has: formulas use that one.
-fn template_names(doc: &Document, shapes: &[String]) -> HashSet<String> {
-    let points = doc.template_points.iter().map(|(id, _)| id);
-    (points.chain(shapes).flat_map(|id| point_names(id)))
-        .chain(doc.template_variables.iter().map(|v| v.name.clone()))
-        .filter(|name| doc.variables.iter().all(|v| v.name != *name))
-        .collect()
-}
-
-fn uses_any(formula: &str, names: &HashSet<String>) -> bool {
-    tokenize(formula)
-        .is_ok_and(|t| (t.iter()).any(|t| matches!(t, Token::Name(n) if names.contains(n))))
-}
-
-/// A project variable's formula only knows the template's variables.
-fn is_computed_from(var: &Variable, template: &[Variable]) -> bool {
-    (var.formula.as_deref()).is_some_and(|f| template.iter().any(|t| uses(f, &t.name)))
-}
-
-/// How many layers have a field, color or text linked to the template, whose shapes have the
-/// ids `shapes`, and how many project variables are computed from its variables: those
-/// `unlink_template` changes. Unlike `template_dependents`, a link to a shape left out of
-/// the project (a hole turned off) counts.
-pub fn template_links(doc: &mut Document, shapes: &[String]) -> (usize, usize) {
-    let names = template_names(doc, shapes);
-    let mut layers = 0;
-    doc.for_each_layer_mut(|l| {
-        let text = l.text.as_ref().and_then(|t| t.link.as_ref());
-        let linked = l.bindings.values().any(|f| uses_any(f, &names))
-            || color_links(l).chain(text).any(|name| names.contains(name));
-        layers += usize::from(linked);
-    });
-    let variables = (doc.variables.iter())
-        .filter(|v| is_computed_from(v, &doc.template_variables))
-        .count();
-    (layers, variables)
-}
-
-/// Removes what links the project to its template (see `template_links`), for one that has
-/// nothing to do with it to take its place: the fields, colors, texts and variables keep
-/// their value.
-pub fn unlink_template(doc: &mut Document, shapes: &[String]) {
-    let names = template_names(doc, shapes);
-    doc.for_each_layer_mut(|l| l.bindings.retain(|_, f| !uses_any(f, &names)));
-    crate::document::colors::unlink(doc, &names);
-    crate::document::text_links::unlink(doc, &names);
-    for v in &mut doc.variables {
-        if is_computed_from(v, &doc.template_variables) {
-            v.formula = None;
-        }
-    }
-}
-
 /// How many fields and colors use the variable `name`.
 pub fn use_count(doc: &mut Document, name: &str) -> usize {
     fn walk(nodes: &[Node], name: &str) -> usize {
@@ -1363,103 +1279,6 @@ mod tests {
             broken_links(doc.layer(1).unwrap(), &doc.all_variables()).len(),
             2
         );
-    }
-
-    #[test]
-    fn what_follows_the_template_is_counted() {
-        let mut linked = crate::document::shape::new_layer(
-            1,
-            crate::document::shape::ShapeKind::Ellipse,
-            [0.0, 0.0],
-        );
-        linked.bindings.insert(Field::X, "b_1_x + 5".into());
-        let mut own = linked.clone();
-        own.id = 2;
-        own.bindings.insert(Field::X, "gap * 2".into());
-        let mut doc = Document {
-            layers: vec![
-                crate::document::Node::Layer(Box::new(linked)),
-                crate::document::Node::Layer(Box::new(own)),
-            ],
-            variables: vec![
-                var("gap", Value::Length(3.0)),
-                Variable {
-                    formula: Some("button / 2".into()),
-                    ..var("half", Value::Length(0.0))
-                },
-                Variable {
-                    formula: Some("2 + 3".into()),
-                    ..var("five", Value::Length(5.0))
-                },
-            ],
-            template_variables: vec![var("button", Value::Length(30.0))],
-            template_points: vec![("b-1".into(), [40.0, 60.0])],
-            ..Default::default()
-        };
-        // The first layer follows a shape; the second only a project variable. "half"
-        // comes from the template's "button"; "five" from no variable.
-        assert_eq!(template_dependents(&doc), (1, 1));
-        // A link broken already isn't counted.
-        doc.template_points.clear();
-        doc.template_variables.clear();
-        assert_eq!(template_dependents(&doc), (0, 0));
-    }
-
-    #[test]
-    fn color_and_text_links_to_the_template_are_counted_and_removed() {
-        use crate::document::colors::ColorField;
-        use crate::document::gradient::Gradient;
-        let ink = || Some("ink".to_owned());
-        let layer = |id| Layer::new(id, format!("{id}"), "".into());
-        let mut color = layer(1);
-        color.color_links.insert(ColorField::Fill, "ink".into());
-        // The project's own variables, one of a name the template has too.
-        color.color_links.insert(ColorField::Stroke, "own".into());
-        color.color_links.insert(ColorField::Text, "both".into());
-        let mut effect = layer(2);
-        let shadow = crate::render::effects::registry().get("builtin.drop_shadow");
-        let mut shadow = crate::render::effects::EffectInstance::new(shadow.unwrap());
-        shadow.links.insert("color".into(), "ink".into());
-        effect.effects.push(shadow);
-        let text = |id, link: Option<String>, gradient| {
-            let mut l = layer(id);
-            l.text = Some(Box::new(crate::document::text::Text {
-                link,
-                gradient,
-                ..Default::default()
-            }));
-            l
-        };
-        let mut gradient = Gradient::from_color([0, 0, 0, 255]);
-        gradient.stops[0].link = ink();
-        let layers = [
-            color,
-            effect,
-            text(3, None, Some(gradient)),
-            text(4, Some("title".into()), None),
-            text(5, Some("own".into()), None),
-        ];
-        let named = |name| var(name, Value::Color([1, 2, 3, 255]));
-        let mut doc = Document {
-            layers: layers.map(|l| Node::Layer(Box::new(l))).into(),
-            variables: vec![named("own"), named("both")],
-            template_variables: vec![
-                named("ink"),
-                named("both"),
-                var("title", Value::Text("T".into())),
-            ],
-            ..Default::default()
-        };
-        assert_eq!(template_links(&mut doc, &[]), (4, 0));
-        unlink_template(&mut doc, &[]);
-        assert_eq!(template_links(&mut doc, &[]), (0, 0));
-        let l = |id| doc.layer(id).unwrap();
-        let kept: Vec<&String> = l(1).color_links.values().collect();
-        assert_eq!(kept.len(), 2, "{kept:?}");
-        assert!(l(2).effects[0].links.is_empty());
-        assert!(l(3).gradients()[0].stops[0].link.is_none());
-        assert!(l(4).text.as_ref().unwrap().link.is_none());
-        assert_eq!(l(5).text.as_ref().unwrap().link.as_deref(), Some("own"));
     }
 
     #[test]

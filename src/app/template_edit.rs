@@ -551,7 +551,7 @@ impl ArtworkApp {
                 .installed(&entry.id)
                 .is_some_and(|e| e.folder == entry.folder);
         if !user && copy.is_none() {
-            // Provided or installed read-only, else only in the project.
+            // Provided, else only in the project.
             let installed = self
                 .installed(&entry.id)
                 .is_some_and(|e| e.folder == entry.folder);
@@ -560,7 +560,7 @@ impl ArtworkApp {
             } else {
                 template::Origin::Project
             };
-            let version = installed.then(|| self.next_version_of(entry)).flatten();
+            let version = self.next_version_of(entry);
             self.template_dialog = Some(crate::ui::template::Dialog::EditCopy {
                 name: entry.full_name(),
                 copy: self.copy_name(&entry.name, entry.vendor.as_deref()),
@@ -597,7 +597,7 @@ impl ArtworkApp {
                         .and_then(template::next_version)
                         .or(config.version);
                     config.verified = false;
-                    version_of = template::archive::repository_id(entry);
+                    version_of = self.repository_of(entry);
                 }
             }
             (None, Some(entry.clone()))
@@ -622,10 +622,21 @@ impl ArtworkApp {
         }
     }
 
+    /// Which template of which repository `entry` is a version of: as its folder says or,
+    /// for the project's own copy, as the project recorded when it took it.
+    fn repository_of(&self, entry: &TemplateEntry) -> Option<(String, String)> {
+        template::archive::repository_id(entry).or_else(|| {
+            (self.current_entry()).filter(|e| e.folder == entry.folder)?;
+            let from = self.doc.template_copy.as_ref()?.repository.as_ref()?;
+            // It comes from the project file.
+            template::upload::is_valid_id(&from.id).then(|| (from.url.clone(), from.id.clone()))
+        })
+    }
+
     /// The next version of `entry`, a template of a repository, for the Edit a copy dialog
     /// to offer; or the user's template that is a version of it already.
     fn next_version_of(&self, entry: &TemplateEntry) -> Option<crate::ui::template::NextVersion> {
-        let of = template::archive::repository_id(entry)?;
+        let of = self.repository_of(entry)?;
         // The latest, should there be several.
         let mine = (self.templates.iter())
             .filter(|t| t.origin == template::Origin::User)
@@ -817,7 +828,7 @@ impl ArtworkApp {
     }
 
     /// Edits the installed template `id`, picked in the template manager, as Edit
-    /// template... edits the project's: a provided or read-only one as a copy, asked first.
+    /// template... edits the project's: a provided one as a copy, asked first.
     pub(super) fn edit_installed(&mut self, id: String) {
         if !self.can_start_template_editing() || self.installed(&id).is_none() {
             return;
@@ -1357,9 +1368,9 @@ impl ArtworkApp {
         }
     }
 
-    /// The template Delete acts on: the user template being edited (a provided or
-    /// read-only one is edited as a copy, which isn't installed until saved), else the
-    /// project's template, installed in any folder.
+    /// The template Delete acts on: the user template being edited (a provided
+    /// one is edited as a copy, which isn't installed until saved), else the project's
+    /// template.
     pub(super) fn template_to_delete(&self) -> Option<&TemplateEntry> {
         if let Some(id) = &self.delete_target {
             return self.installed(id).filter(|e| e.can_be_deleted());
@@ -1372,41 +1383,18 @@ impl ArtworkApp {
     }
 
     /// Deletes the template being edited, and ends editing it, or the project's template.
-    /// Projects that use it keep their own copy of it.
-    pub(super) fn delete_template(&mut self, replacement: Option<String>) -> Result<(), String> {
+    /// Projects that use it, the one open too, keep their own copy of it.
+    pub(super) fn delete_template(&mut self) -> Result<(), String> {
         let entry = self
             .template_to_delete()
             .ok_or_else(|| tr!("NO_TEMPLATE_TO_DELETE").to_owned())?;
-        let project_uses = self.doc.template.as_deref() == Some(entry.id.as_str());
         entry.delete()?;
-        if self.editing.is_none() {
-            self.rescan_templates();
-            // One picked in the template manager that the project doesn't use: done.
-            if self.delete_target.is_some() && !project_uses {
-                return Ok(());
-            }
-            // The project's: it takes the one chosen in the dialog (Undo goes back).
-            let page = replacement.is_some();
-            self.select_template(replacement);
-            if page {
-                self.use_template_page();
-            }
-            return Ok(());
-        }
-        let in_use = self.project_uses_edited_template();
         if let Some(editing) = &mut self.editing {
             // Nothing left for the project to take.
             editing.saved = false;
-        }
-        self.end_template_editing_now();
-        // The project used it: the template chosen in the dialog now, with its page, or
-        // none (Undo goes back).
-        if in_use {
-            let page = replacement.is_some();
-            self.select_template(replacement);
-            if page {
-                self.use_template_page();
-            }
+            self.end_template_editing_now();
+        } else {
+            self.rescan_templates();
         }
         Ok(())
     }
@@ -1419,7 +1407,7 @@ impl ArtworkApp {
     }
 
     /// The question asked before deleting the installed template `id`, picked in the
-    /// template manager; with the template the project uses instead, when it uses it.
+    /// template manager.
     pub(super) fn ask_delete_installed(&mut self, id: String) {
         if self.editing.is_some() {
             return;
@@ -1428,15 +1416,9 @@ impl ArtworkApp {
             return;
         };
         let in_use = self.doc.template.as_deref() == Some(id.as_str());
-        let others = in_use.then(|| {
-            (self.listed_templates().into_iter())
-                .filter(|t| t.id != id)
-                .collect()
-        });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {
             name: entry.full_name(),
-            others,
-            replacement: None,
+            in_use,
         });
         self.delete_target = Some(id);
     }
@@ -1447,16 +1429,9 @@ impl ArtworkApp {
         let Some(entry) = self.template_to_delete() else {
             return;
         };
-        // What the project may use instead: any other template.
-        let others = in_use.then(|| {
-            (self.listed_templates().into_iter())
-                .filter(|t| t.id != entry.id)
-                .collect()
-        });
         self.template_dialog = Some(crate::ui::template::Dialog::Delete {
             name: entry.full_name(),
-            others,
-            replacement: None,
+            in_use,
         });
     }
 
@@ -2515,10 +2490,7 @@ impl ArtworkApp {
     /// waits for the user's choice, or the template manager is open (editing would start
     /// under it).
     pub(super) fn can_start_template_editing(&self) -> bool {
-        self.editing.is_none()
-            && self.pending_import.is_none()
-            && self.import_mode.is_none()
-            && self.template_manager.is_none()
+        self.editing.is_none() && self.pending_import.is_none() && self.template_manager.is_none()
     }
 
     /// The Template panel's Edit button, next to the template field: a pencil, or two
@@ -2531,7 +2503,7 @@ impl ArtworkApp {
         let keys = self.shortcuts.texts(ui.ctx());
         let hint = match entry.origin {
             template::Origin::User => tr!("EDIT_TEMPLATE_HINT"),
-            template::Origin::Installed => tr!("EDIT_INSTALLED_TEMPLATE_HINT"),
+            _ if self.installed(&entry.id).is_none() => tr!("EDIT_PROJECT_TEMPLATE_HINT"),
             _ => tr!("EDIT_PROVIDED_TEMPLATE_HINT"),
         };
         let icon = crate::ui::template_manager::edit_icon(entry.origin);
@@ -5467,45 +5439,34 @@ mod tests {
             assert!(app.edit_target.is_none());
         }
 
-        /// The T16 installed read-only from a repository, in an app whose templates are in
-        /// `dir`.
-        fn app_with_installed(dir: &Path) -> ArtworkApp {
+        /// A project keeping the T16 of a repository, not installed, in an app whose
+        /// templates are in `dir`.
+        fn app_with_project_s(dir: &Path) -> ArtworkApp {
             i18n::set(i18n::Language::English);
             let _ = std::fs::remove_dir_all(dir);
-            let t16 = crate::template::tests::t16();
-            let folder = dir.join("installed").join("cosmox-t16");
-            template::TemplateFiles::read(&t16)
-                .unwrap()
-                .write_into(&folder)
-                .unwrap();
-            template::repository::Source {
-                repository: "https://example.com/templates.json".into(),
+            let mut copy = TemplateCopy::of(&crate::template::tests::t16()).unwrap();
+            copy.repository = Some(crate::document::RepositoryTemplate {
+                url: "https://example.com/templates.json".into(),
                 id: "cosmox-t16".into(),
-                version: "1.2".into(),
-                fingerprint: String::new(),
-                verified: false,
-            }
-            .write(&folder)
-            .unwrap();
-            let mut entry = template::read_entry(&folder).unwrap();
-            entry.origin = template::Origin::Installed;
+            });
             let mut app = ArtworkApp::for_tests();
             app.user_templates_dir = Some(dir.join("mine"));
-            app.doc.template = Some(entry.id.clone());
-            app.templates = vec![entry];
+            app.doc.template = Some("cosmox-t16".into());
+            app.doc.template_copy = Some(copy);
+            app.load_template();
+            assert!(app.messages.is_empty(), "{:?}", app.messages);
             app
         }
 
         #[test]
         fn the_next_version_keeps_the_template_s_name_and_id() {
             let dir = std::env::temp_dir().join(format!("artwork-next-{}", std::process::id()));
-            let mut app = app_with_installed(&dir);
-            let of = template::archive::repository_id(&app.templates[0]);
-            let before = (
-                app.templates[0].name.clone(),
-                app.templates[0].version.clone(),
-            );
-            app.edit_installed("cosmox-t16".into());
+            let mut app = app_with_project_s(&dir);
+            let entry = app.current_entry().unwrap().clone();
+            let of = app.repository_of(&entry);
+            assert!(of.is_some());
+            let before = (entry.name.clone(), entry.version.clone());
+            app.edit_template(None);
             let Some(crate::ui::template::Dialog::EditCopy {
                 version: Some(next),
                 as_version: true,
@@ -5532,8 +5493,9 @@ mod tests {
             assert_eq!(mine.version, template::next_version(&before.1.unwrap()));
             assert_eq!(template::archive::repository_id(&mine), of);
             // From then on that one is offered, not a second.
-            let entry = app_with_installed(&dir.join("again")).templates.remove(0);
-            app.templates = vec![entry.clone(), mine];
+            let mut app = app_with_project_s(&dir.join("again"));
+            app.templates = vec![mine];
+            let entry = app.current_entry().unwrap().clone();
             let offered = app.next_version_of(&entry).unwrap();
             assert_eq!(offered.mine.map(|(folder, _)| folder), Some(id));
             let _ = std::fs::remove_dir_all(&dir);
@@ -5542,7 +5504,7 @@ mod tests {
         #[test]
         fn a_different_template_takes_no_id() {
             let dir = std::env::temp_dir().join(format!("artwork-other-{}", std::process::id()));
-            let mut app = app_with_installed(&dir);
+            let mut app = app_with_project_s(&dir);
             app.edit_template(Some(CopyAs::Other("Copy of T16".into())));
             assert!(app.editing.as_ref().unwrap().version_of.is_none());
             let _ = std::fs::remove_dir_all(&dir);

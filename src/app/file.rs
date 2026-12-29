@@ -321,18 +321,63 @@ impl ArtworkApp {
         }
     }
 
-    /// Starts an empty project, keeping the current template.
+    /// New project: opens the template manager to choose its template. The project open
+    /// stays until one is created (see `use_chosen_template`): closing the window cancels.
     pub(super) fn new_project(&mut self) {
-        // The current template, if installed: one only the last project kept is not.
-        let template = self
-            .doc
-            .template
-            .clone()
-            .filter(|id| self.installed(id).is_some());
-        self.doc = Document::default();
+        self.open_template_chooser(ChoiceFor::NewProject);
+    }
+
+    /// Opens the template manager to choose the template of a new project, or of the one open.
+    pub(super) fn open_template_chooser(&mut self, choice: ChoiceFor) {
+        // One open to manage the templates: its download goes on.
+        self.close_template_manager();
+        // Listed again: templates may have been added or removed outside the app.
+        self.rescan_templates();
+        let tour = self.tour_template();
+        let manager =
+            crate::ui::template_manager::Manager::to_choose(&self.templates, choice, tour);
+        self.template_manager = Some(manager);
+    }
+
+    /// Creates the project with the template chosen, `copy`, of folder `id`, or gives it to
+    /// the one open when it was chosen for it, once sure it can be used. If it can't, the
+    /// template manager says why, and the project open stays as it was.
+    pub(super) fn use_chosen_template(&mut self, id: String, copy: Result<TemplateCopy, String>) {
+        let choice = self.choosing_for();
+        match copy.and_then(|copy| copy.check(&id).map(|()| copy)) {
+            Ok(copy) => {
+                self.close_template_manager();
+                match choice {
+                    Some(ChoiceFor::OpenProject) => self.give_template(id, copy),
+                    _ => self.start_project(id, copy),
+                }
+            }
+            Err(error) => {
+                let text = match choice {
+                    Some(ChoiceFor::OpenProject) => tr!("TEMPLATE_NOT_USED", error = error),
+                    _ => tr!("PROJECT_NOT_CREATED", error = error),
+                };
+                match &mut self.template_manager {
+                    Some(manager) => manager.show_error(text),
+                    None => self.messages.push(text),
+                }
+            }
+        }
+    }
+
+    /// Starts an empty project with its template: `copy`, of folder `id`.
+    fn start_project(&mut self, id: String, copy: TemplateCopy) {
+        self.doc = Document {
+            template: Some(id),
+            template_copy: Some(copy),
+            ..Document::default()
+        };
         self.selected = None;
         self.project_path = None;
-        self.select_template(template);
+        // Nothing of the last project's to follow.
+        self.template = None;
+        self.load_template();
+        self.refuse_installed_other();
         self.use_template_page();
         self.canvas.fit_pending = true;
         // The print settings stay: they are the app's.
@@ -438,16 +483,8 @@ impl ArtworkApp {
                 }
                 self.update_plugin_versions();
                 // Its own copy of its template, placed as that says.
-                self.kept_fingerprint = None;
                 self.postponed_fingerprint = None;
                 self.load_template();
-                // A template no longer installed (deleted, or from another computer):
-                // offered from the project's copy.
-                self.offer_install = self
-                    .doc
-                    .template
-                    .clone()
-                    .filter(|id| self.installed(id).is_none() && self.template_entry.is_some());
                 self.selected = None;
                 self.recent.add(&path);
                 self.last_saved = modified_time(&path);

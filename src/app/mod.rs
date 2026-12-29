@@ -21,9 +21,7 @@ pub(crate) use dialogs::{
 use dialogs::{menu_entry, orientation_picker, padded, panel_grid};
 use file::modified_time;
 use project_template::checklist;
-pub(crate) use project_template::{
-    origin_mark, problem_color, problems_tooltip, template_selector,
-};
+pub(crate) use project_template::{origin_mark, problem_color, problems_tooltip};
 use template_edit::edited_name;
 
 use std::hash::{Hash, Hasher};
@@ -54,6 +52,7 @@ use crate::ui::file_dialog::{self, FileBrowser, Filter, Purpose, Request};
 use crate::ui::layers::{self, Edit, LayersPanel};
 use crate::ui::panels::{PanelId, Side};
 use crate::ui::shortcuts::{Command, Shortcuts};
+use crate::ui::template_manager::ChoiceFor;
 use crate::ui::toast::{Intent, Toast};
 use crate::ui::variables as variables_ui;
 
@@ -132,8 +131,6 @@ pub struct ArtworkApp {
     templates_dir: Option<PathBuf>,
     /// The user's templates folder, in the app's data folder.
     user_templates_dir: Option<PathBuf>,
-    /// The folder of the templates imported read-only.
-    installed_templates_dir: Option<PathBuf>,
     /// Duplicating, changing or deleting a template.
     template_dialog: Option<crate::ui::template::Dialog>,
     /// The installed template the Delete dialog is about, picked in the template manager;
@@ -156,22 +153,13 @@ pub struct ArtworkApp {
     template_entry: Option<TemplateEntry>,
     /// The fingerprint of the installed template of the same name, when there is one.
     installed_fingerprint: Option<String>,
-    /// An installed version the user chose not to use: it is not offered again.
-    kept_fingerprint: Option<String>,
     /// An installed version the user will decide about later: no popup for it, only a
     /// note in the Template panel.
     postponed_fingerprint: Option<String>,
-    /// The template of the project just opened, which is not installed: the user is
-    /// asked whether to install the project's copy of it.
-    offer_install: Option<String>,
-    /// The template the toast offering to install it is up for.
-    install_toast: Option<String>,
     /// The installed template, loaded to compare it with the project's copy on the canvas.
     comparing: Option<(TemplateEntry, Template)>,
     /// An import of a template already installed, until the user chooses what to do.
     pending_import: Option<template_import::PendingImport>,
-    /// A checked import waiting for the user to choose how it is installed.
-    import_mode: Option<template_import::ImportMode>,
     /// Template archives dropped together, imported after the pending one.
     import_queue: Vec<template_import::Import>,
     canvas: CanvasState,
@@ -251,11 +239,6 @@ pub struct ArtworkApp {
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
     /// Tools > Plugins > Manage plugins, while open.
     plugin_manager: Option<crate::ui::plugins::Manager>,
-    /// The template picked (`None`: no template), waiting for the user to confirm, as
-    /// layers or variables follow the one in use (see `change_template`).
-    ask_template_change: Option<Option<String>>,
-    /// That change removes the links to the template in use (see `unlinks_template`).
-    template_change_unlinks: bool,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
     /// A template being downloaded to install, its manager closed: installed once
@@ -482,7 +465,6 @@ struct Overwrite {
 struct Startup {
     templates_dir: Option<PathBuf>,
     user_templates_dir: Option<PathBuf>,
-    installed_templates_dir: Option<PathBuf>,
     templates: Vec<TemplateEntry>,
     version_check: Option<JoinHandle<Option<String>>>,
     plugin_check:
@@ -517,17 +499,11 @@ impl ArtworkApp {
         );
         let templates_dir = template::templates_dir();
         let user_templates_dir = template::user_templates_dir();
-        let installed_templates_dir = template::installed_templates_dir();
-        let templates = template::scan_all(
-            templates_dir.as_deref(),
-            installed_templates_dir.as_deref(),
-            user_templates_dir.as_deref(),
-        );
+        let templates = template::scan_all(templates_dir.as_deref(), user_templates_dir.as_deref());
         let recovery = crate::files::recovery::root();
         let startup = Startup {
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             templates,
             version_check: version_check::start(version_check::Channel::load(cc.storage)),
             plugin_check: crate::ui::plugins::check_updates(),
@@ -553,7 +529,6 @@ impl ArtworkApp {
         let Startup {
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             templates,
             version_check,
             plugin_check,
@@ -584,7 +559,6 @@ impl ArtworkApp {
             templates,
             templates_dir,
             user_templates_dir,
-            installed_templates_dir,
             template_dialog: None,
             delete_target: None,
             export_target: None,
@@ -594,13 +568,9 @@ impl ArtworkApp {
             template: None,
             template_entry: None,
             installed_fingerprint: None,
-            kept_fingerprint: None,
             postponed_fingerprint: None,
-            offer_install: None,
-            install_toast: None,
             comparing: None,
             pending_import: None,
-            import_mode: None,
             import_queue: Vec::new(),
             canvas: CanvasState::load(storage),
             layers_panel: LayersPanel::default(),
@@ -648,8 +618,6 @@ impl ArtworkApp {
             shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
             plugin_manager: None,
-            ask_template_change: None,
-            template_change_unlinks: false,
             template_manager: None,
             template_download: None,
             template_push: None,
@@ -1176,12 +1144,10 @@ impl eframe::App for ArtworkApp {
         self.template_push_done(&ctx);
         // Under the popup asking about a template it installs.
         self.templates_window(&ctx);
-        self.import_mode_modal(&ctx);
+        self.next_import();
         self.import_modal(&ctx);
-        self.template_install_offer();
         self.template_dialog_modal(&ctx);
         self.link_position_modal(&ctx);
-        self.template_change_modal(&ctx);
         self.compare_bar(&ctx);
         self.import_compare_bar(&ctx, typing);
         self.source_compare_bar(&ctx, typing);

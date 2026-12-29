@@ -82,17 +82,10 @@ pub struct Imported {
     pub template: template::Template,
     /// The files it uses; anything else the archive held is left out.
     pub files: TemplateFiles,
-    /// The repository it was downloaded from, written into its folder once installed
-    /// (`source.json`); `None` for a zip the user imported.
-    pub source: Option<template::repository::Source>,
-    /// Installed read-only, into the installed templates folder (editing it makes a
-    /// copy), rather than as one of the user's.
-    pub read_only: bool,
-    /// Downloaded from a repository. An editable copy loses its `source`, but keeps this:
-    /// installed, its folder gets `imported.json`, to tell later whether it was edited
-    /// (see [unchanged_since_import]).
+    /// Downloaded from a repository: installed, its folder gets `imported.json`, to tell
+    /// later whether it was edited (see [unchanged_since_import]).
     pub downloaded: bool,
-    /// For an editable copy of a template from a repository: that repository's index
+    /// For a template from a repository: that repository's index
     /// address and the template's id there, written to `imported.json` so that the copy
     /// can be pushed back. Kept by [Imported::rename].
     pub copied_from: Option<(String, String)>,
@@ -120,8 +113,6 @@ impl Imported {
         self.files.0.sort_by(|a, b| a.0.cmp(&b.0));
         self.name = name.to_owned();
         self.id = self.full_name();
-        // Renamed, it is no longer the repository's template (`copied_from` stays).
-        self.source = None;
         Ok(())
     }
 
@@ -234,8 +225,6 @@ pub fn import(path: &Path) -> Result<Imported, String> {
             version: entry.version.clone(),
             template: template::load(&entry)?,
             files: self::files(&entry)?,
-            source: None,
-            read_only: false,
             downloaded: false,
             copied_from: None,
         })
@@ -296,24 +285,9 @@ pub fn install(
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
-    // Where it comes from, with its files as installed; a template replaced loses what
-    // it said.
-    match &imported.source {
-        Some(source) => {
-            let fingerprint = imported.files.fingerprint();
-            template::repository::Source {
-                fingerprint,
-                ..source.clone()
-            }
-            .write(&folder)?;
-        }
-        None => {
-            let _ = std::fs::remove_file(folder.join(template::repository::SOURCE_FILE));
-        }
-    }
-    // An editable copy from a repository: its files as installed, to know later whether
-    // they were edited. Not for one picked by hand, nor one installed with its source.
-    if imported.downloaded && imported.source.is_none() {
+    // From a repository: its files as installed, to know later whether they were edited.
+    // Not for one picked by hand; a template replaced loses what it said.
+    if imported.downloaded {
         // Kept beside a version of the same template the user already has: a template of
         // its own, as only one of the user's is the version in the works, pushed there.
         let (repository, id) = (imported.copied_from.clone())
@@ -372,23 +346,16 @@ impl ImportedMarker {
 }
 
 /// Which template of which repository `entry` is a version of: the repository's index
-/// address and the template's id there, from its `imported.json` (one of the user's) or
-/// its `source.json` (installed read-only). The versions of a template share it. `None`
-/// for one never pushed nor installed from a repository, and for a provided one.
+/// address and the template's id there, from its `imported.json`. The versions of a
+/// template share it. `None` for one never pushed nor installed from a repository, and
+/// for one that isn't the user's.
 pub fn repository_id(entry: &TemplateEntry) -> Option<(String, String)> {
-    let (repository, id) = match entry.origin {
-        template::Origin::User => {
-            let marker = ImportedMarker::read(&entry.folder)?;
-            let (repository, id) = marker.source()?;
-            (repository.to_owned(), id.to_owned())
-        }
-        template::Origin::Installed => {
-            let source = template::repository::Source::read(&entry.folder)?;
-            (source.repository, source.id)
-        }
-        _ => return None,
-    };
-    template::upload::is_valid_id(&id).then_some((repository, id))
+    if entry.origin != template::Origin::User {
+        return None;
+    }
+    let marker = ImportedMarker::read(&entry.folder)?;
+    let (repository, id) = marker.source()?;
+    template::upload::is_valid_id(id).then(|| (repository.to_owned(), id.to_owned()))
 }
 
 /// Whether a template of the folder `dir` (the user's), other than the one in `but`, is a

@@ -114,20 +114,12 @@ impl ArtworkApp {
             || !self.tours_seen.has(Tour::Template)
     }
 
-    /// The templates the lists offer (the Template panel, the template manager, the
-    /// question asked before deleting one): only the tour's template while the artwork
-    /// editor's tour is taken (all of them when it isn't installed), the others otherwise.
-    /// A project using it still finds it, in [Self::templates].
-    pub(super) fn listed_templates(&self) -> Vec<TemplateEntry> {
-        let touring = self.tour.is_some_and(|t| t.tour() == Tour::Artwork);
-        let has = self.templates.iter().any(tour::is_tour_template);
-        (self.templates.iter())
-            .filter(|t| match (touring && has, tour::is_tour_template(t)) {
-                (true, tour_template) => tour_template,
-                (false, tour_template) => !tour_template,
-            })
-            .cloned()
-            .collect()
+    /// The artwork tour's template, while that tour is taken: the only one offered then.
+    /// `None` when it isn't installed.
+    pub(super) fn tour_template(&self) -> Option<TemplateEntry> {
+        self.tour.filter(|t| t.tour() == Tour::Artwork)?;
+        let mut templates = self.templates.iter();
+        templates.find(|t| tour::is_tour_template(t)).cloned()
     }
 
     /// The template tour's sample reference, while the tour's step asks to choose a
@@ -153,7 +145,8 @@ impl ArtworkApp {
     fn tour_hidden(&self, ctx: &egui::Context) -> bool {
         // A manager the step is about: shown over it.
         let goal = self.tour_goal();
-        let on_templates = goal == Some(Goal::TemplateManagerClosed);
+        let on_templates = goal == Some(Goal::TemplateManagerClosed)
+            || (goal == Some(Goal::Template) && self.choosing_template());
         let on_plugins = goal == Some(Goal::PluginManagerClosed);
         if (on_templates && self.template_manager.is_some())
             || (on_plugins && self.plugin_manager.is_some())
@@ -183,7 +176,8 @@ impl ArtworkApp {
     pub(super) fn tour_menu_entry(&self, ctx: &egui::Context) -> Option<Command> {
         self.tour
             .and_then(|t| t.menu_entry())
-            .filter(|_| !self.tour_hidden(ctx))
+            // Nor while its step goes on in the window it opened (New project's).
+            .filter(|_| !self.tour_hidden(ctx) && !self.choosing_template())
     }
 
     /// Nothing else asks for the user's attention: the tour can start by itself. Not
@@ -229,7 +223,11 @@ impl ArtworkApp {
         let editing = self.editing.as_ref();
         let has_trim_line = crate::template::edit::outline_bounds(doc).is_some();
         match goal {
-            Goal::Template => doc.template.as_deref() == Some(tour::TEMPLATE_ID),
+            // Not while another is being chosen.
+            Goal::Template => {
+                doc.template.as_deref() == Some(tour::TEMPLATE_ID)
+                    && self.template_manager.is_none()
+            }
             // One added since the step began.
             Goal::Variable => (doc.variables.iter())
                 .any(|v| base.variables.iter().all(|(name, _)| *name != v.name)),
@@ -306,8 +304,14 @@ impl ArtworkApp {
     fn tour_do(&mut self, ctx: &egui::Context, goal: Goal) {
         match goal {
             Goal::Template => {
-                if self.doc.template.is_none() && self.installed(tour::TEMPLATE_ID).is_some() {
-                    self.change_template(Some(tour::TEMPLATE_ID.to_owned()));
+                self.close_template_manager();
+                if self.can_choose_template()
+                    && let Some(copy) = self.installed(tour::TEMPLATE_ID).map(TemplateCopy::of)
+                {
+                    match copy {
+                        Ok(copy) => self.give_template(tour::TEMPLATE_ID.to_owned(), copy),
+                        Err(e) => self.messages.push(e),
+                    }
                 }
             }
             Goal::Variable => self.tour_add_variable(),

@@ -32,7 +32,9 @@ const TEMPLATE_DIR: &str = "template/";
 /// twice between two releases.
 ///
 /// 1: `format` and `app_version` themselves, and the template's holes turned off.
-const FORMAT: u64 = 1;
+/// 2: the repository the template comes from, its fingerprint when the project took it,
+/// and the version of it refused.
+const FORMAT: u64 = 2;
 
 /// A project read from its file.
 pub struct Loaded {
@@ -667,6 +669,41 @@ mod tests {
         assert_eq!(back.fingerprint, copy.fingerprint);
         assert_eq!(back.files.fingerprint(), copy.fingerprint);
         assert_eq!(back.files.0.len(), copy.files.0.len());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn where_the_template_comes_from_is_saved() {
+        use crate::document::{RepositoryTemplate, TemplateCopy};
+        let dir = std::env::temp_dir().join(format!("artwork-tpl-from-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let installed = crate::template::tests::fixture();
+        let mut copy = TemplateCopy::of(&installed).unwrap();
+        assert_eq!(copy.taken_fingerprint.as_ref(), Some(&copy.fingerprint));
+        assert_eq!(copy.repository, None);
+        copy.repository = Some(RepositoryTemplate {
+            url: "https://example.com/templates.json".into(),
+            id: "test-stick".into(),
+        });
+        copy.refused_fingerprint = Some("refused".into());
+        let doc = Document {
+            template: Some(installed.id.clone()),
+            template_copy: Some(copy.clone()),
+            ..Default::default()
+        };
+        let path = dir.join("p.artwork");
+        save(&doc, &ExportSettings::default(), &path).unwrap();
+        let back = load(&path).unwrap().doc.template_copy.unwrap();
+        assert_eq!(back.taken_fingerprint, copy.taken_fingerprint);
+        assert_eq!(back.repository, copy.repository);
+        assert_eq!(back.refused_fingerprint, copy.refused_fingerprint);
+        // A project saved before they were recorded opens without them.
+        let old: TemplateCopy =
+            serde_json::from_str(r#"{ "version": "1.0", "fingerprint": "f" }"#).unwrap();
+        assert_eq!(old.fingerprint, "f");
+        assert_eq!(old.taken_fingerprint, None);
+        assert_eq!(old.repository, None);
+        assert_eq!(old.refused_fingerprint, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 

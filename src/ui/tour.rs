@@ -51,8 +51,6 @@ pub enum Anchor {
     LayerTools,
     /// A docked or floating panel.
     Panel(PanelId),
-    /// The template field of the Template panel.
-    TemplatePicker,
     /// The Variables panel's Add a variable button.
     AddVariable,
     /// The value field of the last project variable (the one just added).
@@ -88,8 +86,8 @@ pub enum Anchor {
     AvailableTemplates,
     /// The Available tab of the plugin manager, in its window.
     AvailablePlugins,
-    /// The Installed tab of the template manager, in its window.
-    InstalledTemplates,
+    /// The My templates tab of the template manager, in its window.
+    MyTemplates,
     /// The Installed tab of the plugin manager, in its window.
     InstalledPlugins,
 }
@@ -426,12 +424,26 @@ const ARTWORK: &[Step] = &[
         tr_noop!("TOUR_WELCOME_TITLE"),
         tr_noop!("TOUR_WELCOME"),
     ),
+    // New project, then its template chosen in the window it opens: one step, so that
+    // closing that window goes back to New project.
     task(
-        Anchor::TemplatePicker,
+        Anchor::MenuEntry(Command::NewProject),
         Goal::Template,
-        tr_noop!("TOUR_PICK_TEMPLATE_TITLE"),
-        tr_noop!("TOUR_PICK_TEMPLATE"),
-    ),
+        tr_noop!("TOUR_NEW_PROJECT_TITLE"),
+        tr_noop!("TOUR_NEW_PROJECT"),
+    )
+    .or_on(&[
+        Aside {
+            anchor: Anchor::AvailableTemplates,
+            title: tr_noop!("TOUR_PICK_TEMPLATE_TITLE"),
+            text: tr_noop!("TOUR_PICK_TEMPLATE"),
+        },
+        Aside {
+            anchor: Anchor::MyTemplates,
+            title: tr_noop!("TOUR_PICK_TEMPLATE_TITLE"),
+            text: tr_noop!("TOUR_PICK_TEMPLATE"),
+        },
+    ]),
     task(
         Anchor::AddVariable,
         Goal::Variable,
@@ -495,9 +507,9 @@ const ARTWORK: &[Step] = &[
     )
     .with(Extra::WhenAsked)
     .or_on(&[Aside {
-        anchor: Anchor::InstalledTemplates,
-        title: tr_noop!("TOUR_INSTALLED_TEMPLATES_TITLE"),
-        text: tr_noop!("TOUR_INSTALLED_TEMPLATES"),
+        anchor: Anchor::MyTemplates,
+        title: tr_noop!("TOUR_MY_TEMPLATES_TITLE"),
+        text: tr_noop!("TOUR_MY_TEMPLATES"),
     }]),
     task(
         Anchor::MenuEntry(Command::ManagePlugins),
@@ -770,7 +782,6 @@ impl Running {
         match self.tour.steps().get(self.step)?.anchor? {
             Anchor::Panel(id) => Some(id),
             Anchor::LayerTools | Anchor::AddShape | Anchor::DetectShapes => Some(PanelId::Layers),
-            Anchor::TemplatePicker => Some(PanelId::Template),
             Anchor::AddVariable | Anchor::VariableValue => Some(PanelId::Variables),
             Anchor::Effects | Anchor::SizeField => Some(PanelId::Properties),
             Anchor::TemplateName
@@ -940,7 +951,6 @@ pub fn show(ctx: &Context, running: &mut Running, situation: &Situation) -> Outc
             Anchor::MenuEntry(_) => drawn(ctx, Anchor::MenuBar),
             // A control not drawn: its panel (the panel is opened for the step).
             Anchor::SizeField => drawn(ctx, Anchor::Panel(PanelId::Properties)),
-            Anchor::TemplatePicker => drawn(ctx, Anchor::Panel(PanelId::Template)),
             Anchor::AddVariable | Anchor::VariableValue => {
                 drawn(ctx, Anchor::Panel(PanelId::Variables))
             }
@@ -1418,7 +1428,6 @@ mod tests {
         };
         assert_eq!(at(Anchor::AddShape).panel(), Some(PanelId::Layers));
         assert_eq!(at(Anchor::AddVariable).panel(), Some(PanelId::Variables));
-        assert_eq!(at(Anchor::TemplatePicker).panel(), Some(PanelId::Template));
         assert_eq!(at(Anchor::SizeField).panel(), Some(PanelId::Properties));
         assert_eq!(at(Anchor::Canvas).panel(), None);
         assert_eq!(at(Anchor::DetectShapes).panel(), Some(PanelId::Layers));
@@ -1465,10 +1474,10 @@ mod tests {
         let available = shown(Anchor::AvailableTemplates);
         assert_eq!(available.anchor, Some(Anchor::AvailableTemplates));
         assert_eq!(available.text, step.text);
-        let installed = shown(Anchor::InstalledTemplates);
-        assert_eq!(installed.anchor, Some(Anchor::InstalledTemplates));
-        assert_eq!(installed.title, "TOUR_INSTALLED_TEMPLATES_TITLE");
-        assert_eq!(installed.text, "TOUR_INSTALLED_TEMPLATES");
+        let installed = shown(Anchor::MyTemplates);
+        assert_eq!(installed.anchor, Some(Anchor::MyTemplates));
+        assert_eq!(installed.title, "TOUR_MY_TEMPLATES_TITLE");
+        assert_eq!(installed.text, "TOUR_MY_TEMPLATES");
     }
 
     #[test]

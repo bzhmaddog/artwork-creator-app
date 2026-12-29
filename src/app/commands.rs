@@ -56,8 +56,12 @@ impl ArtworkApp {
                     ui.add_enabled(can, menu_entry(label, keys.get(&c)))
                         .clicked()
                 };
-                if item(ui, tr!("NEW_PROJECT"), Command::NewProject) {
-                    self.leave(&ctx, Leave::New);
+                let new = menu_entry(tr!("NEW_PROJECT"), keys.get(&Command::NewProject));
+                let new = ui.add_enabled(!editing, new);
+                let entry = Anchor::MenuEntry(Command::NewProject);
+                tour::mark_on(&ctx, entry, new.rect, ui.layer_id());
+                if new.clicked() {
+                    self.run_command(&ctx, Command::NewProject);
                 }
                 if item(ui, tr!("OPEN_PROJECT"), Command::OpenProject) {
                     self.leave(&ctx, Leave::Open);
@@ -450,6 +454,8 @@ impl ArtworkApp {
             return;
         }
         match command {
+            // Its template is being chosen already.
+            Command::NewProject if self.choosing_for() == Some(ChoiceFor::NewProject) => {}
             Command::NewProject => self.leave(ctx, Leave::New),
             Command::OpenProject => self.leave(ctx, Leave::Open),
             Command::Save => self.save_project(ctx, false),
@@ -534,17 +540,10 @@ impl ArtworkApp {
             Command::ManageTemplates => {
                 // Listed again: templates may have been added or removed outside the app.
                 self.rescan_templates();
-                let mut manager =
-                    crate::ui::template_manager::Manager::new(&self.listed_templates());
-                // Those the tour hides are still installed: not offered to install again.
-                manager.set_installed(&self.templates);
+                let mut manager = crate::ui::template_manager::Manager::new(&self.templates);
                 // A download started before it was closed is shown again.
                 if let Some(job) = self.template_download.take() {
                     manager.resume_download(job);
-                }
-                // The guided tour opens it to present the templates to install.
-                if self.tour_goal() == Some(tour::Goal::TemplateManagerOpen) {
-                    manager.open_available();
                 }
                 self.template_manager = Some(manager);
             }
@@ -659,21 +658,9 @@ impl ArtworkApp {
                     }
                 }
             }
-            // Still the open project's template (another may have been opened since),
-            // still not installed.
-            if key == project_template::TEMPLATE_INSTALL_TOAST
-                && let Some(id) = self.install_toast.take()
-                && self.doc.template.as_ref() == Some(&id)
-                && self.installed(&id).is_none()
-            {
-                self.install_project_template(&id);
-            }
         }
         if !self.toasts.is_up(PLUGIN_UPDATES_TOAST) {
             self.plugin_updates = None;
-        }
-        if !self.toasts.is_up(project_template::TEMPLATE_INSTALL_TOAST) {
-            self.install_toast = None;
         }
     }
 
@@ -702,11 +689,14 @@ impl ArtworkApp {
         // A modal shown after it opened can appear under it: it steps aside for them.
         if self.browser.is_open()
             || self.template_dialog.is_some()
-            || self.import_mode.is_some()
             || self.pending_import.is_some()
             || !self.messages.is_empty()
         {
             return;
+        }
+        // The project it was opened for has a template now (Redo, another project opened).
+        if self.choosing_for() == Some(ChoiceFor::OpenProject) && !self.can_choose_template() {
+            self.close_template_manager();
         }
         let mut keys = if self.template_manager.is_some() {
             self.controllers.start(ctx);
@@ -719,7 +709,8 @@ impl ArtworkApp {
         };
         manager.import_key = keys.remove(&Command::ImportTemplate);
         manager.new_key = keys.remove(&Command::NewTemplate);
-        manager.in_use = self.doc.template.clone();
+        // Not while choosing one: for a new project, or the one open, which has none.
+        manager.in_use = (self.doc.template.clone()).filter(|_| manager.choosing().is_none());
         manager.pushing = self.template_push.as_ref().map(|j| j.name.clone());
         match manager.show(ctx) {
             crate::ui::template_manager::Outcome::Open => {}
@@ -748,6 +739,17 @@ impl ArtworkApp {
             crate::ui::template_manager::Outcome::Install(imported) => {
                 self.import_downloaded(*imported);
             }
+            crate::ui::template_manager::Outcome::Choose(id) => {
+                // Gone since it was listed: as for Edit.
+                match self.installed(&id).map(TemplateCopy::of) {
+                    Some(copy) => self.use_chosen_template(id, copy),
+                    None => self.rescan_templates(),
+                }
+            }
+            crate::ui::template_manager::Outcome::ChooseDownloaded(imported) => {
+                let copy = TemplateCopy::of_download(&imported);
+                self.use_chosen_template(imported.id, copy);
+            }
             crate::ui::template_manager::Outcome::Import => self.pick_template_archive(ctx),
             crate::ui::template_manager::Outcome::Export(id) => self.ask_export_installed(ctx, id),
             crate::ui::template_manager::Outcome::Delete(id) => self.ask_delete_installed(id),
@@ -763,10 +765,23 @@ impl ArtworkApp {
     }
 
     /// Closes the template manager. A download going on is finished by the app
-    /// (`template_download_done`).
+    /// (`template_download_done`), but one of a template being chosen: it is canceled with it.
     pub(super) fn close_template_manager(&mut self) {
-        let manager = self.template_manager.take();
-        self.template_download = manager.and_then(|mut m| m.take_download());
+        if let Some(mut manager) = self.template_manager.take()
+            && manager.choosing().is_none()
+        {
+            self.template_download = manager.take_download();
+        }
+    }
+
+    /// What the template manager is open to choose the template of, if it is.
+    pub(super) fn choosing_for(&self) -> Option<ChoiceFor> {
+        (self.template_manager.as_ref()).and_then(|m| m.choosing())
+    }
+
+    /// Whether the template manager is open to choose a project's template.
+    pub(super) fn choosing_template(&self) -> bool {
+        self.choosing_for().is_some()
     }
 
     /// The Keyboard shortcuts window, while open. OK uses the shortcuts it shows.
@@ -1026,7 +1041,7 @@ impl ArtworkApp {
                 if let Some(manager) = &mut self.template_manager {
                     manager.pushed_to(&job.target);
                     // It may be a version of the repository's template from now on.
-                    manager.set_installed(&self.templates);
+                    manager.set_templates(&self.templates);
                 }
             }
             Err(e) => self.push_failed(&e),

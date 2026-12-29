@@ -9,7 +9,7 @@ use crate::app::{dialog, dialog_button_row};
 use crate::document::{CUSTOM_PAGE_RANGE_MM, Orientation, P2, PageSize};
 use crate::i18n::tr;
 use crate::template::controllers::Database;
-use crate::template::{PageConfig, PageSizeConfig, TemplateConfig, TemplateEntry};
+use crate::template::{PageConfig, PageSizeConfig, TemplateConfig};
 use crate::ui::suggest::suggest_field;
 use crate::ui::tokens::{BLOCK_GAP, COLUMN_GAP, PANEL_ROW_GAP, TEXT_GAP};
 
@@ -22,10 +22,8 @@ pub enum Dialog {
     Delete {
         /// As shown.
         name: String,
-        /// The templates the open project may use instead, when it uses this one.
-        others: Option<Vec<TemplateEntry>>,
-        /// The one chosen among them; `None` for no template.
-        replacement: Option<String>,
+        /// The open project uses it: said that it keeps its copy.
+        in_use: bool,
     },
     /// Says, before editing a template that can't be changed (provided with the app, or
     /// only in the project), that a copy is edited.
@@ -34,8 +32,7 @@ pub enum Dialog {
         name: String,
         /// The copy's, as the user may change it.
         copy: String,
-        /// Where it is: provided with the app, installed read-only, or only in the
-        /// project.
+        /// Where it is: provided with the app, or only in the project.
         origin: crate::template::Origin,
         /// For a template of a repository: its next version, offered instead of a
         /// template of its own.
@@ -71,9 +68,8 @@ pub enum Outcome {
     Open,
     /// Closed without doing anything.
     Canceled,
-    /// Delete the template being edited; the project, if it used it, uses `replacement`
-    /// (`None`: no template).
-    Delete { replacement: Option<String> },
+    /// Delete the template being edited; the project, if it uses it, keeps its copy.
+    Delete,
     /// Edit a copy of the template.
     EditCopy(CopyAs),
     /// Edit the user's template of this folder instead.
@@ -84,11 +80,7 @@ impl Dialog {
     /// Shows the dialog and returns what was decided.
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         match self {
-            Dialog::Delete {
-                name,
-                others,
-                replacement,
-            } => delete_dialog(ctx, name, others.as_deref(), replacement),
+            Dialog::Delete { name, in_use } => delete_dialog(ctx, name, *in_use),
             Dialog::EditCopy {
                 name,
                 copy,
@@ -188,12 +180,7 @@ fn marquee_label(ui: &mut Ui, text: &str, max_width: f32) -> egui::Response {
     response
 }
 
-fn delete_dialog(
-    ctx: &egui::Context,
-    name: &str,
-    others: Option<&[TemplateEntry]>,
-    replacement: &mut Option<String>,
-) -> Outcome {
+fn delete_dialog(ctx: &egui::Context, name: &str, in_use: bool) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = dialog(ctx, "delete_template").show(ctx, |ui| {
         ui.set_max_width(420.0);
@@ -204,23 +191,16 @@ fn delete_dialog(
             crate::ui::callout::Tone::Warning,
             tr!("DELETE_TEMPLATE_WARNING"),
         );
-        if let Some(others) = others {
+        if in_use {
             ui.add_space(BLOCK_GAP);
             ui.label(tr!("DELETE_TEMPLATE_IN_USE"));
-            let current = replacement
-                .as_deref()
-                .and_then(|id| others.iter().find(|t| t.id == id))
-                .map_or_else(|| tr!("NO_TEMPLATE").to_owned(), |t| t.full_name());
-            *replacement = crate::app::template_selector(ui, &current, others, replacement).0;
         }
         dialog_button_row(ui, |ui| {
             if ui
                 .add(crate::app::danger_button(tr!("DELETE_TEMPLATE_BUTTON")))
                 .clicked()
             {
-                outcome = Outcome::Delete {
-                    replacement: replacement.clone(),
-                };
+                outcome = Outcome::Delete;
             }
             if ui.button(tr!("CANCEL")).clicked() {
                 outcome = Outcome::Canceled;
@@ -252,9 +232,6 @@ fn edit_copy_dialog(
         ui.add_space(TEXT_GAP);
         let why = match origin {
             crate::template::Origin::Provided => tr!("EDIT_TEMPLATE_COPY_PROVIDED", name = name),
-            crate::template::Origin::Installed => {
-                tr!("EDIT_TEMPLATE_COPY_INSTALLED", name = name)
-            }
             _ => tr!("EDIT_TEMPLATE_COPY_PROJECT_ONLY", name = name),
         };
         crate::ui::callout::callout(ui, crate::ui::callout::Tone::Info, &why);
@@ -695,7 +672,6 @@ mod tests {
         let ctx = egui::Context::default();
         for origin in [
             crate::template::Origin::Provided,
-            crate::template::Origin::Installed,
             crate::template::Origin::Project,
         ] {
             let mut copy = "Copy of T16".to_owned();
@@ -784,7 +760,7 @@ mod tests {
         let mut dialog = Dialog::EditCopy {
             name: "Cosmox - T16".into(),
             copy: "Copy of T16".into(),
-            origin: crate::template::Origin::Installed,
+            origin: crate::template::Origin::Project,
             version: Some(NextVersion {
                 name: "T16 1.3".into(),
                 id: "cosmox-t16".into(),
@@ -811,18 +787,17 @@ mod tests {
     }
 
     #[test]
-    fn deleting_the_project_s_template_asks_what_replaces_it() {
+    fn deleting_the_project_s_template_says_it_keeps_its_copy() {
         let ctx = egui::Context::default();
         let mut dialog = Dialog::Delete {
             name: "Cosmox - T16".into(),
-            others: Some(Vec::new()),
-            replacement: None,
+            in_use: true,
         };
         assert!(find(&ctx, &mut dialog, tr!("DELETE_TEMPLATE_IN_USE")).is_some());
         let outcome = click(&ctx, &mut dialog, tr!("CANCEL"));
         assert!(matches!(outcome, Outcome::Canceled));
         let outcome = click(&ctx, &mut dialog, tr!("DELETE_TEMPLATE_BUTTON"));
-        assert!(matches!(outcome, Outcome::Delete { replacement: None }));
+        assert!(matches!(outcome, Outcome::Delete));
     }
 
     fn config(json: &str) -> TemplateConfig {
@@ -1064,10 +1039,7 @@ mod previews {
             "delete",
             Dialog::Delete {
                 name: "Cosmox - T16".into(),
-                others: Some(crate::template::scan(
-                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"),
-                )),
-                replacement: None,
+                in_use: true,
             },
         )];
         let dialogs = dialogs.into_iter().chain([(
@@ -1083,7 +1055,7 @@ mod previews {
         let of_a_repository = |mine: Option<(String, String)>| Dialog::EditCopy {
             name: "Cosmox - T16".into(),
             copy: "Copy of T16".into(),
-            origin: crate::template::Origin::Installed,
+            origin: crate::template::Origin::Project,
             version: Some(NextVersion {
                 name: "T16 1.3".into(),
                 id: "cosmox-t16".into(),
