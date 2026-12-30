@@ -6,6 +6,7 @@ mod properties;
 mod reference;
 mod shape_properties;
 mod text_properties;
+pub(crate) use icons::paint_lock;
 use icons::{
     TOOL, aspect_lock, clip_mark, error_mark, expander, eye_toggle, folder_icon, lock_toggle,
     thumbnail,

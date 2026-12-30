@@ -7,7 +7,8 @@ use crate::document::variables::{
     point_family, rename_in, use_count, uses_variables,
 };
 use crate::i18n::{tr, tr_n};
-use crate::ui::tokens::{BLOCK_GAP, PANEL_ROW_GAP, TEXT_GAP};
+use crate::ui::tokens::{BLOCK_GAP, ICON_ROW, ICON_TOOL, TEXT_GAP};
+use egui::collapsing_header::CollapsingState;
 use egui::{DragValue, Id, Response, RichText, Ui};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -643,7 +644,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                 kind_icon(ui, kind);
                 // From the right edge: the remove button, the value, then the name in the
                 // room left, so the values and buttons line up from row to row.
-                let value_width = ui.spacing().interact_size.x * 1.6;
+                let value_width = value_width(ui);
                 let row_height = ui.spacing().interact_size.y;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::ui::layers::tool_button(
@@ -654,13 +655,7 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
                     ) {
                         remove = Some(i);
                     }
-                    // The unit, in a column of its own so the values line up, empty for
-                    // numbers and colors.
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(row_height * 1.2, row_height),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| crate::ui::layers::unit(ui, kind.unit()),
-                    );
+                    unit_column(ui, kind);
                     if let Value::Text(t) = &mut var.value {
                         changed |= text_value_button(ui, t, [value_width, row_height]);
                     } else if let Value::Color(c) = &mut var.value {
@@ -843,10 +838,11 @@ pub fn variables_ui(ui: &mut Ui, doc: &mut Document, kinds: &[Kind]) -> bool {
     changed
 }
 
-/// The project template's variables, under a Template heading, in rows tinted in the
-/// accent color: read-only (they are the template's, changed in the template editor),
-/// usable in formulas like the others. Those a project variable names are left out: the
-/// project's is used. Returns true if it showed any.
+/// The project template's variables, under a Template heading that folds them away (kept
+/// between runs), its padlock saying they are read-only: they are the template's, changed
+/// in the template editor, and usable in formulas like the others. Plain text, not
+/// fields, in the columns of the project's rows. Those a project variable names are left
+/// out: the project's is used. Returns true if it showed any.
 fn template_variables_ui(ui: &mut Ui, doc: &mut Document) -> bool {
     let shown: Vec<Variable> = doc
         .template_variables
@@ -857,44 +853,98 @@ fn template_variables_ui(ui: &mut Ui, doc: &mut Document) -> bool {
     if shown.is_empty() {
         return false;
     }
-    ui.label(RichText::new(tr!("TEMPLATE_VARIABLES")).strong());
-    let tint = ui.visuals().selection.bg_fill.gamma_multiply(0.18);
-    for var in &shown {
-        let kind = var.value.kind();
-        let used = use_count(doc, &var.name);
-        let response = egui::Frame::NONE
-            .fill(tint)
-            .corner_radius(4.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    kind_icon(ui, kind);
-                    // At the right edge, the unit then the value, the name in the room
-                    // left.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        crate::ui::layers::unit(ui, kind.unit());
-                        // As the project's value fields show it: one decimal at least.
-                        let value = match var.value.number() {
-                            Some(v) if v.fract() == 0.0 => format!("{v:.1}"),
-                            Some(v) => format!("{v}"),
-                            None => var.value.short_text(),
-                        };
-                        ui.label(value);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add_space(ui.spacing().button_padding.x);
-                            ui.add(egui::Label::new(&var.name).truncate());
-                        });
-                    });
-                });
-            })
-            .response;
-        response.on_hover_text(format!(
-            "{}\n{}",
-            tr!("TEMPLATE_VARIABLE_HINT"),
-            tr_n!("VARIABLE_USE_COUNT", used)
-        ));
-        ui.add_space(PANEL_ROW_GAP - ui.spacing().item_spacing.y);
-    }
+    let id = Id::unique("template_variables");
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let row_height = ui.spacing().interact_size.y;
+    ui.horizontal(|ui| {
+        state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        let title = format!("{} ({})", tr!("TEMPLATE_VARIABLES"), shown.len());
+        let title = ui
+            .add(egui::Label::new(RichText::new(title).strong()).sense(egui::Sense::click()))
+            .on_hover_text(tr!("TEMPLATE_VARIABLE_HINT"));
+        if title.clicked() {
+            state.toggle(ui);
+        }
+        // Over the project rows' remove buttons.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let size = egui::vec2(ICON_TOOL, row_height);
+            let (rect, lock) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let square = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ICON_ROW));
+            let color = ui.visuals().weak_text_color();
+            crate::ui::layers::paint_lock(ui.painter(), square, true, color);
+            lock.on_hover_text(tr!("TEMPLATE_VARIABLE_HINT"));
+        });
+    });
+    state.show_body_unindented(ui, |ui| {
+        for var in &shown {
+            template_variable_row(ui, var, use_count(doc, &var.name));
+        }
+    });
     true
+}
+
+/// A row of [`template_variables_ui`]: `var`, that `used` fields use.
+fn template_variable_row(ui: &mut Ui, var: &Variable, used: usize) {
+    let kind = var.value.kind();
+    let row_height = ui.spacing().interact_size.y;
+    let row = ui.horizontal(|ui| {
+        kind_icon(ui, kind);
+        // From the right edge, as the project's rows: the remove button's room, left
+        // empty, the unit, the value, then the name in the room left.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_exact_size(egui::vec2(ICON_TOOL, row_height), egui::Sense::hover());
+            unit_column(ui, kind);
+            let number = var.value.number();
+            // As the project's value fields show it: one decimal at least.
+            let value = match number {
+                Some(v) if v.fract() == 0.0 => format!("{v:.1}"),
+                Some(v) => format!("{v}"),
+                None => var.value.short_text(),
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(value_width(ui), row_height),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if number.is_some() {
+                        // Numbers end where the project's do, left of their fx button.
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(row_height);
+                    }
+                    ui.add(egui::Label::new(value).truncate());
+                },
+            );
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // Where the text of the project's name fields starts.
+                ui.add_space(ui.spacing().button_padding.x);
+                ui.add(egui::Label::new(&var.name).truncate());
+            });
+        });
+    });
+    row.response.on_hover_text(format!(
+        "{}\n{}",
+        tr!("TEMPLATE_VARIABLE_ROW_HINT"),
+        tr_n!("VARIABLE_USE_COUNT", used)
+    ));
+}
+
+/// The width of the values' column in the Variables panel.
+fn value_width(ui: &Ui) -> f32 {
+    ui.spacing().interact_size.x * 1.6
+}
+
+/// The unit of `kind`, in a column of its own so the values line up, empty for numbers
+/// and colors.
+fn unit_column(ui: &mut Ui, kind: Kind) {
+    let row_height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        egui::vec2(row_height * 1.2, row_height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(ui.available_width());
+            crate::ui::layers::unit(ui, kind.unit())
+        },
+    );
 }
 
 /// A text variable's value in the Variables section: a button of `size` showing the
@@ -1446,6 +1496,109 @@ mod tests {
             "mm",
             "its unit, outside the field: {texts:?}"
         );
+    }
+
+    fn doc_with_a_template() -> Document {
+        Document {
+            variables: vec![
+                var("mine", Value::Length(11.0)),
+                var("count", Value::Number(3.0)),
+            ],
+            template_variables: vec![
+                var("display_width", Value::Length(24.0)),
+                var("display_corner_radius", Value::Length(1.5)),
+                var("tilt", Value::Angle(30.0)),
+                var("ink", Value::Color([1, 2, 3, 255])),
+                var("label", Value::Text("Hello world, a long one".into())),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_template_s_variables_line_up_with_the_project_s_and_fold_away() {
+        let mut doc = doc_with_a_template();
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        // One frame; returns its texts and where they are.
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320.0, 500.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                variables_ui(ui, &mut doc, &Kind::ALL);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => {
+                        // Right-aligned text is placed by its right end.
+                        let rect = t.galley.rect.translate(t.pos.to_vec2());
+                        Some((t.galley.text().to_owned(), rect))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(vec![]);
+        let texts = frame(vec![]);
+        let find = |t: &str| {
+            let found = texts.iter().find(|(x, _)| x == t);
+            found.unwrap_or_else(|| panic!("{t} in {texts:?}")).1
+        };
+        let units: Vec<f32> = (texts.iter().filter(|(t, _)| t == "mm"))
+            .map(|(_, r)| r.left())
+            .collect();
+        assert_eq!(units.len(), 3, "{texts:?}");
+        assert!(
+            units.iter().all(|x| (x - units[0]).abs() < 0.5),
+            "{units:?}"
+        );
+        let right = find("24.0").right();
+        assert!((right - find("1.5").right()).abs() < 0.5, "{texts:?}");
+        assert!((right - find("11.0").right()).abs() < 1.5, "{texts:?}");
+
+        // A click on the title folds them; the project's stay.
+        let pos = find("Template (5)").center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)]);
+        // Folding is animated.
+        for _ in 0..5 {
+            frame(vec![]);
+        }
+        let texts = frame(vec![]);
+        let shown = |t: &str| texts.iter().any(|(x, _)| x == t);
+        assert!(shown("Template (5)") && shown("mine"), "{texts:?}");
+        assert!(!shown("display_width"), "{texts:?}");
+    }
+
+    /// Draws the panel of a project with a template's variables to the PNG named by
+    /// `VARIABLES_PREVIEW`, to look at it:
+    /// `VARIABLES_PREVIEW=out.png cargo test variables_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn variables_preview() {
+        let Ok(path) = std::env::var("VARIABLES_PREVIEW") else {
+            return;
+        };
+        crate::ui::preview::render(&path, egui::vec2(320.0, 330.0), |ui| {
+            crate::app::set_interaction(ui.ctx());
+            variables_ui(ui, &mut doc_with_a_template(), &Kind::ALL);
+        });
     }
 
     /// Draws the chain icons, whole and broken, at a few sizes and colors, to the PNG
