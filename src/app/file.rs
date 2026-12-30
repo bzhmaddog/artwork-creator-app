@@ -382,6 +382,7 @@ impl ArtworkApp {
     /// Puts `doc`, never saved, in place of the project's document, with nothing left of the
     /// project open before.
     fn replace_project(&mut self, doc: Document) {
+        self.new_conversation();
         self.doc = doc;
         self.selected = None;
         self.project_path = None;
@@ -524,6 +525,10 @@ impl ArtworkApp {
     /// Keeps the window open when it is asked to close with unsaved changes, and asks
     /// whether to save them first.
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
+        // What the assistant has done so far is asked about as any other change.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.stop_assistant();
+        }
         // While a template is edited, editing ends first (asking about it), then the
         // project is closed as usual.
         if ctx.input(|i| i.viewport().close_requested())

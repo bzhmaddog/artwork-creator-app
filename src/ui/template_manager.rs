@@ -2010,7 +2010,7 @@ fn vendor_model_fields(
         tr!("TEMPLATE_VENDOR"),
         PICK_WIDTH,
         |typed| starting(&vendors, typed),
-        || vendors.clone(),
+        || Ok(vendors.clone()),
     )
     .on_hover_text(tr!("FILTER_VENDOR_HINT"));
     let models = distinct(
@@ -2025,7 +2025,7 @@ fn vendor_model_fields(
         tr!("TEMPLATE_MODEL"),
         PICK_WIDTH,
         |typed| starting(&models, typed),
-        || models.clone(),
+        || Ok(models.clone()),
     )
     .on_hover_text(tr!("FILTER_MODEL_HINT"));
 }

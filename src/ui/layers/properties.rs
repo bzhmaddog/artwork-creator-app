@@ -386,7 +386,7 @@ pub(super) fn image_section(ui: &mut Ui, layer: &Layer) {
             // Print resolution of this layer, from its pixel count and printed size.
             let dpi = layer.print_dpi().unwrap_or(f32::INFINITY);
             let shown = format!("{dpi:.0}");
-            if dpi < MIN_PRINT_DPI {
+            if layer.low_dpi().is_some() {
                 ui.add_space(BLOCK_GAP);
                 crate::ui::callout::callout(
                     ui,

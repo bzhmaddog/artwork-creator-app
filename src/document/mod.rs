@@ -574,6 +574,9 @@ fn is_default_perspective(v: &f32) -> bool {
     *v == DEFAULT_PERSPECTIVE
 }
 
+/// Image layers printed below this resolution, in DPI, are flagged: they may look blurry.
+pub const MIN_PRINT_DPI: f32 = 150.0;
+
 /// Largest 3D tilt, in degrees: beyond it a layer is seen edge on.
 pub const MAX_TILT_DEG: f32 = 85.0;
 
@@ -960,6 +963,12 @@ impl Layer {
         .into_iter()
         .filter(|d| d.is_finite())
         .reduce(f32::min)
+    }
+
+    /// [`Self::print_dpi`] when it is under [`MIN_PRINT_DPI`], which is flagged. An image
+    /// sized for exactly that can come out a hair under it: it isn't.
+    pub fn low_dpi(&self) -> Option<f32> {
+        self.print_dpi().filter(|&dpi| dpi < MIN_PRINT_DPI - 0.01)
     }
 
     /// Size on the page in mm (unrotated width and height).

@@ -74,6 +74,7 @@ pub enum Command {
     ShowGuides,
     LockGuides,
     ClearGuides,
+    Assistant,
     KeyboardShortcuts,
     NewTemplate,
     ImportTemplate,
@@ -105,7 +106,7 @@ enum Group {
     /// The Edit menu, Preferences and its Keyboard shortcuts.
     Edit,
     Layers,
-    /// The View panel and the zoom buttons in the status bar.
+    /// The View panel, the zoom buttons in the status bar and the Assistant panel.
     View,
     /// Tools > Templates and the Template panel.
     Templates,
@@ -152,7 +153,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 66] = [
+    pub const ALL: [Command; 67] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -198,6 +199,7 @@ impl Command {
         Command::ShowGuides,
         Command::LockGuides,
         Command::ClearGuides,
+        Command::Assistant,
         Command::NewTemplate,
         Command::ImportTemplate,
         Command::EditTemplate,
@@ -268,6 +270,7 @@ impl Command {
             Command::ShowGuides => tr_noop!("SHOW_GUIDES"),
             Command::LockGuides => tr_noop!("LOCK_GUIDES"),
             Command::ClearGuides => tr_noop!("CLEAR_GUIDES"),
+            Command::Assistant => tr_noop!("SHOW_ASSISTANT"),
             Command::KeyboardShortcuts => tr_noop!("MENU_KEYBOARD_SHORTCUTS"),
             Command::NewTemplate => tr_noop!("NEW_TEMPLATE"),
             Command::ImportTemplate => tr_noop!("IMPORT_TEMPLATE"),
@@ -339,7 +342,8 @@ impl Command {
             | Command::ShowRulers
             | Command::ShowGuides
             | Command::LockGuides
-            | Command::ClearGuides => Group::View,
+            | Command::ClearGuides
+            | Command::Assistant => Group::View,
             Command::NewTemplate
             | Command::ImportTemplate
             | Command::EditTemplate
@@ -391,6 +395,7 @@ impl Command {
             Command::ZoomIn => vec![sc(CMD, Key::Plus), sc(CMD, Key::Equals)],
             Command::ZoomOut => vec![sc(CMD, Key::Minus)],
             Command::FitPage => vec![sc(NONE, Key::F)],
+            Command::Assistant => vec![sc(CMD_SHIFT, Key::A)],
             Command::SelectTool => vec![sc(NONE, Key::V)],
             Command::PencilTool => vec![sc(NONE, Key::P)],
             Command::BrushTool => vec![sc(NONE, Key::B)],
@@ -465,6 +470,7 @@ impl Command {
             Command::ShowGuides => "show_guides",
             Command::LockGuides => "lock_guides",
             Command::ClearGuides => "clear_guides",
+            Command::Assistant => "assistant",
             Command::KeyboardShortcuts => "keyboard_shortcuts",
             Command::NewTemplate => "new_template",
             Command::ImportTemplate => "import_template",

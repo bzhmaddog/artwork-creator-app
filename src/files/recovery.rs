@@ -268,11 +268,7 @@ impl Autosave {
             }
             return error;
         }
-        if self
-            .copied
-            .as_ref()
-            .is_some_and(|(key, export)| key == p.key && export.same_choices(p.export))
-        {
+        if self.is_copied(&p) {
             self.due = None;
             return error;
         }
@@ -287,7 +283,45 @@ impl Autosave {
             );
             return error;
         }
+        self.copy(ctx, p).or(error)
+    }
+
+    /// Writes a copy at once if there are changes the last one hasn't, before something that
+    /// holds copies back: it is on disk once [`Self::is_copying`] says no more. Returns an error
+    /// to show, once.
+    pub fn copy_now(&mut self, ctx: &egui::Context, p: Project) -> Option<String> {
+        if !p.modified || self.minutes == 0 || self.is_copied(&p) {
+            return None;
+        }
+        self.copy(ctx, p)
+    }
+
+    /// A copy is being written.
+    pub fn is_copying(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.is_finished())
+    }
+
+    /// Holds back the copies asked for from now on, until the sender returned is used or dropped.
+    #[cfg(test)]
+    pub fn hold_copies(&mut self) -> std::sync::mpsc::Sender<()> {
+        let (free, wait) = std::sync::mpsc::channel();
+        self.job = Some(std::thread::spawn(move || {
+            wait.recv().ok();
+            Ok(())
+        }));
+        free
+    }
+
+    /// The copy on disk, or being written, is of the project as it is.
+    fn is_copied(&self, p: &Project) -> bool {
+        (self.copied.as_ref())
+            .is_some_and(|(key, export)| key == p.key && export.same_choices(p.export))
+    }
+
+    /// Starts writing a copy, after the one being written if any.
+    fn copy(&mut self, ctx: &egui::Context, p: Project) -> Option<String> {
         self.due = None;
+        let mut error = None;
         if self.session.is_none() {
             let Some(root) = &self.root else {
                 return error;
@@ -315,7 +349,12 @@ impl Autosave {
             saved_at: now_secs(),
         };
         let dir = session.dir.clone();
+        let earlier = self.job.take();
         self.job = Some(std::thread::spawn(move || {
+            // This one tells whether copies can be written.
+            if let Some(earlier) = earlier {
+                earlier.join().ok();
+            }
             let session = Session { dir, lock: None };
             session.write(&doc, &export, &info)
         }));

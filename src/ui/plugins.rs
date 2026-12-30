@@ -468,17 +468,8 @@ impl Manager {
             .plugins
             .iter()
             .filter(|p| {
-                let provides = self
-                    .picked(url, p, &p.compatible())
-                    .into_iter()
-                    .flat_map(|(v, _)| v.effects.iter().chain(&v.generators).map(String::as_str));
-                let translated = [p.tr(&p.name), p.tr(&p.description)];
-                let provides = provides.map(|t| p.tr(t)).collect::<Vec<_>>();
-                [&p.id, &p.name, &p.description, &p.author]
-                    .into_iter()
-                    .chain(&translated)
-                    .chain(&provides)
-                    .any(|t| t.to_lowercase().contains(&filter))
+                let picked = self.picked(url, p, &p.compatible());
+                p.matches(picked.map(|(v, _)| v), &filter)
             })
             .collect();
         if shown.is_empty() {
@@ -637,25 +628,11 @@ impl Manager {
         let files = (self.files.iter())
             .map(|f| &f.path)
             .filter(|path| !self.uninstalled.contains(path));
-        let mut paths = self.installed.iter().chain(files);
-        paths.find_map(|path| {
-            if plugin::origin_of(path) != Some(origin) {
-                return None;
-            }
-            // What the repositories say of it, else what its install recorded (only
-            // read for a file they don't list).
-            let recorded = match self.known.get(path) {
-                Some(k) => Some((k.id.clone(), k.version.clone())),
-                None => plugin::recorded(path).map(|r| (r.entry.id, r.entry.version)),
-            };
-            let named = path.file_name().is_some_and(|n| n == name);
-            if !named && recorded.as_ref().is_none_or(|(id, _)| *id != p.id) {
-                return None;
-            }
-            let updated = self.updated.iter().find(|(old, _)| old == path);
-            let version = updated.map(|(_, v)| v.clone()).or(recorded.map(|(_, v)| v));
-            Some((path.clone(), version))
-        })
+        let paths = self.installed.iter().chain(files);
+        let (path, version) = repository::installed_of(paths, &self.known, origin, p, name)?;
+        let updated = self.updated.iter().find(|(old, _)| *old == path);
+        let version = updated.map(|(_, v)| v.clone()).or(version);
+        Some((path, version))
     }
 
     /// Installs the plugin `name`, `entry` of the repository `repo` at `url`, from `d`

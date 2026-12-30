@@ -1634,6 +1634,33 @@ fn key(layer: &Layer, ppu: f32) -> u64 {
 /// Brings text layers' fonts, size and pixels up to date with their text. Returns true
 /// if one was redrawn.
 pub fn sync(ctx: &egui::Context, doc: &mut Document, fonts: &FontLibrary) -> bool {
+    follow_shapes(doc);
+    let mut changed = false;
+    doc.for_each_layer_mut(|layer| {
+        if layer.text.is_some() {
+            changed |= sync_layer(ctx, layer, fonts);
+        }
+    });
+    changed
+}
+
+/// What `sync` does but draw the texts: their fonts, size and place brought up to date.
+pub fn lay_out(doc: &mut Document, fonts: &FontLibrary) {
+    follow_shapes(doc);
+    doc.for_each_layer_mut(|layer| {
+        if layer.text.is_none() {
+            return;
+        }
+        ensure_font(layer, fonts);
+        ensure_fallbacks(layer, fonts);
+        if let Some(laid) = lay(layer) {
+            place(layer, &laid);
+        }
+    });
+}
+
+/// Gives the texts following a shape its outline as it now is.
+fn follow_shapes(doc: &mut Document) {
     // The outlines of the shapes texts follow, on the page.
     let mut outlines: HashMap<u64, Arc<(Vec<P2>, bool)>> = HashMap::new();
     for leaf in doc.leaves() {
@@ -1644,17 +1671,14 @@ pub fn sync(ctx: &egui::Context, doc: &mut Document, fonts: &FontLibrary) -> boo
             outlines.insert(id, Arc::new(o));
         }
     }
-    let mut changed = false;
     doc.for_each_layer_mut(|layer| {
         if layer.text.is_some() {
             let followed = followed_shape(layer).and_then(|id| outlines.get(&id).cloned());
             if followed != layer.text_state.followed {
                 layer.text_state.followed = followed;
             }
-            changed |= sync_layer(ctx, layer, fonts);
         }
     });
-    changed
 }
 
 fn sync_layer(ctx: &egui::Context, layer: &mut Layer, fonts: &FontLibrary) -> bool {
@@ -1747,6 +1771,24 @@ fn place(layer: &mut Layer, laid: &Laid) {
     if *layer.text_state.carets != laid.carets {
         layer.text_state.carets = Arc::new(laid.carets.clone());
     }
+}
+
+/// A copy of the text layer with the box and the place `sync` would give it, without
+/// drawing it: `doc` has the shape it follows, if any. Its fonts are those it has.
+pub fn laid_out(layer: &Layer, doc: &Document) -> Layer {
+    use crate::document::shape;
+    let mut layer = layer.clone();
+    layer.text_state.followed = followed_shape(&layer)
+        .and_then(|id| {
+            let mut shape = doc.layer(id)?.clone();
+            shape::layout(&mut shape, true);
+            shape::page_outline(&shape)
+        })
+        .map(Arc::new);
+    if let Some(laid) = lay(&layer) {
+        place(&mut layer, &laid);
+    }
+    layer
 }
 
 /// Redraws the visible text layers of `doc` (a copy made for the export) at the export

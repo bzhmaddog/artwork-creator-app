@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod assistant;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod document;
@@ -69,10 +70,7 @@ fn main() -> eframe::Result {
     // RUST_LOG overrides this. The title bar drawn on Wayland asks the desktop for its
     // color scheme and logs an error where no one answers (e.g. WSLg); it then uses its
     // default, so that error is hidden.
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("error,sctk_adwaita=off"),
-    )
-    .init();
+    assistant::log::init("error,sctk_adwaita=off");
     if let Some(dir) = files::crash::root() {
         files::crash::install(dir);
     }

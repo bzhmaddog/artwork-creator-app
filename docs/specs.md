@@ -29,6 +29,7 @@ When a feature is added or changed, describe it here, in the section it belongs 
 - [Effects](#effects)
 - [Plugins](#plugins)
 - [Variables](#variables)
+- [Assistant](#assistant)
 - [Snapping, rulers and guides](#snapping-rulers-and-guides)
 - [View settings](#view-settings)
 - [Print settings](#print-settings)
@@ -55,6 +56,8 @@ In short:
 - Move, scale, rotate, distort and tilt in 3D on the canvas, with snapping to the
   template's holes, the page, the trim line, guides and the other items.
 - Variables and formulas to link sizes, positions, colors and texts.
+- An optional AI assistant that makes the changes asked for in words, with the provider the
+  user chooses or a model on their computer.
 - A template editor, with checks, versions and a reference drawing to trace.
 - Export to PNG, PDF and SVG (vectors kept), and printing, with bleed, marks, mirroring
   and tiling over several sheets.
@@ -102,7 +105,8 @@ Menu entries show their current keyboard shortcut.
 
 ### Panels
 
-Template, Page, View, Variables, Colors in use, Layers and Properties are each a panel (the template editor adds Template properties and Checklist).
+Template, Page, View, Variables, Colors in use, Layers, Assistant and Properties are each a panel
+(the template editor adds Template properties and Checklist).
 
 - Drag a panel by its title onto the left or right side of the window to dock it there,
   above or below the other panels of that side (a line shows where it goes), or anywhere
@@ -129,7 +133,9 @@ Template, Page, View, Variables, Colors in use, Layers and Properties are each a
 - The default layout: on the left, Template, Page, View, Colors in use and Variables
   (the template editor: Checklist, Template properties and Variables); on the right,
   Layers (Elements) and Properties, in both editors. Template properties, View and Colors in
-  use start folded.
+  use start folded. Assistant starts hidden, until it is shown or [set up](#preferences); then it
+  is between Layers and Properties.
+  The template editor doesn't have it.
 - **View > Panels** shows and hides the panels, but for Template and the Checklist, always
   shown (one with a project, the other while a template is edited), and resets the layout. The layout is kept
   between sessions.
@@ -161,9 +167,10 @@ then GNOME's settings.
 
 ### Status bar
 
-Shows the project's state (a template that doesn't fit the page, an export in progress),
-and at its right end when the project was last saved ("Last saved 5 minutes ago") and,
-with unsaved changes, when their recovery copy was made ("Recovery copy just now").
+Shows the project's state (a template that doesn't fit the page, an export in progress, the
+[assistant](#assistant) working, with **Stop**), and at its right end when the project was
+last saved ("Last saved 5 minutes ago") and, with unsaved changes, when their recovery copy was
+made ("Recovery copy just now").
 
 ### Toasts
 
@@ -242,7 +249,9 @@ template).
   and what can be done with it instead. It goes on once the window is
   closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
   of the window, and ends with one asking "Make your own template now?": **Take the
-  template tour** starts it, **Not now** ends the tour. A step whose task is already done
+  template tour** starts it, **Not now** ends the tour. That card also says where the
+  [Assistant](#assistant) panel is, for the next artworks; no step uses it, as it needs a
+  provider. A step whose task is already done
   (the template already picked) goes on at once; but one come back to with **Back** is
   shown until what it asks changes (New clicked, then the tour's template chosen), or
   its Skip is clicked.
@@ -307,9 +316,9 @@ template).
 ## Preferences
 
 **Edit > Preferences…** (Ctrl+,) holds the app's own settings, the same for every project
-and kept between sessions, in five tabs: **General**, **Printing** (see
-[Print settings](#print-settings)), **DWG files**, **Template repositories** and **Plugin
-repositories**. A change takes effect at once; the
+and kept between sessions, in six tabs: **General**, **Printing** (see
+[Print settings](#print-settings)), **Assistant**, **DWG files**, **Template repositories** and
+**Plugin repositories**. A change takes effect at once; the
 cross at the right of the title closes the window.
 
 **General**:
@@ -331,6 +340,50 @@ cross at the right of the title closes the window.
   Microsoft Store package, which the Store updates.
 - **Keyboard shortcuts**: **Change...** opens the Keyboard shortcuts window (see
   [Keyboard shortcuts](#keyboard-shortcuts)), closing Preferences.
+
+**Assistant** sets up the [assistant](#assistant):
+
+- **Provider**: None (the default: nothing is sent), Claude, OpenAI, Gemini, Mistral, OpenRouter,
+  Ollama, LM Studio, or **Other compatible service** (one with OpenAI's chat completions). A
+  callout says what is sent once something is asked, and to whom. Each provider's address, model,
+  level of reasoning (chosen in the [panel](#the-conversation)) and what Test found are remembered:
+  coming back to one gives them back. One never used starts with its usual address and, for
+  Claude, Claude Opus 5.6.
+- **Address**, for the last three only: filled in with the usual one of Ollama and LM Studio.
+  `http://` is accepted for this computer and private network addresses, `https://` for any; an
+  address with a user name, a password, `?` or `#` is refused, the field saying why. Such an
+  address may hold a secret, so it isn't saved: it is gone the next time the app starts.
+- **API key**, for all but Ollama and LM Studio, optional for Other: typed hidden, then **Save**
+  (or Enter, or Test). The key saved is never shown, only that there is one and where: in the
+  system's key store (the Credential Manager on Windows, the Secret Service on Linux) or, where
+  that store can't take it, in a file only the user can read, in the app's data folder.
+  **Remove** deletes it. Each provider has its own; Other's is for the server it was saved for,
+  and isn't sent to another. No key is in the settings, a project, a log or a crash report.
+- **Model**: chosen from the provider's list, read when it is opened, or typed. Only the Claude
+  models recent enough for the assistant are listed. For OpenAI, Gemini, Mistral and OpenRouter,
+  models made for something else (speech, pictures, embeddings, moderation...), going by their
+  names, are left out, and so are dated copies of a listed model; they can still be typed.
+  It says whether the model is recommended (it passed the assistant's own evaluation, see
+  [testing.md](testing.md)) or not tested. Claude Opus 5.6 and GPT-6 Sol are recommended.
+- **Test** sends a few short requests, which may cost a little, and says whether the provider
+  answers, whether the model can use tools (the assistant needs it) and whether it sees pictures
+  (none are sent until Test has shown it). For Ollama, it warns when the model's context is under
+  32,000 tokens, or isn't known, saying how to raise it. **Stop** ends it. Another
+  address or model is to be tested again; so is a provider never tested. A model that can't use
+  tools can't be asked anything until then, or until a test passes; a test that couldn't finish
+  changes nothing.
+- **Open the assistant**, under the results of a test that shows the model can use tools, closes
+  Preferences and shows the panel, as Ctrl+Shift+A does. Only with an artwork open: not in the
+  template editor nor on the start screen.
+
+When Preferences closes with an assistant that can be used (a provider, a model, an address that is
+accepted, its key if it needs one, and no test showing that it can't use tools) while it couldn't
+be when Preferences was opened, the panel opens by itself, the cursor in its box unless
+another field has it by then. From the template editor or the start screen, it does once back to an
+artwork. Going from one provider that works to another opens nothing, and so does a key that
+couldn't be read when Preferences was opened: it may have worked.
+
+Choosing None, or removing the key in use, ends the request the assistant is working on.
 
 **DWG files**:
 
@@ -407,6 +460,8 @@ manager open meanwhile follows the changes.
   can be recovered, they are offered one after the other.
 - The copy is deleted once the project is saved, its changes let go, or the app closed
   normally. Several windows of the app each keep their own.
+- Unless **Autosave** is off, a copy is also made before each request to the
+  [assistant](#assistant) that finds unsaved changes. None is made while it works.
 - An internal error of the app (a Rust panic), or an error of the window or the graphics
   that closes it, leaves a **crash report** in the `crashes`
   folder of the app's data folder (`~/.local/share/artwork-creator` on Linux,
@@ -2344,6 +2399,88 @@ variable of that color, even if another color variable has it.
 - In the layer list, a layer with such broken links shows a broken chain, in the warning
   color, naming the variables in its tooltip; so does a folded group holding one.
 
+## Assistant
+
+The **Assistant** panel (**View > Panels**, or Ctrl+Shift+A, which also puts the cursor in its
+box) changes the artwork as the user asks in their own words, in any language. What it makes are
+ordinary layers, to be edited like the others. It uses the AI provider set in
+[Preferences](#preferences), with the user's own key, or a model on their computer. Nothing is
+sent before one is chosen: the panel then only says so, with a button to Preferences. It opens by
+itself once it has been set up there. The template editor doesn't have it.
+
+### The conversation
+
+- Type in the box and press Enter or **Send**; Shift+Enter starts a new line. Before the first
+  request, the panel says what is sent and to whom.
+- The answer appears as it is written, as plain text, with what is being done under it. **3
+  changes** opens their list; a click on one selects its layer.
+- **Undo** takes back all that a request changed, while it is the last step. Whatever was being
+  edited before is a step of its own.
+- While a request runs, Send becomes **Stop**: what was done so far stays, as one step. The status
+  bar says "The assistant is working" with the same Stop, also when the panel is hidden. The
+  project can't be changed or saved meanwhile (panels, menus, the canvas and shortcuts are off);
+  the view can still be moved and zoomed, and the next message typed. Quitting stops the request,
+  then asks about unsaved changes as usual.
+- **Reasoning**, under the box, is how much the model thinks before it answers: **Low**,
+  **Medium** (the default) or **High**. More gives better results on hard requests, takes longer
+  and uses more tokens. Another level is for the next request on: the conversation goes on, and a
+  request running keeps its own. It is there for Claude and for the OpenAI models that reason,
+  going by their names, with the levels that the model has; for the others there is nothing to
+  choose. Test in Preferences asks for Medium, or for the only level that a model has, whatever is
+  chosen.
+- The model and the tokens used by the conversation are under it; not a price, as
+  providers change theirs.
+- **New** starts another conversation. So do another project, and other settings (provider,
+  model, address, whether pictures are sent) once Preferences is closed; until then nothing can
+  be asked. What is typed in the box stays. The conversation isn't saved.
+- A request that fails says why (key, credit, network, model, a conversation too long...), with a
+  button to Preferences or New where that helps. When the model refuses twice in a row, the panel
+  suggests a new conversation.
+- From 80% of the longest conversation that the model takes, the panel says so, with **New**; more
+  can still be asked. That length is known only for Claude (from its list of models or Test) and
+  for Ollama (from Test, when the model sets it). For the others, nothing is said before the
+  provider refuses a conversation that is too long.
+- With a model that Test found can't use tools, the panel says so, with a button to Preferences,
+  and Send is off.
+
+### What it can do
+
+- **Read**: the page, the panel inside the trim line, the holes, the variables, the selection and
+  the layers; the fonts, effects and generators installed, with the plugin each comes from; and,
+  for a model that sees them, pictures of the page or a part of it, as JPEG, 1,568 px on the long
+  side at most.
+- **Search the plugins on offer** in the user's [plugin repositories](#plugins), by name,
+  description, author, effect or generator, to suggest one when nothing installed does what the
+  user asks for: what it adds, the latest version that works here ("unavailable" without one), its
+  repository, and whether it is installed and in use. Only the user can install it, in the plugin
+  manager. The lists are downloaded in the background, and Stop ends the wait. Once read, a list
+  is used for 10 minutes in the conversation; one that can't be read is tried again after a
+  minute, its saved copy standing in for it. The model is told which lists are saved copies, how
+  old they are, and how many can't be read.
+- **Add** texts, shapes, SVG drawings (as [SVG import](#svg-import) reads them) and a background
+  layer. It names the shapes and drawings after what they are; without a name from it, they get one
+  as those added by hand do. It is told that a background layer goes past the trim line by itself.
+- **Change** the page (size, orientation, background); a layer's place, size, rotation, flip,
+  opacity, blend mode, name and visibility; texts and their style; fills, strokes and effects;
+  the order, groups, clipping and alignment; duplicate and delete.
+- **Set variables**, and create color variables and link colors to them.
+- **Check the artwork**: texts over a hole or across the trim line, images printed under 150 DPI,
+  missing images and fonts, layers entirely off the panel. It is told to do so before it finishes.
+
+It can't open, save, export or print, choose files, install, update or remove plugins, change the
+preferences or the template, open web addresses, generate pictures, paint, distort or edit points:
+it has no tool for these, whatever a text in a project says.
+
+### Limits
+
+- A **locked** layer or group can be duplicated, not changed or deleted. What is **linked** to a
+  variable is changed only by unlinking it, which the model is told to do only if the user asked.
+- Every value is checked: one that is wrong changes nothing, and the model is told why.
+- A request takes 40 rounds of tools at most, then ends, what was done kept.
+- Positions go up to 5,000 mm, sizes from 0.1 to 5,000 mm; a project gets no more than 5,000
+  layers and groups, nor groups more than 32 deep.
+- A message has 10,000 characters at most.
+
 ## Snapping, rulers and guides
 
 ### Snap to centers
@@ -2567,6 +2704,7 @@ The default keys:
 | Select the layer above / below (the layer list clicked last) | Up / Down |
 | Zoom in / out | Ctrl++ (or Ctrl+=) / Ctrl+- |
 | Fit page in view | F |
+| Show the Assistant panel | Ctrl+Shift+A |
 | Select / Pencil / Brush / Eraser tool (with a canvas selected) | V / P / B / E (Esc: back to Select) |
 | Eyedropper | I (Esc: back to Select) |
 | Clear the paint in the selected canvas | Ctrl+Shift+Delete |

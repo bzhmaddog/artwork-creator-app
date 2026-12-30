@@ -50,6 +50,15 @@ impl ArtworkApp {
 
     /// What gets exported or printed, with text and shapes drawn for `dpi`.
     pub(super) fn output_scene(&self, dpi: f32) -> Scene {
+        let s = &self.export_settings;
+        self.scene(dpi, s.print_lines)
+            .with_marks(s.crop_marks, s.registration_marks)
+            .mirrored(s.mirror, s.mirror_vertical)
+    }
+
+    /// The page with text and shapes drawn for `dpi`, and the lines of the template's
+    /// elements of the kinds `lines` says.
+    pub(super) fn scene(&self, dpi: f32, lines: [bool; template::KINDS]) -> Scene {
         let colors: Vec<[u8; 3]> = self
             .canvas
             .element_color
@@ -60,16 +69,7 @@ impl ArtworkApp {
         let mut doc = self.doc.clone();
         text::prepare_export(&mut doc, dpi);
         shape::prepare_export(&mut doc, dpi);
-        let s = &self.export_settings;
-        let scene = Scene::new(
-            &doc,
-            self.template.as_ref(),
-            &colors,
-            s.print_lines,
-            self.cuts(),
-        )
-        .with_marks(s.crop_marks, s.registration_marks);
-        scene.mirrored(s.mirror, s.mirror_vertical)
+        Scene::new(&doc, self.template.as_ref(), &colors, lines, self.cuts())
     }
 
     /// Runs `job` on a background thread, with the progress window.

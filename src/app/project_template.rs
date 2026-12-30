@@ -643,7 +643,8 @@ impl ArtworkApp {
             self.offer_links = None;
             return;
         };
-        if self.comparing.is_some()
+        if self.assistant_running()
+            || self.comparing.is_some()
             || self.offer_is_put_off(kind, &fp)
             || !self.messages.is_empty()
             || !self.orphans.is_empty()
@@ -943,11 +944,12 @@ impl ArtworkApp {
 
     /// Lists the templates again when the app's window gets the focus back: they may have
     /// been added, changed or removed in another program meanwhile (the file manager
-    /// opened by Open folder). Not while a template is edited: ending that lists them.
+    /// opened by Open folder). Not while a template is edited: ending that lists them. Nor
+    /// while the assistant works: a project without its template could get it then.
     pub(super) fn rescan_on_focus(&mut self, ctx: &egui::Context) {
         let focused =
             ctx.input(|i| (i.events.iter()).any(|e| matches!(e, egui::Event::WindowFocused(true))));
-        if focused && self.editing.is_none() {
+        if focused && self.editing.is_none() && !self.assistant_running() {
             self.rescan_templates();
         }
     }

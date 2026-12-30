@@ -171,7 +171,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   stay in sight while working elsewhere, Properties, Template and the Checklist
   (`PanelId::is_static`): they stay in place (the last two always shown at the top of the left side,
   `PanelId::is_fixed`), take half the side's height at
-  most, and scroll their own contents.
+  most, and scroll their own contents. The Assistant's conversation is another: it scrolls on
+  its own past 320 pt, following the answer being written, so that the box under it and Stop
+  stay in reach however long it gets, and the panels below aren't pushed away. In a floating
+  Assistant, or in its own window, the conversation takes the height that the box and its
+  buttons leave, and scrolls; the whole panel scrolls only when it is too low for both.
 - A fixed panel can draw its own title (`panels::Contents::title`), in the heading style, a
   button where the others have their menu: Template's is the template's name, and Edit.
 - A scroll bar of a side or a floating panel takes room beside what scrolls,
@@ -299,6 +303,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   far it is ("42%") at its right and a thin bar under them (`PROGRESS` high, nearly square
   corners `RADIUS_PROGRESS`, the selection color on a button's gray), then the time
   taken at the left and Cancel at the right. Not egui's `ProgressBar`.
+- A job that locks the project but not the view (a request to the assistant) has no window: the
+  status bar, never disabled, shows a separator, a spinner, what is going on and a small Stop
+  button, before the pointer's position so that Stop doesn't move. It is there whatever panel is
+  shown.
 - Something that must not stop the user is a toast (`ui::toast`), not a message box: a
   warning about something that still worked, a canceled job, an offer (a call to action,
   such as Review or Install). App code pushes it to `App::toasts`, other code with

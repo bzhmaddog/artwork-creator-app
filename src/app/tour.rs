@@ -160,7 +160,8 @@ impl ArtworkApp {
                 || self.browser.is_open()
                 || !self.messages.is_empty();
         }
-        self.export_open
+        self.assistant_running()
+            || self.export_open
             || self.print_open
             || self.preferences.is_some()
             || self.template_manager.is_some()

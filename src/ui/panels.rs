@@ -55,6 +55,8 @@ pub enum PanelId {
     Variables,
     ColorsInUse,
     Layers,
+    /// The chat with the AI assistant.
+    Assistant,
     Properties,
     /// A panel saved in the layout by an older version and since removed (the
     /// Controller panel, whose template choice is now in the Template panel; the Print
@@ -68,8 +70,9 @@ impl PanelId {
     /// In the order of the default layout and of View > Panels. On the left, the template
     /// editor's first (the others hidden while a template is edited, so that it shows
     /// Checklist, Template properties and Variables there), then the artwork editor's;
-    /// Layers (Elements) and Properties on the right, in both.
-    pub const ALL: [PanelId; 9] = [
+    /// Layers (Elements) and Properties on the right, in both, with the Assistant between them
+    /// once it is shown.
+    pub const ALL: [PanelId; 10] = [
         PanelId::TemplateCheck,
         PanelId::TemplateSettings,
         PanelId::Template,
@@ -78,6 +81,7 @@ impl PanelId {
         PanelId::ColorsInUse,
         PanelId::Variables,
         PanelId::Layers,
+        PanelId::Assistant,
         PanelId::Properties,
     ];
 
@@ -95,6 +99,7 @@ impl PanelId {
             PanelId::Variables => tr_noop!("VARIABLES_SECTION"),
             PanelId::ColorsInUse => tr_noop!("COLORS_IN_USE_SECTION"),
             PanelId::Layers => tr_noop!("LAYERS_SECTION"),
+            PanelId::Assistant => tr_noop!("ASSISTANT_SECTION"),
             PanelId::Properties => tr_noop!("PROPERTIES_SECTION"),
             PanelId::Removed => return "",
         })
@@ -104,10 +109,15 @@ impl PanelId {
     /// Properties need 310 points, the template's settings 300.
     pub fn min_width(self) -> f32 {
         match self {
-            PanelId::Layers | PanelId::Properties => 310.0,
+            PanelId::Layers | PanelId::Assistant | PanelId::Properties => 310.0,
             PanelId::TemplateSettings => 300.0,
             _ => 240.0,
         }
+    }
+
+    /// Whether it is shown in the default layout.
+    fn default_open(self) -> bool {
+        self != PanelId::Assistant
     }
 
     /// Whether it is folded in the default layout: those seldom needed at first.
@@ -121,7 +131,7 @@ impl PanelId {
     /// The side it is docked on in the default layout.
     fn default_side(self) -> Side {
         match self {
-            PanelId::Layers | PanelId::Properties => Side::Right,
+            PanelId::Layers | PanelId::Assistant | PanelId::Properties => Side::Right,
             _ => Side::Left,
         }
     }
@@ -282,8 +292,8 @@ pub struct Layout {
 impl Default for Layout {
     /// Checklist and Template properties (shown only while a template is edited),
     /// Template, Page, View, Colors in use (hidden while one is) and Variables on the left;
-    /// Layers and Properties on the right. Template properties, View and Colors in use
-    /// folded.
+    /// Layers and Properties on the right, the Assistant between them hidden. Template
+    /// properties, View and Colors in use folded.
     fn default() -> Self {
         Self {
             entries: PanelId::ALL
@@ -291,7 +301,7 @@ impl Default for Layout {
                 .map(|&id| Entry {
                     id,
                     place: Place::Docked(id.default_side()),
-                    open: true,
+                    open: id.default_open(),
                     folded: id.default_folded(),
                     float_rect: None,
                     window_rect: None,
@@ -925,10 +935,11 @@ impl PanelId {
         self == PanelId::Properties || self.is_fixed()
     }
 
-    /// Outside the sides, its contents have a part that scrolls (the layer list) and one
-    /// that does not (the toolbar above it), so they are not put in a scroll area.
+    /// Outside the sides, its contents have a part that scrolls (the layer list, the
+    /// conversation) and one that does not (the toolbar above it, the box under it), so they are
+    /// not put in a scroll area.
     pub fn scrolls_itself(self) -> bool {
-        self == PanelId::Layers
+        matches!(self, PanelId::Layers | PanelId::Assistant)
     }
 }
 
@@ -1304,7 +1315,7 @@ pub(crate) fn cross_button(ui: &mut Ui, tip: &str) -> Response {
 }
 
 /// The arrow folding a docked panel, as on the sections inside the panels.
-fn fold_arrow(ui: &mut Ui, folded: bool) -> Response {
+pub(crate) fn fold_arrow(ui: &mut Ui, folded: bool) -> Response {
     let size = ui.spacing().icon_width;
     let (_, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let openness = if folded { 0.0 } else { 1.0 };
@@ -1512,6 +1523,24 @@ mod tests {
             l.docked(Side::Left)[..3],
             [PanelId::Template, PanelId::Page, PanelId::View]
         );
+    }
+
+    #[test]
+    fn the_assistant_is_hidden_until_it_is_asked_for() {
+        let new = Layout::default();
+        // Saved before there was one.
+        let mut old = Layout::default();
+        old.entries.retain(|e| e.id != PanelId::Assistant);
+        old.normalize();
+        for mut l in [new, old] {
+            assert!(!l.is_open(PanelId::Assistant));
+            l.reveal(PanelId::Assistant);
+            assert!(l.is_open(PanelId::Assistant));
+            assert_eq!(
+                l.docked(Side::Right),
+                [PanelId::Layers, PanelId::Assistant, PanelId::Properties]
+            );
+        }
     }
 
     /// Labels standing for each panel's contents, many lines in Properties.

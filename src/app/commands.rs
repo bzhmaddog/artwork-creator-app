@@ -284,7 +284,13 @@ impl ArtworkApp {
                 continue;
             }
             let mut open = self.panels.is_open(id);
-            if ui.checkbox(&mut open, id.title()).changed() {
+            let mut shown = ui.checkbox(&mut open, id.title());
+            if id == PanelId::Assistant
+                && let Some(key) = self.shortcuts.text(ui.ctx(), Command::Assistant)
+            {
+                shown = shown.on_hover_text(key);
+            }
+            if shown.changed() {
                 self.panels.set_open(id, open);
             }
         }
@@ -416,6 +422,7 @@ impl ArtworkApp {
                 | Command::PreviewBleed
                 | Command::PreviewSafeArea
                 | Command::SnapToCenters
+                | Command::Assistant
                 | Command::NewTemplate
                 | Command::ImportTemplate
                 | Command::ManageTemplates
@@ -437,8 +444,10 @@ impl ArtworkApp {
         if self.app_locked() && command != Command::Quit {
             return;
         }
-        // While templates are compared, only what moves the view.
-        if self.comparing_templates()
+        // While templates are compared, only what moves the view. So too while the assistant
+        // works, but for its panel.
+        let working = self.assistant_running();
+        if (self.comparing_templates() || working)
             && !matches!(
                 command,
                 Command::ZoomIn
@@ -447,6 +456,7 @@ impl ArtworkApp {
                     | Command::RealSize
                     | Command::Quit
             )
+            && !(working && command == Command::Assistant)
         {
             return;
         }
@@ -553,6 +563,7 @@ impl ArtworkApp {
             Command::ShowGuides => self.canvas.show_guides ^= true,
             Command::LockGuides => self.canvas.lock_guides ^= true,
             Command::ClearGuides => self.dirty |= canvas::clear_guides(&mut self.doc),
+            Command::Assistant => self.show_assistant = true,
             Command::KeyboardShortcuts => self.open_shortcuts(),
             Command::Preferences => self.open_preferences(),
             Command::NewTemplate => self.new_template(),
@@ -846,9 +857,10 @@ impl ArtworkApp {
     }
 
     /// The project can be seen but not changed: its panels, the canvas, shortcuts and files
-    /// dropped do nothing to it while a template is chosen or templates are compared.
+    /// dropped do nothing to it while a template is chosen, templates are compared or the
+    /// assistant works on it.
     pub(super) fn project_locked(&self) -> bool {
-        self.choosing_template() || self.comparing_templates()
+        self.choosing_template() || self.comparing_templates() || self.assistant_running()
     }
 
     /// The Keyboard shortcuts window, while open. OK uses the shortcuts it shows.

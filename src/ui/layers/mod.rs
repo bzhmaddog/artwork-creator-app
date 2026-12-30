@@ -16,9 +16,9 @@ pub use ops::copy_base;
 use ops::name_mut;
 pub use ops::{
     align, can_clip, can_step, delete, drop_allowed, drop_node, duplicate, flip_group,
-    give_fresh_ids, group, group_middle, insertion_path, is_random_name, layers_bounds,
-    linked_axes, movable_layers, move_step, move_to_end, name_copy, nudge, random_name,
-    rotate_group, step_selection, toggle_clip, turned_about, ungroup,
+    give_fresh_ids, group, group_middle, group_nodes, insert, insertion_path, is_random_name,
+    layers_bounds, linked_axes, movable_layers, move_step, move_to_end, name_copy, new_group,
+    nudge, random_name, rotate_group, step_selection, toggle_clip, turned_about, ungroup,
 };
 use properties::{StyleIcon, choice, mm_field, mm_value, prop_grid, style_toggle, wide_row};
 pub use properties::{field_frames, prefixed, prefixed_icon, properties_panel, section, unit};
@@ -38,7 +38,7 @@ use crate::document::colors::ColorField;
 use crate::document::shape::{self, Cap, DashStyle, Join, ShapeKind};
 use crate::document::text::{self, FontLibrary, PathKind, TextAlign};
 use crate::document::variables::{self, Field};
-use crate::document::{BlendMode, Document, Group, Layer, Node, P2};
+use crate::document::{BlendMode, Document, Group, Layer, MIN_PRINT_DPI, Node, P2};
 use crate::i18n::{tr, tr_noop, translate};
 use crate::template::ElementKind;
 use crate::ui::effects as effects_ui;
@@ -52,8 +52,6 @@ const INDENT: f32 = crate::ui::tokens::LAYER_INDENT;
 const CLIP_BAND: f32 = 4.0;
 const THUMB: f32 = crate::ui::tokens::THUMB;
 const ICON: f32 = crate::ui::tokens::ICON_ROW;
-/// Image layers printed below this resolution, in DPI, are flagged: they may look blurry.
-const MIN_PRINT_DPI: f32 = 150.0;
 
 /// State of the layers panel that lasts across frames.
 #[derive(Default)]
@@ -701,8 +699,7 @@ pub fn show(
                     let low_dpi = node
                         .as_layer()
                         .filter(|l| l.visible && !row.parent_hidden)
-                        .and_then(Layer::print_dpi)
-                        .filter(|&d| d < MIN_PRINT_DPI);
+                        .and_then(Layer::low_dpi);
                     if let Some(dpi) = low_dpi {
                         crate::ui::callout::warning_icon(ui, ui.visuals().warn_fg_color)
                             .on_hover_text(tr!(

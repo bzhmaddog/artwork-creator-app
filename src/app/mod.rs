@@ -1,4 +1,5 @@
 mod add;
+mod assistant;
 mod commands;
 mod dialogs;
 mod file;
@@ -18,6 +19,7 @@ mod template_turn;
 mod template_version;
 mod tour;
 mod version_check;
+pub(crate) use assistant::Entry;
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
     at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
@@ -257,6 +259,18 @@ pub struct ArtworkApp {
     shortcuts: Shortcuts,
     /// The Keyboard shortcuts window, while open.
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
+    /// The AI assistant's provider and model.
+    assistant_settings: crate::assistant::settings::Settings,
+    /// The providers' keys; none without a data folder.
+    assistant_keys: Option<Arc<crate::assistant::keys::Store>>,
+    /// The conversation with it, and the request running.
+    assistant: assistant::Assistant,
+    /// Its panel was asked for: opened before the panels are next drawn.
+    show_assistant: bool,
+    /// Preferences was closed: its panel opens if it can be used from now on.
+    assistant_closed: Option<preferences::Closed>,
+    /// It can be used from now on: its panel opens once there is a place for it.
+    assistant_ready: bool,
     /// Tools > Plugins > Manage plugins, while open.
     plugin_manager: Option<crate::ui::plugins::Manager>,
     /// Tools > Templates > Manage templates, while open.
@@ -504,6 +518,8 @@ struct Startup {
     /// The recovery copies left by a session that didn't end.
     orphans: Vec<crate::files::recovery::Orphan>,
     native_dialogs: bool,
+    /// The app's data folder, where the assistant's keys can be (not in the tests).
+    data_dir: Option<PathBuf>,
     /// Look for new versions of the projects' templates.
     online: bool,
     /// Start without a project (the tests start with an empty one).
@@ -546,6 +562,7 @@ impl ArtworkApp {
                 .unwrap_or_default(),
             recovery,
             native_dialogs: file_dialog::native_available(),
+            data_dir: crate::data_dir(),
             online: true,
             no_project: true,
             tours: true,
@@ -571,6 +588,7 @@ impl ArtworkApp {
             recovery,
             orphans,
             native_dialogs,
+            data_dir,
             online,
             no_project,
             tours,
@@ -583,6 +601,8 @@ impl ArtworkApp {
         let page_presets = storage
             .and_then(|s| eframe::get_value(s, crate::document::PagePresets::STORAGE_KEY))
             .unwrap_or_default();
+        let assistant_keys =
+            data_dir.map(|dir| Arc::new(crate::assistant::keys::Store::system(&dir)));
         let mut app = Self {
             no_project,
             doc: Document::default(),
@@ -652,6 +672,12 @@ impl ArtworkApp {
             panels: crate::ui::panels::Layout::load(storage),
             shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
+            assistant_settings: crate::assistant::settings::Settings::load(storage),
+            assistant: assistant::Assistant::new(assistant_keys.clone()),
+            assistant_keys,
+            show_assistant: false,
+            assistant_closed: None,
+            assistant_ready: false,
             plugin_manager: None,
             template_manager: None,
             template_download: None,
@@ -783,12 +809,14 @@ impl ArtworkApp {
 
     // ---- Template editing ----
 
-    /// Panels with no use while a template is edited: its page is in its settings.
-    const HIDDEN_WHILE_EDITING: [PanelId; 4] = [
+    /// Panels with no use while a template is edited: its page is in its settings, and the
+    /// assistant works on artworks.
+    const HIDDEN_WHILE_EDITING: [PanelId; 5] = [
         PanelId::Template,
         PanelId::Page,
         PanelId::View,
         PanelId::ColorsInUse,
+        PanelId::Assistant,
     ];
 
     /// Panels shown only while a template is edited.
@@ -870,11 +898,58 @@ impl ArtworkApp {
     fn sync_effects(&mut self, ctx: &egui::Context) {
         // Quick, smaller results while a slider or value is being dragged.
         let quick = ctx.input(|i| i.pointer.any_down());
+        self.sync_shapes(ctx, quick);
+        // The assistant's calls come one after the other: once they are done.
+        if !self.assistant_calls_waiting() {
+            self.effect_cache.sync(ctx, &mut self.doc, quick);
+        }
+    }
+
+    /// Lays out the shapes and texts again, `quick` or in full.
+    fn sync_shapes(&mut self, ctx: &egui::Context, quick: bool) {
         // A scale given to a shape by its handles goes into its geometry once the drag
         // is over. Shapes first: texts can follow them.
         shape::sync(ctx, &mut self.doc, !quick);
         text::sync(ctx, &mut self.doc, &self.fonts);
-        self.effect_cache.sync(ctx, &mut self.doc, quick);
+    }
+
+    /// Gives the document the template's points on the page, which layer positions can be
+    /// linked to.
+    fn place_template_points(&mut self) {
+        self.doc.template_points = match (&self.template, &self.editing) {
+            (Some(t), None) => {
+                let m = self.doc.template_affine(t.size_mm);
+                t.elements
+                    .iter()
+                    .flat_map(|e| e.points.iter().filter(|(id, _)| self.doc.point_on(e, id)))
+                    .map(|(id, p)| (id.clone(), m.apply(*p)))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+    }
+
+    /// Has the autosave do `save` with the project as it is, a toast saying what went wrong.
+    fn autosave(
+        &mut self,
+        save: impl FnOnce(
+            &mut crate::files::recovery::Autosave,
+            crate::files::recovery::Project,
+        ) -> Option<String>,
+    ) {
+        let project = crate::files::recovery::Project {
+            doc: &self.doc,
+            key: self.history.key(),
+            export: &self.export_settings,
+            path: self.project_path.as_deref(),
+            name: self.project_name(),
+            modified: self.dirty,
+        };
+        if let Some(e) = save(&mut self.autosave, project) {
+            let title = tr!("AUTOSAVE_FAILED");
+            let toast = Toast::new("autosave_failed", Intent::Error, title, &e);
+            self.toasts.push(toast);
+        }
     }
 
     // ---- Clipboard ----
@@ -906,8 +981,9 @@ impl crate::ui::panels::Contents for ArtworkApp {
     fn contents(&mut self, ui: &mut egui::Ui, id: PanelId) {
         // Nothing changes while the template opened is read, not even in a panel's own
         // window, which the progress window doesn't cover; nor while a question locks
-        // the app, a template is chosen or templates are compared.
-        if self.app_locked() || self.project_locked() {
+        // the app, a template is chosen, templates are compared or the assistant works. Its
+        // own panel stays, to stop it.
+        if (self.app_locked() || self.project_locked()) && id != PanelId::Assistant {
             ui.disable();
         }
         self.panel_body(ui, id);
@@ -947,6 +1023,7 @@ impl eframe::App for ArtworkApp {
         );
         self.panels.save(storage);
         self.shortcuts.save(storage);
+        self.assistant_settings.save(storage);
         self.save_settings(storage);
         eframe::set_value(
             storage,
@@ -1003,18 +1080,7 @@ impl eframe::App for ArtworkApp {
         }
         self.guard_close(&ctx);
         crate::ui::colors::publish(&ctx, &self.doc, &self.canvas.picked);
-        // The template's points on the page, which layer positions can be linked to.
-        self.doc.template_points = match (&self.template, &self.editing) {
-            (Some(t), None) => {
-                let m = self.doc.template_affine(t.size_mm);
-                t.elements
-                    .iter()
-                    .flat_map(|e| e.points.iter().filter(|(id, _)| self.doc.point_on(e, id)))
-                    .map(|(id, p)| (id.clone(), m.apply(*p)))
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
+        self.place_template_points();
         variables_ui::publish(&ctx, &self.doc);
         self.shortcuts(&ctx);
         self.layers_panel.keys = self.shortcuts.texts(&ctx);
@@ -1029,6 +1095,7 @@ impl eframe::App for ArtworkApp {
         self.poll_dwg_conversion(&ctx);
         self.poll_template_load(&ctx);
         self.poll_project_load(&ctx);
+        self.poll_assistant(&ctx);
         self.watch_template(&ctx);
         self.rescan_on_focus(&ctx);
         // Undo, redo or a reload may have changed effects or images.
@@ -1038,9 +1105,9 @@ impl eframe::App for ArtworkApp {
 
         let locked = self.app_locked();
         use crate::ui::tour::{self, Anchor};
-        let comparing = self.comparing_templates();
+        let seen_only = self.comparing_templates() || self.assistant_running();
         let menus = egui::Panel::top("menu_bar").show(ui, |ui| {
-            if locked || comparing {
+            if locked || seen_only {
                 ui.disable();
             }
             self.menu_bar(ui)
@@ -1062,6 +1129,11 @@ impl eframe::App for ArtworkApp {
             .rect;
         // The panel the tour is about is opened before the panels are drawn.
         self.tour_reveal();
+        self.open_assistant_once_ready(&ctx);
+        if std::mem::take(&mut self.show_assistant) {
+            self.panels.reveal(PanelId::Assistant);
+            self.assistant.panel.focus = true;
+        }
         // Taken out while drawn, as it draws the panels with the app's contents.
         let mut panels = std::mem::take(&mut self.panels);
         // Set here, not when editing starts: a panel's button may start it while the
@@ -1147,7 +1219,7 @@ impl eframe::App for ArtworkApp {
                 }
             }),
         };
-        // The project is behind the templates compared.
+        // The project is behind the templates compared, or the assistant's for now.
         self.canvas.view_only = self.project_locked();
         let canvas = egui::CentralPanel::no_frame().show(ui, |ui| {
             // Seen, not acted on, while a question locks the app; but the corners
@@ -1191,7 +1263,11 @@ impl eframe::App for ArtworkApp {
             self.on_files(&ctx, purpose, paths, false);
         }
         // Colors saved from a picker become color variables.
-        for var in crate::ui::colors::take_saved(&ctx) {
+        let mut saved = crate::ui::colors::take_saved(&ctx);
+        if self.assistant_running() {
+            saved.clear();
+        }
+        for var in saved {
             self.dirty |= crate::document::colors::save(&mut self.doc, var);
         }
         self.overwrite_modal(&ctx);
@@ -1234,7 +1310,9 @@ impl eframe::App for ArtworkApp {
         self.template_version_found(&ctx);
         self.shortcuts_window(&ctx);
         self.plugins_window(&ctx);
-        if crate::render::effects::registry().generation() != self.plugin_generation {
+        if crate::render::effects::registry().generation() != self.plugin_generation
+            && !self.assistant_running()
+        {
             self.update_plugin_versions();
         }
         // Over the dialogs that may come first (a recovery copy, a message).
@@ -1247,12 +1325,14 @@ impl eframe::App for ArtworkApp {
         // and that are one step.
         // While Import shapes shows a reference of its own, no step: the import and whether
         // the reference is kept are one. Nor while the user is asked whether to
-        // straighten or correct the reference.
+        // straighten or correct the reference. What the assistant does is one step, recorded
+        // when it ends.
         let finished = !ctx.input(|i| i.pointer.any_down())
             && !ctx.egui_wants_keyboard_input()
             && !self.import_reference_pending()
             && !self.tilt_asked()
-            && !self.perspective_open();
+            && !self.perspective_open()
+            && !self.assistant_running();
         // Linked fields follow their variables, and linked colors their color variables,
         // before shapes and texts are laid out.
         variables::apply(&mut self.doc, &mut self.applied, &self.canvas.held_layers());
@@ -1278,22 +1358,10 @@ impl eframe::App for ArtworkApp {
         self.history.update(&self.doc, finished);
         self.dirty = self.is_modified() && !self.on_start_screen();
         self.update_title(&ctx);
-        let project = crate::files::recovery::Project {
-            doc: &self.doc,
-            key: self.history.key(),
-            export: &self.export_settings,
-            path: self.project_path.as_deref(),
-            name: self.project_name(),
-            modified: self.dirty,
-        };
         // Recovery copies are of the project, not of a template being edited.
         // Without a project, nothing is modified: the copy of the one closed goes.
-        if self.editing.is_none()
-            && let Some(e) = self.autosave.tick(&ctx, project, !finished)
-        {
-            let title = tr!("AUTOSAVE_FAILED");
-            let toast = Toast::new("autosave_failed", Intent::Error, title, &e);
-            self.toasts.push(toast);
+        if self.editing.is_none() {
+            self.autosave(|autosave, project| autosave.tick(&ctx, project, !finished));
         }
     }
 }

@@ -225,6 +225,7 @@ impl ArtworkApp {
             PanelId::Template => self.template_panel(ui),
             PanelId::Page => self.page_panel(ui),
             PanelId::View => self.view_panel(ui),
+            PanelId::Assistant => self.assistant_panel(ui),
             PanelId::Removed => {}
             PanelId::Variables => {
                 // A template's shapes take lengths, angles and numbers alone.
@@ -388,6 +389,16 @@ impl ArtworkApp {
                 w = format!("{pw:.0}"),
                 h = format!("{ph:.0}")
             ));
+            // Before what comes and goes with the pointer, so that Stop stays in place.
+            if self.assistant_running() {
+                ui.separator();
+                ui.spinner();
+                ui.label(tr!("ASSISTANT_WORKING"));
+                let stop = ui.small_button(tr!("STOP_ASSISTANT"));
+                if stop.on_hover_text(tr!("STOP_ASSISTANT_HINT")).clicked() {
+                    self.stop_assistant();
+                }
+            }
             if let Some([x, y]) = self.canvas.cursor_mm {
                 ui.separator();
                 ui.label(format!("x {x:.1}  y {y:.1} mm"));

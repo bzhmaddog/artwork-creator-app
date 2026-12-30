@@ -1949,22 +1949,24 @@ fn help_guided_tour_starts_the_tour() {
     assert!(app.tour.is_some());
 }
 
+/// Settings kept in memory.
+#[derive(Default)]
+struct Memory(std::collections::HashMap<String, String>);
+impl eframe::Storage for Memory {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
 #[test]
 fn the_tours_taken_are_kept_between_sessions() {
-    #[derive(Default)]
-    struct Memory(std::collections::HashMap<String, String>);
-    impl eframe::Storage for Memory {
-        fn get_string(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
-        }
-        fn set_string(&mut self, key: &str, value: String) {
-            self.0.insert(key.to_owned(), value);
-        }
-        fn remove_string(&mut self, key: &str) {
-            self.0.remove(key);
-        }
-        fn flush(&mut self) {}
-    }
     let mut app = ArtworkApp::for_tests();
     app.tours_seen = crate::ui::tour::Seen::default();
     app.tours_seen.set(crate::ui::tour::Tour::Artwork);
@@ -1974,6 +1976,21 @@ fn the_tours_taken_are_kept_between_sessions() {
         eframe::get_value(&storage, crate::ui::tour::STORAGE_KEY).unwrap();
     assert!(kept.has(crate::ui::tour::Tour::Artwork));
     assert!(!kept.has(crate::ui::tour::Tour::Template));
+}
+
+#[test]
+fn the_assistant_settings_are_kept_between_sessions() {
+    use crate::assistant::settings::{Provider, Settings};
+    let mut app = ArtworkApp::for_tests();
+    app.assistant_settings = Settings {
+        provider: Some(Provider::Mistral),
+        model: "a-model".into(),
+        ..Settings::default()
+    };
+    let mut storage = Memory::default();
+    eframe::App::save(&mut app, &mut storage);
+    let next = ArtworkApp::with(Some(&storage), Startup::default());
+    assert_eq!(next.assistant_settings, app.assistant_settings);
 }
 
 #[test]

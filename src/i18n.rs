@@ -274,6 +274,19 @@ pub fn label(pref: Preference) -> &'static str {
     }
 }
 
+/// `n` with its thousands apart: 12,400.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(tr!("THOUSANDS_SEPARATOR"));
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// How long ago `t` was, e.g. "5 minutes ago", "just now" under a minute.
 pub fn time_ago(t: std::time::SystemTime) -> String {
     let secs = t.elapsed().map_or(0, |d| d.as_secs());
@@ -293,6 +306,12 @@ pub fn time_ago(t: std::time::SystemTime) -> String {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn thousands_are_apart() {
+        let texts = [0, 999, 1000, 1_234_567].map(grouped);
+        assert_eq!(texts, ["0", "999", "1,000", "1,234,567"]);
+    }
 
     #[test]
     fn times_ago_read_naturally() {

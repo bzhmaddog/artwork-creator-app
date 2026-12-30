@@ -7,6 +7,7 @@
 //! Snapshots are cheap: image pixels and textures are shared, not copied.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::document::{Document, Node};
 
@@ -15,16 +16,34 @@ const MAX_STEPS: usize = 200;
 
 /// Undo and redo stacks of document snapshots.
 pub struct History {
-    undo: Vec<Document>,
-    redo: Vec<Document>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     /// The document as of the last recorded step.
-    current: Document,
+    current: Step,
     current_key: String,
     /// The key of the document as last reported, an edit not finished included (a value
     /// still being typed): what tells whether it is modified.
     latest_key: String,
     /// `latest_key` when the project was last opened or saved.
     saved_key: String,
+}
+
+/// The document as a step left it.
+struct Step {
+    /// Its own, unlike its [key]: the document can come back to the same by other steps.
+    id: u64,
+    doc: Document,
+}
+
+impl Step {
+    fn new(doc: &Document) -> Self {
+        // No other has it, in another project's history either.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            doc: snapshot(doc),
+        }
+    }
 }
 
 /// A copy of `doc` to keep as a step, without the on-screen effect results: they can be
@@ -70,7 +89,7 @@ impl History {
         Self {
             undo: Vec::new(),
             redo: Vec::new(),
-            current: snapshot(doc),
+            current: Step::new(doc),
             current_key: k.clone(),
             latest_key: k.clone(),
             saved_key: k,
@@ -90,7 +109,7 @@ impl History {
         if !finished || k == self.current_key {
             return;
         }
-        let prev = std::mem::replace(&mut self.current, snapshot(doc));
+        let prev = std::mem::replace(&mut self.current, Step::new(doc));
         self.undo.push(prev);
         if self.undo.len() > MAX_STEPS {
             self.undo.remove(0);
@@ -136,7 +155,7 @@ impl History {
     fn restore(&mut self, doc: &mut Document) {
         // Groups stay open or closed as they are, that being no edit (see [key]).
         let open = open_groups(doc);
-        *doc = self.current.clone();
+        *doc = self.current.doc.clone();
         for n in &mut doc.layers {
             n.for_each_node_mut(&mut |n| {
                 if let Node::Group(g) = n
@@ -153,7 +172,7 @@ impl History {
     /// Records in every step, done and undone, something that is no edit: `change` makes no
     /// step, and what was saved still counts as saved.
     pub fn amend(&mut self, change: impl Fn(&mut Document)) {
-        for doc in (self.undo.iter_mut())
+        for Step { doc, .. } in (self.undo.iter_mut())
             .chain(&mut self.redo)
             .chain([&mut self.current])
         {
@@ -163,7 +182,7 @@ impl History {
                 self.saved_key = key(doc);
             }
         }
-        self.current_key = key(&self.current);
+        self.current_key = key(&self.current.doc);
         self.latest_key.clone_from(&self.current_key);
     }
 
@@ -182,6 +201,17 @@ impl History {
     /// documents.
     pub fn key(&self) -> &str {
         &self.current_key
+    }
+
+    /// The last step's id, which it keeps when it is undone and redone, and no other has.
+    pub fn step(&self) -> u64 {
+        self.current.id
+    }
+
+    /// `step`, a [Self::step], is the last one and can be undone, with no edit since, not
+    /// even one not finished.
+    pub fn is_at(&self, step: u64) -> bool {
+        self.current.id == step && self.latest_key == self.current_key && self.can_undo()
     }
 
     /// The document counts as unsaved, e.g. recovered after a crash: not what its file
@@ -244,6 +274,41 @@ mod tests {
         assert!(!h.can_redo());
         assert!(h.undo(&mut doc));
         assert_eq!(x(&doc), 5.0);
+    }
+
+    #[test]
+    fn a_step_is_known_from_another_leading_to_the_same_document() {
+        let mut doc = doc_with_layer();
+        let mut h = History::new(&doc);
+        let paint = |h: &mut History, doc: &mut Document, background| {
+            doc.background = background;
+            h.update(doc, true);
+            h.step()
+        };
+        let red = paint(&mut h, &mut doc, [255, 0, 0]);
+        let blue = paint(&mut h, &mut doc, [0, 0, 255]);
+        let again = paint(&mut h, &mut doc, [255, 0, 0]);
+        assert!(h.is_at(again) && !h.is_at(red) && !h.is_at(blue));
+        // Kept through undo and redo.
+        h.undo(&mut doc);
+        assert!(h.is_at(blue));
+        h.undo(&mut doc);
+        assert!(h.is_at(red));
+        h.redo(&mut doc);
+        h.redo(&mut doc);
+        assert!(h.is_at(again));
+        // Not with an edit going on, unless it comes to nothing.
+        doc.background = [1, 2, 3];
+        h.update(&doc, false);
+        assert!(!h.is_at(again));
+        doc.background = [255, 0, 0];
+        h.update(&doc, false);
+        assert!(h.is_at(again));
+        // Nor in the history of what is opened next, the same or not.
+        h.amend(|doc| doc.next_id += 1);
+        assert!(h.is_at(again), "no step");
+        h.reset(&doc);
+        assert!(!h.is_at(again) && !h.is_at(h.step()), "nothing to undo");
     }
 
     #[test]

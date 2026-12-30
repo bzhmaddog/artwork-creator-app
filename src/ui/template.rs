@@ -618,14 +618,14 @@ impl PropertiesForm {
                     hint,
                     w,
                     |text| controllers.map_or_else(Vec::new, |db| owned(db.vendors(text))),
-                    || controllers.map_or_else(Vec::new, |db| owned(db.all_vendors())),
+                    || Ok(controllers.map_or_else(Vec::new, |db| owned(db.all_vendors()))),
                 );
                 ui.end_row();
                 ui.label(tr!("TEMPLATE_MODEL"));
                 let hint = tr!("TEMPLATE_MODEL_HINT");
                 let w = width(ui);
                 let all_models =
-                    || controllers.map_or_else(Vec::new, |db| owned(db.all_models(&vendor)));
+                    || Ok(controllers.map_or_else(Vec::new, |db| owned(db.all_models(&vendor))));
                 suggest_field(
                     ui,
                     "template_model",

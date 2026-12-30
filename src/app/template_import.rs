@@ -412,10 +412,12 @@ impl ArtworkApp {
     }
 
     /// Imports the archives waiting, until one waits for the user's choice. Not while a
-    /// template is edited (a download can end then): called again each frame.
+    /// template is edited or the assistant works (a download can end then): called again each
+    /// frame.
     pub(super) fn next_import(&mut self) {
         while self.pending_import.is_none()
             && self.editing.is_none()
+            && !self.assistant_running()
             && !self.import_queue.is_empty()
         {
             match self.import_queue.remove(0) {

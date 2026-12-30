@@ -1,3 +1,4 @@
+pub mod assistant;
 pub mod callout;
 pub mod canvas;
 pub mod colors;

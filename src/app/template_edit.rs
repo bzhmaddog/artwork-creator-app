@@ -2615,10 +2615,13 @@ impl ArtworkApp {
     }
 
     /// Whether a template can be made or edited now: not while one is edited, an import
-    /// waits for the user's choice, or the template manager is open (editing would start
-    /// under it).
+    /// waits for the user's choice, the template manager is open (editing would start
+    /// under it) or the assistant works.
     pub(super) fn can_start_template_editing(&self) -> bool {
-        self.editing.is_none() && self.pending_import.is_none() && self.template_manager.is_none()
+        self.editing.is_none()
+            && self.pending_import.is_none()
+            && self.template_manager.is_none()
+            && !self.assistant_running()
     }
 
     /// The Template panel's Edit button, at the right of its title, where the other panels

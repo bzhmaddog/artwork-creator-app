@@ -131,9 +131,8 @@ impl ArtworkApp {
         // A random word to type over, which names it until it is renamed.
         let word = layers::random_name(&self.doc);
         let layer = text::new_layer(id, &word, self.fonts.default_family(), center);
-        let at = layers::insertion_path(&mut self.doc, self.selected);
-        self.doc.insert(&at, Node::Layer(Box::new(layer)));
-        self.selected = Some(id);
+        let nodes = vec![Node::Layer(Box::new(layer))];
+        layers::insert(&mut self.doc, &mut self.selected, nodes);
         self.layers_panel.show_text = true;
         text::sync(ctx, &mut self.doc, &self.fonts);
         // Typed in right away on the canvas, its placeholder text selected.
@@ -174,11 +173,8 @@ impl ArtworkApp {
         let center = self.new_layer_center();
         let mut layer = shape::new_layer(id, kind, center);
         layer.name = layers::random_name(&self.doc);
-        let at = layers::insertion_path(&mut self.doc, self.selected);
-        self.doc.insert(&at, Node::Layer(Box::new(layer)));
-        // In a template, a hole at the top of the list unless a holes group is selected.
-        crate::template::edit::settle(&mut self.doc, id);
-        self.selected = Some(id);
+        let nodes = vec![Node::Layer(Box::new(layer))];
+        layers::insert(&mut self.doc, &mut self.selected, nodes);
         shape::sync(ctx, &mut self.doc, true);
     }
 
@@ -221,11 +217,7 @@ impl ArtworkApp {
                 .push(tr!("BACKGROUND_NEEDS_OUTLINE").to_owned());
             return;
         };
-        let id = self.doc.alloc_id();
-        let name = tr!("BACKGROUND_LAYER_NAME").to_owned();
-        let layer = crate::document::background::new_layer(id, name, &rings, &self.doc);
-        self.doc.insert(&[0], Node::Layer(Box::new(layer)));
-        self.selected = Some(id);
+        self.selected = Some(crate::document::background::add(&mut self.doc, &rings));
         self.dirty = true;
     }
 
@@ -266,8 +258,11 @@ impl ArtworkApp {
     }
 
     /// Adds files dropped on the window: SVG files as shapes (see `add_svg`), others as
-    /// images.
+    /// images. None while the assistant works.
     pub(super) fn add_dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if self.assistant_running() {
+            return;
+        }
         let is =
             |p: &PathBuf, ext: &str| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
         // Template archives are imported (not while a template is edited).
@@ -363,24 +358,7 @@ impl ArtworkApp {
         let doc = &mut self.doc;
         match crate::files::svg_import::import(path, page, center, &mut || doc.alloc_id()) {
             Ok(imported) => {
-                // Bottom first, each just above the one before (not inside it, when it
-                // is a group); the top one ends selected.
-                let mut at = layers::insertion_path(&mut self.doc, self.selected);
-                // At the top of a template's list, holes: shapes, out of their groups.
-                let nodes = if self.editing.is_some() && at.len() == 1 {
-                    crate::template::edit::flatten(imported.nodes)
-                } else {
-                    imported.nodes
-                };
-                for node in nodes {
-                    let id = node.id();
-                    self.selected = Some(id);
-                    self.doc.insert(&at, node);
-                    crate::template::edit::settle(&mut self.doc, id);
-                    if let Some(last) = at.last_mut() {
-                        *last += 1;
-                    }
-                }
+                layers::insert(&mut self.doc, &mut self.selected, imported.nodes);
                 self.dirty = true;
                 self.messages.extend(imported.notices);
                 shape::sync(ctx, &mut self.doc, true);
