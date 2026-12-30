@@ -2273,8 +2273,8 @@ Named values kept with the project, in the **Variables** panel, each of a kind: 
 ### Template variables
 
 - The project's template brings its own variables (set in the template editor): the panel
-  then has two sections, **Template** first, in tinted read-only rows, then **Project**,
-  the project's own. Formulas use the template's like the others
+  then has two sections, **Template** first, a read-only list that folds away from its
+  title (which counts them), then **Project**, the project's own. Formulas use the template's like the others
   (`actionButtonDiameter + 2`). They come from the project's copy of its template, not
   saved with the project's variables; a project variable can't take one of their names
   (one that already does is used instead).

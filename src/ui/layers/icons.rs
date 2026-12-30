@@ -70,7 +70,7 @@ pub(crate) fn lock_toggle(ui: &mut Ui, locked: &mut bool, dim: bool) -> Response
 
 /// A padlock in the square `rect` (Lucide's lock and lock-open): closed and its body
 /// filled when `locked`.
-pub(super) fn paint_lock(p: &egui::Painter, rect: Rect, locked: bool, c: Color32) {
+pub(crate) fn paint_lock(p: &egui::Painter, rect: Rect, locked: bool, c: Color32) {
     let g = Grid::icon(p, rect, c);
     if locked {
         g.rect_fill((3.0, 11.0), (21.0, 22.0), 2.0, c);

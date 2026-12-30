@@ -181,6 +181,9 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   line up with the effect's other ones (`params_grid`).
 - A button acting on a whole effect (a plugin effect's magic wand, for a new random result) goes in the
   effect's header, at the right, left of its trash, not among its settings.
+- Values that can't be changed where they are shown (the template's, in the Variables
+  panel) are plain text, not disabled fields nor tinted rows (the selection's look), in the
+  columns of the fields near them; a padlock in the list's header says they are read-only.
 - An icon button on a row of fields (a reset after a size) is `layers::field_icon`, the
   fields' height: a `tool_icon` is taller, and the row, growing down for it, leaves it
   lower than the fields.
