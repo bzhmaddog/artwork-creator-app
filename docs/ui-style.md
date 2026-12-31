@@ -165,12 +165,12 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   extra buttons at its right, its body not indented. Folding sections inside it (each
   effect) indent their body by `spacing.indent`, 8 pt, set app-wide in
   `app::set_interaction`.
-- Each side of the window has one scroll bar, for all the panels docked there: a docked
+- Each sidebar has one scroll bar, for all the panels docked there: a docked
   panel is folded or as high as its contents, and nothing in it scrolls on its own (the
   layer list does only in a floating Layers panel). The exceptions are the panels that must
   stay in sight while working elsewhere, Properties, Template and the Checklist
-  (`PanelId::is_static`): they stay in place (the last two always shown at the top of the left side,
-  `PanelId::is_fixed`), take half the side's height at
+  (`PanelId::is_static`): they stay in place (the last two always shown at the top of the outer left sidebar,
+  `PanelId::is_fixed`), take half the sidebar's height at
   most, and scroll their own contents. The Assistant's conversation is another: it scrolls on
   its own past 320 pt, following the answer being written, so that the box under it and Stop
   stay in reach however long it gets, and the panels below aren't pushed away. In a floating

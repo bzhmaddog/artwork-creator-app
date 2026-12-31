@@ -109,25 +109,35 @@ Template, Page, View, Variables, Colors in use, Layers, Assistant and Properties
 (the template editor adds Template properties and Checklist).
 
 - Drag a panel by its title onto the left or right side of the window to dock it there,
-  above or below the other panels of that side (a line shows where it goes), or anywhere
+  above or below the other panels there (a line shows where it goes), or anywhere
   else to float it over the canvas; drag a floating panel's title to move it, or onto a
   side to dock it again.
-- The menu at the right of a panel's title docks it on either side, floats it, opens it in
+- **Sidebars**: each side has one by default, and as many as fit when the user makes more. Drop a
+  panel on the canvas just beside a side's last sidebar (a vertical line shows it), or choose **New
+  sidebar on the left** or **on the right** in its menu: it goes in a new sidebar, next to the
+  canvas. No panel opens another sidebar by itself. A sidebar goes away when its last panel is
+  moved or hidden; showing that hidden panel again brings it back. Each is resized on its own, and the canvas
+  keeps at least 320 points: a new sidebar isn't offered without room for it, and when the window
+  gets too narrow, those next to the canvas are merged into their neighbor (first on the side with the
+  most) until there is room again. A sidebar narrowed for lack of room gets its width back too, and
+  each keeps its own between sessions.
+- The menu at the right of a panel's title docks it in the outer sidebar of either side, gives it a new
+  sidebar, floats it, opens it in
   a window of its own (to put it on another screen; keyboard shortcuts work there too) or
   hides it.
-- The **Template** panel is always at the top of the left side: it can't be moved nor
+- The **Template** panel is always at the top of the outer left sidebar: it can't be moved nor
   hidden. Its title is the project's template, and **Edit** (a pencil) takes the place of its
   menu (see [Templates](#templates)).
 - A click on a docked panel's title folds it; the Checklist doesn't fold (no arrow), so
   its checks stay in sight while a template is edited.
-- A docked panel is folded or shown whole; when the panels of a side don't fit, the side
+- A docked panel is folded or shown whole; when the panels of a sidebar don't fit, it
   scrolls as a whole, titles included, and by itself while a panel is dragged near its top
   or bottom. Template, Properties and the Checklist don't scroll with the others. Properties stays at
   the bottom of its side, or at its top when dropped above the others. The Checklist is
-  always at the top of the left side: it can't be moved nor hidden, and its title has no menu. Each
-  takes the height it needs, up to half the side's (all of it when no other panel is there);
+  always at the top of the outer left sidebar: it can't be moved nor hidden, and its title has no menu. Each
+  takes the height it needs, up to half the sidebar's (all of it when no other panel is there);
   its contents then scroll under its title. A floating panel, or one in its own window,
-  scrolls on its own. Drag the edge of a side to widen it (up to 40% of the window).
+  scrolls on its own. Drag the edge of a sidebar to widen it (up to 40% of the window).
 - In the template editor, Properties can't be docked on the left side. Docked there in the
   artwork editor, it is on the right while a template is edited, then on the left again.
 - The default layout: on the left, Template, Page, View, Colors in use and Variables
