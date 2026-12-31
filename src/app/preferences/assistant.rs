@@ -436,8 +436,8 @@ fn model_row(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, settings:
     }
 }
 
-/// What is sent once something is asked, and to whom; None while the address isn't one.
-pub(in crate::app) fn what_is_sent(provider: Provider, settings: &Settings) -> Option<String> {
+/// Who gets what is sent: a company, or an address; None while that isn't one.
+pub(super) fn receiver(provider: Provider, settings: &Settings) -> Option<String> {
     let address = assistant::address(provider, &settings.address);
     let name = match provider {
         Provider::Claude => "Anthropic",
@@ -447,9 +447,16 @@ pub(in crate::app) fn what_is_sent(provider: Provider, settings: &Settings) -> O
         Provider::OpenRouter => "OpenRouter",
         Provider::Ollama | Provider::LmStudio | Provider::Other => {
             check_address(address).ok()?;
-            normalize_address(address)
+            return Some(normalize_address(address).to_string());
         }
     };
+    Some(name.to_owned())
+}
+
+/// What is sent once something is asked, and to whom; None while the address isn't one.
+pub(in crate::app) fn what_is_sent(provider: Provider, settings: &Settings) -> Option<String> {
+    let address = assistant::address(provider, &settings.address);
+    let name = receiver(provider, settings)?;
     let mut text = if settings.sees_images {
         tr!("ASSISTANT_SENT_WITH_PICTURES_TO", name = name)
     } else {
@@ -1458,6 +1465,8 @@ pub(super) mod tests {
         let mut w = Window::new("models", Some(Provider::Ollama));
         w.app.assistant_settings.address = address;
         w.app.assistant_settings.sees_images = true;
+        // Measured once the window has settled in its place.
+        w.draw();
         let texts = w.draw();
         assert!(requests.try_recv().is_err(), "nothing asked yet");
         let model = texts.iter().find(|(t, _)| t == "a-model").unwrap().1;

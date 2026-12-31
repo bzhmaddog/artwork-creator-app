@@ -4,14 +4,16 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::*;
-use crate::files::pictures::{Library, Picture, thumbnails};
-use crate::ui::picture_library::{Manager, Outcome, name};
+use crate::assistant::find::image::for_artwork;
+use crate::files::found::Found;
+use crate::files::pictures::{Library, thumbnails};
+use crate::ui::picture_library::{Item, Manager, Outcome};
 
 /// A picture on its way to the file chosen.
 #[derive(Default)]
 pub(super) struct Export {
-    /// The picture whose file is asked for, by its id.
-    id: Option<String>,
+    /// The picture whose file is asked for.
+    item: Option<Item>,
     /// The files being written, each telling why it couldn't be.
     done: Vec<Receiver<Result<(), String>>>,
 }
@@ -19,8 +21,22 @@ pub(super) struct Export {
 impl ArtworkApp {
     pub(super) fn open_picture_library(&mut self, ctx: &egui::Context) {
         if self.picture_library.is_none() {
-            let library = self.library();
-            self.picture_library = Some(Manager::new(ctx, library));
+            let (library, found) = (self.library(), self.found_images());
+            self.picture_library = Some(Manager::new(ctx, library, found));
+        }
+    }
+
+    fn found_images(&self) -> Option<Found> {
+        self.pictures.found.clone().map(Found::new)
+    }
+
+    /// What reads the file of `item`, on a thread.
+    fn reads(&self, item: Item) -> impl FnOnce() -> Result<Vec<u8>, String> + Send + use<> {
+        let (library, found) = (self.library(), self.found_images());
+        let no_folder = || tr!("PICTURES_NO_FOLDER").to_owned();
+        move || match item {
+            Item::Generated(picture) => library.ok_or_else(no_folder)?.read(&picture.id),
+            Item::Found(kept) => found.ok_or_else(no_folder)?.read(&kept.id),
         }
     }
 
@@ -60,19 +76,27 @@ impl ArtworkApp {
             return;
         };
         let outcome = manager.show(ctx, add_off);
-        let library = manager.library();
         match outcome {
             Outcome::Open => {}
             Outcome::Closed => self.picture_library = None,
             Outcome::Add(picture) => {
-                let Some(library) = library else {
-                    return;
-                };
                 // Closed, to show it in the artwork.
                 self.picture_library = None;
-                let name = name(&picture.details).to_owned();
+                let name = picture.name().into_owned();
+                let used = match &picture {
+                    Item::Generated(_) => None,
+                    Item::Found(kept) => self.found_images().map(|f| (f, kept.id.clone())),
+                };
+                let read = self.reads(picture);
                 self.add_picture_from(ctx, name, None, move || {
-                    library.read(&picture.id).map(Arc::new)
+                    let data = read()?;
+                    let Some((found, id)) = used else {
+                        return Ok(Arc::new(data));
+                    };
+                    let damaged = |_| tr!("ASSISTANT_PICTURE_DAMAGED").to_owned();
+                    let data = for_artwork(data, None).map_err(damaged)?;
+                    found.used(&id);
+                    Ok(Arc::new(data))
                 });
             }
             Outcome::Export(picture) => self.pick_export_file(ctx, picture),
@@ -80,15 +104,12 @@ impl ArtworkApp {
                 let page = Self::library_report(&picture.details);
                 ctx.open_url(egui::OpenUrl::new_tab(page));
             }
-            Outcome::OpenFolder => {
-                let Some(library) = library else {
-                    return;
-                };
+            Outcome::OpenPage(page) => ctx.open_url(egui::OpenUrl::new_tab(page)),
+            Outcome::OpenFolder(folder) => {
                 // Not there before the first picture.
-                let folder = library.folder();
-                let made = std::fs::create_dir_all(folder)
+                let made = std::fs::create_dir_all(&folder)
                     .map_err(|e| tr!("CANNOT_OPEN_FOLDER", path = folder.display(), e = e));
-                if let Err(e) = made.and_then(|()| crate::ui::file_dialog::open_folder(folder)) {
+                if let Err(e) = made.and_then(|()| crate::ui::file_dialog::open_folder(&folder)) {
                     self.messages.push(e);
                 }
             }
@@ -96,10 +117,10 @@ impl ArtworkApp {
         }
     }
 
-    fn pick_export_file(&mut self, ctx: &egui::Context, picture: Picture) {
-        let extension = picture.format.extensions_str().first().copied();
-        let default_name = assistant::file_name(name(&picture.details), extension);
-        self.picture_export.id = Some(picture.id);
+    fn pick_export_file(&mut self, ctx: &egui::Context, picture: Item) {
+        let extension = picture.format().extensions_str().first().copied();
+        let default_name = assistant::file_name(&picture.name(), extension);
+        self.picture_export.item = Some(picture);
         self.request_file(
             ctx,
             Request {
@@ -115,14 +136,15 @@ impl ArtworkApp {
 
     /// Copies the picture's file, as it is, to `path`, on a thread.
     pub(super) fn export_picture(&mut self, ctx: &egui::Context, path: PathBuf) {
-        let (Some(id), Some(library)) = (self.picture_export.id.take(), self.library()) else {
+        let Some(item) = self.picture_export.item.take() else {
             return;
         };
+        let read = self.reads(item);
         let (sender, done) = mpsc::channel();
         self.picture_export.done.push(done);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let written = library.read(&id).and_then(|data| {
+            let written = read().and_then(|data| {
                 let write = |tmp: &Path| std::fs::write(tmp, &data).map_err(|e| e.to_string());
                 project::write_safely(&path, write)
             });
@@ -189,6 +211,7 @@ mod tests {
             std::fs::remove_dir_all(&folder).ok();
             let mut app = ArtworkApp::for_tests();
             app.pictures.set_folder(folder.clone());
+            app.pictures.found = Some(folder.with_added_extension("found"));
             Self {
                 app,
                 ctx: egui::Context::default(),
@@ -297,6 +320,9 @@ mod tests {
     impl Drop for Scene {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.folder).ok();
+            let found = self.folder.with_added_extension("found");
+            std::fs::remove_dir_all(found.with_added_extension("thumbnails")).ok();
+            std::fs::remove_dir_all(found).ok();
             if let Some(small) = thumbnails(&self.folder) {
                 std::fs::remove_dir_all(small).ok();
             }
@@ -566,7 +592,7 @@ mod tests {
         let mut s = Scene::new("exports");
         s.made("Koi");
         let ctx = s.ctx.clone();
-        let picture = s.library().list().pictures.remove(0);
+        let picture = Item::Generated(s.library().list().pictures.remove(0));
         for path in [s.folder.join("no/such/out.png"), s.folder.join("out.png")] {
             s.app.pick_export_file(&ctx, picture.clone());
             s.app.write_files(&ctx, Purpose::ExportPicture, path);
@@ -609,7 +635,7 @@ mod tests {
         let mut s = Scene::new("export");
         let id = s.made("Koi");
         let ctx = s.ctx.clone();
-        let picture = s.library().list().pictures.remove(0);
+        let picture = Item::Generated(s.library().list().pictures.remove(0));
         s.app.pick_export_file(&ctx, picture);
         let path = s.folder.join("out.png");
         std::fs::write(&path, b"old").unwrap();
@@ -632,5 +658,167 @@ mod tests {
             s.library().read(&id).unwrap()
         );
         assert!(s.app.messages.is_empty());
+    }
+
+    impl Scene {
+        fn found(&self) -> Found {
+            self.app.found_images().unwrap()
+        }
+
+        /// An image fetched before, unlike those of another `shade`.
+        fn fetched(&self, description: &str, shade: u8) -> String {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(40, 80, image::Rgb([shade, 30, 90]))
+                .write_to(&mut data, image::ImageFormat::Gif)
+                .unwrap();
+            let details = crate::files::found::Details {
+                words: vec!["fish pond".into()],
+                description: description.into(),
+                page: "https://ponds.example/koi".into(),
+                site: "ponds.example".into(),
+                ..Default::default()
+            };
+            self.found().add(data.get_ref(), details).unwrap().id
+        }
+    }
+
+    #[test]
+    fn the_filter_shows_each_kind() {
+        let mut s = Scene::new("filter");
+        s.made("Neon city");
+        s.fetched("Koi from above", 1);
+        let shown = s.open();
+        assert!(has(&shown, "Neon city") && has(&shown, "Koi from above"));
+        assert!(!has(&shown, tr!("DELETE_ALL_FOUND_IMAGES")));
+        s.click(tr!("SHOW_GENERATED_PICTURES"));
+        let shown = s.settled();
+        assert!(has(&shown, "Neon city") && !has(&shown, "Koi from above"));
+        s.click(tr!("SHOW_FOUND_IMAGES"));
+        let shown = s.settled();
+        assert!(!has(&shown, "Neon city") && has(&shown, "Koi from above"));
+        // By its words and its site too.
+        s.click(tr!("SEARCH_PICTURES_HINT"));
+        s.frame(vec![egui::Event::Text("pond".into())]);
+        assert!(has(&s.settled(), "Koi from above"));
+        s.frame(vec![egui::Event::Text("x".into())]);
+        assert!(has(&s.settled(), tr!("NO_PICTURES_MATCH")));
+    }
+
+    #[test]
+    fn a_kind_without_images_says_what_goes_there() {
+        let mut s = Scene::new("none-of-a-kind");
+        s.made("Neon city");
+        s.open();
+        s.click(tr!("SHOW_FOUND_IMAGES"));
+        assert!(has(&s.settled(), tr!("NO_FOUND_IMAGES")));
+        // Nothing to delete.
+        s.click(tr!("DELETE_ALL_FOUND_IMAGES"));
+        let shown = s.settled();
+        assert!(!has(&shown, tr!("DELETE_PICTURES_WARNING")), "{shown:?}");
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_read_doesnt_hide_those_found() {
+        let mut s = Scene::new("one-unreadable");
+        std::fs::write(&s.folder, b"").unwrap();
+        s.fetched("Koi from above", 1);
+        let shown = s.open();
+        let path = s.folder.display().to_string();
+        assert!(has(&shown, "Koi from above"));
+        assert!(shown.iter().any(|t| t.contains(&path)), "{shown:?}");
+        std::fs::remove_file(&s.folder).unwrap();
+    }
+
+    #[test]
+    fn found_ones_have_no_report() {
+        let mut s = Scene::new("no-report");
+        s.made("Neon city");
+        s.fetched("Koi from above", 1);
+        s.open();
+        s.click("Neon city");
+        let shown = s.settled();
+        assert!(has(&shown, tr!("REPORT_PICTURE")) && has(&shown, tr!("COPY_PROMPT")));
+        assert!(!has(&shown, tr!("OPEN_IMAGE_PAGE")));
+        s.click("Koi from above");
+        let shown = s.settled();
+        for text in [
+            tr!("REPORT_PICTURE"),
+            tr!("COPY_PROMPT"),
+            tr!("RENAME_PICTURE"),
+        ] {
+            assert!(!has(&shown, text), "{text}");
+        }
+        let site = tr!("FOUND_IMAGE_FROM_SITE", site = "ponds.example");
+        let words = tr!("FOUND_IMAGE_WORDS", words = "fish pond");
+        assert!(has(&shown, &site) && has(&shown, &words), "{shown:?}");
+        assert!(has(&shown, tr!("OPEN_IMAGE_PAGE")));
+        // Nor a name to change.
+        s.key(egui::Key::F2);
+        s.settled();
+        s.frame(vec![egui::Event::Text("Carp".into())]);
+        s.key(egui::Key::Enter);
+        assert!(has(&s.settled(), "Koi from above"));
+    }
+
+    #[test]
+    fn delete_all_leaves_the_generated() {
+        let mut s = Scene::new("delete-all");
+        s.made("Neon city");
+        s.fetched("Koi from above", 1);
+        s.fetched("Dragon", 2);
+        s.open();
+        s.click(tr!("SHOW_FOUND_IMAGES"));
+        s.settled();
+        s.click(tr!("DELETE_ALL_FOUND_IMAGES"));
+        let shown = s.settled();
+        let count = tr_n!("PICTURE_COUNT", 2).to_string();
+        assert!(
+            shown.iter().any(|t| t.contains(&count) && t.contains('?')),
+            "{shown:?}"
+        );
+        // Cancel has the focus.
+        s.key(egui::Key::Enter);
+        s.settled();
+        assert_eq!(s.found().list().len(), 2);
+        s.click(tr!("DELETE_ALL_FOUND_IMAGES"));
+        s.confirm();
+        assert!(s.found().list().is_empty());
+        assert_eq!(s.kept(), 1);
+        assert!(s.app.messages.is_empty());
+    }
+
+    #[test]
+    fn a_project_keeps_an_image_deleted_from_the_cache() {
+        let mut s = Scene::new("project-keeps");
+        let id = s.fetched("Koi from above", 1);
+        s.open();
+        s.click("Koi from above");
+        s.click(tr!("ADD_PICTURE_TO_ARTWORK"));
+        s.settled();
+        let leaves = s.app.doc.leaves();
+        assert!(leaves.len() == 1 && leaves[0].layer.name == "Koi from above");
+        let data = leaves[0].layer.data.clone();
+        assert!(data.is_some());
+        s.found().delete(&[id]).unwrap();
+        let path = s.folder.with_added_extension("artwork");
+        project::save(&s.app.doc, &Default::default(), &path).unwrap();
+        let read = project::load(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(read.doc.leaves()[0].layer.data, data);
+    }
+
+    #[test]
+    fn both_kinds_are_deleted_at_once() {
+        let mut s = Scene::new("both-kinds");
+        s.made("Neon city");
+        s.fetched("Koi from above", 1);
+        s.fetched("Dragon", 2);
+        s.open();
+        s.click("Neon city");
+        s.click_with("Dragon", egui::Modifiers::COMMAND);
+        s.key(egui::Key::Delete);
+        s.confirm();
+        assert_eq!((s.kept(), s.found().list().len()), (0, 1));
+        assert_eq!(s.found().list()[0].details.description, "Koi from above");
     }
 }

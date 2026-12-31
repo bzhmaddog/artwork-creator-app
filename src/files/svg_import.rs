@@ -53,6 +53,8 @@ pub enum Fit {
     Page(P2),
     /// Its canvas this wide, in mm.
     Width(f32),
+    /// Its canvas as large as goes in this size, in mm.
+    Within(P2),
 }
 
 /// What an import made.
@@ -166,6 +168,7 @@ pub fn import_bytes(
             .min(page[1] / size[1].max(1e-3))
             .min(1.0),
         Fit::Width(width) => width / size[0].max(1e-3),
+        Fit::Within(room) => (room[0] / size[0].max(1e-3)).min(room[1] / size[1].max(1e-3)),
     };
     let s = k / PX_PER_MM;
     let map = Transform::from_row(

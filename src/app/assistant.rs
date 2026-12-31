@@ -8,14 +8,17 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 #[cfg(test)]
 mod eval;
+mod find;
 mod panel;
 mod picture;
 mod report;
 
+pub(crate) use find::{ROW as FOUND_ROW, Shown as ShownImages, Thumbnail};
 pub(crate) use picture::{Of, Proposal, Shot, Stage};
 pub(super) use picture::{Pictures, SAVE_PICTURE_TOAST, file_name};
 
 use super::*;
+use crate::assistant::find::{LookAt, Search, SharedFinds};
 use crate::assistant::keys::Store;
 use crate::assistant::plugins::{Here, Lists, ReadHere};
 use crate::assistant::settings::{Provider, Reasoning, Settings};
@@ -66,6 +69,10 @@ pub(super) struct Assistant {
     /// The results of the calls run, to be sent next: with the user's next message when the
     /// request ended before.
     results: Vec<Answered>,
+    /// The images found, which its thread adds to.
+    finds: SharedFinds,
+    /// One being read for the user, to go where another is.
+    using: Option<find::Using>,
     /// How many requests in a row the model refused.
     refusals: usize,
     /// The tokens of the last answer and of all that was sent for it: what the conversation
@@ -88,8 +95,10 @@ struct Running {
     /// What comes from the provider; none while the tools it called run.
     answer: Option<Receiver<Event>>,
     calls: VecDeque<Call>,
-    /// A picture proposed or being made: the calls left wait for it.
+    /// A picture proposed or being made, or an image being read: the calls left wait for it.
     card: Option<Card>,
+    /// The sheets of the user's own images asked for.
+    sheets: usize,
     /// The rounds of tools so far.
     rounds: usize,
     /// Where the text of the answer being received starts in the entry's.
@@ -109,6 +118,8 @@ pub(crate) struct Entry {
     pub(crate) changes: Vec<(String, Option<u64>)>,
     /// The pictures that the user accepted.
     pub(crate) pictures: Vec<Shot>,
+    /// The images found that were placed or offered.
+    pub(crate) found: Vec<ShownImages>,
     /// The history's step it is, if it changed something: while it is still the last, Undo
     /// takes the request back.
     pub(crate) step: Option<u64>,
@@ -147,6 +158,9 @@ enum Left {
     Draw(Box<Picture>),
     /// Search the plugins on offer for this.
     Plugins(String),
+    /// Search the computer for images.
+    Find(Box<Search>),
+    LookAt(LookAt),
 }
 
 /// A picture of the page to draw on the conversation's thread.
@@ -177,6 +191,8 @@ impl Assistant {
             key_changes: 0,
             conversation: None,
             results: Vec::new(),
+            finds: Arc::default(),
+            using: None,
             refusals: 0,
             last_tokens: 0,
         }
@@ -230,9 +246,22 @@ impl Answered {
                 result.error = found.is_err();
                 result.content[0] = Content::Text(found.unwrap_or_else(|why| why));
             }
+            Some(Left::Find(search)) => result.answer(search.run(stop)),
+            Some(Left::LookAt(look)) => result.answer(look.run(stop)),
             None => {}
         }
         result
+    }
+}
+
+impl CallResult {
+    /// Puts what a search for images gave in place of its first text.
+    fn answer(&mut self, answer: Result<find::Answer, String>) {
+        self.error = answer.is_err();
+        let (text, sheet) = answer.unwrap_or_else(|why| (why, None));
+        self.content[0] = Content::Text(text);
+        let sheet = sheet.map(|jpeg| Content::Jpeg(Arc::new(jpeg)));
+        self.content.splice(1..1, sheet);
     }
 }
 
@@ -462,6 +491,9 @@ impl ArtworkApp {
         if self.assistant.refusals > 0 {
             said = format!("{said}\n\n{READ_AGAIN}");
         }
+        if let Some(note) = self.note_images_used() {
+            said = format!("{said}\n\n{note}");
+        }
         self.assistant.entries.push(Entry {
             asked: text,
             ..Entry::default()
@@ -471,6 +503,7 @@ impl ArtworkApp {
             answer: None,
             calls: VecDeque::new(),
             card: None,
+            sheets: 0,
             rounds: 0,
             text_at: 0,
             before: self.history.step(),
@@ -500,7 +533,10 @@ impl ArtworkApp {
         if self.assistant_settings.provider.is_none() {
             self.stop_assistant();
         }
+        // A search going on stops reading a folder as soon as it is removed.
+        self.update_find_settings();
         self.poll_pictures(ctx);
+        self.poll_images_found(ctx);
         while let State::Running(running) = &mut self.assistant.state
             && let Some(answer) = &running.answer
         {
@@ -682,6 +718,29 @@ impl ArtworkApp {
                 Ok(()) => return None,
                 Err(why) => Err(why),
             },
+            Ok(Done::Find(ask)) => match self.find_images(ask) {
+                Ok(search) => {
+                    return Some(Answered {
+                        left: Some(Left::Find(Box::new(search))),
+                        ..Answered::new(&call.id, Ok(String::new()))
+                    });
+                }
+                Err(why) => Err(why),
+            },
+            Ok(Done::LookAt(ids)) => match self.look_at_images(&ids) {
+                Ok(look) => {
+                    return Some(Answered {
+                        left: Some(Left::LookAt(look)),
+                        ..Answered::new(&call.id, Ok(String::new()))
+                    });
+                }
+                Err(why) => Err(why),
+            },
+            Ok(Done::Place(place)) => match self.place_image(ctx, call, place) {
+                Ok(Some(told)) => Ok(told),
+                Ok(None) => return None,
+                Err(why) => Err(why),
+            },
             Err(why) => Err(why),
         };
         Some(Answered::new(&call.id, result))
@@ -709,13 +768,7 @@ impl ArtworkApp {
         change: Change,
     ) -> Result<String, String> {
         let Change { line, text, layer } = change;
-        // A field given another formula wasn't changed by hand: `apply` would unlink it.
-        let doc = &self.doc;
-        self.applied.retain(|&(id, field), _| {
-            let formula = |doc: &Document| doc.layer(id)?.bindings.get(&field).cloned();
-            formula(doc) == formula(&before.0)
-        });
-        self.settle(ctx);
+        self.settle_formulas(ctx, &before.0);
         // A formula can make a layer too large.
         if let Err(why) = within_limits(&before.0, &self.doc) {
             (self.doc, self.selected, self.applied) = before;
@@ -736,6 +789,17 @@ impl ArtworkApp {
             }
             _ => text,
         })
+    }
+
+    /// [Self::settle] after formulas may have changed from those of `before`.
+    fn settle_formulas(&mut self, ctx: &egui::Context, before: &Document) {
+        // A field given another formula wasn't changed by hand: `apply` would unlink it.
+        let doc = &self.doc;
+        self.applied.retain(|&(id, field), _| {
+            let formula = |doc: &Document| doc.layer(id)?.bindings.get(&field).cloned();
+            formula(doc) == formula(before)
+        });
+        self.settle(ctx);
     }
 
     /// Brings the project up to date with a change, as a frame does: its links, texts and
@@ -784,7 +848,10 @@ impl ArtworkApp {
         running.stop.store(true, Ordering::Relaxed);
         // Those would be made with the next message.
         for waiting in &mut self.assistant.results {
-            if matches!(waiting.left, Some(Left::Plugins(_))) {
+            if matches!(
+                waiting.left,
+                Some(Left::Plugins(_) | Left::Find(_) | Left::LookAt(_))
+            ) {
                 *waiting = Answered::new(&waiting.result.id, Err(assistant::STOPPED.into()));
             }
         }

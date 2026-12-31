@@ -20,7 +20,7 @@ mod template_turn;
 mod template_version;
 mod tour;
 mod version_check;
-pub(crate) use assistant::{Entry, Of, Proposal, Shot, Stage};
+pub(crate) use assistant::{Entry, FOUND_ROW, Of, Proposal, Shot, ShownImages, Stage, Thumbnail};
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
     at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
@@ -264,6 +264,8 @@ pub struct ArtworkApp {
     assistant_settings: crate::assistant::settings::Settings,
     /// The service that makes the assistant's pictures, and its model.
     picture_settings: crate::assistant::pictures::settings::Settings,
+    /// Where the assistant may search for images.
+    find_settings: crate::assistant::find::settings::Settings,
     /// Those being made.
     pictures: assistant::Pictures,
     /// The providers' keys; none without a data folder.
@@ -684,6 +686,7 @@ impl ArtworkApp {
             shortcuts_editor: None,
             assistant_settings: crate::assistant::settings::Settings::load(storage),
             picture_settings: crate::assistant::pictures::settings::Settings::load(storage),
+            find_settings: crate::assistant::find::settings::Settings::load(storage),
             pictures: assistant::Pictures::new(assistant_keys.clone()),
             assistant: assistant::Assistant::new(assistant_keys.clone()),
             assistant_keys,
@@ -1039,6 +1042,7 @@ impl eframe::App for ArtworkApp {
         self.shortcuts.save(storage);
         self.assistant_settings.save(storage);
         self.picture_settings.save(storage);
+        self.find_settings.save(storage);
         self.save_settings(storage);
         eframe::set_value(
             storage,

@@ -573,6 +573,9 @@ mod tests {
         values.tab = Tab::Assistant;
         values.assistant.choose(provider);
         values.pictures.choose(service);
+        if service.is_some() {
+            values.finding.folders = vec!["/home/someone/Pictures/Arcade".into()];
+        }
         let setup = &mut values.assistant_setup;
         let pictures = service.map_or(GEMINI, Service::key_id);
         for key in provider.map(Provider::id).into_iter().chain([pictures]) {
@@ -639,14 +642,14 @@ mod tests {
                     "shared",
                     Some(Provider::Gemini),
                     Some(Service::Google),
-                    1000.0,
+                    1250.0,
                 ),
-                ("own", Some(Provider::Claude), Some(Service::Google), 1000.0),
+                ("own", Some(Provider::Claude), Some(Service::Google), 1250.0),
                 (
                     "openai",
                     Some(Provider::OpenAi),
                     Some(Service::OpenAi),
-                    1000.0,
+                    1250.0,
                 ),
                 (
                     "small",

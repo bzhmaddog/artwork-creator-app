@@ -6,6 +6,7 @@
 //! takes effect at once; the window's cross closes it.
 
 mod assistant;
+mod finding;
 mod keys;
 mod pictures;
 
@@ -39,7 +40,7 @@ const TAB_CLEARANCE: f32 = 130.0;
 const CHOICE_WIDTH: f32 = 260.0;
 
 /// The labels of the window's grids, which size their first column to the widest.
-const LABELS: [&str; 21] = [
+const LABELS: [&str; 23] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
@@ -59,6 +60,8 @@ const LABELS: [&str; 21] = [
     tr_noop!("PREFERENCES_ASSISTANT_KEY"),
     tr_noop!("PREFERENCES_ASSISTANT_MODEL"),
     tr_noop!("PREFERENCES_PICTURE_SERVICE"),
+    tr_noop!("PREFERENCES_SEARCHED_FOLDERS"),
+    tr_noop!("PREFERENCES_FOUND_IMAGES_SPACE"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
 ];
@@ -145,6 +148,8 @@ pub(super) struct Settings<'a> {
     pub assistant_setup: &'a mut assistant::Setup,
     /// The service that makes its pictures.
     pub pictures: &'a mut crate::assistant::pictures::settings::Settings,
+    /// Where it may search for images.
+    pub finding: &'a mut crate::assistant::find::settings::Settings,
     /// What the button to the assistant's panel tells of it, where the panel can be shown.
     pub assistant_panel: Option<String>,
     pub template_repositories: &'a mut Editor<Repositories>,
@@ -161,6 +166,8 @@ pub(super) struct Clicked {
     pub shortcuts: bool,
     /// The assistant's panel is to be shown.
     pub assistant: bool,
+    /// A folder for the assistant to search is to be chosen.
+    pub add_folder: bool,
     pub choose_converter: bool,
     pub find_converter: bool,
     /// The kind of converter now preferred (its `Converter::id`), when changed.
@@ -206,6 +213,7 @@ impl ArtworkApp {
             assistant: &mut self.assistant_settings,
             assistant_setup: &mut prefs.assistant,
             pictures: &mut self.picture_settings,
+            finding: &mut self.find_settings,
             assistant_panel,
             template_repositories: &mut prefs.template_repositories,
             plugin_repositories: &mut prefs.plugin_repositories,
@@ -254,6 +262,19 @@ impl ArtworkApp {
             if let Some(prefs) = &mut self.preferences {
                 prefs.dwg = DwgStatus::now();
             }
+        }
+        if clicked.add_folder {
+            self.request_file(
+                ctx,
+                Request {
+                    purpose: Purpose::SearchedFolder,
+                    title: tr!("CHOOSE_SEARCHED_FOLDER_DIALOG_TITLE"),
+                    save: false,
+                    multiple: false,
+                    filters: &[],
+                    default_name: String::new(),
+                },
+            );
         }
         if clicked.choose_converter {
             self.request_file(
@@ -359,6 +380,7 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
                 let panel = settings.assistant_panel.as_deref();
                 let setup = &mut *settings.assistant_setup;
                 let (assistant, pictures) = (&mut *settings.assistant, &mut *settings.pictures);
+                let finding = &mut *settings.finding;
                 // Set up and tested, it is taller than a small window of the app's.
                 crate::ui::panels::solid_scroll_bars(ui);
                 let height = ui.ctx().content_rect().height() - TAB_CLEARANCE;
@@ -366,11 +388,13 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            assistant::show(ui, setup, assistant, pictures, panel)
+                            let open = assistant::show(ui, setup, assistant, pictures, panel);
+                            ui.add_space(BLOCK_GAP);
+                            (open, finding::show(ui, finding, assistant))
                         })
                         .inner
                 });
-                clicked.assistant = shown.inner;
+                (clicked.assistant, clicked.add_folder) = shown.inner;
             }
             Tab::Dwg => dwg_files(ui, dwg, &mut clicked),
             Tab::TemplateRepositories => {
@@ -824,6 +848,7 @@ mod tests {
         pub(super) assistant: crate::assistant::settings::Settings,
         pub(super) assistant_setup: assistant::Setup,
         pub(super) pictures: crate::assistant::pictures::settings::Settings,
+        pub(super) finding: crate::assistant::find::settings::Settings,
         template_repositories: Editor<Repositories>,
         plugin_repositories: Editor<plugin::Settings>,
     }
@@ -841,6 +866,7 @@ mod tests {
                 assistant: Default::default(),
                 assistant_setup: assistant::Setup::new(None, Default::default()),
                 pictures: Default::default(),
+                finding: Default::default(),
                 template_repositories: Editor::new(Repositories::read_from(None)),
                 plugin_repositories: Editor::new(plugin::Settings::read_from(None)),
             }
@@ -858,6 +884,7 @@ mod tests {
                 assistant: &mut self.assistant,
                 assistant_setup: &mut self.assistant_setup,
                 pictures: &mut self.pictures,
+                finding: &mut self.finding,
                 assistant_panel: Some(tr!("SHOW_ASSISTANT").to_owned()),
                 template_repositories: &mut self.template_repositories,
                 plugin_repositories: &mut self.plugin_repositories,

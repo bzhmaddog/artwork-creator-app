@@ -1,16 +1,21 @@
-//! Tools > Picture library: every picture the assistant's service made, to find, rename, export
-//! and delete them, or add one to the artwork. Modal, laid out as the template manager is.
+//! Tools > Picture library: every picture the assistant's service made and every image it found, to
+//! search, rename, export and delete them, or add one to the artwork. Modal, laid out as the
+//! template manager is.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use egui::{Align, Layout, RichText, Ui};
+use image::ImageFormat;
 
 use crate::app::{danger_button, dialog, dialog_button_row};
 use crate::assistant::pictures::Service;
-use crate::files::pictures::{Details, Library, Listing, Picture, date};
+use crate::files::found::{Found, Kept};
+use crate::files::pictures::{Library, Picture, date};
 use crate::i18n::{tr, tr_n};
 use crate::ui::callout::{Tone, callout, callout_with};
 use crate::ui::repositories::{header_line, title_bar};
@@ -38,12 +43,175 @@ const KEPT: usize = 100;
 pub enum Outcome {
     Open,
     Closed,
-    Add(Picture),
-    Export(Picture),
+    Add(Item),
+    Export(Item),
     Report(Picture),
-    OpenFolder,
+    /// The page an image found is on.
+    OpenPage(String),
+    /// The folder of the pictures generated, or of the images found.
+    OpenFolder(PathBuf),
     /// Something couldn't be done: what the user is told.
     Error(String),
+}
+
+/// An image of the library: one that a service made, or one found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Generated(Picture),
+    Found(Kept),
+}
+
+impl Item {
+    pub fn id(&self) -> &str {
+        match self {
+            Item::Generated(picture) => &picture.id,
+            Item::Found(kept) => &kept.id,
+        }
+    }
+
+    /// The name it is shown by.
+    pub fn name(&self) -> Cow<'_, str> {
+        let name = match self {
+            Item::Generated(picture) => Cow::Borrowed(picture.details.name.trim()),
+            Item::Found(kept) => Cow::Owned(kept.details.title()),
+        };
+        if name.is_empty() {
+            Cow::Borrowed(tr!("PICTURE_UNTITLED"))
+        } else {
+            name
+        }
+    }
+
+    pub fn format(&self) -> ImageFormat {
+        match self {
+            Item::Generated(picture) => picture.format,
+            Item::Found(kept) => kept.format,
+        }
+    }
+
+    fn px(&self) -> [u32; 2] {
+        match self {
+            Item::Generated(picture) => picture.px,
+            Item::Found(kept) => kept.px,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match self {
+            Item::Generated(picture) => picture.bytes,
+            Item::Found(kept) => kept.bytes,
+        }
+    }
+
+    /// When it was made or found, in seconds since 1970.
+    fn since(&self) -> u64 {
+        match self {
+            Item::Generated(picture) => picture.details.made,
+            Item::Found(kept) => kept.details.came,
+        }
+    }
+
+    /// Whether `search` is in what is told of it. Asked of each every frame: nothing is copied.
+    fn matches(&self, search: &str) -> bool {
+        let search: String = lowercase(search.trim()).collect();
+        let has = |text: &str| contains_lowercase(text, &search);
+        search.is_empty()
+            || match self {
+                Item::Generated(picture) => has(&self.name()) || has(&picture.details.prompt),
+                Item::Found(kept) => {
+                    let d = &kept.details;
+                    has(&d.description) || has(&d.site) || d.words.iter().any(|words| has(words))
+                }
+            }
+    }
+}
+
+/// Which images are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    Generated,
+    Found,
+}
+
+impl Filter {
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => tr!("SHOW_ALL_PICTURES"),
+            Filter::Generated => tr!("SHOW_GENERATED_PICTURES"),
+            Filter::Found => tr!("SHOW_FOUND_IMAGES"),
+        }
+    }
+
+    fn has(self, item: &Item) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Generated => matches!(item, Item::Generated(_)),
+            Filter::Found => matches!(item, Item::Found(_)),
+        }
+    }
+}
+
+/// What the library holds.
+#[derive(Clone, Debug, Default)]
+struct Held {
+    /// The newest first.
+    items: Vec<Item>,
+    /// How many of the pictures generated can't be shown, and why their folder can't be read.
+    unreadable: usize,
+    error: Option<String>,
+}
+
+/// The two folders, read together.
+#[derive(Clone, Default)]
+struct Stores {
+    /// None without a data folder.
+    library: Option<Arc<Library>>,
+    found: Option<Arc<Found>>,
+}
+
+impl Stores {
+    fn list(&self) -> Held {
+        let listing = self.library.as_ref().map(|l| l.list()).unwrap_or_default();
+        let found = self.found.as_ref().map(|f| f.list()).unwrap_or_default();
+        let mut items: Vec<Item> = (listing.pictures.into_iter().map(Item::Generated))
+            .chain(found.into_iter().map(Item::Found))
+            .collect();
+        items.sort_by(|a, b| (b.since(), b.id()).cmp(&(a.since(), a.id())));
+        Held {
+            items,
+            unreadable: listing.unreadable,
+            error: listing.error,
+        }
+    }
+
+    fn thumbnail(&self, id: &str, found: bool) -> Option<image::RgbaImage> {
+        if found {
+            self.found.as_ref()?.thumbnail(id)
+        } else {
+            self.library.as_ref()?.thumbnail(id)
+        }
+    }
+
+    /// Deletes `items`; why some couldn't be.
+    fn delete(&self, items: &[Item]) -> Option<String> {
+        let (mut generated, mut found) = (Vec::new(), Vec::new());
+        for item in items {
+            match item {
+                Item::Generated(picture) => generated.push(picture.id.clone()),
+                Item::Found(kept) => found.push(kept.id.clone()),
+            }
+        }
+        let errors = [
+            self.library
+                .as_ref()
+                .and_then(|l| l.delete(&generated).err()),
+            self.found.as_ref().and_then(|f| f.delete(&found).err()),
+        ];
+        let errors: Vec<String> = errors.into_iter().flatten().collect();
+        (!errors.is_empty()).then(|| errors.join("\n"))
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -80,24 +248,24 @@ struct Renaming {
 
 /// The question asked before deleting.
 struct Deleting {
-    ids: Vec<String>,
-    /// The one picture's, when it has a name.
-    name: Option<String>,
+    items: Vec<Item>,
+    /// They are all the images found.
+    all_found: bool,
     /// Just asked: Cancel takes the focus.
     new: bool,
 }
 
 pub struct Manager {
-    /// None without a data folder.
-    library: Option<Arc<Library>>,
+    stores: Stores,
     /// The library being read; None once it is.
-    listing: Option<Receiver<Listing>>,
+    listing: Option<Receiver<Held>>,
     /// It changed while being read: read again.
     stale: bool,
     /// Shared, to draw from while the window changes.
-    listed: Option<Arc<Listing>>,
+    listed: Option<Arc<Held>>,
     thumbs: HashMap<String, Thumb>,
     search: String,
+    filter: Filter,
     sort: Sort,
     selected: BTreeSet<String>,
     /// Where a Shift+click selects from.
@@ -112,14 +280,18 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub fn new(ctx: &egui::Context, library: Option<Library>) -> Self {
+    pub fn new(ctx: &egui::Context, library: Option<Library>, found: Option<Found>) -> Self {
         let mut manager = Self {
-            library: library.map(Arc::new),
+            stores: Stores {
+                library: library.map(Arc::new),
+                found: found.map(Arc::new),
+            },
             listing: None,
             stale: false,
             listed: None,
             thumbs: HashMap::new(),
             search: String::new(),
+            filter: Filter::default(),
             sort: Sort::default(),
             selected: BTreeSet::new(),
             anchor: None,
@@ -133,25 +305,18 @@ impl Manager {
         manager
     }
 
-    pub fn library(&self) -> Option<Arc<Library>> {
-        self.library.clone()
-    }
-
     /// Reads the library again, on a thread: it opens every picture.
     pub fn refresh(&mut self, ctx: &egui::Context) {
         if self.listing.is_some() {
             self.stale = true;
             return;
         }
-        let Some(library) = self.library.clone() else {
-            self.listed = Some(Arc::default());
-            return;
-        };
+        let stores = self.stores.clone();
         let (sender, received) = mpsc::channel();
         self.listing = Some(received);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(library.list());
+            let _ = sender.send(stores.list());
             ctx.request_repaint();
         });
     }
@@ -162,9 +327,9 @@ impl Manager {
             Some(read) => {
                 self.listing = None;
                 if let Ok(listing) = read {
-                    let ids: BTreeSet<&String> = listing.pictures.iter().map(|p| &p.id).collect();
-                    self.selected.retain(|id| ids.contains(id));
-                    self.thumbs.retain(|id, _| ids.contains(id));
+                    let ids: BTreeSet<&str> = listing.items.iter().map(Item::id).collect();
+                    self.selected.retain(|id| ids.contains(id.as_str()));
+                    self.thumbs.retain(|id, _| ids.contains(id.as_str()));
                     self.listed = Some(Arc::new(listing));
                 }
                 if std::mem::take(&mut self.stale) {
@@ -196,7 +361,7 @@ impl Manager {
 
     /// Reads the thumbnails of the cards in sight that aren't yet, a few at a time.
     fn load(&mut self, ctx: &egui::Context, wanted: &[String]) {
-        let Some(library) = &self.library else {
+        let Some(listed) = &self.listed else {
             return;
         };
         let loading = |t: &&Thumb| matches!(t, Thumb::Loading(_));
@@ -211,9 +376,10 @@ impl Manager {
             free -= 1;
             let (sender, made) = mpsc::channel();
             self.thumbs.insert(id.clone(), Thumb::Loading(made));
-            let (library, id, ctx) = (library.clone(), id.clone(), ctx.clone());
+            let found = (listed.items.iter()).any(|i| i.id() == id && Filter::Found.has(i));
+            let (stores, id, ctx) = (self.stores.clone(), id.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let image = library.thumbnail(&id).map(|small| {
+                let image = stores.thumbnail(&id, found).map(|small| {
                     let size = [small.width() as usize, small.height() as usize];
                     egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw())
                 });
@@ -246,32 +412,32 @@ impl Manager {
         }
     }
 
-    /// The pictures of `listed` that the search finds, in the order picked.
-    fn shown<'a>(&self, listed: &'a Listing) -> Vec<&'a Picture> {
-        let mut shown: Vec<&Picture> = (listed.pictures.iter())
-            .filter(|p| found(&p.details, &self.search))
+    /// The images of `listed` that the filter and the search leave, in the order picked.
+    fn shown<'a>(&self, listed: &'a Held) -> Vec<&'a Item> {
+        let mut shown: Vec<&Item> = (listed.items.iter())
+            .filter(|item| self.filter.has(item) && item.matches(&self.search))
             .collect();
         match self.sort {
             Sort::Newest => {}
             Sort::Oldest => shown.reverse(),
-            Sort::Name => shown.sort_by_cached_key(|p| name(&p.details).to_lowercase()),
+            Sort::Name => shown.sort_by_cached_key(|item| item.name().to_lowercase()),
         }
         shown
     }
 
-    /// Those selected among the pictures shown: what a search hides isn't acted on.
-    fn picked<'a>(&self, shown: &[&'a Picture]) -> Vec<&'a Picture> {
-        let selected = shown.iter().filter(|p| self.selected.contains(&p.id));
+    /// Those selected among the images shown: what a search or the filter hides isn't acted on.
+    fn picked<'a>(&self, shown: &[&'a Item]) -> Vec<&'a Item> {
+        let selected = shown.iter().filter(|p| self.selected.contains(p.id()));
         selected.copied().collect()
     }
 
-    fn click(&mut self, id: &str, shown: &[&Picture], modifiers: egui::Modifiers) {
-        let at = |id: &str| shown.iter().position(|p| p.id == id);
+    fn click(&mut self, id: &str, shown: &[&Item], modifiers: egui::Modifiers) {
+        let at = |id: &str| shown.iter().position(|p| p.id() == id);
         let from = self.anchor.as_deref().and_then(at);
         match (from, at(id)) {
             (Some(from), Some(to)) if modifiers.shift => {
                 let range = &shown[from.min(to)..=from.max(to)];
-                self.selected = range.iter().map(|p| p.id.clone()).collect();
+                self.selected = range.iter().map(|p| p.id().to_owned()).collect();
                 return;
             }
             _ if modifiers.command => {
@@ -284,12 +450,12 @@ impl Manager {
         self.anchor = Some(id.to_owned());
     }
 
-    /// Starts typing the name of the picture selected, if one is.
+    /// Starts typing the name of the picture selected, if one is; an image found has none.
     pub fn rename_selected(&mut self) {
         let Some(listed) = self.listed.clone() else {
             return;
         };
-        if let [picture] = &self.picked(&self.shown(&listed))[..] {
+        if let [Item::Generated(picture)] = &self.picked(&self.shown(&listed))[..] {
             self.renaming = Some(Renaming {
                 id: picture.id.clone(),
                 text: picture.details.name.clone(),
@@ -305,16 +471,25 @@ impl Manager {
         };
         let picked = self.picked(&self.shown(&listed));
         if !picked.is_empty() && self.deleting.is_none() {
-            let name = match &picked[..] {
-                [picture] => Some(picture.details.name.trim().to_owned()),
-                _ => None,
-            };
             self.deleting = Some(Deleting {
-                name: name.filter(|n| !n.is_empty()),
-                ids: picked.iter().map(|p| p.id.clone()).collect(),
+                items: picked.into_iter().cloned().collect(),
+                all_found: false,
                 new: true,
             });
         }
+    }
+
+    /// Asks whether to delete all the images found, those that the search hides too.
+    fn ask_delete_found(&mut self) {
+        let Some(listed) = &self.listed else {
+            return;
+        };
+        let found = listed.items.iter().filter(|i| Filter::Found.has(i));
+        self.deleting = Some(Deleting {
+            items: found.cloned().collect(),
+            all_found: true,
+            new: true,
+        });
     }
 
     /// The window; `add_off` says why no picture can be added to the artwork, if none can.
@@ -368,11 +543,10 @@ impl Manager {
             ui.centered_and_justified(|ui| ui.spinner());
             return;
         };
-        let (count, unreadable) = (listed.pictures.len(), listed.unreadable);
-        let bytes: u64 = listed.pictures.iter().map(|p| p.bytes).sum();
-        if count == 0 {
+        let unreadable = listed.unreadable;
+        if listed.items.is_empty() {
             let top = ui.cursor().top();
-            match (&listed.error, &self.library) {
+            match (&listed.error, &self.stores.library) {
                 (Some(e), _) => callout(ui, Tone::Error, e),
                 (None, Some(_)) => callout(ui, Tone::Info, tr!("NO_PICTURES")),
                 (None, None) => callout(ui, Tone::Info, tr!("PICTURES_NO_FOLDER")),
@@ -384,7 +558,7 @@ impl Manager {
             return;
         }
         let top = ui.cursor().top();
-        self.filters(ui, count, bytes);
+        self.filters(ui, &listed);
         // Once a frame, after the search and the order.
         let shown = self.shown(&listed);
         ui.add_space(BLOCK_GAP);
@@ -403,7 +577,7 @@ impl Manager {
                 let size = egui::vec2(left, cards);
                 ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
                     ui.set_min_size(size);
-                    self.cards(ui, &shown, wanted);
+                    self.cards(ui, &listed, &shown, wanted);
                 });
                 ui.add_space(BLOCK_GAP);
                 self.bottom_row(ui, unreadable, outcome);
@@ -414,18 +588,36 @@ impl Manager {
         });
     }
 
-    /// Open folder, with how many files can't be shown when some can't.
+    /// Open folder, with how many files can't be shown when some can't; for the images found, a
+    /// button to delete them all.
     fn bottom_row(&mut self, ui: &mut Ui, unreadable: usize, outcome: &mut Outcome) {
-        if self.library.is_none() {
+        let found = self.filter == Filter::Found;
+        let folder = if found {
+            self.stores.found.as_ref().map(|f| f.folder())
+        } else {
+            self.stores.library.as_ref().map(|l| l.folder())
+        };
+        let Some(folder) = folder.map(Path::to_owned) else {
             return;
-        }
+        };
         let top = ui.cursor().top();
         let mut open = |ui: &mut Ui| {
             if ui.button(tr!("OPEN_PICTURES_FOLDER")).clicked() {
-                *outcome = Outcome::OpenFolder;
+                *outcome = Outcome::OpenFolder(folder.clone());
             }
         };
-        if unreadable > 0 {
+        if found {
+            let any = (self.listed.iter()).any(|l| l.items.iter().any(|i| Filter::Found.has(i)));
+            let mut delete = false;
+            ui.horizontal(|ui| {
+                open(ui);
+                let button = danger_button(tr!("DELETE_ALL_FOUND_IMAGES"));
+                delete = ui.add_enabled(any, button).clicked();
+            });
+            if delete {
+                self.ask_delete_found();
+            }
+        } else if unreadable > 0 {
             let text = tr_n!("PICTURES_UNREADABLE", unreadable);
             callout_with(ui, Tone::Warning, &text, open);
         } else {
@@ -435,8 +627,8 @@ impl Manager {
         self.bottom = ui.cursor().top() - top;
     }
 
-    /// The search, the order, and how much the library holds.
-    fn filters(&mut self, ui: &mut Ui, count: usize, bytes: u64) {
+    /// The search, which images, the order, and how much those take.
+    fn filters(&mut self, ui: &mut Ui, listed: &Held) {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
@@ -451,16 +643,41 @@ impl Manager {
                         ui.selectable_value(&mut self.sort, sort, sort.label());
                     }
                 });
+        });
+        ui.horizontal(|ui| {
+            for filter in [Filter::All, Filter::Generated, Filter::Found] {
+                ui.selectable_value(&mut self.filter, filter, filter.label());
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (mut count, mut bytes) = (0, 0);
+                for item in listed.items.iter().filter(|i| self.filter.has(i)) {
+                    count += 1;
+                    bytes += item.bytes();
+                }
                 let count = tr_n!("PICTURE_COUNT", count);
                 ui.weak(tr!("PICTURE_TOTAL", count = count, size = size_text(bytes)));
             });
         });
     }
 
-    fn cards(&mut self, ui: &mut Ui, shown: &[&Picture], wanted: &mut Vec<String>) {
+    fn cards(&mut self, ui: &mut Ui, listed: &Held, shown: &[&Item], wanted: &mut Vec<String>) {
+        if let Some(e) = &listed.error
+            && self.filter != Filter::Found
+        {
+            callout(ui, Tone::Error, e);
+            ui.add_space(BLOCK_GAP);
+            if shown.is_empty() {
+                return;
+            }
+        }
         if shown.is_empty() {
-            callout(ui, Tone::Info, tr!("NO_PICTURES_MATCH"));
+            let any = listed.items.iter().any(|i| self.filter.has(i));
+            let why = match self.filter {
+                Filter::Generated if !any => tr!("NO_PICTURES"),
+                Filter::Found if !any => tr!("NO_FOUND_IMAGES"),
+                _ => tr!("NO_PICTURES_MATCH"),
+            };
+            callout(ui, Tone::Info, why);
             return;
         }
         let mut clicked = None;
@@ -481,7 +698,7 @@ impl Manager {
                     let drawn = ui.horizontal_top(|ui| {
                         for picture in row {
                             if self.card(ui, picture, width, wanted) {
-                                clicked = Some(picture.id.clone());
+                                clicked = Some(picture.id().to_owned());
                             }
                         }
                     });
@@ -495,8 +712,8 @@ impl Manager {
     }
 
     /// A picture's card, `width` wide inside; whether it was clicked.
-    fn card(&self, ui: &mut Ui, picture: &Picture, width: f32, wanted: &mut Vec<String>) -> bool {
-        let selected = self.selected.contains(&picture.id);
+    fn card(&self, ui: &mut Ui, picture: &Item, width: f32, wanted: &mut Vec<String>) -> bool {
+        let selected = self.selected.contains(picture.id());
         let mut frame = templates::card_frame(ui);
         if selected {
             templates::mark_card(ui, &mut frame);
@@ -504,18 +721,18 @@ impl Manager {
         let response = frame.show(ui, |ui| {
             ui.set_width(width);
             ui.vertical(|ui| {
-                let thumb = self.thumb(&picture.id);
+                let thumb = self.thumb(picture.id());
                 templates::picture(ui, &thumb, width, PICTURE_RATIO);
                 ui.add_space(TEXT_GAP);
-                let text = RichText::new(name(&picture.details)).strong();
+                let text = RichText::new(picture.name()).strong();
                 ui.add(egui::Label::new(text).truncate());
             });
         });
         let rect = response.response.rect;
         if ui.is_rect_visible(rect) {
-            wanted.push(picture.id.clone());
+            wanted.push(picture.id().to_owned());
         }
-        let id = ui.scope_id().with(&picture.id);
+        let id = ui.scope_id().with(picture.id());
         let response = ui.interact(rect, id, egui::Sense::click());
         templates::card_hover(ui, response).clicked()
     }
@@ -524,7 +741,7 @@ impl Manager {
     fn pane(
         &mut self,
         ui: &mut Ui,
-        shown: &[&Picture],
+        shown: &[&Item],
         add_off: Option<&str>,
         wanted: &mut Vec<String>,
         outcome: &mut Outcome,
@@ -532,7 +749,7 @@ impl Manager {
         let picked = self.picked(shown);
         // Gone, or another one picked.
         if let Some(renaming) = &self.renaming
-            && !matches!(&picked[..], [p] if p.id == renaming.id)
+            && !matches!(&picked[..], [p] if p.id() == renaming.id)
         {
             self.renaming = None;
         }
@@ -551,7 +768,7 @@ impl Manager {
                 return;
             }
         };
-        wanted.insert(0, picture.id.clone());
+        wanted.insert(0, picture.id().to_owned());
         // The buttons stay in sight, under what is told, which scrolls in a low window.
         let room = ui.available_height() - self.actions - BLOCK_GAP;
         egui::ScrollArea::vertical()
@@ -566,9 +783,8 @@ impl Manager {
         self.actions = ui.cursor().top() - top;
     }
 
-    fn details(&mut self, ui: &mut Ui, picture: &Picture, outcome: &mut Outcome) {
-        let details = &picture.details;
-        let thumb = self.thumb(&picture.id);
+    fn details(&mut self, ui: &mut Ui, picture: &Item, outcome: &mut Outcome) {
+        let thumb = self.thumb(picture.id());
         templates::picture(ui, &thumb, ui.available_width(), PANE_RATIO);
         ui.add_space(TEXT_GAP);
         if self.renaming.is_some() {
@@ -576,11 +792,11 @@ impl Manager {
                 *outcome = Outcome::Error(e);
             }
         } else {
-            ui.add(egui::Label::new(RichText::new(name(details)).strong()).wrap());
+            ui.add(egui::Label::new(RichText::new(picture.name()).strong()).wrap());
         }
-        let [w, h] = picture.px;
-        let format = picture.format.extensions_str()[0].to_uppercase();
-        let size = size_text(picture.bytes);
+        let [w, h] = picture.px();
+        let format = picture.format().extensions_str()[0].to_uppercase();
+        let size = size_text(picture.bytes());
         ui.weak(tr!(
             "PICTURE_DIMENSIONS",
             w = w,
@@ -588,10 +804,36 @@ impl Manager {
             format = format,
             size = size
         ));
+        let day = Some(picture.since()).filter(|&since| since > 0).map(date);
+        let details = match picture {
+            Item::Generated(picture) => &picture.details,
+            Item::Found(kept) => {
+                let d = &kept.details;
+                if !d.site.is_empty() {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr!("FOUND_IMAGE_FROM_SITE", site = d.site)).weak(),
+                        )
+                        .wrap(),
+                    );
+                }
+                if let Some(day) = day {
+                    ui.weak(tr!("FOUND_IMAGE_SINCE", day = day));
+                }
+                if d.used > 0 {
+                    ui.weak(tr!("FOUND_IMAGE_LAST_USED", day = date(d.used)));
+                }
+                if !d.words.is_empty() {
+                    ui.add_space(TEXT_GAP);
+                    let words = tr!("FOUND_IMAGE_WORDS", words = d.words.join(", "));
+                    ui.add(egui::Label::new(words).wrap());
+                }
+                return;
+            }
+        };
         let service = Service::from_id(&details.service)
             .map_or_else(|| details.service.clone(), |s| s.name().to_owned());
-        let made = Some(details.made).filter(|&m| m > 0).map(date);
-        let origin: Vec<String> = [Some(service), made]
+        let origin: Vec<String> = [Some(service), day]
             .into_iter()
             .flatten()
             .filter(|s| !s.is_empty())
@@ -606,11 +848,10 @@ impl Manager {
     fn actions_of(
         &mut self,
         ui: &mut Ui,
-        picture: &Picture,
+        picture: &Item,
         add_off: Option<&str>,
         outcome: &mut Outcome,
     ) {
-        let prompt = &picture.details.prompt;
         let add = egui::Button::new(tr!("ADD_PICTURE_TO_ARTWORK"));
         let add = ui.add_enabled(add_off.is_none(), add);
         if add.clicked() {
@@ -620,9 +861,23 @@ impl Manager {
             add.on_disabled_hover_text(why);
         }
         ui.horizontal_wrapped(|ui| {
+            let picture = match picture {
+                Item::Generated(picture) => picture,
+                Item::Found(kept) => {
+                    let page = kept.details.web_page();
+                    let button = egui::Button::new(tr!("OPEN_IMAGE_PAGE"));
+                    if ui.add_enabled(page.is_some(), button).clicked()
+                        && let Some(page) = page
+                    {
+                        *outcome = Outcome::OpenPage(page.to_owned());
+                    }
+                    return;
+                }
+            };
             if ui.button(tr!("RENAME_PICTURE")).clicked() {
                 self.rename_selected();
             }
+            let prompt = &picture.details.prompt;
             let copy = egui::Button::new(tr!("COPY_PROMPT"));
             if ui.add_enabled(!prompt.is_empty(), copy).clicked() {
                 ui.ctx().copy_text(prompt.clone());
@@ -636,6 +891,10 @@ impl Manager {
                 self.ask_delete();
             }
         });
+        // Only what a service made is its own to answer for.
+        let Item::Generated(picture) = picture else {
+            return;
+        };
         let report = ui.button(tr!("REPORT_PICTURE"));
         if report
             .on_hover_text(tr!("REPORT_ASSISTANT_CONTENT_HINT"))
@@ -688,11 +947,14 @@ impl Manager {
         let Renaming { id, text, .. } = self.renaming.take()?;
         let text = text.trim();
         let listed = Arc::make_mut(self.listed.as_mut()?);
-        let picture = listed.pictures.iter_mut().find(|p| p.id == id)?;
+        let picture = listed.items.iter_mut().find_map(|item| match item {
+            Item::Generated(picture) if picture.id == id => Some(picture),
+            _ => None,
+        })?;
         if text.is_empty() || text == picture.details.name {
             return None;
         }
-        if let Err(e) = self.library.as_ref()?.rename(&id, text) {
+        if let Err(e) = self.stores.library.as_ref()?.rename(&id, text) {
             return Some(e);
         }
         picture.details.name = text.to_owned();
@@ -708,10 +970,18 @@ impl Manager {
         let (mut delete, mut cancel) = (false, false);
         let response = dialog(ctx, "delete_pictures").show(ctx, |ui| {
             ui.set_max_width(420.0);
-            match &deleting.name {
-                Some(name) => ui.strong(tr!("CONFIRM_DELETE_NAMED_PICTURE", name = name)),
-                None => ui.strong(tr_n!("CONFIRM_DELETE_PICTURES", deleting.ids.len())),
+            let question = match &deleting.items[..] {
+                all if deleting.all_found => {
+                    let count = tr_n!("PICTURE_COUNT", all.len());
+                    let size = size_text(all.iter().map(Item::bytes).sum());
+                    tr!("CONFIRM_DELETE_FOUND_IMAGES", count = count, size = size)
+                }
+                [one] if has_name(one) => {
+                    tr!("CONFIRM_DELETE_NAMED_PICTURE", name = one.name())
+                }
+                several => tr_n!("CONFIRM_DELETE_PICTURES", several.len()).to_string(),
             };
+            ui.strong(question);
             ui.add_space(TEXT_GAP);
             callout(ui, Tone::Warning, tr!("DELETE_PICTURES_WARNING"));
             dialog_button_row(ui, |ui| {
@@ -729,20 +999,23 @@ impl Manager {
             }
             return None;
         }
-        let ids = self.deleting.take()?.ids;
-        let error = self.library.as_ref()?.delete(&ids).err();
+        let deleting = self.deleting.take()?;
+        let error = match &self.stores.found {
+            // Those that can't be shown too.
+            Some(found) if deleting.all_found => found.clear().err(),
+            _ => self.stores.delete(&deleting.items),
+        };
         self.refresh(ctx);
         error
     }
 }
 
-/// Whether `search` is in the name or the description.
-fn found(details: &Details, search: &str) -> bool {
-    let search: String = lowercase(search.trim()).collect();
-    search.is_empty()
-        || [name(details), &details.prompt]
-            .iter()
-            .any(|s| contains_lowercase(s, &search))
+/// Whether `item` has a name of its own.
+fn has_name(item: &Item) -> bool {
+    match item {
+        Item::Generated(picture) => !picture.details.name.trim().is_empty(),
+        Item::Found(kept) => !kept.details.title().is_empty(),
+    }
 }
 
 /// Whether `lower`, in lowercase, is in `text` whatever its case, without copying it: this is
@@ -761,14 +1034,6 @@ fn lowercase(text: &str) -> impl Iterator<Item = char> {
         .map(|c| if c == 'ς' { 'σ' } else { c })
 }
 
-/// The name a picture is shown by.
-pub fn name(details: &Details) -> &str {
-    match details.name.trim() {
-        "" => tr!("PICTURE_UNTITLED"),
-        name => name,
-    }
-}
-
 /// A file's size in MB, with a decimal for a small one.
 fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1_000_000.0;
@@ -783,6 +1048,8 @@ fn size_text(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::found;
+    use crate::files::pictures::Details;
     use crate::i18n::Language;
 
     impl Manager {
@@ -790,7 +1057,7 @@ mod tests {
         fn load_now(&mut self, ctx: &egui::Context, ids: &[String]) {
             while self.is_busy() || ids.iter().any(|id| !self.thumbs.contains_key(id)) {
                 self.update(ctx);
-                if self.listed.as_ref().is_some_and(|l| l.pictures.is_empty()) {
+                if self.listed.as_ref().is_some_and(|l| l.items.is_empty()) {
                     return;
                 }
                 if self.listed.is_some() {
@@ -841,6 +1108,27 @@ mod tests {
         }
         let damaged = folder.join("full/2026-12-31-0123456789abcdef.png");
         std::fs::write(damaged, b"?").unwrap();
+        let kept = Found::new(folder.join("found"));
+        let found_ids: Vec<String> = ["Koi seen from above", "", "A dragon's head in ink"]
+            .iter()
+            .enumerate()
+            .map(|(i, description)| {
+                let mut data = std::io::Cursor::new(Vec::new());
+                image::RgbImage::from_fn(500, 300 + 100 * i as u32, |x, y| {
+                    image::Rgb([(i * 90) as u8, (x / 2) as u8, (y / 2) as u8])
+                })
+                .write_to(&mut data, ImageFormat::Png)
+                .unwrap();
+                let details = found::Details {
+                    words: vec!["koi pond".into(), "carp top view".into()],
+                    description: (*description).into(),
+                    page: "https://ponds.example/koi".into(),
+                    site: "ponds.example".into(),
+                    ..Default::default()
+                };
+                kept.add(data.get_ref(), details).unwrap().id
+            })
+            .collect();
         // A file where the folder should be.
         std::fs::write(folder.join("unreadable"), b"").unwrap();
         let ids: Vec<String> = full.list().pictures.into_iter().map(|p| p.id).collect();
@@ -854,6 +1142,9 @@ mod tests {
                 ("delete", 2, true, false),
                 ("delete-one", 1, true, false),
                 ("unreadable", 0, false, false),
+                ("all", 1, false, false),
+                ("found", 1, false, false),
+                ("delete-found", 0, true, false),
             ] {
                 // One window for each theme's context.
                 let windows: RefCell<HashMap<bool, Manager>> = RefCell::default();
@@ -868,10 +1159,22 @@ mod tests {
                             _ => "full",
                         };
                         let library = Library::new(folder.join(name));
-                        let mut manager = Manager::new(ui.ctx(), Some(library));
+                        let with_found = matches!(scene, "all" | "found" | "delete-found");
+                        let found = with_found.then(|| Found::new(folder.join("found")));
+                        let mut manager = Manager::new(ui.ctx(), Some(library), found);
+                        let mut ids = ids.clone();
+                        if with_found {
+                            ids.splice(0..0, found_ids.iter().cloned());
+                        }
+                        if with_found && scene != "all" {
+                            manager.filter = Filter::Found;
+                            ids.clone_from(&found_ids);
+                        }
                         manager.load_now(ui.ctx(), &ids);
                         manager.selected = ids.iter().take(selected).cloned().collect();
-                        if delete {
+                        if scene == "delete-found" {
+                            manager.ask_delete_found();
+                        } else if delete {
                             manager.ask_delete();
                         }
                         manager
@@ -888,7 +1191,7 @@ mod tests {
     #[test]
     fn only_so_many_textures_are_kept_out_of_sight() {
         let ctx = egui::Context::default();
-        let mut manager = Manager::new(&ctx, None);
+        let mut manager = Manager::new(&ctx, None, None);
         let ids: Vec<String> = (0..KEPT + 50).map(|i| i.to_string()).collect();
         for id in &ids {
             manager.thumbs.insert(id.clone(), Thumb::Failed);
@@ -902,14 +1205,24 @@ mod tests {
     #[test]
     fn a_picture_that_is_gone_loses_its_texture() {
         let ctx = egui::Context::default();
-        let mut manager = Manager::new(&ctx, None);
+        let mut manager = Manager::new(&ctx, None, None);
         manager.thumbs.insert("gone".into(), Thumb::Failed);
         // Read again, without it.
         let (sender, received) = mpsc::channel();
         manager.listing = Some(received);
-        sender.send(Listing::default()).unwrap();
+        sender.send(Held::default()).unwrap();
         manager.update(&ctx);
         assert!(manager.thumbs.is_empty());
+    }
+
+    fn generated(details: Details) -> Item {
+        Item::Generated(Picture {
+            id: String::new(),
+            details,
+            format: ImageFormat::Png,
+            px: [1, 1],
+            bytes: 1,
+        })
     }
 
     #[test]
@@ -928,7 +1241,11 @@ mod tests {
             ("google", false),
             ("dragon", false),
         ] {
-            assert_eq!(found(&details, search), expected, "{search}");
+            assert_eq!(
+                generated(details.clone()).matches(search),
+                expected,
+                "{search}"
+            );
         }
         // A sigma ending a word has a lowercase of its own.
         for (name, search) in [("ΟΔΟΣ", "ΟΔΟΣ"), ("οδος", "ΟΔΟΣ"), ("ΟΔΟΣ", "οδος")]
@@ -937,7 +1254,7 @@ mod tests {
                 name: name.into(),
                 ..Details::default()
             };
-            assert!(found(&details, search), "{search} in {name}");
+            assert!(generated(details).matches(search), "{search} in {name}");
         }
     }
 }

@@ -7,6 +7,10 @@ use crate::ui::assistant::{Action, View, show};
 impl ArtworkApp {
     /// The Assistant panel's contents.
     pub(in crate::app) fn assistant_panel(&mut self, ui: &mut egui::Ui) {
+        self.load_found_thumbnails(ui.ctx());
+        let awaited = self
+            .image_awaited()
+            .map(|(shown, id)| (shown, id.to_owned()));
         let mut panel = std::mem::take(&mut self.assistant.panel);
         let settings = &self.assistant_settings;
         let sent = match settings.provider {
@@ -29,6 +33,7 @@ impl ArtworkApp {
             changing: self.assistant_calls_waiting(),
             awaiting: self.assistant_awaits_answer(),
             adding: self.pictures.is_adding(),
+            image_awaited: awaited.as_ref().map(|(shown, id)| (*shown, id.as_str())),
             can_ask: self.can_ask(),
             settings_changing: self.settings_changing(),
             project_free: self.project_free(),
@@ -90,6 +95,13 @@ impl ArtworkApp {
             Action::Generate => self.generate_picture(ctx),
             Action::CancelPicture => self.cancel_picture(),
             Action::AddPicture(id) => self.add_picture(ctx, id),
+            Action::UseFound { shown, at } => self.use_image(ctx, shown, at),
+            Action::MoreFound(shown) => self.show_more_images(shown),
+            Action::OpenPage(shown) => {
+                if let Some(page) = self.page_of_image(shown) {
+                    ctx.open_url(egui::OpenUrl::new_tab(page));
+                }
+            }
             Action::ReportPicture(id) => {
                 if let Some(page) = self.picture_report(id) {
                     ctx.open_url(egui::OpenUrl::new_tab(page));
@@ -112,7 +124,7 @@ mod tests {
 
     impl Window {
         /// Shows the panel with its shortcut, the box in hand.
-        fn show_panel(&mut self) {
+        pub(in crate::app::assistant) fn show_panel(&mut self) {
             let shortcut = egui::Modifiers {
                 ctrl: true,
                 command: true,
@@ -133,7 +145,7 @@ mod tests {
             self.placed().into_iter().map(|(text, _)| text).collect()
         }
 
-        fn has(&mut self, text: &str) -> bool {
+        pub(in crate::app::assistant) fn has(&mut self, text: &str) -> bool {
             self.texts().iter().any(|t| t == text)
         }
 
@@ -145,7 +157,7 @@ mod tests {
                 .1
         }
 
-        fn click(&mut self, text: &str) {
+        pub(in crate::app::assistant) fn click(&mut self, text: &str) {
             let app = &mut self.app;
             click(&self.ctx, text, |ctx| Self::draw(app, ctx, false));
             self.frames(1);
@@ -1770,7 +1782,11 @@ mod tests {
             made.app.undo();
             not_made.until(|app| !app.assistant_running());
             let tall = egui::vec2(310.0, 640.0);
+            let (found, _folder) = super::super::find::tests::previewed(true);
+            let (offered, _other_folder) = super::super::find::tests::previewed(false);
             for (name, window, size) in [
+                ("found", found, tall),
+                ("found-offered", offered, tall),
                 ("card", proposed, tall),
                 ("card-low", low, tall),
                 ("card-small", small, narrow),

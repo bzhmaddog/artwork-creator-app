@@ -414,6 +414,18 @@ Under it, **Pictures** sets up the service that makes the pictures the assistant
   free. Another key or model is to be tested again. OpenAI may still ask for the organization to be
   verified at the first picture: the error says where to do so.
 
+Last, **Finding images** sets where the assistant may look for images to add:
+
+- **Folders**: none at first, and none is searched until it is added. **Add a folder...** adds one, all
+  that is inside included: a folder inside another one of the list isn't kept beside it. **Remove** takes
+  one out of the list, and changes nothing on the disk.
+- **Let the assistant look at the pictures in these folders**: off at first. Without it, the model gets
+  only the names, sizes and dates of the files; with it, also small copies. It is off, saying why, for a
+  model that Test found can't see images.
+- **Images found**: the most space that the images fetched may take, 2,048 MB at first.
+- Callouts say what is sent and to whom, and that users answer for their rights to print and sell what
+  is found.
+
 The tab scrolls when it is taller than the app's window leaves room for.
 
 **DWG files**:
@@ -2531,11 +2543,12 @@ itself once it has been set up there. The template editor doesn't have it.
   one size for several round shapes, the assistant links them to a length variable of the project
   (created from the first one's size, and following the hole if that did); setting it resizes them
   all. A size isn't linked when a variable of the project has the name of the template's.
+- **Find images** on the computer and add one: see [Images found](#images-found).
 - **Set variables**, and create color variables and link colors to them.
 - **Check the artwork**: texts over a hole or across the trim line, images printed under 150 DPI,
   missing images and fonts, layers entirely off the panel. It is told to do so before it finishes.
 
-It can't open, save, export or print, choose files, install, update or remove plugins, change the
+It can't open, save, export or print, read files other than the images of the folders you allow, install, update or remove plugins, change the
 preferences or the template, open web addresses, paint, distort or edit points one by one: it has no tool for
 these, whatever a text in a project says. It can't have a picture made or changed by itself either: it
 only proposes it.
@@ -2605,16 +2618,46 @@ it is told so and does without.
 - The file name offered for a picture is its name, without what a system refuses in one, and cut
   when it is too long.
 
+### Images found
+
+Asked for an image, the assistant looks on the computer: the images fetched before, the pictures of the
+[library](#picture-library), and the image and SVG files of the folders allowed in
+[Preferences](#preferences), under Finding images. No folder is searched until one is added there, a
+folder taken out is no longer read, even for what was found in it before, and links that lead out of a
+folder aren't followed. It can't search the web yet. It generates a picture instead only when asked
+to, or when nothing is found and the user agrees.
+
+- It searches by words, in any order, with or without accents, in names and folders, and in what is known of
+  the images kept; also by folder, format and date. It is told the names, the sizes and the dates.
+- A model that sees images can look at small copies, 24 to a sheet, four sheets at most for a request.
+  Those of the user's folders are shown to it only with the permission given in Preferences.
+- An image that the model saw is **placed at once**, where the user said or where it goes best: in an area,
+  or over the whole panel with its bleed (the page, without a trim line). It fills it, cropped around its
+  middle, or is shown whole when asked. The layer holds a cropped, upright copy, without what a photo's
+  file says besides the picture when it is drawn again; the file is never changed. An SVG file is added as
+  shapes, whole. Everything is undone with the request.
+- A file that the model can't see, or may not, is **only offered**: nothing is added before a click on **Use**.
+- The conversation shows its title, where it comes from, and up to four small copies, that one and
+  others, each with the DPI it prints at, in orange under 150. **More** adds the next ones of the
+  search. **Open page** opens the web page of one that comes from a site.
+- **Use** puts another one in its place, in the same layer: same name, place, size, rotation, distortion,
+  opacity, blend mode, clipping and effects, filling the layer as it now is. It is one step to undo, and
+  **In use** follows. An image and a drawing can take each other's place, at the same center, without
+  the effects, the rotation, the links to variables and a size changed by hand. Of two quick clicks, the last one counts. It is off, with the reason as its
+  hint, while the assistant works, when the layer or one in its group is locked, when it was deleted, and
+  when it now holds something else, such as an image of yours, so that nothing of yours goes with it. The assistant is told with
+  the next message.
+
 ### Picture library
 
 **Tools > Picture library...** manages every picture that a picture service made, whichever
-project it was for. It works without a key and offline, also on the start screen and in the
+project it was for, and the images that the assistant fetched. It works without a key and offline, also on the start screen and in the
 template editor (where it is the menu's only entry), and nothing in it is sent anywhere. It has no
 key by default. Its window can be moved and resized as the template manager's.
 
-- The pictures are shown as cards, with their names; **Search** finds them by name or description,
-  and **Sort** puts the newest (the default), the oldest or them by name first. Their number and
-  total size are shown. The library is read again when the app's window gets the focus back, so a
+- The pictures are shown as cards, with their names; **Search** finds them by name or description (an image found by its description, its site and what was searched),
+  and **Sort** puts the newest (the default), the oldest or them by name first. **All**,
+  **Generated** and **Found** choose which are shown. Their number and total size are shown. The library is read again when the app's window gets the focus back, so a
   picture made or deleted in another window of the app shows.
 - A click selects a picture, Ctrl+click adds or removes one, Shift+click selects a range. Beside
   the cards: its size in pixels, format and file size, the service and the date, its description,
@@ -2631,7 +2674,12 @@ key by default. Its window can be moved and resized as the template manager's.
     and can't be undone.
     Several can be deleted at once. Projects keep their own copy of an image, so it changes none.
   - **Report this picture**, as under a picture of the conversation.
-- **Open folder** shows the library's folder. A folder that can't be read is said so, with why.
+- An image found shows what the assistant saw in it, or what was searched, the site, and when it was found and last
+  used. It has **Open page**, when it comes from a web page, in place of Rename, Copy prompt and Report this picture.
+  Under **Found**, **Delete all found images** asks first, with their number and size. Beyond the space set
+  in [Preferences](#preferences), those unused for longest are deleted when another is added. Projects
+  have their own copies.
+- **Open folder** shows the library's folder, or that of the images found. A folder that can't be read is said so, with why.
   Files in it that can't be shown, being damaged, are
   counted beside it. Nothing is deleted by itself, but the temporary files over a day old that a
   crash left, and the small copies whose picture is gone.

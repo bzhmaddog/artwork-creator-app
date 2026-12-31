@@ -30,6 +30,8 @@ pub(in crate::app) struct Pictures {
     make: Make,
     /// The library's folder, if there is one.
     library: Option<PathBuf>,
+    /// The folder of the images found, if there is one.
+    pub(in crate::app) found: Option<PathBuf>,
     making: Vec<Making>,
     /// Those written nowhere, neither in the library nor in a saved project, until they are or the
     /// user lets them go. They can be in the artwork.
@@ -93,10 +95,10 @@ struct Received {
     decoded: Option<Decoded>,
 }
 
-struct Decoded {
+pub(super) struct Decoded {
     /// Without an id, a place or a texture.
-    layer: Layer,
-    color: ColorImage,
+    pub(super) layer: Layer,
+    pub(super) color: ColorImage,
     thumbnail: ColorImage,
 }
 
@@ -106,6 +108,8 @@ pub(super) enum Card {
     Proposed(Box<Proposal>),
     /// The picture of the [Shot] `id`, for the call `call`.
     Making { call: String, id: u64 },
+    /// An image found that is read.
+    Placing(Box<find::Placing>),
 }
 
 /// A picture proposed: what the card shows, and what is sent if it is accepted.
@@ -145,7 +149,7 @@ pub(crate) struct Original {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     pub(crate) of: Of,
-    center: P2,
+    pub(super) center: P2,
     pub(crate) size: P2,
 }
 
@@ -197,7 +201,7 @@ fn holds(doc: &Document, data: &Arc<Vec<u8>>) -> bool {
 
 impl Place {
     /// It is covered, not fitted in.
-    fn is_covered(self) -> bool {
+    pub(super) fn is_covered(self) -> bool {
         matches!(self.of, Of::Panel | Of::Page)
     }
 
@@ -356,6 +360,7 @@ impl Pictures {
         Self {
             make,
             library: root(),
+            found: crate::files::found::root(),
             making: Vec::new(),
             unsaved: Vec::new(),
             chosen: None,
@@ -395,7 +400,7 @@ impl Pictures {
         self.unsaved.retain(|p| !holds(doc, &p.data));
     }
 
-    fn next_id(&mut self) -> u64 {
+    pub(super) fn next_id(&mut self) -> u64 {
         self.last_id += 1;
         self.last_id
     }
@@ -489,7 +494,7 @@ fn stored(keep: impl FnOnce() -> Result<(), AddError>) -> Result<(), AddError> {
 }
 
 /// The layer of a picture's file, or None when it isn't a picture that can be read.
-fn decode(name: &str, data: Arc<Vec<u8>>) -> Option<Decoded> {
+pub(super) fn decode(name: &str, data: Arc<Vec<u8>>) -> Option<Decoded> {
     let decode = || {
         let mut layer = Layer::new(0, name.to_owned(), PathBuf::from(name));
         layer.data = Some(data);
@@ -566,7 +571,7 @@ impl ArtworkApp {
     }
 
     /// Where a picture for `area` goes: left, top, width and height, or else the whole panel.
-    fn picture_place(&self, area: Option<[f32; 4]>) -> Result<Place, String> {
+    pub(super) fn picture_place(&self, area: Option<[f32; 4]>) -> Result<Place, String> {
         let page = self.doc.page_mm();
         let place = |of, [x, y, w, h]: [f32; 4]| Place {
             of,
@@ -660,13 +665,14 @@ impl ArtworkApp {
     }
 
     /// Gives the model the result of the call that the request waits for.
-    fn answer_card(&mut self, result: Result<String, String>) {
+    pub(super) fn answer_card(&mut self, result: Result<String, String>) {
         let State::Running(running) = &mut self.assistant.state else {
             return;
         };
         let call = match running.card.take() {
             Some(Card::Proposed(proposal)) => proposal.call,
             Some(Card::Making { call, .. }) => call,
+            Some(Card::Placing(placing)) => placing.call,
             None => return,
         };
         self.assistant.results.push(Answered::new(&call, result));
@@ -814,7 +820,7 @@ impl ArtworkApp {
     }
 
     /// Says something of the picture `id`, beside what is said of others.
-    fn picture_toast(&mut self, id: u64, intent: Intent, title: &str, text: &str) {
+    pub(super) fn picture_toast(&mut self, id: u64, intent: Intent, title: &str, text: &str) {
         let toast = Toast::new(PICTURE_TOAST, intent, title, text);
         self.toasts.push(toast.about(id));
     }
@@ -898,16 +904,20 @@ impl ArtworkApp {
         });
     }
 
-    /// Adds the picture that was being read, if the project is still the one it was for and can be
-    /// changed; else says that it isn't added.
-    fn picture_read(&mut self, ctx: &egui::Context) {
-        // Not in the middle of a drag, nor of what is typed: it would be part of that step. The
-        // chat's box changes nothing of the project.
+    /// The user drags or types something of the project: not in the chat's box, which changes
+    /// nothing of it.
+    pub(super) fn is_editing(&self, ctx: &egui::Context) -> bool {
         let chat = self.assistant.panel.box_id;
         let typing = ctx.egui_wants_keyboard_input()
             && (chat.is_none() || ctx.memory(|m| m.focused()) != chat);
-        let busy = typing || ctx.input(|i| i.pointer.any_down());
-        if self.pictures.is_adding() && busy {
+        typing || ctx.input(|i| i.pointer.any_down())
+    }
+
+    /// Adds the picture that was being read, if the project is still the one it was for and can be
+    /// changed; else says that it isn't added.
+    fn picture_read(&mut self, ctx: &egui::Context) {
+        // Not in the middle of a drag, nor of what is typed: it would be part of that step.
+        if self.pictures.is_adding() && self.is_editing(ctx) {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
@@ -1220,7 +1230,7 @@ pub(super) mod tests {
             self.frames(2);
         }
 
-        fn until_done(&mut self) {
+        pub(in crate::app::assistant) fn until_done(&mut self) {
             self.until(|app| !app.assistant_running());
             self.frames(2);
         }
@@ -1265,7 +1275,7 @@ pub(super) mod tests {
         }
 
         /// The result of the last call, as the model got it.
-        fn told(&self) -> (bool, String) {
+        pub(in crate::app::assistant) fn told(&self) -> (bool, String) {
             let mut results = Vec::new();
             while results.is_empty() {
                 results = self.next_sent().results;
@@ -1274,7 +1284,7 @@ pub(super) mod tests {
             (last.error, text_of(last))
         }
 
-        fn images(&self) -> Vec<&Layer> {
+        pub(in crate::app::assistant) fn images(&self) -> Vec<&Layer> {
             let leaves = self.app.doc.leaves().into_iter().map(|l| l.layer);
             leaves.filter(|l| l.data.is_some()).collect()
         }

@@ -1,6 +1,7 @@
 //! The tools the model is given: what they are, and what they do to the document. They
-//! reach nothing else: no file, no address, no setting of the app. The plugins on offer are
-//! searched by the caller (see [`super::plugins`]); nothing installs one or changes one.
+//! reach nothing else: no file, no address, no setting of the app. The plugins on offer and the
+//! images of the computer are searched by the caller (see [`super::plugins`] and
+//! [`super::find`]); nothing installs a plugin or changes one, and an image goes by an id.
 //!
 //! What a call gives comes from a model: it is checked against the tool's schema, then by
 //! the tool, which works on a copy of the document, taken back only once the whole call is
@@ -10,6 +11,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use super::find::folders::Query;
+use super::find::image::ON_SHEET;
 use super::template_shapes::{Outline, TemplateShape};
 use super::values::{self, Fill, Takes, check, choice, cut, flag, number, object, text, whole};
 use super::{Call, ToolSpec, describe};
@@ -18,9 +21,10 @@ use crate::document::shape::{self, Shape, ShapeKind};
 use crate::document::text::{self as texts, FontLibrary, PathKind, TextAlign};
 use crate::document::variables::{self, Field, Kind, Variable};
 use crate::document::{
-    BlendMode, CUSTOM_PAGE_RANGE_MM, Document, Layer, Node, Orientation, P2, PageSize, background,
-    text_links,
+    BlendMode, CUSTOM_PAGE_RANGE_MM, Document, Layer, Node, Orientation, P2, PageSize, Transform,
+    background, text_links,
 };
+use crate::files::image_store;
 use crate::files::svg_import::{self, Fit};
 use crate::i18n::tr;
 use crate::render::effects::{EffectInstance, registry, scale_sizes};
@@ -36,6 +40,10 @@ pub const LOOK: &str = "look";
 pub const PICTURE: &str = "make_picture";
 /// The tool that proposes to change a layer's picture, in the same way.
 pub const CHANGE_PICTURE: &str = "change_picture";
+/// The tools that find an image, show those of the user, and put one in the artwork.
+pub const FIND: &str = "find_images";
+pub const LOOK_AT: &str = "look_at_images";
+pub const PLACE: &str = "place_image";
 /// Longest description of a picture to make, in characters.
 pub const PROMPT: usize = 4000;
 
@@ -52,6 +60,9 @@ const SIZE_PT: (f64, f64) = (1.0, 2000.0);
 /// Longest text and longest name, in characters.
 const CONTENT: usize = 5000;
 const NAME: usize = 200;
+/// Longest description of an image found, in characters, and the most offered in place of one.
+const DESCRIPTION: usize = 200;
+const OTHERS: usize = 3;
 /// Most points of a shape, and most effects of a layer.
 const POINTS: usize = 1000;
 const EFFECTS: usize = 50;
@@ -87,6 +98,12 @@ pub enum Done {
     Plugins(String),
     /// It proposes a picture.
     Picture(Ask),
+    /// It searches for images.
+    Find(Find),
+    /// It asks to see these images, by their ids.
+    LookAt(Vec<String>),
+    /// It places an image found.
+    Place(PlaceImage),
 }
 
 /// A change of the document. The `line` says what was done to the user, in the interface's
@@ -118,6 +135,30 @@ pub enum At {
     Area([f32; 4]),
     /// It is made from this layer's, and takes its place.
     Layer(u64),
+}
+
+/// Images that the model searches for.
+#[derive(Debug, PartialEq)]
+pub struct Find {
+    /// On the web, not on the computer.
+    pub web: bool,
+    /// The place it is for.
+    pub at: At,
+    pub query: Query,
+}
+
+/// An image found that the model places.
+#[derive(Debug, PartialEq)]
+pub struct PlaceImage {
+    pub id: String,
+    pub at: At,
+    /// All of it shows: it is fitted there, not cropped.
+    pub whole: bool,
+    pub name: String,
+    /// Those to offer in its place.
+    pub others: Vec<String>,
+    /// What images show, by their ids.
+    pub descriptions: Vec<(String, String)>,
 }
 
 type Run = fn(&mut Context, &Value) -> Result<Done, String>;
@@ -304,6 +345,23 @@ fn new_name() -> Value {
 
 fn length(description: &str) -> Value {
     number(SMALL_MM, FAR_MM, description)
+}
+
+/// Where a picture goes; `what` it does in an area.
+fn picture_area(what: &str) -> Value {
+    let description = format!(
+        "\"panel\" to cover the panel and its bleed, or [x, y, width, height] on the page to {what}, \
+         in mm; here x and y are the top left corner"
+    );
+    json!({
+        "type": ["string", "array"], "minItems": 4, "maxItems": 4,
+        "items": number(-FAR_MM, FAR_MM, "mm"),
+        "description": description,
+    })
+}
+
+fn image_id() -> Value {
+    text(20, "An id from find_images, such as f1")
 }
 
 /// The fields of `a`, then those of `b`.
@@ -580,13 +638,7 @@ fn tools() -> Vec<(ToolSpec, Run)> {
             json!({
                 "prompt": text(PROMPT, "What to show: subject, style, colors, light, framing"),
                 "name": new_name(),
-                "area": {
-                    "type": ["string", "array"], "minItems": 4, "maxItems": 4,
-                    "items": number(-FAR_MM, FAR_MM, "mm"),
-                    "description": "\"panel\" to cover the panel and its bleed, or [x, y, width, \
-                                    height] on the page to fit it in, in mm; here x and y are the \
-                                    top left corner",
-                },
+                "area": picture_area("fit it in"),
                 "transparent": flag("With a transparent background, for a subject cut out"),
             }),
             &["prompt", "name", "area"],
@@ -604,6 +656,65 @@ fn tools() -> Vec<(ToolSpec, Run)> {
             }),
             &["layer", "prompt", "name"],
             change_picture,
+        ),
+        tool(
+            FIND,
+            "Searches for images to add. On the computer: those found before, the pictures generated, \
+             and the names of the files and folders the user allows. Each gets an id for \
+             place_image.",
+            json!({
+                "words": text(NAME, "What it shows; any of the words matches. Without it, the newest"),
+                "where": choice(&["computer", "web"], "The computer first: it costs nothing"),
+                "area": picture_area("fill"),
+                "folder": text(NAME, "Only files in folders with this in their path"),
+                "format": text(10, "Only this kind, such as jpg or svg"),
+                "after": text(10, "Only from this day on, as 2026-12-31"),
+                "before": text(10, "Only from before this day"),
+            }),
+            &["where", "area"],
+            find_images,
+        ),
+        tool(
+            LOOK_AT,
+            "Shows small copies of images that find_images gave, to pick from. Each call counts: a \
+             few for a message.",
+            json!({
+                "ids": {
+                    "type": "array", "minItems": 1, "maxItems": ON_SHEET,
+                    "items": image_id(), "description": "The likeliest ones",
+                },
+            }),
+            &["ids"],
+            |_, input| Ok(Done::LookAt(strings(input, "ids"))),
+        ),
+        tool(
+            PLACE,
+            "Adds an image that find_images gave: at the bottom for the panel, else above the \
+             selection. It fills the area, what is too much cropped evenly on both sides. A drawing \
+             is added whole, as shapes. The user can put one of the others in its place with a click.",
+            json!({
+                "id": image_id(),
+                "area": picture_area("fill"),
+                "whole": flag("All of the image shows, fitted in the area instead"),
+                "name": new_name(),
+                "others": {
+                    "type": "array", "maxItems": OTHERS, "items": image_id(),
+                    "description": "The next best ones, to offer in its place",
+                },
+                "descriptions": {
+                    "type": "array", "maxItems": ON_SHEET,
+                    "items": object(
+                        json!({
+                            "id": image_id(),
+                            "text": text(DESCRIPTION, "In a few words, in the user's language"),
+                        }),
+                        &["id", "text"],
+                    ),
+                    "description": "What each image you saw shows, to find it again later",
+                },
+            }),
+            &["id", "area", "name"],
+            place_image,
         ),
         tool(
             "set_layer",
@@ -825,7 +936,7 @@ fn unlocked(doc: &Document, id: u64) -> Result<&Node, String> {
 }
 
 /// The same, with nothing locked in it either: it is about to go, or to move.
-fn all_unlocked(doc: &Document, id: u64) -> Result<&Node, String> {
+pub fn all_unlocked(doc: &Document, id: u64) -> Result<&Node, String> {
     fn locked(node: &Node) -> Option<&Node> {
         if node.locked() {
             return Some(node);
@@ -1328,9 +1439,10 @@ fn center(cx: &Context, input: &Value) -> P2 {
     ]
 }
 
-fn make_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
-    let at = match &input["area"] {
-        Value::String(whole) if whole == "panel" => At::Panel,
+/// The place that `area` gives.
+fn place_of(cx: &Context, input: &Value) -> Result<At, String> {
+    match &input["area"] {
+        Value::String(whole) if whole == "panel" => Ok(At::Panel),
         Value::Array(area) => {
             let area: [f32; 4] =
                 std::array::from_fn(|i| area[i].as_f64().unwrap_or_default() as f32);
@@ -1344,10 +1456,62 @@ fn make_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
                 let [w, h] = page;
                 return Err(format!("area must be inside the page, of {w} x {h} mm"));
             }
-            At::Area(area)
+            Ok(At::Area(area))
         }
-        _ => return Err("area must be \"panel\" or [x, y, width, height]".into()),
+        _ => Err("area must be \"panel\" or [x, y, width, height]".into()),
+    }
+}
+
+/// The texts of a list.
+fn strings(input: &Value, field: &str) -> Vec<String> {
+    let all = input[field].as_array().into_iter().flatten();
+    all.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+fn find_images(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let at = place_of(cx, input)?;
+    let text = |field| string(input, field).map(|text| text.trim().to_owned());
+    let day = |field| {
+        let day = text(field).map(|day| image_store::day(&day).ok_or(day));
+        day.transpose()
+            .map_err(|day| format!("{field} must be a day, as 2026-12-31, not {}", json!(day)))
     };
+    Ok(Done::Find(Find {
+        web: string(input, "where") == Some("web"),
+        at,
+        query: Query {
+            words: text("words").unwrap_or_default(),
+            folder: text("folder"),
+            format: text("format"),
+            after: day("after")?,
+            before: day("before")?,
+        },
+    }))
+}
+
+fn place_image(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let id = string(input, "id").unwrap_or_default().to_owned();
+    let mut others = Vec::new();
+    for other in strings(input, "others") {
+        if other != id && !others.contains(&other) {
+            others.push(other);
+        }
+    }
+    let descriptions = input["descriptions"].as_array().into_iter().flatten();
+    Ok(Done::Place(PlaceImage {
+        id,
+        at: place_of(cx, input)?,
+        whole: is_on(input, "whole") == Some(true),
+        name: given_name(input).unwrap_or_default(),
+        others,
+        descriptions: descriptions
+            .filter_map(|d| Some((string(d, "id")?.to_owned(), string(d, "text")?.to_owned())))
+            .collect(),
+    }))
+}
+
+fn make_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let at = place_of(cx, input)?;
     Ok(Done::Picture(Ask {
         prompt: string(input, "prompt").unwrap_or_default().to_owned(),
         name: given_name(input).unwrap_or_default(),
@@ -1407,31 +1571,13 @@ pub fn replace_picture(cx: &mut Context, id: u64, picture: Layer) -> Result<Chan
         let doc = &mut *copy.doc;
         let new_id = doc.alloc_id();
         let old = image_layer(doc, id)?;
-        let mut new = Layer {
+        let transform = old.transform.for_image(old.size_px, picture.size_px);
+        let new = Layer {
             id: new_id,
-            name: picture.name,
-            source: picture.source,
-            size_px: picture.size_px,
+            name: picture.name.clone(),
             visible: true,
-            transform: old.transform.for_image(old.size_px, picture.size_px),
-            data: picture.data,
-            pixmap: picture.pixmap,
-            preview: picture.preview,
-            texture: None,
-            fx: None,
-            ..old.clone()
+            ..with_picture(old, picture, transform)
         };
-        // As large on the page as they were.
-        let factor = old.effect_px_mm() / new.effect_px_mm();
-        for effect in &mut new.effects {
-            scale_sizes(effect, factor);
-        }
-        let (was, is) = (old.size_mm(), new.size_mm());
-        for (i, field) in [Field::Width, Field::Height].into_iter().enumerate() {
-            if let Some(formula) = new.bindings.get_mut(&field) {
-                *formula = variables::scaled(formula, is[i] / was[i]);
-            }
-        }
         let line = tr!(
             "ASSISTANT_PICTURE_REPLACED",
             name = new.name,
@@ -1461,6 +1607,154 @@ pub fn replace_picture(cx: &mut Context, id: u64, picture: Layer) -> Result<Chan
     change_of(done)
 }
 
+/// The image layer `old` with the image of `picture` instead, placed by `transform`.
+fn with_picture(old: &Layer, picture: Layer, transform: Transform) -> Layer {
+    let mut new = Layer {
+        source: picture.source,
+        size_px: picture.size_px,
+        transform,
+        data: picture.data,
+        pixmap: picture.pixmap,
+        preview: picture.preview,
+        texture: None,
+        fx: None,
+        broken: false,
+        ..old.clone()
+    };
+    // As large on the page as they were.
+    let factor = old.effect_px_mm() / new.effect_px_mm();
+    for effect in &mut new.effects {
+        scale_sizes(effect, factor);
+    }
+    let (was, is) = (old.size_mm(), new.size_mm());
+    for (i, field) in [Field::Width, Field::Height].into_iter().enumerate() {
+        if let Some(formula) = new.bindings.get_mut(&field) {
+            *formula = variables::scaled(formula, is[i] / was[i]);
+        }
+    }
+    new
+}
+
+/// How an image takes the place that was asked for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Filling {
+    /// It was cropped to its proportions.
+    Cropped,
+    /// It covers it, and goes past it.
+    Covering,
+    /// It is fitted in it.
+    Whole,
+}
+
+/// Puts the image of `picture` in the layer `id` in place of the one there, for a place that was of
+/// `size` mm: all else of the layer stays, and so do its corners if it is distorted. In place of a
+/// drawing, only what a group has too stays.
+pub fn swap_image(
+    doc: &mut Document,
+    id: u64,
+    picture: Layer,
+    size: P2,
+    filling: Filling,
+) -> Result<(), String> {
+    all_unlocked(doc, id)?;
+    let new = match image_layer(doc, id) {
+        Ok(old) => {
+            let mut transform = old.transform.for_image(old.size_px, picture.size_px);
+            if !transform.is_distorted() {
+                // The scale at which an image takes the place.
+                let taking = |px: [u32; 2]| {
+                    let [x, y] = [0, 1].map(|i| size[i] / px[i].max(1) as f32);
+                    match filling {
+                        Filling::Whole => [x.min(y); 2],
+                        Filling::Covering => [x.max(y); 2],
+                        Filling::Cropped => [1.0 / px[0].max(1) as f32, 1.0 / px[1].max(1) as f32],
+                    }
+                };
+                let (was, is) = (taking(old.size_px), taking(picture.size_px));
+                // Resized since, it stays so.
+                transform.scale = [0, 1].map(|i| old.transform.scale[i] * is[i] / was[i]);
+            }
+            with_picture(old, picture, transform)
+        }
+        Err(_) => {
+            let (common, center) = (Common::of(existing(doc, id)?), middle(doc, id)?);
+            let mut new = picture;
+            new.fit_to(center, size, filling != Filling::Whole);
+            new.id = id;
+            (new.name, new.visible) = (common.name, common.visible);
+            (new.opacity, new.clip, new.blend) = (common.opacity, common.clip, common.blend);
+            new
+        }
+    };
+    put(doc, id, Node::Layer(Box::new(new)))
+}
+
+/// Puts `drawing` in place of the image or the drawing `id`, around its center, in a group that has
+/// its id and what a group can have of it.
+pub fn swap_drawing(doc: &mut Document, id: u64, drawing: Drawing) -> Result<(), String> {
+    let old = all_unlocked(doc, id)?;
+    let (common, center) = (Common::of(old), middle(doc, id)?);
+    let mut group = layers::new_group(doc);
+    group.children = drawing.nodes;
+    let mut node = Node::Group(group);
+    layers::give_fresh_ids(doc, &mut node);
+    let Node::Group(mut group) = node else {
+        return Err("it isn't a group".into());
+    };
+    group.id = id;
+    (group.name, group.visible) = (common.name, common.visible);
+    (group.opacity, group.clip, group.blend) = (common.opacity, common.clip, common.blend);
+    let mut node = Node::Group(group);
+    let by = [0, 1].map(|i| center[i] - drawing.center[i]);
+    node.for_each_layer_mut(&mut |l| {
+        l.transform.center = [0, 1].map(|i| l.transform.center[i] + by[i]);
+    });
+    put(doc, id, node)
+}
+
+/// What layers and groups both have, that a swap keeps.
+struct Common {
+    name: String,
+    visible: bool,
+    opacity: f32,
+    clip: bool,
+    blend: BlendMode,
+}
+
+impl Common {
+    fn of(node: &Node) -> Self {
+        let (name, opacity, blend) = match node {
+            Node::Group(g) => (&g.name, g.opacity, g.blend),
+            Node::Layer(l) => (&l.name, l.opacity, l.blend),
+        };
+        Self {
+            name: name.clone(),
+            visible: node.visible(),
+            opacity,
+            clip: node.clip(),
+            blend,
+        }
+    }
+}
+
+/// The middle of a layer or group.
+fn middle(doc: &Document, id: u64) -> Result<P2, String> {
+    match existing(doc, id)? {
+        Node::Layer(layer) => Ok(layer.transform.center),
+        Node::Group(_) => layers::group_middle(doc, id).ok_or_else(|| "the group is empty".into()),
+    }
+}
+
+/// Puts `node` where the node `id` is, unless that is past a limit.
+fn put(doc: &mut Document, id: u64, node: Node) -> Result<(), String> {
+    let mut copy = doc.clone();
+    let (path, _) = copy.remove(id).ok_or("there is no such layer")?;
+    copy.insert(&path, node);
+    within_limits(doc, &copy)?;
+    *doc = copy;
+    Ok(())
+}
+
 fn change_of(done: Result<Done, String>) -> Result<Change, String> {
     match done? {
         Done::Changed(change) => Ok(change),
@@ -1485,11 +1779,17 @@ pub fn insert_picture(
 ) -> u64 {
     layer.id = doc.alloc_id();
     let id = layer.id;
-    let node = Node::Layer(Box::new(layer));
+    insert_at(doc, selected, Node::Layer(Box::new(layer)), bottom);
+    id
+}
+
+/// Adds `node` as [insert_picture] does a picture.
+fn insert_at(doc: &mut Document, selected: &mut Option<u64>, node: Node, bottom: bool) {
     if !bottom {
         insert(doc, selected, node);
-        return id;
+        return;
     }
+    let id = node.id();
     let is_background = |n: &&Node| matches!(n, Node::Layer(l) if background::is_fixed(l));
     let backgrounds = doc.layers.iter().take_while(is_background).count();
     // What is clipped to the one below stays so.
@@ -1497,7 +1797,6 @@ pub fn insert_picture(
     let at = backgrounds + clipped.count();
     doc.layers.insert(at, node);
     *selected = Some(id);
-    id
 }
 
 fn add_text(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -1625,7 +1924,104 @@ fn add_svg(cx: &mut Context, input: &Value) -> Result<Done, String> {
     };
     let at = center(cx, input);
     let doc = &mut *cx.doc;
-    let imported = svg_import::import_bytes(svg.as_bytes(), fit, at, &mut || doc.alloc_id())
+    let drawing = parse_drawing(svg.as_bytes(), fit, at, &mut || doc.alloc_id())?;
+    let notices = drawing.notices;
+    let node = one_node(cx.doc, drawing.nodes, given_name(input));
+    let mut done = add(cx, node, input)?;
+    tell(&mut done, notices);
+    Ok(done)
+}
+
+/// Says `notices` to the model with a change.
+fn tell(done: &mut Done, notices: Vec<String>) {
+    if let Done::Changed(Change { text, .. }) = done {
+        for notice in notices {
+            text.push('\n');
+            text.push_str(&notice);
+        }
+    }
+}
+
+/// The shapes of an SVG file.
+pub struct Drawing {
+    /// Bottom first, never empty.
+    pub nodes: Vec<Node>,
+    /// What was left out.
+    pub notices: Vec<String>,
+    center: P2,
+}
+
+/// Reads an SVG file, as large as goes in `size` around `center`. Its ids are its own: they are for
+/// [add_drawing] to change. For any thread.
+pub fn read_drawing(data: &[u8], size: P2, center: P2) -> Result<Drawing, String> {
+    if data.len() as u64 > svg_import::MAX_FILE_BYTES {
+        return Err("svg is too long".into());
+    }
+    let mut id = 0;
+    let mut next = || {
+        id += 1;
+        id
+    };
+    parse_drawing(data, Fit::Within(size), center, &mut next)
+}
+
+/// Adds a drawing read by [read_drawing] under `name`, as [add_picture] does a picture.
+pub fn add_drawing(
+    cx: &mut Context,
+    drawing: Drawing,
+    name: String,
+    bottom: bool,
+) -> Result<Change, String> {
+    let done = on_copy(cx, |copy| {
+        let notices = drawing.notices.clone();
+        let id = insert_drawing(copy.doc, copy.selected, drawing, name, bottom);
+        let mut done = node_changed(copy.doc, Did::Added, id)?;
+        tell(&mut done, notices);
+        Ok(done)
+    });
+    change_of(done)
+}
+
+/// Adds a drawing as [insert_picture] does a picture; its id.
+pub fn insert_drawing(
+    doc: &mut Document,
+    selected: &mut Option<u64>,
+    drawing: Drawing,
+    name: String,
+    bottom: bool,
+) -> u64 {
+    let mut node = one_node(doc, drawing.nodes, Some(name));
+    layers::give_fresh_ids(doc, &mut node);
+    let id = node.id();
+    insert_at(doc, selected, node, bottom);
+    id
+}
+
+/// Several nodes in a group, one as it is.
+fn one_node(doc: &mut Document, mut nodes: Vec<Node>, name: Option<String>) -> Node {
+    let mut node = if nodes.len() == 1 {
+        nodes.remove(0)
+    } else {
+        let mut group = layers::new_group(doc);
+        group.children = nodes;
+        Node::Group(group)
+    };
+    if let Some(new) = name {
+        match &mut node {
+            Node::Group(g) => g.name = new,
+            Node::Layer(l) => l.name = new,
+        }
+    }
+    node
+}
+
+fn parse_drawing(
+    data: &[u8],
+    fit: Fit,
+    at: P2,
+    new_id: &mut dyn FnMut() -> u64,
+) -> Result<Drawing, String> {
+    let imported = svg_import::import_bytes(data, fit, at, new_id)
         .map_err(|e| format!("svg can't be read: {}", cut(&e, 300)))?;
     let mut nodes = imported.nodes;
     let mut shapes = 0;
@@ -1649,29 +2045,14 @@ fn add_svg(cx: &mut Context, input: &Value) -> Result<Done, String> {
     if far {
         return Err("svg has shapes too large, or too far from its canvas".into());
     }
-    let mut node = match nodes.len() {
-        0 => return Err("svg has no shape to add".into()),
-        1 => nodes.remove(0),
-        _ => {
-            let mut group = layers::new_group(cx.doc);
-            group.children = nodes;
-            Node::Group(group)
-        }
-    };
-    if let Some(new) = given_name(input) {
-        match &mut node {
-            Node::Group(g) => g.name = new,
-            Node::Layer(l) => l.name = new,
-        }
+    if nodes.is_empty() {
+        return Err("svg has no shape to add".into());
     }
-    let mut done = add(cx, node, input)?;
-    if let Done::Changed(Change { text, .. }) = &mut done {
-        for notice in imported.notices {
-            text.push('\n');
-            text.push_str(&notice);
-        }
-    }
-    Ok(done)
+    Ok(Drawing {
+        nodes,
+        notices: imported.notices,
+        center: at,
+    })
 }
 
 fn add_background(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -2745,6 +3126,49 @@ mod tests {
             };
             assert_eq!(search, text);
         }
+        let find = json!({"words": " koi ", "where": "computer", "area": [1, 2, 30, 40],
+            "folder": "Arcade", "format": "jpg", "after": "2026-12-30", "before": "2026-12-31"});
+        let Ok(Done::Find(find)) = p.ask(FIND, find) else {
+            panic!("no search")
+        };
+        let day = 1_798_588_800;
+        assert_eq!(
+            find,
+            Find {
+                web: false,
+                at: At::Area([1.0, 2.0, 30.0, 40.0]),
+                query: Query {
+                    words: "koi".into(),
+                    folder: Some("Arcade".into()),
+                    format: Some("jpg".into()),
+                    after: Some(day),
+                    before: Some(day + 86_400),
+                },
+            }
+        );
+        let Ok(Done::LookAt(ids)) = p.ask(LOOK_AT, json!({"ids": ["f2", "f1"]})) else {
+            panic!("no look")
+        };
+        assert_eq!(ids, ["f2", "f1"]);
+        let place = json!({"id": "f1", "area": "panel", "name": "Koi", "others": ["f2", "f1", "f2"],
+            "descriptions": [{"id": "f1", "text": "A koi"}]});
+        let Ok(Done::Place(place)) = p.ask(PLACE, place) else {
+            panic!("not placed")
+        };
+        assert_eq!(
+            place,
+            PlaceImage {
+                id: "f1".into(),
+                at: At::Panel,
+                whole: false,
+                name: "Koi".into(),
+                others: vec!["f2".into()],
+                descriptions: vec![("f1".into(), "A koi".into())],
+            }
+        );
+        assert_eq!(p.json(), before);
+        let input = json!({"where": "computer", "area": "panel", "after": "2026-02-30"});
+        assert!(p.refused(FIND, input).contains("2026-12-31"));
         assert!(p.read("get_artwork", json!({})).contains("accent"));
         assert_eq!(
             parsed(&p.read("get_layer", json!({"id": title})))["content"],
@@ -2760,7 +3184,7 @@ mod tests {
         p.read("check_artwork", json!({}));
         assert_eq!(p.json(), before);
         // None was left out of this test.
-        assert_eq!(specs().len(), 27);
+        assert_eq!(specs().len(), 30);
     }
 
     #[test]

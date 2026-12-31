@@ -117,6 +117,7 @@ impl ArtworkApp {
             Purpose::Export | Purpose::SavePicture | Purpose::ExportPicture => chosen.clone(),
             Purpose::ImportTemplate => return self.import_templates(vec![chosen]),
             Purpose::DwgConverter => return self.choose_dwg_converter(chosen),
+            Purpose::SearchedFolder => return self.find_settings.add_folder(chosen),
             Purpose::ExportTemplate => template_archive_path(chosen.clone()),
         };
         let existing: Vec<PathBuf> = self
@@ -159,6 +160,7 @@ impl ArtworkApp {
             | Purpose::Pattern(_)
             | Purpose::OpenProject
             | Purpose::ImportTemplate
+            | Purpose::SearchedFolder
             | Purpose::DwgConverter => {}
         }
     }

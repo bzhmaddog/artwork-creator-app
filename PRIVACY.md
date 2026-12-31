@@ -132,6 +132,19 @@ its API. What the service does with what it receives, and how long it keeps it, 
 own terms and privacy policy, not by this one. The pictures made are kept on your computer (see
 [Data stored on your computer](#data-stored-on-your-computer)), until you delete them.
 
+**Your own images.** The assistant can look for images on your computer. **No folder is searched until
+you add it in Edit > Preferences, Assistant, under Finding images**, and what is outside the folders
+listed there is never read. When the assistant searches them, the application sends the AI provider,
+for the files found (up to 50 for a search), their names, the folders they are in, starting from the
+one you added, their sizes and their dates; not where that folder is on your computer. Only if you also
+allow the assistant to look at the pictures, it sends small copies of some of them, drawn anew,
+without what a photo's file says besides the picture. An image added to the artwork is then part of it, and is
+sent with the pictures of the page, as described above. Whatever the folders, a search also covers the
+pictures of the picture library and the images found before: the application sends the names and
+descriptions of those that match, the sites they come from, their sizes, and small copies when the
+model sees pictures. Your files are only read. To stop it, remove
+the folders there.
+
 **A model on your own computer or network.** With a local address, such as Ollama's or LM
 Studio's, what goes to the AI provider is sent to that address only, so it stays on your computer
 or your network. The exception is a program at that address that passes it on, for example for
@@ -180,6 +193,10 @@ The application keeps the following on your own computer only:
 - the picture library: the pictures made by a picture service, in the `pictures` folder of the
   application's data folder, until you delete them. With each are kept its name and description,
   the service and the model, its date and size, and the name of the project it was made for;
+- the images that the assistant fetched, in `cache/found` in the application's data folder, with
+  the words they were found by, what the model saw in them, the page they come from and when they were
+  last used. Those unused for longest are deleted beyond the space set in Preferences, and you can
+  delete them all in the picture library;
 - recovery copies of open projects (autosave), so work can be restored after a crash;
 - crash reports: the error, the app's version and the plugins loaded, which may include
   names of files and folders;

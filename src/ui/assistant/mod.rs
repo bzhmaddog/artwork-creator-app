@@ -7,6 +7,7 @@
 //! in sight are laid out, the others keep the room they took.
 
 mod card;
+mod found;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -83,6 +84,8 @@ struct Shown {
     suggests_new: bool,
     /// The pictures accepted, those that have come or failed, and those in the artwork.
     pictures: [usize; 3],
+    /// The images found: what is shown of them.
+    found: [usize; 4],
 }
 
 /// What the panel shows.
@@ -95,6 +98,8 @@ pub struct View<'a> {
     pub awaiting: bool,
     /// A picture is on its way to the artwork.
     pub adding: bool,
+    /// The image found that is about to be put in place of another, with where it is shown.
+    pub image_awaited: Option<(u64, &'a str)>,
     /// Something can be asked now.
     pub can_ask: bool,
     /// Nothing can until Preferences is closed.
@@ -145,6 +150,15 @@ pub enum Action {
     /// Add this picture of the conversation to the artwork.
     AddPicture(u64),
     ReportPicture(u64),
+    /// Put this image found where the one in use is, or add it.
+    UseFound {
+        shown: u64,
+        at: usize,
+    },
+    /// Show more of the images found together.
+    MoreFound(u64),
+    /// Open the page that the image in use comes from.
+    OpenPage(u64),
 }
 
 impl Panel {
@@ -190,6 +204,7 @@ impl Shown {
                     .count(),
                 entry.pictures.iter().filter(|p| p.is_in(view.doc)).count(),
             ],
+            found: found::shape(&entry.found, view.doc),
         }
     }
 }
@@ -370,6 +385,10 @@ fn entry(
         ui.add_space(TEXT_GAP);
         making |= matches!(picture.stage, Stage::Making);
         action = card::shot(ui, view, picture, last, running).or(action);
+    }
+    for shown in &entry.found {
+        ui.add_space(BLOCK_GAP);
+        action = found::images(ui, view, shown).or(action);
     }
     if let Some(card) = card {
         ui.add_space(BLOCK_GAP);
@@ -751,6 +770,7 @@ mod tests {
                 };
                 let mut out = ctx.run_ui(input, |ui| {
                     let view = View {
+                        image_awaited: None,
                         entries,
                         running: false,
                         changing: false,
