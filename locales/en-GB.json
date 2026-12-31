@@ -47,6 +47,7 @@
   "PARAM_COLOR": "Colour",
   "PARAM_FADE_INWARD": "Transparent centre",
   "PATTERN_IMAGE_MISSING": "This image could not be loaded: the colour or gradient shows instead. Click to choose another.",
+  "PICTURE_NO_SERVICE": "No picture service is chosen any more: nothing can be sent.",
   "PRINT_CANCELED": "Printing cancelled",
   "REMOVED_VARIABLE_USERS_ONE": "It is used by {n} field or colour, which keeps its current value and shows a broken link icon.",
   "REMOVED_VARIABLE_USERS_OTHER": "It is used by {n} fields and colours, which keep their current values and show a broken link icon.",

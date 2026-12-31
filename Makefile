@@ -25,6 +25,11 @@
 #                     how to install the missing ones; fails when a build or quality
 #                     check tool is missing (also run at the end of make dev-setup)
 #   make test         run the test suite
+#   make assistant-eval PROVIDER=claude MODEL=claude-opus-5-6
+#                     ask a model of the AI assistant for 17 changes and keep what it did
+#                     in tmp/assistant-eval, to judge it: costs money, asks before starting,
+#                     never part of make test (see docs/testing.md). ADDRESS=... for a
+#                     provider that has no address of its own
 #   make coverage     run the tests with coverage; fails when new code (since main) is
 #                     covered below MIN percent (80, the Sonar gate)
 #   make hooks        run fmt, clippy, tests and coverage before each git commit
@@ -92,7 +97,7 @@ TRIVY_CACHE   ?= $(HOME)/.cache/trivy
 VERSION_STEPS := $(foreach p,patch minor major,version-bump-$(p))
 
 .PHONY: all linux linux-portable windows run-debug debug-linux debug-windows run run-windows \
-        test coverage dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
+        test assistant-eval coverage dev-setup check check-tools check-dependencies fmt clippy hooks pre-commit dist version-check version-bump $(VERSION_STEPS) dist-linux dist-windows python-embed python-linux deb appimage windows-setup msix store-listing clean
 
 all: linux windows
 
@@ -134,6 +139,15 @@ test:
 	$(CARGO) test --workspace
 	python3 -m unittest discover -s scripts
 	python3 -m unittest discover -s plugin-sdk/python
+
+# Through the environment: a model's name can hold characters that the shell would read.
+assistant-eval: export ASSISTANT_EVAL_PROVIDER := $(PROVIDER)
+assistant-eval: export ASSISTANT_EVAL_MODEL := $(MODEL)
+assistant-eval: export ASSISTANT_EVAL_ADDRESS := $(ADDRESS)
+assistant-eval:
+	@[ -n "$$ASSISTANT_EVAL_PROVIDER" ] && [ -n "$$ASSISTANT_EVAL_MODEL" ] || { \
+		echo "usage: make assistant-eval PROVIDER=... MODEL=... [ADDRESS=...]" >&2; exit 2; }
+	@$(CARGO) test --bin $(APP) app::assistant::eval::assistant_eval -- --exact --ignored --nocapture
 
 # Coverage of new code, as the Sonar quality gate measures it (see scripts/coverage.sh).
 MIN ?= 80

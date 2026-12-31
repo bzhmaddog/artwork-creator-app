@@ -31,6 +31,12 @@ pub enum Purpose {
     ExportTemplate,
     /// The DWG converter, chosen in Preferences.
     DwgConverter,
+    /// A folder that the assistant may search for images.
+    SearchedFolder,
+    /// Where to save a picture made for the assistant that the library can't keep.
+    SavePicture,
+    /// Where to copy a picture of the library.
+    ExportPicture,
 }
 
 /// A file type offered by a dialog.
@@ -89,6 +95,13 @@ pub struct Request {
     pub default_name: String,
 }
 
+impl Request {
+    /// A folder is asked for, not files.
+    fn is_folder(&self) -> bool {
+        self.purpose == Purpose::SearchedFolder
+    }
+}
+
 /// True when native dialogs can work. Can be forced with
 /// `ARTWORK_FILE_DIALOG=builtin` or `ARTWORK_FILE_DIALOG=native`.
 pub fn native_available() -> bool {
@@ -133,7 +146,9 @@ pub fn native(req: &Request, offer: Option<&Path>) -> Vec<PathBuf> {
     for f in req.filters.iter().filter(|f| !f.extensions.is_empty()) {
         d = d.add_filter(translate(f.name), f.extensions);
     }
-    if req.save {
+    if req.is_folder() {
+        d.pick_folder().into_iter().collect()
+    } else if req.save {
         d.set_file_name(&req.default_name)
             .save_file()
             .into_iter()
@@ -324,6 +339,7 @@ impl FileBrowser {
     /// Hidden files are skipped.
     fn navigate(&mut self, dir: PathBuf) {
         let filter = self.current_filter();
+        let folders_only = self.request.as_ref().is_some_and(Request::is_folder);
         match std::fs::read_dir(&dir) {
             Ok(read) => {
                 let mut entries: Vec<Entry> = read
@@ -335,7 +351,7 @@ impl FileBrowser {
                         }
                         let path = e.path();
                         let is_dir = path.is_dir();
-                        let ext_ok = filter.is_none_or(|f| f.matches(&path));
+                        let ext_ok = !folders_only && filter.is_none_or(|f| f.matches(&path));
                         (is_dir || ext_ok).then_some(Entry { name, path, is_dir })
                     })
                     .collect();
@@ -407,7 +423,7 @@ impl FileBrowser {
         let Some(req) = self.request.as_ref() else {
             return Action::Cancel;
         };
-        let (save, multiple) = (req.save, req.multiple);
+        let (save, multiple, folder) = (req.save, req.multiple, req.is_folder());
         let filters = req.filters;
         let mut pick_filter = None;
         let mut go_to: Option<PathBuf> = None;
@@ -455,8 +471,14 @@ impl FileBrowser {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ok_label = if save { tr!("SAVE") } else { tr!("OPEN_FILE") };
-                    let can = if save {
+                    let ok_label = match (folder, save) {
+                        (true, _) => tr!("CHOOSE_THIS_FOLDER"),
+                        (_, true) => tr!("SAVE"),
+                        _ => tr!("OPEN_FILE"),
+                    };
+                    let can = if folder {
+                        true
+                    } else if save {
                         !self.file_name.trim().is_empty()
                     } else {
                         !self.selected.is_empty()
@@ -469,6 +491,9 @@ impl FileBrowser {
                     }
                 });
             });
+            if folder {
+                return;
+            }
             // File type: a choice when there are several.
             ui.horizontal(|ui| {
                 ui.label(tr!("FILE_TYPE"));
@@ -518,7 +543,10 @@ impl FileBrowser {
                     // One entry per row, full width.
                     ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                         if self.entries.is_empty() {
-                            ui.weak(tr!("NO_MATCHING_FILES"));
+                            ui.weak(match folder {
+                                true => tr!("NO_FOLDERS_INSIDE"),
+                                false => tr!("NO_MATCHING_FILES"),
+                            });
                         }
                         for e in &self.entries {
                             let is_sel = self.selected.contains(&e.path);
@@ -564,7 +592,9 @@ impl FileBrowser {
         if cancel {
             Action::Cancel
         } else if confirm {
-            Action::Confirm(if save {
+            Action::Confirm(if folder {
+                vec![self.dir.clone()]
+            } else if save {
                 vec![self.save_path()]
             } else {
                 std::mem::take(&mut self.selected)
@@ -676,6 +706,60 @@ mod tests {
         });
         let names: Vec<&str> = fb.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["sub", "a.JPG", "b.png"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_folder_asked_for_is_the_one_shown() {
+        let dir = std::env::temp_dir().join(format!("artwork-fd-folder-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.png"), b"x").unwrap();
+        let mut fb = FileBrowser {
+            dir: dir.clone(),
+            ..Default::default()
+        };
+        fb.open(Request {
+            purpose: Purpose::SearchedFolder,
+            title: "t",
+            save: false,
+            multiple: false,
+            filters: &[],
+            default_name: String::new(),
+        });
+        let names: Vec<&str> = fb.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["sub"]);
+        let ctx = egui::Context::default();
+        let mut action = Action::None;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 500.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| action = fb.contents(ui));
+            out.textures_delta.clear();
+            let choose = tr!("CHOOSE_THIS_FOLDER");
+            out.shapes.into_iter().find_map(|c| match c.shape {
+                egui::Shape::Text(t) if t.galley.text() == choose => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+        };
+        frame(vec![]);
+        let pos = frame(vec![]).expect("the button isn't shown");
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)]);
+        assert!(matches!(action, Action::Confirm(paths) if paths == [dir.clone()]));
         std::fs::remove_dir_all(&dir).ok();
     }
 

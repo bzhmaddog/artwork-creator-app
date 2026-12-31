@@ -51,8 +51,11 @@ impl Intent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     /// Tells it from the others: what [`Toasts::show`] returns for its buttons. A toast
-    /// pushed with the key of one still up replaces it.
+    /// pushed with the key of one still up replaces it, if both are `about` the same.
     pub key: &'static str,
+    /// What it is about, for those of one key that are up together: only a toast about the same
+    /// replaces it. 0 for the others.
+    pub about: u64,
     pub intent: Intent,
     pub title: String,
     pub text: String,
@@ -65,11 +68,17 @@ impl Toast {
     pub fn new(key: &'static str, intent: Intent, title: &str, text: &str) -> Self {
         Self {
             key,
+            about: 0,
             intent,
             title: title.to_owned(),
             text: text.to_owned(),
             actions: Vec::new(),
         }
+    }
+
+    /// About `id`: it leaves up those of the same key about others.
+    pub fn about(self, id: u64) -> Self {
+        Self { about: id, ..self }
     }
 
     /// With a button `label` after the others.
@@ -107,8 +116,18 @@ pub struct Toasts {
 impl Toasts {
     /// Shows `toast` from the next frame on.
     pub fn push(&mut self, toast: Toast) {
-        self.up.retain(|(t, _)| t.key != toast.key);
+        self.remove_about(toast.key, toast.about);
         self.up.push((toast, None));
+    }
+
+    /// Takes the toast `key` away, if it is up.
+    pub fn remove(&mut self, key: &str) {
+        self.up.retain(|(t, _)| t.key != key);
+    }
+
+    /// Takes away the toast `key` about `id`, if it is up.
+    pub fn remove_about(&mut self, key: &str, id: u64) {
+        self.up.retain(|(t, _)| t.key != key || t.about != id);
     }
 
     /// Whether the toast `key` is up.
@@ -128,7 +147,7 @@ impl Toasts {
         }
         let now = ctx.input(|i| i.time);
         let mut clicked = Vec::new();
-        let mut closed = Vec::new();
+        let mut gone = Vec::new();
         let area = egui::Area::new(egui::Id::unique("toasts"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_BOTTOM)
@@ -143,8 +162,8 @@ impl Toasts {
                 if let Some(i) = action {
                     clicked.push((toast.key, i));
                 }
-                if close {
-                    closed.push(toast.key);
+                if close || action.is_some() {
+                    gone.push((toast.key, toast.about));
                 }
                 if !toast.intent.lasts() && (r.contains_pointer() || until.is_none()) {
                     *until = Some(now + SECONDS);
@@ -152,9 +171,7 @@ impl Toasts {
             }
         });
         self.up.retain(|(t, until)| {
-            !clicked.iter().any(|(k, _)| *k == t.key)
-                && !closed.contains(&t.key)
-                && until.is_none_or(|u| u > now)
+            !gone.contains(&(t.key, t.about)) && until.is_none_or(|u| u > now)
         });
         if let Some(next) = self.up.iter().filter_map(|(_, u)| *u).reduce(f64::min) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.0)));
@@ -247,6 +264,7 @@ mod tests {
     fn toast(key: &'static str) -> Toast {
         Toast {
             key,
+            about: 0,
             intent: Intent::Info,
             title: "Title".into(),
             text: "Text".into(),
@@ -383,6 +401,34 @@ mod tests {
         frame(&ctx, &mut toasts, 0.2, cross(title), false);
         let (clicked, _) = frame(&ctx, &mut toasts, 0.3, cross(title), true);
         assert!(clicked.is_empty(), "closing is not a call to action");
+        assert!(!toasts.is_up("a"));
+    }
+
+    #[test]
+    fn toasts_about_different_things_are_up_together() {
+        let ctx = egui::Context::default();
+        let mut toasts = Toasts::default();
+        let about = |id, title| Toast::new("a", Intent::Warning, title, "").about(id);
+        toasts.push(about(1, "One"));
+        toasts.push(about(2, "Two"));
+        toasts.push(about(2, "Two again"));
+        let away = egui::pos2(10.0, 10.0);
+        let titles = |texts: Texts| texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        frame(&ctx, &mut toasts, 0.0, away, false);
+        let (_, texts) = frame(&ctx, &mut toasts, 0.1, away, false);
+        let one = texts.iter().find(|(t, _)| t == "One").expect("hidden").1;
+        assert_eq!(titles(texts), ["One", "Two again"]);
+        // Closing one leaves the other.
+        frame(&ctx, &mut toasts, 0.2, cross(one), false);
+        frame(&ctx, &mut toasts, 0.3, cross(one), true);
+        frame(&ctx, &mut toasts, 0.4, away, false);
+        assert_eq!(
+            titles(frame(&ctx, &mut toasts, 0.5, away, false).1),
+            ["Two again"]
+        );
+        toasts.remove_about("a", 1);
+        assert!(toasts.is_up("a"));
+        toasts.remove_about("a", 2);
         assert!(!toasts.is_up("a"));
     }
 

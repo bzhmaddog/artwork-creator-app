@@ -108,7 +108,7 @@ struct Repo {
 /// A thumbnail: being downloaded, shown, or not to be had.
 /// What a card's picture shows: a spinner while it is read, it once read, the frame
 /// alone when there is none or it can't be read.
-enum Shown<T> {
+pub(crate) enum Shown<T> {
     Loading,
     Ready(T),
     Missing,
@@ -565,7 +565,7 @@ impl Manager {
         let mut import = false;
         let mut new = false;
         self.card_buttons.clear();
-        let [width, body] = window_size(ctx);
+        let [width, body] = window_size(ctx, SIZE_KEY);
         let offset_id = egui::Id::unique(OFFSET_KEY);
         let offset = ctx
             .data_mut(|d| d.get_persisted::<egui::Vec2>(offset_id))
@@ -634,24 +634,13 @@ impl Manager {
                 }
             }
             import |= std::mem::take(&mut self.import_clicked);
-            self.grip = resize_grip(ui, [width, body]);
+            self.grip = resize_grip(ui, [width, body], SIZE_KEY);
         });
         // Above the window: shown after it.
         if let Some(push) = self.push_dialog(ctx).or_else(|| self.replace_dialog(ctx)) {
             self.pending_push = Some(push);
         }
-        // Kept inside the app's window, wherever it was dragged. Not a centered one, which
-        // its size limits keep in (and which egui hasn't placed yet when it first opens).
-        let rect = response.response.rect.translate(moved - offset);
-        let app = ctx.content_rect();
-        let mut kept = moved;
-        if moved != egui::Vec2::ZERO {
-            kept.x += (app.left() - rect.left()).max(0.0) - (rect.right() - app.right()).max(0.0);
-            kept.y += (app.top() - rect.top()).max(0.0) - (rect.bottom() - app.bottom()).max(0.0);
-        }
-        if kept != offset {
-            ctx.data_mut(|d| d.insert_persisted(offset_id, kept));
-        }
+        keep_inside(ctx, response.response.rect, [offset, moved], offset_id);
         if import && matches!(outcome, Outcome::Open) {
             outcome = Outcome::Import;
         }
@@ -1266,7 +1255,7 @@ impl Manager {
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                let (columns, width) = card_rows(ui);
+                let (columns, width) = card_rows(ui, CARD_MIN_WIDTH);
                 for row in shown.chunks(columns) {
                     ui.horizontal_top(|ui| {
                         for versions in row {
@@ -1316,15 +1305,10 @@ impl Manager {
         let in_use = versions
             .iter()
             .any(|t| self.in_use.as_deref() == Some(t.id.as_str()));
-        let mut frame =
-            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
-        // The template the project uses: its border in the selection color, thicker, its
-        // margin as much thinner, so that it is as large as the others.
+        let mut frame = card_frame(ui);
+        // The template the project uses.
         if in_use {
-            let stroke = egui::Stroke::new(IN_USE_STROKE, ui.visuals().selection.bg_fill);
-            let thicker = (IN_USE_STROKE - frame.stroke.width) as i8;
-            frame = (frame.stroke(stroke))
-                .inner_margin(egui::Margin::same(CARD_MARGIN as i8 - thicker));
+            mark_card(ui, &mut frame);
         }
         frame.show(ui, |ui| {
             ui.set_width(width);
@@ -1514,7 +1498,7 @@ impl Manager {
     /// The Available tab: the templates of the repository picked.
     fn available(&mut self, ui: &mut Ui) {
         if let Some(t) = self.tour_template.clone() {
-            let (_, width) = card_rows(ui);
+            let (_, width) = card_rows(ui, CARD_MIN_WIDTH);
             if let Some(clicked) = self.installed_card(ui, &[t], width) {
                 self.card = Some(clicked);
             }
@@ -1643,7 +1627,7 @@ impl Manager {
             .max_height(ui.available_height())
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                let (columns, width) = card_rows(ui);
+                let (columns, width) = card_rows(ui, CARD_MIN_WIDTH);
                 for row in shown.chunks(columns) {
                     ui.horizontal_top(|ui| {
                         for t in row {
@@ -1671,12 +1655,10 @@ impl Manager {
         let thumb = (version.as_ref())
             .and_then(|v| v.thumbnail.as_ref())
             .map_or(Shown::Missing, |d| self.thumb(d));
-        let frame =
-            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8));
-        let response = frame.show(ui, |ui| {
+        let response = card_frame(ui).show(ui, |ui| {
             ui.set_width(width);
             ui.vertical(|ui| {
-                picture(ui, &thumb, width);
+                picture(ui, &thumb, width, PICTURE_RATIO);
                 ui.add_space(TEXT_GAP);
                 let name = egui::Label::new(egui::RichText::new(&t.name).strong()).truncate();
                 if mine {
@@ -1725,12 +1707,7 @@ impl Manager {
             ui.scope_id().with(&t.id),
             egui::Sense::click(),
         );
-        if response.hovered() {
-            let stroke = ui.visuals().widgets.hovered.bg_stroke;
-            let radius = ui.visuals().widgets.hovered.corner_radius;
-            (ui.painter()).rect_stroke(response.rect, radius, stroke, egui::StrokeKind::Inside);
-        }
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = card_hover(ui, response);
         // The card takes the pointer: it tells what the person means.
         let over = ui.ctx().pointer_hover_pos();
         match person.zip(over) {
@@ -1772,7 +1749,7 @@ impl Manager {
                         Some(local) => {
                             template_preview(ui, local, self.preview(local), LARGE_WIDTH);
                         }
-                        None => picture(ui, &thumb, LARGE_WIDTH),
+                        None => picture(ui, &thumb, LARGE_WIDTH, PICTURE_RATIO),
                     }
                     ui.add_space(f32::from(DIALOG_MARGIN));
                     ui.vertical(|ui| {
@@ -1894,9 +1871,9 @@ impl Manager {
 /// The width of the window's contents and the height of its tabs' contents: as resized
 /// last (see `resize_grip`), else a share of the app's window; within the bounds, and
 /// never more than the app's window holds.
-fn window_size(ctx: &egui::Context) -> [f32; 2] {
+pub(crate) fn window_size(ctx: &egui::Context, key: &str) -> [f32; 2] {
     let app = ctx.content_rect().size();
-    let resized = ctx.data_mut(|d| d.get_persisted::<egui::Vec2>(egui::Id::unique(SIZE_KEY)));
+    let resized = ctx.data_mut(|d| d.get_persisted::<egui::Vec2>(egui::Id::unique(key)));
     let size = resized.unwrap_or_else(|| {
         let (w_min, w_max) = WINDOW_WIDTH.into_inner();
         let (h_min, h_max) = BODY_HEIGHT.into_inner();
@@ -1915,7 +1892,7 @@ fn window_size(ctx: &egui::Context) -> [f32; 2] {
 /// Dragging the window's title bar (above, in `ui`; not its close button) moves the
 /// window from `offset`, how far its middle is from the app's window's; a double click
 /// centers it again. Returns where it goes.
-fn move_by_title(ui: &mut Ui, offset: egui::Vec2) -> egui::Vec2 {
+pub(crate) fn move_by_title(ui: &mut Ui, offset: egui::Vec2) -> egui::Vec2 {
     let mut bar = ui.min_rect();
     // Not over the close button, at its right.
     bar.max.x -= bar.height() + ui.spacing().item_spacing.x;
@@ -1934,11 +1911,32 @@ fn move_by_title(ui: &mut Ui, offset: egui::Vec2) -> egui::Vec2 {
     offset
 }
 
+/// Keeps the window moved from `offset` to `moved`, and drawn in `rect`, inside the app's.
+pub(crate) fn keep_inside(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    [offset, moved]: [egui::Vec2; 2],
+    offset_id: egui::Id,
+) {
+    // Wherever it was dragged. Not a centered one, which its size limits keep in (and which
+    // egui hasn't placed yet when it first opens).
+    let rect = rect.translate(moved - offset);
+    let app = ctx.content_rect();
+    let mut kept = moved;
+    if moved != egui::Vec2::ZERO {
+        kept.x += (app.left() - rect.left()).max(0.0) - (rect.right() - app.right()).max(0.0);
+        kept.y += (app.top() - rect.top()).max(0.0) - (rect.bottom() - app.bottom()).max(0.0);
+    }
+    if kept != offset {
+        ctx.data_mut(|d| d.insert_persisted(offset_id, kept));
+    }
+}
+
 /// The grip in the bottom right corner of the window, in its margin: dragging it resizes
 /// the window from `size` (its contents' width and its tabs' height), kept for the next
 /// time it opens. The window stays centered, so it grows by twice the drag. Returns
 /// where it is.
-fn resize_grip(ui: &mut Ui, size: [f32; 2]) -> egui::Rect {
+pub(crate) fn resize_grip(ui: &mut Ui, size: [f32; 2], key: &str) -> egui::Rect {
     let margin = f32::from(DIALOG_MARGIN);
     // The window frame's inner corner, a little in from its edge.
     let corner = ui.min_rect().right_bottom() + egui::vec2(margin, margin) - egui::vec2(3.0, 3.0);
@@ -1949,7 +1947,7 @@ fn resize_grip(ui: &mut Ui, size: [f32; 2]) -> egui::Rect {
     if response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
         let resized = egui::vec2(size[0], size[1]) + 2.0 * response.drag_delta();
-        let id = egui::Id::unique(SIZE_KEY);
+        let id = egui::Id::unique(key);
         ui.ctx().data_mut(|d| d.insert_persisted(id, resized));
     }
     // Diagonal strokes in the corner, as egui's resizable windows have.
@@ -2010,7 +2008,7 @@ fn vendor_model_fields(
         tr!("TEMPLATE_VENDOR"),
         PICK_WIDTH,
         |typed| starting(&vendors, typed),
-        || vendors.clone(),
+        || Ok(vendors.clone()),
     )
     .on_hover_text(tr!("FILTER_VENDOR_HINT"));
     let models = distinct(
@@ -2025,7 +2023,7 @@ fn vendor_model_fields(
         tr!("TEMPLATE_MODEL"),
         PICK_WIDTH,
         |typed| starting(&models, typed),
-        || models.clone(),
+        || Ok(models.clone()),
     )
     .on_hover_text(tr!("FILTER_MODEL_HINT"));
 }
@@ -2086,11 +2084,11 @@ fn changed(folder: &Path) -> Option<SystemTime> {
 }
 
 /// Sets `ui` up for rows of cards across it, `CARD_GAP` apart: as many as fit at
-/// `CARD_MIN_WIDTH`, two at least (narrower then, in a narrow app window). Returns how many go in a row, and the width inside
+/// `min_width`, two at least (narrower then, in a narrow app window). Returns how many go in a row, and the width inside
 /// each card.
-fn card_rows(ui: &mut Ui) -> (usize, f32) {
+pub(crate) fn card_rows(ui: &mut Ui, min_width: f32) -> (usize, f32) {
     ui.spacing_mut().item_spacing = egui::vec2(CARD_GAP, CARD_GAP);
-    let columns = ((ui.available_width() + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP))
+    let columns = ((ui.available_width() + CARD_GAP) / (min_width + CARD_GAP))
         .floor()
         .max(2.0);
     let outer = (ui.available_width() - CARD_GAP * (columns - 1.0)) / columns;
@@ -2100,6 +2098,29 @@ fn card_rows(ui: &mut Ui) -> (usize, f32) {
         columns as usize,
         (outer - 2.0 * (CARD_MARGIN + stroke)).floor(),
     )
+}
+
+/// A card's frame.
+pub(crate) fn card_frame(ui: &Ui) -> egui::Frame {
+    egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(CARD_MARGIN as i8))
+}
+
+/// Marks a card as the one in use or selected: its border in the selection color, thicker, its
+/// margin as much thinner, so that it is as large as the others.
+pub(crate) fn mark_card(ui: &Ui, frame: &mut egui::Frame) {
+    let stroke = egui::Stroke::new(IN_USE_STROKE, ui.visuals().selection.bg_fill);
+    let thicker = (IN_USE_STROKE - frame.stroke.width) as i8;
+    *frame = (frame.stroke(stroke)).inner_margin(egui::Margin::same(CARD_MARGIN as i8 - thicker));
+}
+
+/// A card that a click acts on, outlined under the pointer.
+pub(crate) fn card_hover(ui: &Ui, response: egui::Response) -> egui::Response {
+    if response.hovered() {
+        let stroke = ui.visuals().widgets.hovered.bg_stroke;
+        let radius = ui.visuals().widgets.hovered.corner_radius;
+        (ui.painter()).rect_stroke(response.rect, radius, stroke, egui::StrokeKind::Inside);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A card's vendor and model ("Cosmox · T16") and its description, weak, each on one line
@@ -2121,8 +2142,8 @@ fn about(ui: &mut Ui, vendor: Option<&str>, model: Option<&str>, description: &s
 
 /// A thumbnail fitted, with some padding, in a page-shaped frame `width` wide, white once
 /// shown; the frame alone, a spinner in it while it is downloaded, empty when there is none or it can't be had.
-fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32) {
-    let size = egui::vec2(width, width * PICTURE_RATIO);
+pub(crate) fn picture(ui: &mut Ui, thumb: &Shown<egui::TextureHandle>, width: f32, ratio: f32) {
+    let size = egui::vec2(width, width * ratio);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     // Shown: white around it, as around an installed template's preview.
     let fill = match thumb {
@@ -2426,7 +2447,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| {
             let square = egui::ColorImage::filled([100, 100], egui::Color32::WHITE);
             let t = ui.ctx().load_texture("thumb", square, Default::default());
-            picture(ui, &Shown::Ready(t), CARD_WIDTH);
+            picture(ui, &Shown::Ready(t), CARD_WIDTH, PICTURE_RATIO);
         });
         out.textures_delta.clear();
         let frame = (out.shapes.iter())
@@ -2687,7 +2708,7 @@ mod tests {
         for _ in 0..3 {
             frame(&ctx, &mut m, Vec::new());
         }
-        let before = window_size(&ctx);
+        let before = window_size(&ctx, SIZE_KEY);
         let start = m.grip.center();
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -2701,7 +2722,7 @@ mod tests {
         frame(&ctx, &mut m, vec![egui::Event::PointerMoved(end)]);
         frame(&ctx, &mut m, vec![press(end, false)]);
         // Centered, it changes by twice the drag: narrower and higher.
-        let after = window_size(&ctx);
+        let after = window_size(&ctx, SIZE_KEY);
         assert_eq!([after[0], after[1]], [before[0] - 80.0, before[1] + 60.0]);
         // Drawn at that size: the grip followed the pointer.
         for _ in 0..2 {
@@ -2717,7 +2738,7 @@ mod tests {
             d.insert_persisted(egui::Id::unique(SIZE_KEY), egui::vec2(10.0, 10_000.0))
         });
         frame(&ctx, &mut m, Vec::new());
-        let [w, h] = window_size(&ctx);
+        let [w, h] = window_size(&ctx, SIZE_KEY);
         assert_eq!(w, MIN_WIDTH);
         assert!(h < 800.0);
     }
@@ -2873,8 +2894,8 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| match (shown, preview) {
                 (true, true) => template_preview(ui, &t16, Shown::Loading, CARD_WIDTH),
                 (false, true) => template_preview(ui, &t16, Shown::Missing, CARD_WIDTH),
-                (true, false) => picture(ui, &Shown::Loading, CARD_WIDTH),
-                (false, false) => picture(ui, &Shown::Missing, CARD_WIDTH),
+                (true, false) => picture(ui, &Shown::Loading, CARD_WIDTH, PICTURE_RATIO),
+                (false, false) => picture(ui, &Shown::Missing, CARD_WIDTH, PICTURE_RATIO),
             });
             out.textures_delta.clear();
             out.shapes.len()

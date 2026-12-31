@@ -29,6 +29,7 @@ When a feature is added or changed, describe it here, in the section it belongs 
 - [Effects](#effects)
 - [Plugins](#plugins)
 - [Variables](#variables)
+- [Assistant](#assistant)
 - [Snapping, rulers and guides](#snapping-rulers-and-guides)
 - [View settings](#view-settings)
 - [Print settings](#print-settings)
@@ -55,6 +56,8 @@ In short:
 - Move, scale, rotate, distort and tilt in 3D on the canvas, with snapping to the
   template's holes, the page, the trim line, guides and the other items.
 - Variables and formulas to link sizes, positions, colors and texts.
+- An optional AI assistant that makes the changes asked for in words, with the provider the
+  user chooses or a model on their computer.
 - A template editor, with checks, versions and a reference drawing to trace.
 - Export to PNG, PDF and SVG (vectors kept), and printing, with bleed, marks, mirroring
   and tiling over several sheets.
@@ -70,7 +73,8 @@ No project is open when the app starts: in place of the canvas, **Create new pro
 
 - The panels are hidden, the status bar is empty, and what needs a project is off: Save, Save
   As, Close, Export and Print, the Edit menu but Preferences, the View menu, and their shortcuts.
-  Open, Open Recent, the template and plugin managers, Preferences and Help work.
+  Open, Open Recent, the template and plugin managers, the [picture library](#picture-library),
+  Preferences and Help work.
 - It goes once a project is created or opened, and comes back with **Project > Close**. Canceling, or a project that can't be opened,
   comes back to it. No recovery copy is made, nor anything asked about unsaved changes.
 - A project opened with the app (from the command line, or a restart of the app that had one
@@ -91,10 +95,11 @@ No project is open when the app starts: in place of the canvas, **Create new pro
   editor), Duplicate, Delete; Preferences… (see
   [Preferences](#preferences)).
 - **View**: Panels (show or hide each panel, reset the layout).
-- **Tools** (not in the template editor, where none of it applies): **Templates**
-  submenu: Manage templates… (see [Template repositories](#template-repositories)), New
-  template, Edit template…, Delete template…; **Plugins** submenu: Manage plugins… (see
-  [Plugins](#plugins)).
+- **Tools**: **Templates** submenu: Manage templates… (see [Template
+  repositories](#template-repositories)), New template, Edit template…, Delete template…;
+  **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)); Picture library… (see
+  [Picture library](#picture-library)). The template editor has only the last one, as none of
+  the others applies there.
 - **Help**: About Artwork Creator (version and build date), Guided tour (see [Guided
   tour](#guided-tour)).
 
@@ -102,34 +107,47 @@ Menu entries show their current keyboard shortcut.
 
 ### Panels
 
-Template, Page, View, Variables, Colors in use, Layers and Properties are each a panel (the template editor adds Template properties and Checklist).
+Template, Page, View, Variables, Colors in use, Layers, Assistant and Properties are each a panel
+(the template editor adds Template properties and Checklist).
 
 - Drag a panel by its title onto the left or right side of the window to dock it there,
-  above or below the other panels of that side (a line shows where it goes), or anywhere
+  above or below the other panels there (a line shows where it goes), or anywhere
   else to float it over the canvas; drag a floating panel's title to move it, or onto a
   side to dock it again.
-- The menu at the right of a panel's title docks it on either side, floats it, opens it in
+- **Sidebars**: each side has one by default, and as many as fit when the user makes more. Drop a
+  panel on the canvas just beside a side's last sidebar (a vertical line shows it), or choose **New
+  sidebar on the left** or **on the right** in its menu: it goes in a new sidebar, next to the
+  canvas. No panel opens another sidebar by itself. A sidebar goes away when its last panel is
+  moved or hidden; showing that hidden panel again brings it back. Each is resized on its own, and the canvas
+  keeps at least 320 points: a new sidebar isn't offered without room for it, and when the window
+  gets too narrow, those next to the canvas are merged into their neighbor (first on the side with the
+  most) until there is room again. A sidebar narrowed for lack of room gets its width back too, and
+  each keeps its own between sessions.
+- The menu at the right of a panel's title docks it in the outer sidebar of either side, gives it a new
+  sidebar, floats it, opens it in
   a window of its own (to put it on another screen; keyboard shortcuts work there too) or
   hides it.
-- The **Template** panel is always at the top of the left side: it can't be moved nor
+- The **Template** panel is always at the top of the outer left sidebar: it can't be moved nor
   hidden. Its title is the project's template, and **Edit** (a pencil) takes the place of its
   menu (see [Templates](#templates)).
 - A click on a docked panel's title folds it; the Checklist doesn't fold (no arrow), so
   its checks stay in sight while a template is edited.
-- A docked panel is folded or shown whole; when the panels of a side don't fit, the side
+- A docked panel is folded or shown whole; when the panels of a sidebar don't fit, it
   scrolls as a whole, titles included, and by itself while a panel is dragged near its top
   or bottom. Template, Properties and the Checklist don't scroll with the others. Properties stays at
   the bottom of its side, or at its top when dropped above the others. The Checklist is
-  always at the top of the left side: it can't be moved nor hidden, and its title has no menu. Each
-  takes the height it needs, up to half the side's (all of it when no other panel is there);
+  always at the top of the outer left sidebar: it can't be moved nor hidden, and its title has no menu. Each
+  takes the height it needs, up to half the sidebar's (all of it when no other panel is there);
   its contents then scroll under its title. A floating panel, or one in its own window,
-  scrolls on its own. Drag the edge of a side to widen it (up to 40% of the window).
+  scrolls on its own. Drag the edge of a sidebar to widen it (up to 40% of the window).
 - In the template editor, Properties can't be docked on the left side. Docked there in the
   artwork editor, it is on the right while a template is edited, then on the left again.
 - The default layout: on the left, Template, Page, View, Colors in use and Variables
   (the template editor: Checklist, Template properties and Variables); on the right,
   Layers (Elements) and Properties, in both editors. Template properties, View and Colors in
-  use start folded.
+  use start folded. Assistant starts hidden, until it is shown or [set up](#preferences); then it
+  is between Layers and Properties.
+  The template editor doesn't have it.
 - **View > Panels** shows and hides the panels, but for Template and the Checklist, always
   shown (one with a project, the other while a template is edited), and resets the layout. The layout is kept
   between sessions.
@@ -161,9 +179,10 @@ then GNOME's settings.
 
 ### Status bar
 
-Shows the project's state (a template that doesn't fit the page, an export in progress),
-and at its right end when the project was last saved ("Last saved 5 minutes ago") and,
-with unsaved changes, when their recovery copy was made ("Recovery copy just now").
+Shows the project's state (a template that doesn't fit the page, an export in progress, the
+[assistant](#assistant) working, with **Stop**), and at its right end when the project was
+last saved ("Last saved 5 minutes ago") and, with unsaved changes, when their recovery copy was
+made ("Recovery copy just now").
 
 ### Toasts
 
@@ -242,7 +261,9 @@ template).
   and what can be done with it instead. It goes on once the window is
   closed, or with **Skip**, which closes it (Back passes that step by). It starts with a card in the middle
   of the window, and ends with one asking "Make your own template now?": **Take the
-  template tour** starts it, **Not now** ends the tour. A step whose task is already done
+  template tour** starts it, **Not now** ends the tour. That card also says where the
+  [Assistant](#assistant) panel is, for the next artworks; no step uses it, as it needs a
+  provider. A step whose task is already done
   (the template already picked) goes on at once; but one come back to with **Back** is
   shown until what it asks changes (New clicked, then the tour's template chosen), or
   its Skip is clicked.
@@ -307,9 +328,9 @@ template).
 ## Preferences
 
 **Edit > Preferences…** (Ctrl+,) holds the app's own settings, the same for every project
-and kept between sessions, in five tabs: **General**, **Printing** (see
-[Print settings](#print-settings)), **DWG files**, **Template repositories** and **Plugin
-repositories**. A change takes effect at once; the
+and kept between sessions, in six tabs: **General**, **Printing** (see
+[Print settings](#print-settings)), **Assistant**, **DWG files**, **Template repositories** and
+**Plugin repositories**. A change takes effect at once; the
 cross at the right of the title closes the window.
 
 **General**:
@@ -331,6 +352,81 @@ cross at the right of the title closes the window.
   Microsoft Store package, which the Store updates.
 - **Keyboard shortcuts**: **Change...** opens the Keyboard shortcuts window (see
   [Keyboard shortcuts](#keyboard-shortcuts)), closing Preferences.
+
+**Assistant** sets up the [assistant](#assistant):
+
+- **Provider**: None (the default: nothing is sent), Claude, OpenAI, Gemini, Mistral, OpenRouter,
+  Ollama, LM Studio, or **Other compatible service** (one with OpenAI's chat completions). A
+  callout says what is sent once something is asked, and to whom. Each provider's address, model,
+  level of reasoning (chosen in the [panel](#the-conversation)) and what Test found are remembered:
+  coming back to one gives them back. One never used starts with its usual address and, for
+  Claude, Claude Opus 5.6.
+- **Address**, for the last three only: filled in with the usual one of Ollama and LM Studio.
+  `http://` is accepted for this computer and private network addresses, `https://` for any; an
+  address with a user name, a password, `?` or `#` is refused, the field saying why. Such an
+  address may hold a secret, so it isn't saved: it is gone the next time the app starts.
+- **API key**, for all but Ollama and LM Studio, optional for Other: typed hidden, then **Save**
+  (or Enter, or Test). The key saved is never shown, only that there is one and where: in the
+  system's key store (the Credential Manager on Windows, the Secret Service on Linux) or, where
+  that store can't take it, in a file only the user can read, in the app's data folder.
+  **Remove** deletes it. Each provider has its own; Other's is for the server it was saved for,
+  and isn't sent to another. No key is in the settings, a project, a log or a crash report.
+- **Model**: chosen from the provider's list, read when it is opened, or typed. Only the Claude
+  models recent enough for the assistant are listed. For OpenAI, Gemini, Mistral and OpenRouter,
+  models made for something else (speech, pictures, embeddings, moderation...), going by their
+  names, are left out, and so are dated copies of a listed model; they can still be typed.
+  It says whether the model is recommended (it passed the assistant's own evaluation, see
+  [testing.md](testing.md)) or not tested. Claude Opus 5.6 and GPT-6 Sol are recommended.
+- **Test** sends a few short requests, which may cost a little, and says whether the provider
+  answers, whether the model can use tools (the assistant needs it) and whether it sees pictures
+  (none are sent until Test has shown it). For Ollama, it warns when the model's context is under
+  32,000 tokens, or isn't known, saying how to raise it. **Stop** ends it. Another
+  address or model is to be tested again; so is a provider never tested. A model that can't use
+  tools can't be asked anything until then, or until a test passes; a test that couldn't finish
+  changes nothing.
+- **Open the assistant**, under the results of a test that shows the model can use tools, closes
+  Preferences and shows the panel, as Ctrl+Shift+A does. Only with an artwork open: not in the
+  template editor nor on the start screen.
+
+When Preferences closes with an assistant that can be used (a provider, a model, an address that is
+accepted, its key if it needs one, and no test showing that it can't use tools) while it couldn't
+be when Preferences was opened, the panel opens by itself, the cursor in its box unless
+another field has it by then. From the template editor or the start screen, it does once back to an
+artwork. Going from one provider that works to another opens nothing, and so does a key that
+couldn't be read when Preferences was opened: it may have worked.
+
+Choosing None, or removing the key in use, ends the request the assistant is working on.
+
+Under it, **Pictures** sets up the service that makes the pictures the assistant proposes:
+
+- **Service**: None (the default: nothing is sent), Google or OpenAI. Callouts say what is sent once
+  a picture is accepted (its description, and the picture to change when there is one) and to whom,
+  that the service bills it to the user's account, that Google marks its pictures with an invisible
+  watermark, and that users answer for their rights to what they print. Each service keeps its model
+  when another is chosen.
+- **API key**: as the assistant's. Google's is the one of the provider Gemini, and OpenAI's the one of
+  the provider OpenAI: once saved, replaced or removed in one part, it is so in the other too. While
+  both use it, both say that removing it stops the assistant and pictures.
+- **Model**: chosen from a list, gemini-nano-banana-3 by default for Google and
+  gpt-image-2.6-sunburst for OpenAI. The sizes and prices depend on it, so another can't be typed. A
+  saved one that the app doesn't know becomes the default.
+- **Test** says whether the service accepts the key and has the model. It makes no picture: it is
+  free. Another key or model is to be tested again. OpenAI may still ask for the organization to be
+  verified at the first picture: the error says where to do so.
+
+Last, **Finding images** sets where the assistant may look for images to add:
+
+- **Folders**: none at first, and none is searched until it is added. **Add a folder...** adds one, all
+  that is inside included: a folder inside another one of the list isn't kept beside it. **Remove** takes
+  one out of the list, and changes nothing on the disk.
+- **Let the assistant look at the pictures in these folders**: off at first. Without it, the model gets
+  only the names, sizes and dates of the files; with it, also small copies. It is off, saying why, for a
+  model that Test found can't see images.
+- **Images found**: the most space that the images fetched may take, 2,048 MB at first.
+- Callouts say what is sent and to whom, and that users answer for their rights to print and sell what
+  is found.
+
+The tab scrolls when it is taller than the app's window leaves room for.
 
 **DWG files**:
 
@@ -407,6 +503,8 @@ manager open meanwhile follows the changes.
   can be recovered, they are offered one after the other.
 - The copy is deleted once the project is saved, its changes let go, or the app closed
   normally. Several windows of the app each keep their own.
+- Unless **Autosave** is off, a copy is also made before each request to the
+  [assistant](#assistant) that finds unsaved changes. None is made while it works.
 - An internal error of the app (a Rust panic), or an error of the window or the graphics
   that closes it, leaves a **crash report** in the `crashes`
   folder of the app's data folder (`~/.local/share/artwork-creator` on Linux,
@@ -2344,6 +2442,260 @@ variable of that color, even if another color variable has it.
 - In the layer list, a layer with such broken links shows a broken chain, in the warning
   color, naming the variables in its tooltip; so does a folded group holding one.
 
+## Assistant
+
+The **Assistant** panel (**View > Panels**, or Ctrl+Shift+A, which also puts the cursor in its
+box) changes the artwork as the user asks in their own words, in any language. What it makes are
+ordinary layers, to be edited like the others. It uses the AI provider set in
+[Preferences](#preferences), with the user's own key, or a model on their computer. Nothing is
+sent before one is chosen: the panel then only says so, with a button to Preferences. It opens by
+itself once it has been set up there. The template editor doesn't have it.
+
+### The conversation
+
+- Type in the box and press Enter or **Send**; Shift+Enter starts a new line. Before the first
+  request, the panel says what is sent and to whom.
+- The answer appears as it is written, as plain text, with what is being done under it. **3
+  changes** opens their list; a click on one selects its layer.
+- **Undo** takes back all that a request changed, while it is the last step. Whatever was being
+  edited before is a step of its own.
+- While a request runs, Send becomes **Stop**: what was done so far stays, as one step. The status
+  bar says "The assistant is working" with the same Stop, also when the panel is hidden. The
+  project can't be changed or saved meanwhile (panels, menus, the canvas and shortcuts are off);
+  the view can still be moved and zoomed, and the next message typed. Quitting stops the request,
+  then asks about unsaved changes as usual.
+- **Reasoning**, under the box, is how much the model thinks before it answers: **Low**,
+  **Medium** (the default) or **High**. More gives better results on hard requests, takes longer
+  and uses more tokens. Another level is for the next request on: the conversation goes on, and a
+  request running keeps its own. It is there for Claude and for the OpenAI models that reason,
+  going by their names, with the levels that the model has; for the others there is nothing to
+  choose. Test in Preferences asks for Medium, or for the only level that a model has, whatever is
+  chosen.
+- The model and the tokens used by the conversation are under it; not a price, as
+  providers change theirs.
+- **Report content**, under each answer once it has ended, and **Report this picture**, under each
+  picture made, are for telling the app's author about inappropriate content made by the AI, as the
+  Microsoft Store asks. They open a new GitHub issue in the browser, with the app's version, the
+  provider and the model (not for "Other compatible service"), and nothing of the conversation or
+  the artwork: the user describes it, and is told that the page is public. For a picture, it names
+  only the picture service and the model that made it, not the assistant's, and never the
+  description.
+- **New** starts another conversation. So do another project, and other settings (provider,
+  model, address, whether pictures are sent) once Preferences is closed; until then nothing can
+  be asked. What is typed in the box stays. The conversation isn't saved.
+- A request that fails says why (key, credit, network, model, a conversation too long...), with a
+  button to Preferences or New where that helps. When the model refuses twice in a row, the panel
+  suggests a new conversation.
+- From 80% of the longest conversation that the model takes, the panel says so, with **New**; more
+  can still be asked. That length is known only for Claude (from its list of models or Test) and
+  for Ollama (from Test, when the model sets it). For the others, nothing is said before the
+  provider refuses a conversation that is too long.
+- With a model that Test found can't use tools, the panel says so, with a button to Preferences,
+  and Send is off.
+
+### What it can do
+
+- **Read**: the page, the panel inside the trim line, the template's shapes (the trim line and the
+  holes, but those turned off, with the names the app shows, their places and sizes, and whether
+  they are round), the variables, the selection and the layers; the fonts, effects and generators installed, with the plugin each comes from; and,
+  for a model that sees them, pictures of the page or a part of it, as JPEG, 1,568 px on the long
+  side at most.
+- **Search the plugins on offer** in the user's [plugin repositories](#plugins), by name,
+  description, author, effect or generator, to suggest one when nothing installed does what the
+  user asks for: what it adds, the latest version that works here ("unavailable" without one), its
+  repository, and whether it is installed and in use. Only the user can install it, in the plugin
+  manager. The lists are downloaded in the background, and Stop ends the wait. Once read, a list
+  is used for 10 minutes in the conversation; one that can't be read is tried again after a
+  minute, its saved copy standing in for it. The model is told which lists are saved copies, how
+  old they are, and how many can't be read.
+- **Add** texts, shapes, SVG drawings (as [SVG import](#svg-import) reads them) and a background
+  layer. It names the shapes and drawings after what they are; without a name from it, they get one
+  as those added by hand do. It is told that a background layer goes past the trim line by itself.
+- **The layer meant**: "this" or "it", when nothing says which layer it is, is the selected layer or
+  group. With none selected, the assistant asks.
+- **Change** the page (size, orientation, background); a layer's place, size, rotation, flip,
+  opacity, blend mode, name and visibility; texts and their style; fills, strokes and effects;
+  the corner radius of a rectangle, or of all the corners of a polyline, polygon or path at once
+  (two that share a side too short for both have half of it each);
+  the order, groups, clipping and alignment; duplicate and delete.
+- **Match a shape of the template**: a shape layer takes the exact outline and place of a hole or
+  of the trim line, or a new shape is added with it, with a margin in mm if asked (larger or
+  smaller). A round hole gives an ellipse, another a polygon, or a path when a smaller outline is in
+  several parts. A smaller outline keeps the radius of each of the template's corners, and its sharp
+  corners sharp; a larger one is as far from the template everywhere, which changes the radii by
+  the margin. Either can be asked for. When a part is too narrow for the corners to be kept, the
+  outline is as far everywhere, and the assistant is told. The layer keeps its fill, stroke, effects, name and place in the stack, and is no
+  longer turned, flipped or distorted. The app copies the outline: the model only says which one,
+  and asks when several fit. Its position
+  is linked to that shape; its outline is a copy, which only follows the template in size, when it is round (see below). A background, a
+  canvas or painted shape, and a line that isn't closed are refused.
+- **Follow the template**: what it adds with the outline of a template's shape, or right on the
+  center of a hole (within 0.05 mm), has its [position linked](#snap-to-centers) to it without asking, as
+  **Link** does. So has what goes with one, such as a label under a button, from where it is, when
+  the assistant says which; layers already there can be linked too. When the assistant moves such a
+  layer, alone or in a group, it stays linked, at its new distance, or is linked to the hole it is
+  put on. A shape without an id in the template's SVG (a DXF file's) can't be followed.
+- **Follow a hole's size**: the outline of a circle, or of an ellipse that isn't turned, whose size
+  the template links to its variables also has its width and height linked, as
+  `holes1_diameter + 4` for a ring 2 mm around it. No variable is added to the project. Resized by
+  the assistant, the layer stays linked, with another number. What is only placed on a hole keeps
+  its own size, and so does an outline with corners, which a new size would stretch. When asked for
+  one size for several round shapes, the assistant links them to a length variable of the project
+  (created from the first one's size, and following the hole if that did); setting it resizes them
+  all. A size isn't linked when a variable of the project has the name of the template's.
+- **Find images** on the computer and add one: see [Images found](#images-found).
+- **Set variables**, and create color variables and link colors to them.
+- **Check the artwork**: texts over a hole or across the trim line, images printed under 150 DPI,
+  missing images and fonts, layers entirely off the panel. It is told to do so before it finishes.
+
+It can't open, save, export or print, read files other than the images of the folders you allow, install, update or remove plugins, change the
+preferences or the template, open web addresses, paint, distort or edit points one by one: it has no tool for
+these, whatever a text in a project says. It can't have a picture made or changed by itself either: it
+only proposes it.
+
+### Pictures
+
+For a scene or a texture that shapes, gradients and effects can't do, the assistant can propose a
+picture, one at a time, made by the picture service set in [Preferences](#preferences). Without one,
+it is told so and does without.
+
+- A picture is proposed for the **whole panel**, which it covers with its bleed (the page, without a
+  trim line), or for an **area** of at least 1 mm each way inside the page, in which it is fitted.
+- It is shown as a **card** in the conversation: its name and place, its description, which can be
+  changed, and its size, with what it prints at there and about what it costs, or "price unknown".
+  Google's sizes are 1K to 4K or 8K, in the nearest of its ratios; OpenAI's are named by their
+  megapixels (about 1.5, 3.7 and 8.3), in the place's own ratio, or the nearest from 1:3 to 3:1.
+  OpenAI publishes a price only for 1024x1024, 1536x1024 and 1024x1536. To change a picture, it bills
+  the one sent on top, which the card says beside the price.
+  The smallest size that prints well is picked. Under 150 DPI, the card warns. When a transparent
+  background is wanted and the model can't make one, it says so, with a button to use a model that
+  can, for this picture only.
+- The request waits, and so do the panel and the status bar, which say so. The card follows the
+  service and the model set in Preferences: without a service, **Generate** is off.
+- **Generate** is the only thing that sends a request that costs money: one click, one request, never
+  repeated by itself. It sends the description as shown. **Cancel** has the assistant go on without
+  the picture.
+- The picture made is first kept in the picture library, then added as an image layer named by the
+  assistant: at the bottom for the panel, over the background layers, else above the selection. It is
+  part of the request's changes, undone with them; the library keeps it. The assistant is told its
+  real size and DPI.
+- The conversation shows it, with **Add to artwork** while it isn't there (after an undo, for example).
+  It is read in the background, and added once no drag goes on, nor typing outside the chat's box,
+  only if the project is still the same and can be changed: a notice says when it isn't.
+- It can also propose to **change the picture** of an image layer. A text, shape, canvas, background or
+  group, a locked layer (or one in a locked group) and one whose image is missing are refused, without
+  a card. The card shows that picture and says that it will be sent.
+  - Only the layer's image is sent, without its effects, nor the page or other layers. It is sent as it
+    is when it is a PNG, JPEG or WebP file of at most 12 MB that holds nothing but the picture. Any
+    other is drawn again as the app shows it, at most 4,096 px on its long side, as PNG if a part of it
+    is transparent, else as JPEG, and halved until it is at most 12 MB: what a photo's file says of the
+    place, the date and the camera isn't sent.
+  - The ratio asked for is the nearest to the image's, and the DPI is what it prints at in the layer's
+    place, turned, stretched or distorted as it is. A transparent background is asked for when a part of
+    the image is transparent.
+  - The result is a copy of the layer with the new picture, just above it, and the old layer is hidden:
+    same place, opacity, blend mode, clipping, links and effects, as large on the page. A picture of
+    another ratio is fitted in the same box, or takes the same corners if the layer is distorted. What
+    was clipped to the old layer is clipped to the new one.
+- One that fails, or that comes damaged, is said in the card's place, and nothing is added. The file of
+  a damaged one is kept in the library too, or offered to save. When the service can't be reached,
+  nothing was sent. The service may have made the picture and billed it when the wait is too long or
+  the connection is lost once the description has started to leave, when the service breaks down
+  (errors 500, 502 and 504, unless it says that it refused) and when its answer is too large to be
+  read (over 400 MB). This is said, with the advice to look at its usage page before asking again,
+  and the assistant is told not to propose it again by itself. A service too busy (429, 503) has made
+  nothing.
+- **Stop**, New, another project or other settings don't end a picture being made, as it is paid
+  for: it goes to the library only, and a notice says so. Each picture has its own notice.
+- When the library can't keep a picture, it is still added to the artwork, and a notice says why it
+  isn't in the library. Until it is saved, as a file or in a project, a notice offers to save it as
+  a file whenever the artwork doesn't hold it: never added, undone, its layer deleted, or another
+  project opened. Closing that notice lets the picture go.
+- Closing the app while one is being made, or is saved nowhere, asks first, after the question
+  about unsaved changes. For one being made: **Wait**, or **Quit anyway**, which loses it; if it comes
+  while the question is shown, the app closes. For one saved nowhere, also when it was in the project
+  closed without saving: **Save as...**, after which the app closes, **Cancel**, or **Quit anyway**.
+- The file name offered for a picture is its name, without what a system refuses in one, and cut
+  when it is too long.
+
+### Images found
+
+Asked for an image, the assistant looks on the computer: the images fetched before, the pictures of the
+[library](#picture-library), and the image and SVG files of the folders allowed in
+[Preferences](#preferences), under Finding images. No folder is searched until one is added there, a
+folder taken out is no longer read, even for what was found in it before, and links that lead out of a
+folder aren't followed. It can't search the web yet. It generates a picture instead only when asked
+to, or when nothing is found and the user agrees.
+
+- It searches by words, in any order, with or without accents, in names and folders, and in what is known of
+  the images kept; also by folder, format and date. It is told the names, the sizes and the dates.
+- A model that sees images can look at small copies, 24 to a sheet, four sheets at most for a request.
+  Those of the user's folders are shown to it only with the permission given in Preferences.
+- An image that the model saw is **placed at once**, where the user said or where it goes best: in an area,
+  or over the whole panel with its bleed (the page, without a trim line). It fills it, cropped around its
+  middle, or is shown whole when asked. The layer holds a cropped, upright copy, without what a photo's
+  file says besides the picture when it is drawn again; the file is never changed. An SVG file is added as
+  shapes, whole. Everything is undone with the request.
+- A file that the model can't see, or may not, is **only offered**: nothing is added before a click on **Use**.
+- The conversation shows its title, where it comes from, and up to four small copies, that one and
+  others, each with the DPI it prints at, in orange under 150. **More** adds the next ones of the
+  search. **Open page** opens the web page of one that comes from a site.
+- **Use** puts another one in its place, in the same layer: same name, place, size, rotation, distortion,
+  opacity, blend mode, clipping and effects, filling the layer as it now is. It is one step to undo, and
+  **In use** follows. An image and a drawing can take each other's place, at the same center, without
+  the effects, the rotation, the links to variables and a size changed by hand. Of two quick clicks, the last one counts. It is off, with the reason as its
+  hint, while the assistant works, when the layer or one in its group is locked, when it was deleted, and
+  when it now holds something else, such as an image of yours, so that nothing of yours goes with it. The assistant is told with
+  the next message.
+
+### Picture library
+
+**Tools > Picture library...** manages every picture that a picture service made, whichever
+project it was for, and the images that the assistant fetched. It works without a key and offline, also on the start screen and in the
+template editor (where it is the menu's only entry), and nothing in it is sent anywhere. It has no
+key by default. Its window can be moved and resized as the template manager's.
+
+- The pictures are shown as cards, with their names; **Search** finds them by name or description (an image found by its description, its site and what was searched),
+  and **Sort** puts the newest (the default), the oldest or them by name first. **All**,
+  **Generated** and **Found** choose which are shown. Their number and total size are shown. The library is read again when the app's window gets the focus back, so a
+  picture made or deleted in another window of the app shows.
+- A click selects a picture, Ctrl+click adds or removes one, Shift+click selects a range. Beside
+  the cards: its size in pixels, format and file size, the service and the date, its description,
+  and:
+  - **Add to artwork** adds it as an image layer covering the panel and its bleed (the page,
+    without a trim line), as often as wanted, at no cost, and closes the window. It is off, with
+    the reason as its hint, without a project, in the template editor and while the assistant
+    works.
+  - **Rename** (F2) types its name in place: Enter or a click elsewhere keeps it, Esc doesn't.
+  - **Copy prompt** copies its description.
+  - **Export...** copies its file as it is where chosen, asking before replacing another. The name
+    offered is made as for a picture [saved from the conversation](#pictures).
+  - **Delete** (Del or Backspace) asks first, with the picture's name or the number of pictures,
+    and can't be undone.
+    Several can be deleted at once. Projects keep their own copy of an image, so it changes none.
+  - **Report this picture**, as under a picture of the conversation.
+- An image found shows what the assistant saw in it, or what was searched, the site, and when it was found and last
+  used. It has **Open page**, when it comes from a web page, in place of Rename, Copy prompt and Report this picture.
+  Under **Found**, **Delete all found images** asks first, with their number and size. Beyond the space set
+  in [Preferences](#preferences), those unused for longest are deleted when another is added. Projects
+  have their own copies.
+- **Open folder** shows the library's folder, or that of the images found. A folder that can't be read is said so, with why.
+  Files in it that can't be shown, being damaged, are
+  counted beside it. Nothing is deleted by itself, but the temporary files over a day old that a
+  crash left, and the small copies whose picture is gone.
+- Small copies of the pictures, to list them, are kept in the app's cache folder; a picture's goes
+  with it, also when it was deleted outside the app (at the next reading of the library).
+
+### Limits
+
+- A **locked** layer or group can be duplicated, not changed or deleted. What is **linked** to a
+  variable is changed only by unlinking it, which the model is told to do only if the user asked.
+- Every value is checked: one that is wrong changes nothing, and the model is told why.
+- A request takes 40 rounds of tools at most, then ends, what was done kept.
+- Positions go up to 5,000 mm, sizes from 0.1 to 5,000 mm; a project gets no more than 5,000
+  layers and groups, nor groups more than 32 deep.
+- A message has 10,000 characters at most, and the description of a picture 4,000.
+
 ## Snapping, rulers and guides
 
 ### Snap to centers
@@ -2507,7 +2859,7 @@ default:
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
 - Save As, Quit, Real size, the View panel's options, the template commands (Manage, New, Import,
-  Edit, Export, Delete, Open folder, Check), About, Guided tour and the window itself have no key by default; you can give
+  Edit, Export, Delete, Open folder, Check), Picture library, About, Guided tour and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
 - While you type in a text field, only the Project commands work, and only with Ctrl or Alt
@@ -2558,6 +2910,7 @@ The default keys:
 | New group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
+| Picture library: rename the picture selected / delete those selected | F2 / Del or Backspace |
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
 | Drag a position or size field in 0.1 mm steps (0.5 mm without Ctrl) | Ctrl+drag the field |
 | Step the position or size field being typed in by 0.1 mm (0.5 mm without Ctrl) | Ctrl+Up / Ctrl+Down |
@@ -2567,6 +2920,7 @@ The default keys:
 | Select the layer above / below (the layer list clicked last) | Up / Down |
 | Zoom in / out | Ctrl++ (or Ctrl+=) / Ctrl+- |
 | Fit page in view | F |
+| Show the Assistant panel | Ctrl+Shift+A |
 | Select / Pencil / Brush / Eraser tool (with a canvas selected) | V / P / B / E (Esc: back to Select) |
 | Eyedropper | I (Esc: back to Select) |
 | Clear the paint in the selected canvas | Ctrl+Shift+Delete |

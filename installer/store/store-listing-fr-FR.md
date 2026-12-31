@@ -22,6 +22,8 @@ Un éditeur de gabarits permet de créer les vôtres, avec vérifications, versi
 
 Export en PNG, PDF et SVG (vecteurs conservés), ou impression, avec fond perdu, traits de coupe, miroir et découpage sur plusieurs feuilles.
 
+Assistant IA facultatif : demandez une modification avec vos propres mots, et il ajoute ou modifie textes, formes, dessins et couleurs, sous forme de calques que vous pouvez retoucher ou annuler. Il peut aussi proposer des images, créées par un service d'images (Google ou OpenAI) avec votre propre clé : vous payez ce service, vous acceptez chaque image avant qu'elle soit créée, et chaque image créée est conservée dans une bibliothèque sur votre ordinateur. Il utilise l'IA générative en direct : ce qu'il crée vient d'un modèle d'IA, à partir de ce que vous écrivez, et peut être faux ou inattendu. Il est désactivé tant que vous ne l'avez pas configuré avec votre propre compte chez un fournisseur d'IA (qui peut être payant) ou un modèle sur votre ordinateur. Un contenu inapproprié peut être signalé depuis l'application.
+
 Sauvegarde automatique et récupération après plantage, raccourcis configurables et panneaux déplaçables. En français et en anglais.
 
 Gratuit pour un usage non commercial. Créer des illustrations, panneaux ou manettes destinés à la vente nécessite l'autorisation de l'auteur (voir la licence).
@@ -38,6 +40,7 @@ Variables et formules pour lier tailles, positions, couleurs et textes
 Éditeur de gabarits avec vérifications et dessin de référence à décalquer
 Export PNG, PDF et SVG en taille réelle, vecteurs conservés
 Impression avec fond perdu, traits de coupe, miroir et découpage
+Assistant IA facultatif (IA générative en direct), avec votre fournisseur ou un modèle local, et images facturées par Google ou OpenAI
 Sauvegarde automatique et récupération après plantage
 Raccourcis clavier configurables
 

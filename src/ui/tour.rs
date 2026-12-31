@@ -1654,6 +1654,20 @@ mod tests {
     }
 
     #[test]
+    fn the_artwork_tour_s_last_card_says_where_the_assistant_is() {
+        for table in [
+            include_str!("../../locales/en-US.json"),
+            include_str!("../../locales/fr-FR.json"),
+        ] {
+            let table: serde_json::Value = serde_json::from_str(table).unwrap();
+            let text = |key: &str| table[key].as_str().unwrap();
+            let menus = ["MENU_VIEW", "MENU_PANELS", "ASSISTANT_SECTION"].map(text);
+            let last = text(ARTWORK[ARTWORK.len() - 1].text);
+            assert!(last.contains(&menus.join(" > ")), "{last}");
+        }
+    }
+
+    #[test]
     fn the_template_tour_starts_in_the_template_editor_with_its_intro() {
         let mut running = Running::in_editor(Tour::Template, Editor::Template);
         assert_eq!(TEMPLATE[running.step].title, "TOUR_TEMPLATE_INTRO_TITLE");

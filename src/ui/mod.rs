@@ -1,3 +1,4 @@
+pub mod assistant;
 pub mod callout;
 pub mod canvas;
 pub mod colors;
@@ -10,6 +11,7 @@ pub mod gradient;
 pub mod icon;
 pub mod layers;
 pub mod panels;
+pub mod picture_library;
 pub mod plugins;
 #[cfg(test)]
 pub mod preview;

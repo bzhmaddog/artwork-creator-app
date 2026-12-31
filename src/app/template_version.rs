@@ -153,8 +153,9 @@ impl ArtworkApp {
     /// Once the search is over: records which template of which repository the project's is,
     /// if it hadn't, and says that it has a new version.
     pub(super) fn template_version_found(&mut self, ctx: &egui::Context) {
-        // The project is put aside while a template is edited.
-        if self.version_job.is_none() || self.editing.is_some() {
+        // The project is put aside while a template is edited, and the assistant's alone
+        // while it works.
+        if self.version_job.is_none() || self.editing.is_some() || self.assistant_running() {
             return;
         }
         let Some(job) = self.version_job.take_if(|job| job.thread.is_finished()) else {

@@ -9,6 +9,9 @@
 use egui::text::{CCursor, CCursorRange};
 use egui::{EventFilter, Key, Modifiers, Ui};
 
+/// The most the list of values takes; it scrolls beyond.
+const LIST_HEIGHT: f32 = 260.0;
+
 /// What the field keeps from one frame to the next.
 #[derive(Clone, Default)]
 struct State {
@@ -41,7 +44,8 @@ fn completion(typed: &str, value: &str) -> [CCursor; 2] {
 
 /// A one-line field showing `hint` while empty, completing what is typed with the
 /// values `suggest` gives for it that start with it (see the module), then a ▾ button
-/// opening the list `list` gives, to pick one from; both `width` wide. The response is
+/// opening the list `list` gives, to pick one from, or the text it gives in place of one;
+/// both `width` wide. The response is
 /// the field's, changed when a completion is put in or taken away, or a value picked.
 pub fn suggest_field(
     ui: &mut Ui,
@@ -50,7 +54,7 @@ pub fn suggest_field(
     hint: &str,
     width: f32,
     suggest: impl FnOnce(&str) -> Vec<String>,
-    list: impl FnOnce() -> Vec<String>,
+    list: impl FnOnce() -> Result<Vec<String>, String>,
 ) -> egui::Response {
     // The field's id, from the Ui it is asked in, not the row made for it.
     let id = ui.make_persistent_id(id_salt);
@@ -76,7 +80,7 @@ fn list_button(
     side: f32,
     width: f32,
     text: &str,
-    list: impl FnOnce() -> Vec<String>,
+    list: impl FnOnce() -> Result<Vec<String>, String>,
 ) -> Option<String> {
     let button = ui
         .add(egui::Button::new("").min_size(egui::vec2(side, side)))
@@ -92,14 +96,23 @@ fn list_button(
         .width(width)
         .align(egui::RectAlign::BOTTOM_END)
         .show(|ui| {
-            let values = list();
-            if values.is_empty() {
-                ui.weak(crate::i18n::tr!("SUGGEST_LIST_EMPTY"));
-                return;
-            }
+            let values = match list() {
+                Ok(values) if values.is_empty() => {
+                    ui.weak(crate::i18n::tr!("SUGGEST_LIST_EMPTY"));
+                    return;
+                }
+                Ok(values) => values,
+                Err(why) => {
+                    ui.weak(why);
+                    return;
+                }
+            };
             let current = text.trim().to_lowercase();
             egui::ScrollArea::vertical()
-                .max_height(260.0)
+                .max_height(LIST_HEIGHT)
+                // The popup keeps the size of what it showed before, such as one line saying
+                // that the list is being read: the area would only get that.
+                .min_scrolled_height(LIST_HEIGHT)
                 .show(ui, |ui| {
                     ui.set_min_width(width - ui.spacing().menu_margin.sum().x);
                     for v in values {
@@ -271,7 +284,7 @@ mod tests {
                         .filter(|n| n.to_lowercase().contains(&t))
                         .collect()
                 },
-                names,
+                || Ok(names()),
             );
             end = egui::pos2(response.rect.left() + 200.0, response.rect.center().y);
             // Another field, for Tab to go to.
@@ -344,6 +357,58 @@ mod tests {
             !texts.iter().any(|(t, _)| t == "Fighting Edge"),
             "{texts:?}"
         );
+    }
+
+    /// The Preferences' list of models says that it is being read, then lists them.
+    #[test]
+    fn a_list_that_comes_late_gets_its_whole_height() {
+        let ctx = egui::Context::default();
+        let names: Vec<String> = (0..40).map(|n| format!("Model {n}")).collect();
+        let frame = |events: Vec<egui::Event>, ready: bool| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0));
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut button = egui::Pos2::ZERO;
+            let mut out = ctx.run_ui(input, |ui| {
+                let list = || match ready {
+                    true => Ok(names.clone()),
+                    false => Err("Reading...".to_owned()),
+                };
+                let text = &mut String::new();
+                let field = suggest_field(ui, "field", text, "", 200.0, |_| vec![], list);
+                button = egui::pos2(field.rect.left() + 194.0, field.rect.center().y);
+            });
+            out.textures_delta.clear();
+            let shown = (out.shapes.iter())
+                .filter(|c| match &c.shape {
+                    egui::Shape::Text(t) => {
+                        t.galley.text().starts_with("Model")
+                            && c.clip_rect.contains_rect(t.visual_bounding_rect())
+                    }
+                    _ => false,
+                })
+                .count();
+            (button, shown)
+        };
+        let (at, _) = frame(vec![], false);
+        frame(vec![egui::Event::PointerMoved(at)], false);
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![click], false);
+        }
+        for ready in [false, false, true, true, true] {
+            frame(vec![], ready);
+        }
+        let (_, shown) = frame(vec![], true);
+        assert!(shown >= 9, "{shown} shown");
     }
 
     fn key(key: Key, modifiers: Modifiers) -> egui::Event {

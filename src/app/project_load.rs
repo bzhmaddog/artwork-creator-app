@@ -153,6 +153,7 @@ impl ArtworkApp {
             self.messages
                 .push(tr!("PROJECT_FROM_NEWER_APP", version = version));
         }
+        self.new_conversation();
         self.doc = doc;
         self.no_project = false;
         // Its choices of what to export, with the app's print settings.

@@ -142,6 +142,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::testing::NOWHERE;
 
     #[test]
     fn the_latest_release_is_read_and_compared() {
@@ -255,9 +256,7 @@ mod tests {
         let none = serve("{}", 1);
         assert_eq!(latest(none), Err("no version in the answer".to_owned()));
         // Nothing listening: nothing said.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/version.json", closed.local_addr().unwrap());
-        drop(closed);
-        assert_eq!(check(Box::leak(url.into_boxed_str())).join().unwrap(), None);
+        let url: &str = Box::leak(format!("{NOWHERE}/version.json").into_boxed_str());
+        assert_eq!(check(url).join().unwrap(), None);
     }
 }

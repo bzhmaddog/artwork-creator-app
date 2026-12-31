@@ -153,11 +153,23 @@ fn parse_table(json: &'static str) -> HashMap<&'static str, &'static str> {
         .collect()
 }
 
-static CURRENT: AtomicU8 = AtomicU8::new(Language::English as u8);
+/// Each test has its own, as they run at the same time: one that shows another language would
+/// change the others' texts. A thread that a test starts has its own too: it gets English.
+fn with_current<T>(f: impl FnOnce(&AtomicU8) -> T) -> T {
+    static CURRENT: AtomicU8 = AtomicU8::new(Language::English as u8);
+    thread_local! {
+        static OF_TEST: AtomicU8 = const { AtomicU8::new(Language::English as u8) };
+    }
+    if cfg!(test) {
+        OF_TEST.with(f)
+    } else {
+        f(&CURRENT)
+    }
+}
 
 /// The language texts are shown in.
 pub fn current() -> Language {
-    match CURRENT.load(Ordering::Relaxed) {
+    match with_current(|c| c.load(Ordering::Relaxed)) {
         1 => Language::French,
         2 => Language::BritishEnglish,
         _ => Language::English,
@@ -166,7 +178,7 @@ pub fn current() -> Language {
 
 /// Shows texts in `lang` from now on.
 pub fn set(lang: Language) {
-    CURRENT.store(lang as u8, Ordering::Relaxed);
+    with_current(|c| c.store(lang as u8, Ordering::Relaxed));
 }
 
 /// The text of `key` in the current language, else in U.S. English. Anything that is
@@ -274,6 +286,19 @@ pub fn label(pref: Preference) -> &'static str {
     }
 }
 
+/// `n` with its thousands apart: 12,400.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(tr!("THOUSANDS_SEPARATOR"));
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// How long ago `t` was, e.g. "5 minutes ago", "just now" under a minute.
 pub fn time_ago(t: std::time::SystemTime) -> String {
     let secs = t.elapsed().map_or(0, |d| d.as_secs());
@@ -293,6 +318,12 @@ pub fn time_ago(t: std::time::SystemTime) -> String {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn thousands_are_apart() {
+        let texts = [0, 999, 1000, 1_234_567].map(grouped);
+        assert_eq!(texts, ["0", "999", "1,000", "1,234,567"]);
+    }
 
     #[test]
     fn times_ago_read_naturally() {

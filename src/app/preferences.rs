@@ -1,10 +1,19 @@
 //! Edit > Preferences: the app's own settings, kept between sessions and not with any
 //! project: the theme, the language, how often unsaved changes are autosaved, which new
 //! versions to tell about, the mouse wheel's direction on values, the keyboard shortcuts
-//! (their own window), how every project is printed, the DWG converter and the template and
-//! plugin repositories, in tabs. A change takes effect at once; the window's cross closes it.
+//! (their own window), how every project is printed, the AI assistant's provider and picture
+//! service, the DWG converter and the template and plugin repositories, in tabs. A change
+//! takes effect at once; the window's cross closes it.
+
+mod assistant;
+mod finding;
+mod keys;
+mod pictures;
+
+pub(super) use assistant::{Closed, what_is_sent};
 
 use super::*;
+use crate::assistant::settings::Provider;
 use crate::render::effects::plugin;
 use crate::template::dwg;
 use crate::template::repository::Repositories;
@@ -24,11 +33,14 @@ const WIDTH: f32 = 640.0;
 /// The least height of its tabs, so that it changes little from one to another; the height
 /// of the repositories' tabs, their tables scrolling inside.
 const MIN_HEIGHT: f32 = 340.0;
+/// The height kept for the rest of the app's window beside what a tab scrolls: Preferences'
+/// title, tabs and margins, and some room around it.
+const TAB_CLEARANCE: f32 = 130.0;
 /// The drop-downs' width: their names run longer than a panel's.
 const CHOICE_WIDTH: f32 = 260.0;
 
 /// The labels of the window's grids, which size their first column to the widest.
-const LABELS: [&str; 16] = [
+const LABELS: [&str; 23] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
@@ -43,16 +55,24 @@ const LABELS: [&str; 16] = [
     tr_noop!("BLEED"),
     tr_noop!("EXPORT_MARKS"),
     tr_noop!("EXPORT_SPLIT"),
+    tr_noop!("PREFERENCES_ASSISTANT_PROVIDER"),
+    tr_noop!("PREFERENCES_ASSISTANT_ADDRESS"),
+    tr_noop!("PREFERENCES_ASSISTANT_KEY"),
+    tr_noop!("PREFERENCES_ASSISTANT_MODEL"),
+    tr_noop!("PREFERENCES_PICTURE_SERVICE"),
+    tr_noop!("PREFERENCES_SEARCHED_FOLDERS"),
+    tr_noop!("PREFERENCES_FOUND_IMAGES_SPACE"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
 ];
 
 /// The open window: what it says about the DWG converter, looked at when it opens and
-/// when the converter is changed (not each frame: looking reads folders), and the
-/// repositories.
+/// when the converter is changed (not each frame: looking reads folders), the assistant's
+/// tab and the repositories.
 pub(super) struct Preferences {
     pub(super) tab: Tab,
     dwg: DwgStatus,
+    assistant: assistant::Setup,
     template_repositories: Editor<Repositories>,
     plugin_repositories: Editor<plugin::Settings>,
 }
@@ -63,16 +83,22 @@ pub(super) enum Tab {
     #[default]
     General,
     Printing,
+    Assistant,
     Dwg,
     TemplateRepositories,
     PluginRepositories,
 }
 
 impl Preferences {
-    pub(super) fn new() -> Self {
+    /// `keys` and `settings` are the assistant's.
+    pub(super) fn new(
+        keys: Option<Arc<crate::assistant::keys::Store>>,
+        settings: crate::assistant::settings::Settings,
+    ) -> Self {
         Self {
             tab: Tab::default(),
             dwg: DwgStatus::now(),
+            assistant: assistant::Setup::new(keys, settings),
             template_repositories: Editor::new(Repositories::read()),
             plugin_repositories: Editor::new(plugin::Settings::read()),
         }
@@ -117,6 +143,15 @@ pub(super) struct Settings<'a> {
     pub page_presets: &'a mut crate::document::PagePresets,
     /// How every project is printed (not what of it is exported, which is the project's).
     pub print: &'a mut ExportSettings,
+    /// The assistant's provider and model, and what its tab shows of them.
+    pub assistant: &'a mut crate::assistant::settings::Settings,
+    pub assistant_setup: &'a mut assistant::Setup,
+    /// The service that makes its pictures.
+    pub pictures: &'a mut crate::assistant::pictures::settings::Settings,
+    /// Where it may search for images.
+    pub finding: &'a mut crate::assistant::find::settings::Settings,
+    /// What the button to the assistant's panel tells of it, where the panel can be shown.
+    pub assistant_panel: Option<String>,
     pub template_repositories: &'a mut Editor<Repositories>,
     pub plugin_repositories: &'a mut Editor<plugin::Settings>,
     /// The Keyboard shortcuts command's key, shown in its button's tooltip.
@@ -129,6 +164,10 @@ pub(super) struct Clicked {
     pub close: bool,
     pub channel: bool,
     pub shortcuts: bool,
+    /// The assistant's panel is to be shown.
+    pub assistant: bool,
+    /// A folder for the assistant to search is to be chosen.
+    pub add_folder: bool,
     pub choose_converter: bool,
     pub find_converter: bool,
     /// The kind of converter now preferred (its `Converter::id`), when changed.
@@ -143,13 +182,15 @@ impl ArtworkApp {
     /// being added.
     pub(super) fn open_preferences(&mut self) {
         if self.preferences.is_none() {
-            self.preferences = Some(Preferences::new());
+            let (keys, settings) = (&self.assistant_keys, &self.assistant_settings);
+            self.preferences = Some(Preferences::new(keys.clone(), settings.clone()));
         }
     }
 
     /// The Preferences window, while open. Hidden while a file dialog of the app's own
     /// (the built-in browser) chooses the DWG converter, so as not to cover it.
     pub(super) fn preferences_window(&mut self, ctx: &egui::Context) {
+        let has_assistant = self.has_assistant_panel();
         let Some(prefs) = &mut self.preferences else {
             return;
         };
@@ -157,6 +198,10 @@ impl ArtworkApp {
             return;
         }
         let keys = self.shortcuts.texts(ctx);
+        let assistant_panel = has_assistant.then(|| {
+            let key = keys.get(&Command::Assistant);
+            crate::ui::shortcuts::with_key(tr!("SHOW_ASSISTANT"), key)
+        });
         let mut settings = Settings {
             tab: &mut prefs.tab,
             language: &mut self.language,
@@ -165,6 +210,11 @@ impl ArtworkApp {
             reverse_wheel: &mut self.reverse_wheel,
             page_presets: &mut self.page_presets,
             print: &mut self.export_settings,
+            assistant: &mut self.assistant_settings,
+            assistant_setup: &mut prefs.assistant,
+            pictures: &mut self.picture_settings,
+            finding: &mut self.find_settings,
+            assistant_panel,
             template_repositories: &mut prefs.template_repositories,
             plugin_repositories: &mut prefs.plugin_repositories,
             shortcuts_key: keys.get(&Command::KeyboardShortcuts),
@@ -173,6 +223,12 @@ impl ArtworkApp {
             dialog(ctx, "preferences").show(ctx, |ui| body(ui, &mut settings, &prefs.dwg));
         let close = response.should_close();
         let clicked = response.inner;
+        // A request going on would send it again.
+        let removed = prefs.assistant.take_removed();
+        let used = self.assistant.provider().map(Provider::id);
+        if removed.is_some() && removed == used {
+            self.stop_assistant();
+        }
         // A change of channel looks again right away.
         if clicked.channel {
             self.version_check = version_check::start(self.update_channel);
@@ -188,12 +244,15 @@ impl ArtworkApp {
         {
             manager.repositories_changed();
         }
-        if clicked.close || close {
-            self.preferences = None;
+        if clicked.close || close || clicked.shortcuts || clicked.assistant {
+            self.close_preferences(ctx);
         }
         if clicked.shortcuts {
-            self.preferences = None;
             self.open_shortcuts();
+        }
+        if clicked.assistant {
+            self.assistant_closed = None;
+            self.show_assistant = true;
         }
         if clicked.find_converter {
             self.set_dwg_converter(None);
@@ -203,6 +262,19 @@ impl ArtworkApp {
             if let Some(prefs) = &mut self.preferences {
                 prefs.dwg = DwgStatus::now();
             }
+        }
+        if clicked.add_folder {
+            self.request_file(
+                ctx,
+                Request {
+                    purpose: Purpose::SearchedFolder,
+                    title: tr!("CHOOSE_SEARCHED_FOLDER_DIALOG_TITLE"),
+                    save: false,
+                    multiple: false,
+                    filters: &[],
+                    default_name: String::new(),
+                },
+            );
         }
         if clicked.choose_converter {
             self.request_file(
@@ -216,6 +288,26 @@ impl ArtworkApp {
                     default_name: String::new(),
                 },
             );
+        }
+    }
+
+    /// Closes the window. The assistant's panel opens if it has just been set up there (see
+    /// [Self::open_assistant_once_ready]).
+    fn close_preferences(&mut self, ctx: &egui::Context) {
+        let Some(prefs) = self.preferences.take() else {
+            return;
+        };
+        for field in [assistant::key_field(), pictures::key_field()] {
+            keys::forget_typed(ctx, field);
+        }
+        // Its button pressed with the keyboard would still have it when the panel opens.
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        if let Some(closed) = prefs.assistant.close(&self.assistant_settings) {
+            self.assistant_closed = Some(closed.since(self.assistant_closed.take()));
         }
     }
 
@@ -257,12 +349,14 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
     // Whichever tab is shown: one being added is kept once read.
     clicked.template_repositories = settings.template_repositories.update(ui.ctx());
     clicked.plugin_repositories = settings.plugin_repositories.update(ui.ctx());
+    (settings.assistant_setup).update(ui.ctx(), settings.assistant, settings.pictures);
     clicked.close = crate::ui::title_bar(ui, tr!("PREFERENCES_TITLE"));
     ui.add_space(TEXT_GAP);
     ui.horizontal(|ui| {
         for (tab, name) in [
             (Tab::General, tr!("PREFERENCES_GENERAL_TAB")),
             (Tab::Printing, tr!("PREFERENCES_PRINTING_TAB")),
+            (Tab::Assistant, tr!("PREFERENCES_ASSISTANT_TAB")),
             (Tab::Dwg, tr!("PREFERENCES_DWG_TAB")),
             (
                 Tab::TemplateRepositories,
@@ -282,6 +376,26 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
         match settings.tab {
             Tab::General => general(ui, settings, &mut clicked),
             Tab::Printing => printing(ui, settings.print, *settings.page_presets),
+            Tab::Assistant => {
+                let panel = settings.assistant_panel.as_deref();
+                let setup = &mut *settings.assistant_setup;
+                let (assistant, pictures) = (&mut *settings.assistant, &mut *settings.pictures);
+                let finding = &mut *settings.finding;
+                // Set up and tested, it is taller than a small window of the app's.
+                crate::ui::panels::solid_scroll_bars(ui);
+                let height = ui.ctx().content_rect().height() - TAB_CLEARANCE;
+                let shown = ui.allocate_ui(egui::vec2(WIDTH, height), |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            let open = assistant::show(ui, setup, assistant, pictures, panel);
+                            ui.add_space(BLOCK_GAP);
+                            (open, finding::show(ui, finding, assistant))
+                        })
+                        .inner
+                });
+                (clicked.assistant, clicked.add_folder) = shown.inner;
+            }
             Tab::Dwg => dwg_files(ui, dwg, &mut clicked),
             Tab::TemplateRepositories => {
                 clicked.template_repositories |= repositories(ui, settings.template_repositories);
@@ -723,20 +837,24 @@ mod tests {
             .center()
     }
 
-    struct Values {
-        tab: Tab,
+    pub(super) struct Values {
+        pub(super) tab: Tab,
         print: ExportSettings,
         language: i18n::Preference,
         autosave: u32,
         channel: version_check::Channel,
         reverse_wheel: bool,
         page_presets: crate::document::PagePresets,
+        pub(super) assistant: crate::assistant::settings::Settings,
+        pub(super) assistant_setup: assistant::Setup,
+        pub(super) pictures: crate::assistant::pictures::settings::Settings,
+        pub(super) finding: crate::assistant::find::settings::Settings,
         template_repositories: Editor<Repositories>,
         plugin_repositories: Editor<plugin::Settings>,
     }
 
     impl Values {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             Self {
                 tab: Tab::General,
                 print: ExportSettings::default(),
@@ -745,12 +863,16 @@ mod tests {
                 channel: version_check::Channel::Stable,
                 reverse_wheel: false,
                 page_presets: crate::document::PagePresets::Metric,
+                assistant: Default::default(),
+                assistant_setup: assistant::Setup::new(None, Default::default()),
+                pictures: Default::default(),
+                finding: Default::default(),
                 template_repositories: Editor::new(Repositories::read_from(None)),
                 plugin_repositories: Editor::new(plugin::Settings::read_from(None)),
             }
         }
 
-        fn body(&mut self, ui: &mut egui::Ui, dwg: &DwgStatus) -> Clicked {
+        pub(super) fn body(&mut self, ui: &mut egui::Ui, dwg: &DwgStatus) -> Clicked {
             let mut settings = Settings {
                 tab: &mut self.tab,
                 print: &mut self.print,
@@ -759,6 +881,11 @@ mod tests {
                 channel: &mut self.channel,
                 reverse_wheel: &mut self.reverse_wheel,
                 page_presets: &mut self.page_presets,
+                assistant: &mut self.assistant,
+                assistant_setup: &mut self.assistant_setup,
+                pictures: &mut self.pictures,
+                finding: &mut self.finding,
+                assistant_panel: Some(tr!("SHOW_ASSISTANT").to_owned()),
                 template_repositories: &mut self.template_repositories,
                 plugin_repositories: &mut self.plugin_repositories,
                 shortcuts_key: None,
@@ -767,7 +894,7 @@ mod tests {
         }
     }
 
-    fn found() -> DwgStatus {
+    pub(super) fn found() -> DwgStatus {
         DwgStatus {
             chosen: None,
             chosen_works: false,

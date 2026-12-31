@@ -1389,6 +1389,11 @@ impl Corner {
         (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).acos() / 2.0
     }
 
+    /// Its sides turn enough for a corner that shows: not a point of a curve kept as short lines.
+    pub fn is_marked(&self) -> bool {
+        std::f32::consts::PI - 2.0 * self.half_angle() >= MARKED_TURN.to_radians()
+    }
+
     /// The largest radius its sides have room for.
     pub fn max_radius(&self) -> f32 {
         self.room * self.half_angle().tan()
@@ -1408,6 +1413,8 @@ impl Corner {
     }
 }
 
+/// How far the sides of a corner that shows turn, in degrees (see [Corner::is_marked]).
+const MARKED_TURN: f32 = 30.0;
 /// How much farther from its vertex one end of a curve rounding a corner may be than
 /// the other: a circle's arc has them as far.
 const ROUND_CORNER_SKEW: f32 = 3.0;
@@ -1566,6 +1573,38 @@ impl Shape {
         }
         self.tidy_handles();
         Some((first, changes))
+    }
+}
+
+/// How much of a side each of its two rounded corners may take: not quite half, as they are
+/// corners only with something straight between them.
+const SHARED_SIDE: f32 = 0.495;
+
+impl Shape {
+    /// Rounds these sharp corners, each a point (in order) and its radius, as far as their sides
+    /// have room: two on one side share it. Returns the radii they got. Points are added.
+    pub fn round_corners(&mut self, radii: &[(usize, f32)]) -> Vec<f32> {
+        let is_rounded = |i: usize| {
+            let found = radii.binary_search_by_key(&i, |r| r.0);
+            found.is_ok_and(|k| radii[k].1 > 0.0)
+        };
+        let fitted: Vec<(usize, f32)> = (radii.iter())
+            .filter_map(|&(i, radius)| {
+                let corner = self.corner_at(i)?;
+                let sides = self.neighbors(i).into_iter().flatten().map(|n| {
+                    let (a, b) = (self.points[i], self.points[n]);
+                    let side = len([a[0] - b[0], a[1] - b[1]]);
+                    side * if is_rounded(n) { SHARED_SIDE } else { 1.0 }
+                });
+                let room = sides.fold(f32::MAX, f32::min);
+                Some((i, radius.min(room * corner.half_angle().tan())))
+            })
+            .collect();
+        // From the last: a rounded corner has a point more, which moves those after it.
+        for &(i, radius) in fitted.iter().rev() {
+            self.set_corner_radius(i, radius);
+        }
+        fitted.into_iter().map(|(_, radius)| radius).collect()
     }
 }
 

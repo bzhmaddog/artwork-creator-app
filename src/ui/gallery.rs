@@ -299,7 +299,7 @@ fn widget_gallery() {
                 "",
                 200.0,
                 |_| Vec::new(),
-                Vec::new,
+                || Ok(Vec::new()),
             );
         });
         row(ui, "Progress (ui::progress)", |ui| {
@@ -466,6 +466,7 @@ fn widget_gallery() {
             ] {
                 let toast = Toast {
                     key: "gallery",
+                    about: 0,
                     intent,
                     title: title.into(),
                     text: text.into(),

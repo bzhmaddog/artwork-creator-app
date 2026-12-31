@@ -331,6 +331,20 @@ impl Entry {
             .unwrap_or_else(|| text.to_owned())
     }
 
+    /// Whether `search`, in lowercase, is in its id, name, description or author, or in the
+    /// name of an effect or generator of its `version`, as listed or as [`Entry::tr`] gives it.
+    pub fn matches(&self, version: Option<&Version>, search: &str) -> bool {
+        let names = version
+            .into_iter()
+            .flat_map(|v| v.effects.iter().chain(&v.generators));
+        let has = |text: &String| text.to_lowercase().contains(search);
+        has(&self.id)
+            || has(&self.author)
+            || ([&self.name, &self.description].into_iter())
+                .chain(names)
+                .any(|text| has(text) || has(&self.tr(text)))
+    }
+
     /// The latest version that works with this app on this system, and its file.
     pub fn best(&self) -> Option<(&Version, &Download)> {
         self.compatible().into_iter().next()
@@ -509,6 +523,35 @@ pub fn known<'a>(
         );
     }
     found
+}
+
+/// The file, among those of `paths`, of the plugin `p` installed from `origin` (named `name`,
+/// or recorded as `p`), with its version if known. `known` is what the repositories say of the
+/// files (see [`known`]).
+pub fn installed_of<'a>(
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+    known: &BTreeMap<PathBuf, Known>,
+    origin: &str,
+    p: &Entry,
+    name: &str,
+) -> Option<(PathBuf, Option<String>)> {
+    use super::plugin::{origin_of, recorded};
+    paths.into_iter().find_map(|path| {
+        if origin_of(path) != Some(origin) {
+            return None;
+        }
+        // What the repositories say of it, else what its install recorded (only
+        // read for a file they don't list).
+        let recorded = match known.get(path) {
+            Some(k) => Some((k.id.clone(), k.version.clone())),
+            None => recorded(path).map(|r| (r.entry.id, r.entry.version)),
+        };
+        let named = path.file_name().is_some_and(|n| n == name);
+        if !named && recorded.as_ref().is_none_or(|(id, _)| *id != p.id) {
+            return None;
+        }
+        Some((path.clone(), recorded.map(|(_, version)| version)))
+    })
 }
 
 /// The SHA-256 of each file of `paths` that can be read.

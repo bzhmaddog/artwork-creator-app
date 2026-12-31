@@ -22,6 +22,8 @@ A template editor lets you make your own templates, with checks, versions and a 
 
 Export to PNG, PDF and SVG (vectors kept), or print, with bleed, crop marks, mirroring and tiling over several sheets.
 
+Optional AI assistant: ask for a change in your own words and it adds or edits texts, shapes, drawings and colors, as layers you can edit or undo. It can also propose pictures, made by a picture service (Google or OpenAI) with your own key: you pay that service, you accept each picture before it is made, and each one made is kept in a picture library on your computer. This uses live generative AI: what it makes is created by an AI model from what you type, and can be wrong or unexpected. It is off until you set it up with your own account at an AI provider (which may charge you) or a model on your own computer. Inappropriate content can be reported from the app.
+
 Autosave and crash recovery, configurable shortcuts and movable panels. In English and French.
 
 Free for non-commercial use. Making artwork, panels or controllers for sale needs the author's permission (see the license).
@@ -38,6 +40,7 @@ Variables and formulas to link sizes, positions, colors and texts
 Template editor with checks and a reference drawing to trace
 Export to PNG, PDF and SVG at true size, vectors kept
 Printing with bleed, crop marks, mirroring and tiling
+Optional AI assistant (live generative AI), with your own provider or a local model, and pictures billed by Google or OpenAI
 Autosave and crash recovery
 Configurable keyboard shortcuts
 

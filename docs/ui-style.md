@@ -69,9 +69,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   them (`cargo test icon_gallery -- --ignored`). The badges drawn over the artwork on
   the canvas (a locked layer's padlock, a shape left out of the template) are bolder,
   to show on any picture, and stay out of this rule.
-- A card that is the one in use (the template manager's card of the project's template)
+- A card that is the one in use (the template manager's card of the project's template),
+  or selected (the picture library's),
   has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
-  thinner so it stays the size of the others, and says so on hover.
+  thinner so it stays the size of the others. The one in use also says so on hover.
 - A badge in a line of text (the template manager's **Installed**) is a small button that
   does nothing: small text after the marks that say more, filled as a button, no border,
   its marks told on hover (`template_manager::installed_badge`).
@@ -165,13 +166,17 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   extra buttons at its right, its body not indented. Folding sections inside it (each
   effect) indent their body by `spacing.indent`, 8 pt, set app-wide in
   `app::set_interaction`.
-- Each side of the window has one scroll bar, for all the panels docked there: a docked
+- Each sidebar has one scroll bar, for all the panels docked there: a docked
   panel is folded or as high as its contents, and nothing in it scrolls on its own (the
   layer list does only in a floating Layers panel). The exceptions are the panels that must
   stay in sight while working elsewhere, Properties, Template and the Checklist
-  (`PanelId::is_static`): they stay in place (the last two always shown at the top of the left side,
-  `PanelId::is_fixed`), take half the side's height at
-  most, and scroll their own contents.
+  (`PanelId::is_static`): they stay in place (the last two always shown at the top of the outer left sidebar,
+  `PanelId::is_fixed`), take half the sidebar's height at
+  most, and scroll their own contents. The Assistant's conversation is another: it scrolls on
+  its own past 320 pt, following the answer being written, so that the box under it and Stop
+  stay in reach however long it gets, and the panels below aren't pushed away. In a floating
+  Assistant, or in its own window, the conversation takes the height that the box and its
+  buttons leave, and scrolls; the whole panel scrolls only when it is too low for both.
 - A fixed panel can draw its own title (`panels::Contents::title`), in the heading style, a
   button where the others have their menu: Template's is the template's name, and Edit.
 - A scroll bar of a side or a floating panel takes room beside what scrolls,
@@ -233,8 +238,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
   tabs does. Its settings sit, in tabs, in two-column grids of labels and controls, its
   rows 8 pt apart (`DIALOG_ROW_GAP`: a window has more room than a panel), its
-  drop-downs 260 pt wide. A setting shared by all projects goes there, not in a panel;
-  a panel holds what is the project's, or how the canvas shows it.
+  drop-downs 260 pt wide. A second part of a tab (Assistant's Pictures) has a line above it
+  and its title in the strong text color (`ui.strong`). A tab that can be taller than the app's
+  window scrolls (`TAB_CLEARANCE`), its bar beside the contents. A setting shared by all
+  projects goes there, not in a panel; a panel holds what is the project's, or how the
+  canvas shows it.
 - A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK), and a
   window whose list scrolls above them (Keyboard shortcuts, its title over a
   `ui::header_line` as with tabs), has a separator above their
@@ -299,6 +307,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   far it is ("42%") at its right and a thin bar under them (`PROGRESS` high, nearly square
   corners `RADIUS_PROGRESS`, the selection color on a button's gray), then the time
   taken at the left and Cancel at the right. Not egui's `ProgressBar`.
+- A job that locks the project but not the view (a request to the assistant) has no window: the
+  status bar, never disabled, shows a separator, a spinner, what is going on and a small Stop
+  button, before the pointer's position so that Stop doesn't move. It is there whatever panel is
+  shown.
 - Something that must not stop the user is a toast (`ui::toast`), not a message box: a
   warning about something that still worked, a canceled job, an offer (a call to action,
   such as Review or Install). App code pushes it to `App::toasts`, other code with
@@ -310,7 +322,15 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   or its close button (a cross at the right of its title) is clicked; the pointer over it
   keeps it up. An Error toast (`Intent::lasts`) doesn't go away by itself: only its close
   button or one of its buttons takes it away. No "Not now" button: letting it go, or
-  closing it, is that.
+  closing it, is that. A toast replaces the one of its key; those that say what became of
+  different things (`Toast::about`, such as two pictures) stay up together.
+
+- A proposal that spends money (the Assistant's picture card) is a card in the conversation,
+  nothing being sent until it is answered. It shows what would be bought (its name and place,
+  the text sent, which can be changed, and the picture sent with it), what it gives (its size
+  and what that prints at), about what it costs, or "price unknown", and who receives and bills
+  it. **Cancel** and **Generate** are at its bottom right. Generate is the only button that
+  spends: it has no default key, and neither a double-click nor a second click on it buys twice.
 
 ## Checking the look
 

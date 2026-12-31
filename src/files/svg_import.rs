@@ -25,7 +25,7 @@ use crate::i18n::{tr, translate};
 /// CSS pixels (SVG user units) per mm.
 const PX_PER_MM: f32 = 96.0 / 25.4;
 /// Largest file read: SVGs larger than this are not drawings to edit.
-const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Most XML nodes parsed, against files that swell as they are read.
 const MAX_XML_NODES: u32 = 1_000_000;
 /// Most shapes imported: more would make the layer list and the canvas crawl.
@@ -45,6 +45,17 @@ const LEFT_OUT: &[&str] = &[
     "audio",
     "iframe",
 ];
+
+/// How large an import comes out.
+#[derive(Clone, Copy)]
+pub enum Fit {
+    /// Its true size, shrunk to fit a page of this size, in mm.
+    Page(P2),
+    /// Its canvas this wide, in mm.
+    Width(f32),
+    /// Its canvas as large as goes in this size, in mm.
+    Within(P2),
+}
 
 /// What an import made.
 pub struct Imported {
@@ -68,7 +79,8 @@ pub fn import(
         return Err(tr!("SVG_TOO_LARGE", path = path.display()));
     }
     let bytes = std::fs::read(path).map_err(|e| cannot(&e))?;
-    let mut imported = import_bytes(&bytes, page_mm, center, new_id).map_err(|e| cannot(&e))?;
+    let mut imported =
+        import_bytes(&bytes, Fit::Page(page_mm), center, new_id).map_err(|e| cannot(&e))?;
     if imported.nodes.is_empty() {
         return Err(tr!("SVG_HAS_NO_SHAPES", path = path.display()));
     }
@@ -102,10 +114,10 @@ fn one_group(nodes: Vec<Node>, name: String, new_id: &mut dyn FnMut() -> u64) ->
     })]
 }
 
-/// [`import`] from the file's contents.
+/// [`import`] from the file's contents, as large as `fit` says.
 pub fn import_bytes(
     bytes: &[u8],
-    page_mm: P2,
+    fit: Fit,
     center: P2,
     new_id: &mut dyn FnMut() -> u64,
 ) -> Result<Imported, String> {
@@ -149,11 +161,15 @@ pub fn import_bytes(
     };
     let tree = usvg::Tree::from_xmltree(&xml, &options).map_err(|e| e.to_string())?;
 
-    // The SVG's canvas, in mm, shrunk to fit the page, centered on `center`.
+    // The SVG's canvas, in mm, sized as asked, centered on `center`.
     let size = [tree.size().width(), tree.size().height()].map(|v| v / PX_PER_MM);
-    let k = (page_mm[0] / size[0].max(1e-3))
-        .min(page_mm[1] / size[1].max(1e-3))
-        .min(1.0);
+    let k = match fit {
+        Fit::Page(page) => (page[0] / size[0].max(1e-3))
+            .min(page[1] / size[1].max(1e-3))
+            .min(1.0),
+        Fit::Width(width) => width / size[0].max(1e-3),
+        Fit::Within(room) => (room[0] / size[0].max(1e-3)).min(room[1] / size[1].max(1e-3)),
+    };
     let s = k / PX_PER_MM;
     let map = Transform::from_row(
         s,
@@ -594,10 +610,15 @@ mod tests {
 
     fn import(svg: &str) -> Imported {
         let mut id = 0;
-        import_bytes(svg.as_bytes(), [200.0, 200.0], [100.0, 100.0], &mut || {
-            id += 1;
-            id
-        })
+        import_bytes(
+            svg.as_bytes(),
+            Fit::Page([200.0, 200.0]),
+            [100.0, 100.0],
+            &mut || {
+                id += 1;
+                id
+            },
+        )
         .unwrap()
     }
 
@@ -734,7 +755,7 @@ mod tests {
         let mut nodes = |body: &str| {
             let out = import_bytes(
                 svg(body).as_bytes(),
-                [297.0, 210.0],
+                Fit::Page([297.0, 210.0]),
                 [148.5, 105.0],
                 &mut new_id,
             )
@@ -814,10 +835,15 @@ mod tests {
         }
         svg.push_str(r#"]><svg xmlns="http://www.w3.org/2000/svg"><text>&a9;</text></svg>"#);
         let mut id = 0;
-        let r = import_bytes(svg.as_bytes(), [100.0; 2], [50.0; 2], &mut || {
-            id += 1;
-            id
-        });
+        let r = import_bytes(
+            svg.as_bytes(),
+            Fit::Page([100.0; 2]),
+            [50.0; 2],
+            &mut || {
+                id += 1;
+                id
+            },
+        );
         assert!(r.is_err());
     }
 }

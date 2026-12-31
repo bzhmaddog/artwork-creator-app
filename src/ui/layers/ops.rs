@@ -46,6 +46,28 @@ pub fn insertion_path(doc: &mut Document, selected: Option<u64>) -> Vec<usize> {
     path
 }
 
+/// Adds `nodes`, bottom first, above the selection (see `insertion_path`), each just above
+/// the one before (not inside it, when it is a group), and selects the top one.
+pub fn insert(doc: &mut Document, selected: &mut Option<u64>, nodes: Vec<Node>) {
+    let mut at = insertion_path(doc, *selected);
+    // At the top of a template's list, holes: shapes, out of their groups.
+    let nodes = if doc.edited_template.is_some() && at.len() == 1 {
+        crate::template::edit::flatten(nodes)
+    } else {
+        nodes
+    };
+    for node in nodes {
+        let id = node.id();
+        *selected = Some(id);
+        doc.insert(&at, node);
+        // In a template, a hole at the top of the list unless a holes group is selected.
+        crate::template::edit::settle(doc, id);
+        if let Some(last) = at.last_mut() {
+            *last += 1;
+        }
+    }
+}
+
 /// Renames `node`, about to be added to `doc` as a copy, when `doc` has a layer or group
 /// of that name already: "name copy", then "name copy (2)", "(3)"... A copy of a copy is
 /// named after the original, not "name copy copy".
@@ -424,9 +446,8 @@ pub fn movable_layers(doc: &Document, id: u64) -> Vec<u64> {
         .collect()
 }
 
-/// Adds an empty group at the top of the selected group, or of the root list when no
-/// group is selected, and selects it.
-pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
+/// An empty group, named after how many `doc` has, to be added to it.
+pub fn new_group(doc: &mut Document) -> Group {
     let id = doc.alloc_id();
     fn count(nodes: &[Node]) -> usize {
         nodes
@@ -436,7 +457,7 @@ pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
             .sum()
     }
     let count = count(&doc.layers);
-    let group = Group {
+    Group {
         id,
         name: tr!("DEFAULT_GROUP_NAME", n = count + 1),
         visible: true,
@@ -447,7 +468,14 @@ pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
         expanded: true,
         children: Vec::new(),
         element: None,
-    };
+    }
+}
+
+/// Adds an empty group at the top of the selected group, or of the root list when no
+/// group is selected, and selects it.
+pub fn group(doc: &mut Document, selected: &mut Option<u64>) -> bool {
+    let group = new_group(doc);
+    let id = group.id;
     let root = vec![doc.layers.len()];
     let path = match selected.and_then(|s| doc.path_of(s)) {
         Some(mut path) => match doc.node_at_mut(&path) {
@@ -531,6 +559,36 @@ pub fn can_step(doc: &Document, id: u64, up: bool) -> bool {
     let len = doc.list(parent).map_or(0, Vec::len);
     let at_end = if up { i + 1 == len } else { i == 0 };
     !at_end || !parent.is_empty()
+}
+
+/// Puts the nodes `ids` in a new group, where the topmost of them is and in the order they
+/// are stacked in, and selects it. None of them is inside another. Returns the group's id.
+pub fn group_nodes(doc: &mut Document, selected: &mut Option<u64>, ids: &[u64]) -> Option<u64> {
+    let mut paths: Vec<(Vec<usize>, u64)> = (ids.iter())
+        .filter_map(|&id| Some((doc.path_of(id)?, id)))
+        .collect();
+    paths.sort();
+    let mut at = paths.last()?.0.clone();
+    *at.last_mut()? += 1;
+    let group = new_group(doc);
+    let into = group.id;
+    doc.insert(&at, Node::Group(group));
+    // From the top down, which leaves the paths of those below as they were.
+    let mut nodes = Vec::with_capacity(paths.len());
+    for (path, _) in paths.iter().rev() {
+        let (&i, parent) = path.split_last()?;
+        nodes.push(doc.list_mut(parent)?.remove(i));
+    }
+    nodes.reverse();
+    doc.node_mut(into)?.as_group_mut()?.children = nodes;
+    // In a template, a shape in a group is that group's.
+    if doc.edited_template.is_some() {
+        for (_, id) in paths {
+            crate::template::edit::settle(doc, id);
+        }
+    }
+    *selected = Some(into);
+    Some(into)
 }
 
 /// Moves a node one step up or down the stack. It enters a neighboring group, and

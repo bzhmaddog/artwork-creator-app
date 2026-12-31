@@ -54,7 +54,10 @@ pub fn render(path: &str, size: Vec2, add: impl Fn(&mut Ui)) {
         }
         for p in ctx.tessellate(out.shapes, ppp) {
             if let egui::epaint::Primitive::Mesh(mesh) = p.primitive {
-                let tex = &textures[&mesh.texture_id];
+                // What the app drew before, in another context, has none here.
+                let Some(tex) = textures.get(&mesh.texture_id) else {
+                    continue;
+                };
                 for t in mesh.indices.chunks(3) {
                     let v = [t[0], t[1], t[2]].map(|i| mesh.vertices[i as usize]);
                     fill_triangle(&mut sheet, x0, pw, ppp, p.clip_rect, &v, tex);

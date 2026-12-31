@@ -8,7 +8,7 @@
 //! (`is_fixed`). Its fill, opacity, effects and so on change as any shape's.
 
 use crate::document::shape::{self, Contour, Shape, ShapeKind};
-use crate::document::{Document, Layer, P2};
+use crate::document::{Document, Layer, Node, P2};
 use crate::render::{self, Cuts, PlacedElement};
 
 /// The outline grown by `bleed_mm`, as closed rings in page mm under the nonzero rule;
@@ -40,6 +40,15 @@ pub fn new_layer(id: u64, name: String, rings: &[Vec<P2>], doc: &Document) -> La
     shape::new_shape_layer(id, name, shape, [0.0; 2])
 }
 
+/// Adds a background layer filling `rings` at the bottom of the stack; returns its id.
+pub fn add(doc: &mut Document, rings: &[Vec<P2>]) -> u64 {
+    let id = doc.alloc_id();
+    let name = crate::i18n::tr!("BACKGROUND_LAYER_NAME").to_owned();
+    let layer = new_layer(id, name, rings, doc);
+    doc.insert(&[0], Node::Layer(Box::new(layer)));
+    id
+}
+
 /// The top-left corner of the box around `rings`.
 fn lowest(rings: &[Vec<P2>]) -> P2 {
     rings
@@ -49,7 +58,7 @@ fn lowest(rings: &[Vec<P2>]) -> P2 {
 }
 
 /// A path shape of `rings`, in page mm, filled under the nonzero rule.
-fn geometry(rings: &[Vec<P2>]) -> Shape {
+pub fn geometry(rings: &[Vec<P2>]) -> Shape {
     let mut shape = Shape::new(ShapeKind::Path);
     shape.points = rings.iter().flatten().copied().collect();
     shape.contours = rings

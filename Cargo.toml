@@ -68,16 +68,32 @@ hayro = "0.9"
 shapes-detect = { git = "https://github.com/bzhmaddog/shapes-detect", tag = "v0.3.0" }
 # Python plugins are allowed by the SHA-256 of their content.
 sha2 = "0.11"
-ureq = "3"
+ureq = "3.5"
+# The AI assistant (src/assistant/): Claude through Anthropic's SDK, which is async, so a
+# current-thread runtime runs it. TLS is rustls with ring, as ureq's: the SDK brings no
+# crypto provider (its default, aws-lc-rs, would be a second one), so the app installs
+# ring's before it makes a client.
+anthropic = { version = "0.5", default-features = false, features = ["log", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["rt", "time"] }
 
 # On Wayland (e.g. WSLg) the window draws its own title bar. eframe leaves out winit's
 # decorations, so without this the bar has no title text.
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
+# The providers' API keys, in the Secret Service (GNOME Keyring, KWallet) over zbus: pure
+# Rust, not the C libdbus.
+keyring = { version = "3.6.3", default-features = false, features = [
+    "async-io",
+    "async-secret-service",
+    "crypto-rust",
+] }
 
 # Printing on Windows: the system print dialog and GDI. The dialog belongs to the app's
 # window, found through its raw handle.
 [target.'cfg(windows)'.dependencies]
+# The providers' API keys, in the Credential Manager.
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -1,4 +1,7 @@
 pub mod crash;
+pub mod found;
+pub mod image_store;
+pub mod pictures;
 pub mod project;
 pub mod recent;
 pub mod recovery;

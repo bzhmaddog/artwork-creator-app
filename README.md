@@ -14,6 +14,18 @@ feature by feature, is in [docs/specs.md](docs/specs.md).
 > the code by hand. It has tests and works for its author, but read the code with that in
 > mind.
 
+## AI assistant
+
+The optional **Assistant** panel changes the artwork as you ask in your own words, with the AI
+provider you choose: Claude, OpenAI, Gemini, Mistral, OpenRouter, another compatible service, or
+a model on your own computer (Ollama, LM Studio). Nothing is sent before you choose one in
+**Edit > Preferences**, **Assistant**. From then on, what you ask goes to that provider, with a
+description of the artwork (names of its template's shapes, names and texts of its layers
+included) and, for a model known to see them, pictures of the page. It can also propose pictures, which Google or OpenAI makes with
+your own key if you accept them; they are kept in a picture library. Your key is kept in the system's key store or, where there is
+none, in a file only you can read. [PRIVACY.md](PRIVACY.md) has the details, and
+[docs/specs.md](docs/specs.md#assistant) what the assistant can do.
+
 ## Setup
 
 You need git, a [Rust toolchain](https://rustup.rs) (edition 2024), python3 and
@@ -76,11 +88,13 @@ scaling and window icon.
 - [docs/conventions.md](docs/conventions.md): consistency between features, U.S. English,
   translations.
 - [docs/ui-style.md](docs/ui-style.md): the interface's look and layout rules.
-- [docs/testing.md](docs/testing.md): the shape detection evaluation and the dependency scan.
+- [docs/testing.md](docs/testing.md): the shape detection and AI assistant evaluations, the
+  tries of pictures, and the dependency scan.
 - [docs/building.md](docs/building.md): release builds, packages, installers and the icon.
 - [docs/releasing.md](docs/releasing.md): versions and releases of the app and the plugin SDK.
 - [docs/plugins.md](docs/plugins.md): writing a plugin, in Rust, Python or C.
 - [docs/template-repository.md](docs/template-repository.md): the template repository.
+- [PRIVACY.md](PRIVACY.md): what the app sends and keeps.
 
 ## License
 

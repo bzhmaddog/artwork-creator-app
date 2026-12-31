@@ -33,6 +33,7 @@ impl ArtworkApp {
                 | Command::ImportTemplate
                 | Command::ManageTemplates
                 | Command::ManagePlugins
+                | Command::PictureLibrary
                 | Command::About
                 | Command::Tour
         )
