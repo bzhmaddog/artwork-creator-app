@@ -114,7 +114,7 @@ impl ArtworkApp {
             Purpose::Pattern(target) => return self.set_pattern(target, chosen),
             Purpose::OpenProject => return self.open_project_path(ctx, chosen),
             Purpose::SaveProject => project_save_path(chosen.clone()),
-            Purpose::Export => chosen.clone(),
+            Purpose::Export | Purpose::SavePicture | Purpose::ExportPicture => chosen.clone(),
             Purpose::ImportTemplate => return self.import_templates(vec![chosen]),
             Purpose::DwgConverter => return self.choose_dwg_converter(chosen),
             Purpose::ExportTemplate => template_archive_path(chosen.clone()),
@@ -125,7 +125,7 @@ impl ArtworkApp {
             .filter(|p| p.exists() && !(native && *p == chosen))
             .collect();
         if existing.is_empty() {
-            self.write_files(purpose, path);
+            self.write_files(ctx, purpose, path);
         } else {
             self.overwrite = Some(Overwrite {
                 purpose,
@@ -144,11 +144,13 @@ impl ArtworkApp {
     }
 
     /// Saves or exports to `path`, once any overwrite is agreed.
-    pub(super) fn write_files(&mut self, purpose: Purpose, path: PathBuf) {
+    pub(super) fn write_files(&mut self, ctx: &egui::Context, purpose: Purpose, path: PathBuf) {
         match purpose {
             Purpose::SaveProject => self.save_to(path),
             Purpose::Export => self.start_export(path),
             Purpose::ExportTemplate => self.export_template(&path),
+            Purpose::SavePicture => self.save_picture(ctx, path),
+            Purpose::ExportPicture => self.export_picture(ctx, path),
             Purpose::AddImages
             | Purpose::ImportSvg
             | Purpose::OutlineSvg
@@ -209,7 +211,7 @@ impl ArtworkApp {
         cancel |= response.should_close();
         if replace && !cancel {
             if let Some(Overwrite { purpose, path, .. }) = self.overwrite.take() {
-                self.write_files(purpose, path);
+                self.write_files(ctx, purpose, path);
             }
         } else if cancel {
             self.overwrite = None;
@@ -240,7 +242,10 @@ impl ArtworkApp {
     /// Closes the window or replaces the project, unsaved changes or not.
     pub(super) fn leave_now(&mut self, ctx: &egui::Context, leave: Leave) {
         match leave {
-            Leave::Close => self.closing = true,
+            Leave::Close if self.pictures.would_be_lost() => {
+                self.confirm_leave = Some(Leave::CloseWithoutPicture);
+            }
+            Leave::Close | Leave::CloseWithoutPicture => self.closing = true,
             Leave::CloseProject => self.close_project(),
             Leave::New => self.new_project(),
             Leave::Open => self.open_project(ctx),
@@ -476,6 +481,7 @@ impl ArtworkApp {
                 self.saved_export = self.export_settings.clone();
                 self.dirty = false;
                 self.last_saved = Some(SystemTime::now());
+                self.pictures.project_saved(&self.doc);
             }
             Err(e) => self.messages.push(e),
         }
@@ -544,20 +550,87 @@ impl ArtworkApp {
             self.leave(ctx, Leave::Close);
             return;
         }
+        // Already closing, once a picture is saved: that isn't asked again over its file dialog.
         if ctx.input(|i| i.viewport().close_requested())
-            && self.dirty
-            && !self.no_project
+            && self.leave_after_save == Some(Leave::CloseWithoutPicture)
+            && (self.browser.is_open() || self.overwrite.is_some())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
+        let unsaved = self.dirty && !self.no_project;
+        if ctx.input(|i| i.viewport().close_requested())
+            && (unsaved || self.pictures.would_be_lost())
             && !self.closing
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_leave = Some(Leave::Close);
+            // One question at a time: the picture's comes after the project's.
+            self.confirm_leave = Some(if unsaved {
+                Leave::Close
+            } else {
+                Leave::CloseWithoutPicture
+            });
+        }
+    }
+
+    /// The question asked before closing the app while a picture is being made, or is nowhere
+    /// but here or in a project that isn't saved. Without an answer, the app closes once it is no
+    /// longer so.
+    fn picture_modal(&mut self, ctx: &egui::Context) {
+        let (mut stay, mut save) = (false, false);
+        let mut quit = !self.pictures.would_be_lost();
+        if !quit {
+            let making = self.pictures.is_making();
+            let response = dialog(ctx, "picture_lost").show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                let (title, text) = if making {
+                    let title = tr!("QUIT_MAKING_PICTURE").to_owned();
+                    (title, tr!("QUIT_MAKING_PICTURE_TEXT"))
+                } else {
+                    let name = self.pictures.unsaved_name().unwrap_or_default();
+                    let title = tr!("QUIT_UNSAVED_PICTURE", name = name);
+                    (title, tr!("QUIT_UNSAVED_PICTURE_TEXT"))
+                };
+                ui.strong(title);
+                ui.add_space(TEXT_GAP);
+                crate::ui::callout::callout(ui, crate::ui::callout::Tone::Warning, text);
+                dialog_button_row(ui, |ui| {
+                    if making {
+                        stay |= ui.button(tr!("WAIT_FOR_PICTURE")).clicked();
+                    } else {
+                        // One at a time: the one being written may be this one.
+                        let can_save = !self.pictures.is_saving();
+                        let button = egui::Button::new(tr!("SAVE_PICTURE_AS"));
+                        save |= ui.add_enabled(can_save, button).clicked();
+                        stay |= ui.button(tr!("CANCEL")).clicked();
+                    }
+                    at_left_edge(ui, |ui| {
+                        quit |= ui.add(danger_button(tr!("QUIT_ANYWAY"))).clicked();
+                    });
+                });
+            });
+            stay |= response.should_close();
+        }
+        if save {
+            self.confirm_leave = None;
+            // The rest once it is saved (see `close_modal`).
+            self.leave_after_save = Some(Leave::CloseWithoutPicture);
+            self.pick_picture_file(ctx);
+        } else if quit {
+            self.confirm_leave = None;
+            self.leave_now(ctx, Leave::CloseWithoutPicture);
+        } else if stay {
+            self.confirm_leave = None;
+            self.restarting = false;
         }
     }
 
     /// The question asked before closing or replacing the project with unsaved changes:
     /// save, don't save or cancel.
     pub(super) fn close_modal(&mut self, ctx: &egui::Context) {
-        if let Some(leave) = self.confirm_leave.clone() {
+        if self.confirm_leave == Some(Leave::CloseWithoutPicture) {
+            self.picture_modal(ctx);
+        } else if let Some(leave) = self.confirm_leave.clone() {
             let closing = matches!(leave, Leave::Close | Leave::CloseProject);
             let (mut save, mut discard, mut cancel) = (false, false, false);
             let response = dialog(ctx, "confirm_leave").show(ctx, |ui| {
@@ -606,12 +679,21 @@ impl ArtworkApp {
         }
         // Once the save is done: saved, go on; given up (no file chosen, the overwrite
         // question canceled) or failed, stay.
-        let waiting = self.browser.is_open() || self.overwrite.is_some();
-        if !waiting
-            && let Some(leave) = self.leave_after_save.take()
-            && !self.dirty
-        {
-            self.leave_now(ctx, leave);
+        let for_picture = self.leave_after_save == Some(Leave::CloseWithoutPicture);
+        let waiting = self.browser.is_open()
+            || self.overwrite.is_some()
+            || (for_picture && self.pictures.is_saving());
+        if !waiting && let Some(leave) = self.leave_after_save.take() {
+            if !for_picture {
+                if !self.dirty {
+                    self.leave_now(ctx, leave);
+                }
+            } else if self.pictures.chosen_is_saved() {
+                // Another picture may be in the same case.
+                self.leave_now(ctx, Leave::Close);
+            } else {
+                self.restarting = false;
+            }
         }
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

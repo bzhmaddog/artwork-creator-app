@@ -210,6 +210,7 @@ pub fn suggested_id(vendor: Option<&str>, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::testing::NOWHERE;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::{Arc, Mutex};
 
@@ -420,9 +421,10 @@ mod tests {
 
     #[test]
     fn a_stopped_server_is_an_error() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        assert!(push(&target(port), "acme-pad", vec![0]).is_err());
+        let nowhere = Target {
+            api: format!("{NOWHERE}/api/upload"),
+            ..target(1)
+        };
+        assert!(push(&nowhere, "acme-pad", vec![0]).is_err());
     }
 }

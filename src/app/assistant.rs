@@ -9,17 +9,23 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 #[cfg(test)]
 mod eval;
 mod panel;
+mod picture;
+mod report;
+
+pub(crate) use picture::{Of, Proposal, Shot, Stage};
+pub(super) use picture::{Pictures, SAVE_PICTURE_TOAST, file_name};
 
 use super::*;
 use crate::assistant::keys::Store;
 use crate::assistant::plugins::{Here, Lists, ReadHere};
 use crate::assistant::settings::{Provider, Reasoning, Settings};
-use crate::assistant::tools::{self, Context, Done};
+use crate::assistant::tools::{self, Ask, Change, Context, Done};
 use crate::assistant::{self, Call, CallResult, Chat, Content, End, Failure, Input, Reply};
 use crate::assistant::{describe, tools::within_limits};
 use crate::document::{background, colors, text_links};
 use crate::files::recovery::Autosave;
 use crate::ui::assistant::Panel;
+use picture::Card;
 
 /// Most rounds of tools for a request.
 const ROUNDS: usize = 40;
@@ -71,6 +77,9 @@ enum State {
     Running(Running),
 }
 
+/// The document, the selection and the formulas applied, as they were.
+type BeforeChange = (Document, Option<u64>, variables::Applied);
+
 /// A request going on.
 struct Running {
     /// Ends the wait for the provider.
@@ -78,6 +87,8 @@ struct Running {
     /// What comes from the provider; none while the tools it called run.
     answer: Option<Receiver<Event>>,
     calls: VecDeque<Call>,
+    /// A picture proposed or being made: the calls left wait for it.
+    card: Option<Card>,
     /// The rounds of tools so far.
     rounds: usize,
     /// Where the text of the answer being received starts in the entry's.
@@ -89,12 +100,14 @@ struct Running {
 }
 
 /// What the user asked, and what came of it.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Entry {
     pub(crate) asked: String,
     pub(crate) answer: String,
     /// What was done, in the interface's language, and the layer it was done to.
     pub(crate) changes: Vec<(String, Option<u64>)>,
+    /// The pictures that the user accepted.
+    pub(crate) pictures: Vec<Shot>,
     /// The history's step it is, if it changed something: while it is still the last, Undo
     /// takes the request back.
     pub(crate) step: Option<u64>,
@@ -391,6 +404,12 @@ impl ArtworkApp {
     /// The project can be changed from the assistant's panel, which can be in a window of its
     /// own: the questions asked in the app's don't cover it.
     fn project_free(&self) -> bool {
+        self.picture_library.is_none() && self.project_free_behind_library()
+    }
+
+    /// [Self::project_free], but for the picture library's window, which covers the artwork as
+    /// the template manager does: it closes before it adds a picture.
+    pub(super) fn project_free_behind_library(&self) -> bool {
         let asked = self.browser.is_open()
             || self.overwrite.is_some()
             || self.confirm_leave.is_some()
@@ -450,6 +469,7 @@ impl ArtworkApp {
             stop: Arc::default(),
             answer: None,
             calls: VecDeque::new(),
+            card: None,
             rounds: 0,
             text_at: 0,
             before: self.history.step(),
@@ -479,6 +499,7 @@ impl ArtworkApp {
         if self.assistant_settings.provider.is_none() {
             self.stop_assistant();
         }
+        self.poll_pictures(ctx);
         while let State::Running(running) = &mut self.assistant.state
             && let Some(answer) = &running.answer
         {
@@ -586,8 +607,10 @@ impl ArtworkApp {
     /// Runs the calls waiting, then sends their results.
     fn run_calls(&mut self, ctx: &egui::Context) {
         let started = Instant::now();
+        self.update_picture_card();
         while let State::Running(running) = &mut self.assistant.state
             && running.answer.is_none()
+            && running.card.is_none()
         {
             // Nothing changes before the recovery copy is on disk.
             if self.autosave.is_copying() {
@@ -600,7 +623,7 @@ impl ArtworkApp {
             }
             if let Some(call) = running.calls.pop_front() {
                 let answered = self.run_call(ctx, &call);
-                self.assistant.results.push(answered);
+                self.assistant.results.extend(answered);
                 continue;
             }
             if running.rounds == ROUNDS
@@ -616,25 +639,26 @@ impl ArtworkApp {
         }
     }
 
-    /// Does what `call` asks, and brings the project up to date with it.
-    fn run_call(&mut self, ctx: &egui::Context, call: &Call) -> Answered {
+    /// Does what `call` asks, and brings the project up to date with it. None when the user is
+    /// asked first, with a card.
+    fn run_call(&mut self, ctx: &egui::Context, call: &Call) -> Option<Answered> {
         if call.name == tools::CHECK {
             // What they draw around a layer counts.
             self.effect_cache.sync(ctx, &mut self.doc, false);
         }
         let elements = self.elements();
-        let before = (self.doc.clone(), self.selected, self.applied.clone());
+        let before = self.before_change();
         let mut cx = Context {
             doc: &mut self.doc,
             selected: &mut self.selected,
             elements: &elements,
             fonts: &self.fonts,
         };
-        let (line, text, layer) = match tools::run(&mut cx, call) {
-            Ok(Done::Changed { line, text, layer }) => (line, text, layer),
-            Ok(Done::Read(text)) => return Answered::new(&call.id, Ok(text)),
+        let result = match tools::run(&mut cx, call) {
+            Ok(Done::Changed(change)) => self.changed(ctx, before, change),
+            Ok(Done::Read(text)) => Ok(text),
             Ok(Done::Look(area)) => {
-                return match self.picture(area) {
+                return Some(match self.picture(area) {
                     Ok(picture) => {
                         let [x, y, w, h] = picture.area;
                         let shown = format!("From ({x}, {y}) to ({}, {}), in mm", x + w, y + h);
@@ -644,22 +668,42 @@ impl ArtworkApp {
                         }
                     }
                     Err(why) => Answered::new(&call.id, Err(why)),
-                };
+                });
             }
             Ok(Done::Plugins(search)) => {
-                return Answered {
+                return Some(Answered {
                     left: Some(Left::Plugins(search)),
                     ..Answered::new(&call.id, Ok(String::new()))
-                };
+                });
             }
-            Err(why) => return Answered::new(&call.id, Err(why)),
+            Ok(Done::Picture(ask)) => match self.propose_picture(call, ask) {
+                Ok(()) => return None,
+                Err(why) => Err(why),
+            },
+            Err(why) => Err(why),
         };
+        Some(Answered::new(&call.id, result))
+    }
+
+    /// What a change that is refused goes back to.
+    fn before_change(&self) -> BeforeChange {
+        (self.doc.clone(), self.selected, self.applied.clone())
+    }
+
+    /// Brings the project up to date with `change`, and lists it; what to tell the model.
+    fn changed(
+        &mut self,
+        ctx: &egui::Context,
+        before: BeforeChange,
+        change: Change,
+    ) -> Result<String, String> {
+        let Change { line, text, layer } = change;
         self.settle(ctx);
         // A formula can make a layer too large.
         if let Err(why) = within_limits(&before.0, &self.doc) {
             (self.doc, self.selected, self.applied) = before;
             self.settle(ctx);
-            return Answered::new(&call.id, Err(why));
+            return Err(why);
         }
         if self.doc.page_mm() != before.0.page_mm() {
             self.canvas.fit_pending = true;
@@ -668,14 +712,13 @@ impl ArtworkApp {
             entry.changes.push((line, layer));
         }
         // The layer as the formulas leave it.
-        let text = match (layer, text.rsplit_once('\n')) {
+        Ok(match (layer, text.rsplit_once('\n')) {
             (Some(id), Some((said, _))) => {
                 let layer = describe::node(&self.doc, id, tools::RESULT);
                 format!("{said}\n{layer}")
             }
             _ => text,
-        };
-        Answered::new(&call.id, Ok(text))
+        })
     }
 
     /// Brings the project up to date with a change, as a frame does: its links, texts and
@@ -854,7 +897,7 @@ mod tests {
         pub(super) app: ArtworkApp,
         pub(super) ctx: egui::Context,
         sent: Receiver<Input>,
-        typing: bool,
+        pub(super) typing: bool,
     }
 
     impl Window {
@@ -1411,12 +1454,12 @@ mod tests {
         let answer = running.answer.take();
         let ctx = w.ctx.clone();
         let call = &calls(&[("set_effects", blur)])[0];
-        assert!(!w.app.run_call(&ctx, call).result.error);
+        assert!(!w.app.run_call(&ctx, call).unwrap().result.error);
         w.app.sync_effects(&ctx);
         assert!(!w.app.doc.layer(1).unwrap().effects.is_empty() && !drawn(&w));
         // A check needs their extent; then a change waits again.
         let check = &calls(&[("check_artwork", json!({}))])[0];
-        assert!(!w.app.run_call(&ctx, check).result.error);
+        assert!(!w.app.run_call(&ctx, check).unwrap().result.error);
         assert!(drawn(&w), "checked without its effects");
         w.app.doc.layer_mut(1).unwrap().fx = None;
         w.app.sync_effects(&ctx);
@@ -1448,7 +1491,7 @@ mod tests {
             panic!("not running");
         };
         let call = running.calls.pop_front().unwrap();
-        let answered = w.app.run_call(&w.ctx.clone(), &call);
+        let answered = w.app.run_call(&w.ctx.clone(), &call).unwrap();
         w.app.assistant.results.push(answered);
         w.app.stop_assistant();
         assert_eq!(w.layers(), 1);
@@ -1487,7 +1530,7 @@ mod tests {
             panic!("not running");
         };
         let call = running.calls.pop_front().unwrap();
-        let answered = w.app.run_call(&w.ctx.clone(), &call);
+        let answered = w.app.run_call(&w.ctx.clone(), &call).unwrap();
         w.app.assistant.results.push(answered);
         w.app.stop_assistant();
         w.request("Go on");

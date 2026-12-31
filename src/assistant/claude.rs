@@ -402,7 +402,9 @@ fn read_call(call: &ToolUseBlock) -> Call {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::assistant::testing::{Answer, key, messages, result, says, send, server, stop_soon};
+    use crate::assistant::testing::{
+        Answer, NOWHERE, key, messages, result, says, send, server, stop_soon,
+    };
     use crate::assistant::{CallResult, Content};
     use crate::i18n::tr;
     use serde_json::{Value, json};
@@ -932,12 +934,8 @@ pub(super) mod tests {
             assert_eq!(send(&mut chat, says("Go")).unwrap_err(), failure);
         }
 
-        // Nothing listens where a listener was just closed.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
         let (mut chat, _requests) = scripted(vec![]);
-        configure(&mut chat, |client| client.base_url(address));
+        configure(&mut chat, |client| client.base_url(NOWHERE));
         let failure = send(&mut chat, says("Go")).unwrap_err();
         assert!(matches!(failure, Failure::Network(_)), "{failure:?}");
     }

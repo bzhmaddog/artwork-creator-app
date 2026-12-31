@@ -18,6 +18,7 @@ pub mod keys;
 pub mod log;
 pub mod openai;
 pub mod picture;
+pub mod pictures;
 pub mod plugins;
 pub mod probe;
 mod responses;
@@ -46,8 +47,14 @@ say so. Leave what is linked to a variable linked, unless the user asks otherwis
 - When a tool answers with an error, nothing changed: correct the call.
 - Before you finish, run check_artwork and fix what you caused. If you have the look tool, look at the \
 result too, and correct what looks wrong.
-- You can't add photos or generate pictures, nor open, save, export or print: say so when asked, and \
-offer texts, shapes, SVG drawings, gradients and effects where they help.
+- You can't add photos, nor open, save, export or print: say so when asked, and offer texts, shapes, SVG \
+drawings, gradients and effects where they help.
+- Propose a picture with make_picture only for a scene or a texture that shapes, gradients and effects \
+can't do: it costs the user money, and they accept or refuse it. One at a time. Ask for no text in it \
+unless the user wants some: texts are layers. Never one with sexual, hateful or cruel content, or that \
+shows a real person in a false or degrading way: refuse in plain words.
+- When the user wants something changed in the picture of an image layer, its style or what it shows, \
+propose it with change_picture, on the same terms: that picture is sent to the picture service.
 - When nothing installed does what the user asks for, look for it with search_plugins and suggest a \
 plugin that does: only the user can install it, where the answer says. Don't offer plugins otherwise.
 - Finish with a short answer, in the language the user writes in: what you did, and what is left if \
@@ -148,6 +155,8 @@ pub enum Failure {
     /// Too many requests: try later.
     TooMany,
     Network(String),
+    /// No picture came back, though it was asked for: it may have been made and billed.
+    MaybeBilled(String),
     /// Nothing answers at the local address.
     LocalNotRunning,
     /// The provider doesn't have the model.
@@ -178,6 +187,7 @@ impl Failure {
             Failure::Credit => tr!("ASSISTANT_FAILED_CREDIT"),
             Failure::TooMany => tr!("ASSISTANT_FAILED_TOO_MANY"),
             Failure::Network(why) => return tr!("ASSISTANT_FAILED_NETWORK", why = why),
+            Failure::MaybeBilled(why) => return tr!("PICTURE_MAYBE_BILLED", why = why),
             Failure::LocalNotRunning => tr!("ASSISTANT_FAILED_LOCAL"),
             Failure::NoModel => tr!("ASSISTANT_FAILED_NO_MODEL"),
             Failure::OldModel => tr!("ASSISTANT_FAILED_OLD_MODEL"),

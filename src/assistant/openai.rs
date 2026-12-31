@@ -13,7 +13,9 @@ use serde_json::{Map, Value, json};
 use ureq::http::Response;
 use ureq::{Body, RequestBuilder, Timeout};
 
-use super::connector::{CONNECT, CUT_OFF, POLL, TOTAL, hide_key, says_too_long, server_failure};
+use super::connector::{
+    self, CONNECT, CUT_OFF, POLL, TOTAL, hide_key, says_too_long, server_failure,
+};
 use super::keys::Key;
 use super::settings::{agent, check_address, is_local_address, normalize_address};
 use super::{Call, CallResult, Chat, Content, End, Failure, Input, Reply, ToolSpec};
@@ -26,8 +28,6 @@ const ANSWER_LIMIT: u64 = 32 << 20;
 const RESULTS_READ: &str = "I have the results.";
 /// For the list of models.
 const LIST_TOTAL: Duration = Duration::from_secs(30);
-/// The most read of an error's body, in bytes.
-const ERROR_LIMIT: u64 = 64 << 10;
 
 /// The codes of an account that can't pay, or may not spend more.
 const NO_CREDIT: [&str; 6] = [
@@ -415,17 +415,7 @@ impl Request {
     /// The body of a successful answer, or why there is none.
     fn body_of(&self, response: Result<Response<Body>, ureq::Error>) -> Result<Body, Failure> {
         let response = response.map_err(|e| self.unreachable(e))?;
-        let status = response.status();
-        let mut body = response.into_body();
-        // A redirect isn't followed: it is a failure too.
-        if !status.is_success() {
-            let mut text = Vec::new();
-            // What was read of it is enough to tell the error.
-            let _ = body.as_reader().take(ERROR_LIMIT).read_to_end(&mut text);
-            let text = String::from_utf8_lossy(&text);
-            return Err(self.failure(Some(status.as_u16()), &text));
-        }
-        Ok(body)
+        connector::body_of(response).map_err(|(status, text)| self.failure(Some(status), &text))
     }
 
     /// Why there was no answer.
@@ -442,38 +432,48 @@ impl Request {
         }
     }
 
-    /// The kind of an error the service answered with: with a status, or in its stream.
+    /// See [`failure`].
     fn failure(&self, status: Option<u16>, body: &str) -> Failure {
-        let parsed: Value = serde_json::from_str(body).unwrap_or_default();
-        // Gemini puts its error in a list.
-        let parsed = parsed.get(0).unwrap_or(&parsed);
-        let error = parsed.get("error").unwrap_or(parsed);
-        let message = error["message"].as_str().or(error.as_str()).unwrap_or(body);
-        let code = error["code"].as_str().unwrap_or_default();
-        let kind = error["type"].as_str().unwrap_or_default();
-        // In a stream, the status may be the error's code.
-        let status = status.or_else(|| error["code"].as_u64().and_then(|c| c.try_into().ok()));
-        let said = format!("{code} {message}");
-        match status {
-            Some(401) => Failure::Key,
-            Some(402) => Failure::Credit,
-            _ if (self.is_refusal)(error) => Failure::Refused,
-            _ if NO_CREDIT.contains(&code) || kind == "insufficient_quota" => Failure::Credit,
-            Some(429) => Failure::TooMany,
-            // Told in a stream.
-            None if code == "rate_limit_exceeded" => Failure::TooMany,
-            Some(404) => Failure::NoModel,
-            _ if code == "model_not_found" => Failure::NoModel,
-            Some(400 | 413 | 422) | None if says_too_long(&said) => Failure::TooLong,
-            // Gemini's answer to a wrong key.
-            Some(400) if said.to_lowercase().contains("api key not valid") => Failure::Key,
-            _ => server_failure(status, message, self.key.as_ref().as_ref()),
-        }
+        failure(status, body, self.key.as_ref().as_ref(), self.is_refusal)
     }
 
     /// A text to show, without the key that a server may repeat.
     fn hide_key(&self, text: &str) -> String {
         hide_key(text, self.key.as_ref().as_ref())
+    }
+}
+
+/// The kind of an error that a service answered with: with a status, or in its stream.
+pub(super) fn failure(
+    status: Option<u16>,
+    body: &str,
+    key: Option<&Key>,
+    is_refusal: impl Fn(&Value) -> bool,
+) -> Failure {
+    let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+    // Gemini puts its error in a list.
+    let parsed = parsed.get(0).unwrap_or(&parsed);
+    let error = parsed.get("error").unwrap_or(parsed);
+    let message = error["message"].as_str().or(error.as_str()).unwrap_or(body);
+    let code = error["code"].as_str().unwrap_or_default();
+    let kind = error["type"].as_str().unwrap_or_default();
+    // In a stream, the status may be the error's code.
+    let status = status.or_else(|| error["code"].as_u64().and_then(|c| c.try_into().ok()));
+    let said = format!("{code} {message}");
+    match status {
+        Some(401) => Failure::Key,
+        Some(402) => Failure::Credit,
+        _ if is_refusal(error) => Failure::Refused,
+        _ if NO_CREDIT.contains(&code) || kind == "insufficient_quota" => Failure::Credit,
+        Some(429) => Failure::TooMany,
+        // Told in a stream.
+        None if code == "rate_limit_exceeded" => Failure::TooMany,
+        Some(404) => Failure::NoModel,
+        _ if code == "model_not_found" => Failure::NoModel,
+        Some(400 | 413 | 422) | None if says_too_long(&said) => Failure::TooLong,
+        // Gemini's answer to a wrong key.
+        Some(400) if said.to_lowercase().contains("api key not valid") => Failure::Key,
+        _ => server_failure(status, message, key),
     }
 }
 
@@ -651,7 +651,7 @@ pub(super) fn read_arguments(arguments: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
     use crate::assistant::testing::{
-        Answer, key, messages, result, says, send, server, stop_soon, strict_server,
+        Answer, NOWHERE, key, messages, result, says, send, server, stop_soon, strict_server,
     };
     use std::sync::mpsc::Receiver;
     use std::time::{Duration, Instant};
@@ -1217,12 +1217,8 @@ mod tests {
             assert_eq!(got, failure, "{status} {body}");
         }
 
-        // Nothing listens where a listener was just closed.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
         assert_eq!(
-            send(&mut chat(&address), says("Go")).unwrap_err(),
+            send(&mut chat(NOWHERE), says("Go")).unwrap_err(),
             Failure::LocalNotRunning
         );
     }

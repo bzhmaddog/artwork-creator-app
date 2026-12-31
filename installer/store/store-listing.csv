@@ -12,6 +12,8 @@ Un éditeur de gabarits permet de créer les vôtres, avec vérifications, versi
 
 Export en PNG, PDF et SVG (vecteurs conservés), ou impression, avec fond perdu, traits de coupe, miroir et découpage sur plusieurs feuilles.
 
+Assistant IA facultatif : demandez une modification avec vos propres mots, et il ajoute ou modifie textes, formes, dessins et couleurs, sous forme de calques que vous pouvez retoucher ou annuler. Il peut aussi proposer des images, créées par un service d'images (Google ou OpenAI) avec votre propre clé : vous payez ce service, vous acceptez chaque image avant qu'elle soit créée, et chaque image créée est conservée dans une bibliothèque sur votre ordinateur. Il utilise l'IA générative en direct : ce qu'il crée vient d'un modèle d'IA, à partir de ce que vous écrivez, et peut être faux ou inattendu. Il est désactivé tant que vous ne l'avez pas configuré avec votre propre compte chez un fournisseur d'IA (qui peut être payant) ou un modèle sur votre ordinateur. Un contenu inapproprié peut être signalé depuis l'application.
+
 Sauvegarde automatique et récupération après plantage, raccourcis configurables et panneaux déplaçables. En français et en anglais.
 
 Gratuit pour un usage non commercial. Créer des illustrations, panneaux ou manettes destinés à la vente nécessite l'autorisation de l'auteur (voir la licence).","Artwork Creator is a desktop app for designing printed artwork for arcade controllers and fightsticks.
@@ -25,6 +27,8 @@ Move, scale, rotate, distort and tilt in 3D on the canvas, with snapping to the 
 A template editor lets you make your own templates, with checks, versions and a reference drawing to trace.
 
 Export to PNG, PDF and SVG (vectors kept), or print, with bleed, crop marks, mirroring and tiling over several sheets.
+
+Optional AI assistant: ask for a change in your own words and it adds or edits texts, shapes, drawings and colors, as layers you can edit or undo. It can also propose pictures, made by a picture service (Google or OpenAI) with your own key: you pay that service, you accept each picture before it is made, and each one made is kept in a picture library on your computer. This uses live generative AI: what it makes is created by an AI model from what you type, and can be wrong or unexpected. It is off until you set it up with your own account at an AI provider (which may charge you) or a model on your own computer. Inappropriate content can be reported from the app.
 
 Autosave and crash recovery, configurable shortcuts and movable panels. In English and French.
 
@@ -40,9 +44,9 @@ ProductFeatures7,Text,"Variables et formules pour lier tailles, positions, coule
 ProductFeatures8,Text,Éditeur de gabarits avec vérifications et dessin de référence à décalquer,Template editor with checks and a reference drawing to trace
 ProductFeatures9,Text,"Export PNG, PDF et SVG en taille réelle, vecteurs conservés","Export to PNG, PDF and SVG at true size, vectors kept"
 ProductFeatures10,Text,"Impression avec fond perdu, traits de coupe, miroir et découpage","Printing with bleed, crop marks, mirroring and tiling"
-ProductFeatures11,Text,Sauvegarde automatique et récupération après plantage,Autosave and crash recovery
-ProductFeatures12,Text,Raccourcis clavier configurables,Configurable keyboard shortcuts
-ProductFeatures13,Text,,
+ProductFeatures11,Text,"Assistant IA facultatif (IA générative en direct), avec votre fournisseur ou un modèle local, et images facturées par Google ou OpenAI","Optional AI assistant (live generative AI), with your own provider or a local model, and pictures billed by Google or OpenAI"
+ProductFeatures12,Text,Sauvegarde automatique et récupération après plantage,Autosave and crash recovery
+ProductFeatures13,Text,Raccourcis clavier configurables,Configurable keyboard shortcuts
 ProductFeatures14,Text,,
 ProductFeatures15,Text,,
 ProductFeatures16,Text,,

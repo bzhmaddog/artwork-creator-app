@@ -81,7 +81,10 @@ before committing, and makes no tag and pushes nothing. See
    `installer/msix/AppxManifest.xml` are those Partner Center gives the product
    (Product management > Product identity). The Store listing texts are in `installer/store/` (one `.md` file per
    language); after changing them, `make store-listing` writes the CSV to import in
-   Partner Center (Store listings > Import), with the images next to it.
+   Partner Center (Store listings > Import), with the images next to it. The app has an AI
+   assistant, so the submission must declare it (Properties > Product declarations, "This product
+   incorporates generative AI features"; Store policy 11.16), and what users report with **Report
+   content**, as GitHub issues, must be acted on.
 
 ## Releasing the plugin SDK alone
 

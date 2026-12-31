@@ -63,7 +63,7 @@ fn make_private(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
 
 /// A number no one can tell in advance: the standard library's hash keys are random for
 /// each process (and differ from one call to the next), mixed with the time and process.
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u32(std::process::id());

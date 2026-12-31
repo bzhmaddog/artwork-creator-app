@@ -577,6 +577,12 @@ fn is_default_perspective(v: &f32) -> bool {
 /// Image layers printed below this resolution, in DPI, are flagged: they may look blurry.
 pub const MIN_PRINT_DPI: f32 = 150.0;
 
+/// Under [`MIN_PRINT_DPI`]. An image sized for exactly that can come out a hair under it: it
+/// isn't.
+pub fn is_low_dpi(dpi: f32) -> bool {
+    dpi < MIN_PRINT_DPI - 0.01
+}
+
 /// Largest 3D tilt, in degrees: beyond it a layer is seen edge on.
 pub const MAX_TILT_DEG: f32 = 85.0;
 
@@ -613,6 +619,20 @@ impl Transform {
     /// Tilted in 3D.
     pub fn is_tilted(&self) -> bool {
         self.tilt_x_deg != 0.0 || self.tilt_y_deg != 0.0
+    }
+
+    /// This placement for an image of `new` pixels put in place of one of `old`: with the same
+    /// corners if it is distorted, else fitted in the same box, not stretched more than it was.
+    pub fn for_image(self, old: [u32; 2], new: [u32; 2]) -> Self {
+        let [x, y] = [0, 1].map(|i| old[i].max(1) as f32 / new[i].max(1) as f32);
+        let [x, y] = match self.is_distorted() {
+            true => [x, y],
+            false => [x.min(y); 2],
+        };
+        Self {
+            scale: [self.scale[0] * x, self.scale[1] * y],
+            ..self
+        }
     }
 
     /// The corners of an image of `size_px` tilted in 3D, in unit-square coordinates:
@@ -965,10 +985,9 @@ impl Layer {
         .reduce(f32::min)
     }
 
-    /// [`Self::print_dpi`] when it is under [`MIN_PRINT_DPI`], which is flagged. An image
-    /// sized for exactly that can come out a hair under it: it isn't.
+    /// [`Self::print_dpi`] when it is low (see [`is_low_dpi`]), which is flagged.
     pub fn low_dpi(&self) -> Option<f32> {
-        self.print_dpi().filter(|&dpi| dpi < MIN_PRINT_DPI - 0.01)
+        self.print_dpi().filter(|&dpi| is_low_dpi(dpi))
     }
 
     /// Size on the page in mm (unrotated width and height).
@@ -1790,6 +1809,13 @@ pub(crate) fn migrate_layer(l: &mut Layer) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn low_dpi_is_under_the_minimum_by_more_than_a_hair() {
+        assert!(!is_low_dpi(MIN_PRINT_DPI));
+        assert!(!is_low_dpi(MIN_PRINT_DPI - 0.005));
+        assert!(is_low_dpi(MIN_PRINT_DPI - 0.02));
+    }
+
     #[test]
     fn the_smallest_page_a_size_fits_on_in_the_regions_paper() {
         use super::{Orientation::*, PageSize, PageSize::*, PaperFamily};

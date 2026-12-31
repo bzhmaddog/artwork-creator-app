@@ -153,11 +153,23 @@ fn parse_table(json: &'static str) -> HashMap<&'static str, &'static str> {
         .collect()
 }
 
-static CURRENT: AtomicU8 = AtomicU8::new(Language::English as u8);
+/// Each test has its own, as they run at the same time: one that shows another language would
+/// change the others' texts. A thread that a test starts has its own too: it gets English.
+fn with_current<T>(f: impl FnOnce(&AtomicU8) -> T) -> T {
+    static CURRENT: AtomicU8 = AtomicU8::new(Language::English as u8);
+    thread_local! {
+        static OF_TEST: AtomicU8 = const { AtomicU8::new(Language::English as u8) };
+    }
+    if cfg!(test) {
+        OF_TEST.with(f)
+    } else {
+        f(&CURRENT)
+    }
+}
 
 /// The language texts are shown in.
 pub fn current() -> Language {
-    match CURRENT.load(Ordering::Relaxed) {
+    match with_current(|c| c.load(Ordering::Relaxed)) {
         1 => Language::French,
         2 => Language::BritishEnglish,
         _ => Language::English,
@@ -166,7 +178,7 @@ pub fn current() -> Language {
 
 /// Shows texts in `lang` from now on.
 pub fn set(lang: Language) {
-    CURRENT.store(lang as u8, Ordering::Relaxed);
+    with_current(|c| c.store(lang as u8, Ordering::Relaxed));
 }
 
 /// The text of `key` in the current language, else in U.S. English. Anything that is

@@ -1393,7 +1393,7 @@ impl Layout {
 /// The scroll bars take room beside the contents while shown, instead of floating over
 /// their right edge (egui's default), where they would cover the buttons at the right of
 /// the sections' and rows' headers.
-fn solid_scroll_bars(ui: &mut Ui) {
+pub(crate) fn solid_scroll_bars(ui: &mut Ui) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
 }
 

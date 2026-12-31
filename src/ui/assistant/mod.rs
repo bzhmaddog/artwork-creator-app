@@ -6,12 +6,14 @@
 //! shown as plain text, cut when too long. A conversation can be long too: only the entries
 //! in sight are laid out, the others keep the room they took.
 
+mod card;
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use egui::{Align, Frame, Key, Label, Layout, Margin, Rect, ScrollArea, Sense, Ui, vec2};
 
-use crate::app::Entry;
+use crate::app::{Entry, Proposal, Stage};
 use crate::assistant::Failure;
 use crate::assistant::settings::Reasoning;
 use crate::document::Document;
@@ -43,6 +45,8 @@ pub struct Panel {
     pub draft: String,
     /// The box takes the keyboard, and is brought in sight, when it is next drawn.
     pub focus: bool,
+    /// The box, once drawn: what is typed there changes nothing of the project.
+    pub box_id: Option<egui::Id>,
     /// The frames left in which the conversation goes to its end (see [TO_END]).
     to_end: u8,
     /// The entries whose changes are listed, by their place in the conversation.
@@ -77,6 +81,8 @@ struct Shown {
     last: bool,
     running: bool,
     suggests_new: bool,
+    /// The pictures accepted, those that have come or failed, and those in the artwork.
+    pictures: [usize; 3],
 }
 
 /// What the panel shows.
@@ -85,6 +91,10 @@ pub struct View<'a> {
     pub running: bool,
     /// What the model asked for is being done; else it is waited for.
     pub changing: bool,
+    /// The user is to answer the card of a picture.
+    pub awaiting: bool,
+    /// A picture is on its way to the artwork.
+    pub adding: bool,
     /// Something can be asked now.
     pub can_ask: bool,
     /// Nothing can until Preferences is closed.
@@ -126,6 +136,15 @@ pub enum Action {
     Reason(Reasoning),
     /// Open the assistant's settings.
     Preferences,
+    /// Report something the assistant made to the app's author.
+    Report,
+    /// Have the picture of the card made, which costs money.
+    Generate,
+    /// Refuse it.
+    CancelPicture,
+    /// Add this picture of the conversation to the artwork.
+    AddPicture(u64),
+    ReportPicture(u64),
 }
 
 impl Panel {
@@ -140,8 +159,13 @@ impl Panel {
 
     /// Takes the message in the box, and shows the end of the conversation, where it goes.
     pub fn take_message(&mut self) -> String {
-        self.to_end = TO_END;
+        self.show_end();
         std::mem::take(&mut self.draft)
+    }
+
+    /// Shows the end of the conversation.
+    pub fn show_end(&mut self) {
+        self.to_end = TO_END;
     }
 }
 
@@ -159,32 +183,50 @@ impl Shown {
             last,
             running: last && view.running,
             suggests_new: last && view.suggests_new,
+            pictures: [
+                entry.pictures.len(),
+                (entry.pictures.iter())
+                    .filter(|p| !matches!(p.stage, Stage::Making))
+                    .count(),
+                entry.pictures.iter().filter(|p| p.is_in(view.doc)).count(),
+            ],
         }
     }
 }
 
-/// The panel's contents.
-pub fn show(ui: &mut Ui, panel: &mut Panel, view: &View) -> Option<Action> {
+/// The panel's contents, with the `card` that the user is to answer.
+pub fn show(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    view: &View,
+    card: Option<&mut Proposal>,
+) -> Option<Action> {
     let height = ui.available_height();
     // Docked, it has no limit: its side scrolls.
     if !height.is_finite() {
-        return contents(ui, panel, view, None);
+        return contents(ui, panel, view, card, None);
     }
     ScrollArea::vertical()
         .id_salt("assistant")
         .auto_shrink([false, true])
-        .show(ui, |ui| contents(ui, panel, view, Some(height)))
+        .show(ui, |ui| contents(ui, panel, view, card, Some(height)))
         .inner
 }
 
 /// The conversation, then the box and its buttons, in `height` when there is a limit.
-fn contents(ui: &mut Ui, panel: &mut Panel, view: &View, height: Option<f32>) -> Option<Action> {
+fn contents(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    view: &View,
+    card: Option<&mut Proposal>,
+    height: Option<f32>,
+) -> Option<Action> {
     let mut action = None;
     // Without a provider there is nothing to show above what is needed.
     if !view.entries.is_empty() || view.sent.is_ok() {
         // Whole points, and one less, or rounding could make it all scroll.
         let room = height.map(|h| (h - panel.below - 1.0).floor().max(LEAST_HEIGHT));
-        action = conversation(ui, panel, view, room);
+        action = conversation(ui, panel, view, card, room);
         ui.add_space(BLOCK_GAP);
     }
     let top = ui.cursor().top();
@@ -209,7 +251,13 @@ fn contents(ui: &mut Ui, panel: &mut Panel, view: &View, height: Option<f32>) ->
 
 /// What was said, oldest first; before that, how to start and what is sent to whom. At most
 /// `room` high, filling it, or docked without one.
-fn conversation(ui: &mut Ui, panel: &mut Panel, view: &View, room: Option<f32>) -> Option<Action> {
+fn conversation(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    view: &View,
+    mut card: Option<&mut Proposal>,
+    room: Option<f32>,
+) -> Option<Action> {
     let mut action = None;
     let area = ScrollArea::vertical()
         .id_salt("conversation")
@@ -240,7 +288,11 @@ fn conversation(ui: &mut Ui, panel: &mut Panel, view: &View, room: Option<f32>) 
                 ui.add_space(BLOCK_GAP);
             }
             let of = Shown::new(panel, view, i);
-            if let Some(known) = panel.heights[i].filter(|h| h.of == of) {
+            // With the last one, and never skipped: its height depends on what is typed in it.
+            let card = card.take_if(|_| i + 1 == view.entries.len());
+            if card.is_none()
+                && let Some(known) = panel.heights[i].filter(|h| h.of == of)
+            {
                 let rect = Rect::from_min_size(ui.cursor().min, vec2(width, known.height));
                 if !ui.is_rect_visible(rect) {
                     ui.allocate_space(rect.size());
@@ -249,7 +301,7 @@ fn conversation(ui: &mut Ui, panel: &mut Panel, view: &View, room: Option<f32>) 
             }
             let drawn = ui.push_id(i, |ui| {
                 ui.set_width(width);
-                action = entry(ui, panel, view, i).or(action);
+                action = entry(ui, panel, view, card, i).or(action);
             });
             let height = drawn.response.rect.height();
             panel.heights[i] = Some(Height { of, height });
@@ -281,7 +333,13 @@ fn start(ui: &mut Ui, view: &View) {
 }
 
 /// What was asked, and what came of it.
-fn entry(ui: &mut Ui, panel: &mut Panel, view: &View, i: usize) -> Option<Action> {
+fn entry(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    view: &View,
+    card: Option<&mut Proposal>,
+    i: usize,
+) -> Option<Action> {
     let entry = &view.entries[i];
     let last = i + 1 == view.entries.len();
     let running = last && view.running;
@@ -307,7 +365,16 @@ fn entry(ui: &mut Ui, panel: &mut Panel, view: &View, i: usize) -> Option<Action
         ui.add_space(TEXT_GAP);
         action = changes(ui, panel, view, i);
     }
-    if running {
+    let mut making = false;
+    for picture in &entry.pictures {
+        ui.add_space(TEXT_GAP);
+        making |= matches!(picture.stage, Stage::Making);
+        action = card::shot(ui, view, picture, last, running).or(action);
+    }
+    if let Some(card) = card {
+        ui.add_space(BLOCK_GAP);
+        action = card::proposal(ui, card).or(action);
+    } else if running && !making {
         ui.add_space(TEXT_GAP);
         ui.horizontal(|ui| {
             ui.spinner();
@@ -319,6 +386,16 @@ fn entry(ui: &mut Ui, panel: &mut Panel, view: &View, i: usize) -> Option<Action
     if let Some(problem) = &entry.problem {
         ui.add_space(TEXT_GAP);
         action = failed(ui, problem, last).or(action);
+    }
+    if !running && (!answer.is_empty() || !entry.changes.is_empty()) {
+        ui.add_space(TEXT_GAP);
+        let report = egui::RichText::new(tr!("REPORT_ASSISTANT_CONTENT")).small();
+        let report = ui
+            .link(report)
+            .on_hover_text(tr!("REPORT_ASSISTANT_CONTENT_HINT"));
+        if report.clicked() {
+            action = Some(Action::Report);
+        }
     }
     if last && view.suggests_new && !view.running {
         ui.add_space(BLOCK_GAP);
@@ -347,7 +424,9 @@ fn failed(ui: &mut Ui, problem: &Failure, last: bool) -> Option<Action> {
             (Tone::Error, Some(Action::Preferences))
         }
         Failure::TooLong => (Tone::Error, Some(Action::New)),
-        Failure::Refused | Failure::CutOff | Failure::Rounds => (Tone::Warning, None),
+        Failure::Refused | Failure::CutOff | Failure::Rounds | Failure::MaybeBilled(_) => {
+            (Tone::Warning, None)
+        }
         Failure::Credit
         | Failure::TooMany
         | Failure::Network(_)
@@ -478,6 +557,10 @@ fn composer(ui: &mut Ui, panel: &mut Panel, view: &View) -> Option<Action> {
         action = clicked;
         ui.add_space(BLOCK_GAP);
     }
+    if view.awaiting {
+        ui.label(tr!("ASSISTANT_AWAITS_ANSWER"));
+        ui.add_space(TEXT_GAP);
+    }
     let typed = ScrollArea::vertical()
         .id_salt("message")
         .max_height(BOX_HEIGHT)
@@ -496,6 +579,7 @@ fn composer(ui: &mut Ui, panel: &mut Panel, view: &View) -> Option<Action> {
             )
         })
         .inner;
+    panel.box_id = Some(typed.id);
     // While one runs, the next one can be typed, not sent.
     let can_send = view.can_ask && !panel.draft.trim().is_empty();
     if can_send && typed.has_focus() && enter_pressed(ui) {
@@ -669,6 +753,8 @@ mod tests {
                         entries,
                         running: false,
                         changing: false,
+                        awaiting: false,
+                        adding: false,
                         can_ask: true,
                         settings_changing: false,
                         project_free: true,
@@ -684,7 +770,7 @@ mod tests {
                         doc: &doc,
                         history: &history,
                     };
-                    show(ui, &mut panel, &view);
+                    show(ui, &mut panel, &view, None);
                 });
                 out.textures_delta.clear();
             }

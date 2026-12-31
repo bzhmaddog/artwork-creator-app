@@ -1,6 +1,10 @@
 //! What the connectors share: their limits, and how they tell what went wrong.
 
+use std::io::Read;
 use std::time::Duration;
+
+use ureq::Body;
+use ureq::http::Response;
 
 use super::Failure;
 use super::keys::Key;
@@ -12,6 +16,8 @@ pub const CONNECT: Duration = Duration::from_secs(10);
 pub const TOTAL: Duration = Duration::from_secs(600);
 /// How often a wait looks whether it was stopped.
 pub const POLL: Duration = Duration::from_millis(50);
+/// The most read of an error's body, in bytes.
+const ERROR_LIMIT: u64 = 64 << 10;
 /// The most shown of an error's message, in characters.
 const MESSAGE_LIMIT: usize = 300;
 
@@ -54,12 +60,25 @@ fn says_ability(message: &str) -> bool {
     })
 }
 
+/// The body of a successful answer, or else the status and what the service says of the error.
+pub fn body_of(response: Response<Body>) -> Result<Body, (u16, String)> {
+    let status = response.status();
+    let mut body = response.into_body();
+    // A redirect isn't followed: it is a failure too.
+    if !status.is_success() {
+        let mut text = Vec::new();
+        // What was read of it is enough to tell the error.
+        let _ = body.as_reader().take(ERROR_LIMIT).read_to_end(&mut text);
+        let text = String::from_utf8_lossy(&text).into_owned();
+        return Err((status.as_u16(), text));
+    }
+    Ok(body)
+}
+
 /// An error of no kind of its own, in the service's words: answered with a status, or in
 /// its stream.
 pub fn server_failure(status: Option<u16>, message: &str, key: Option<&Key>) -> Failure {
-    // The key goes before the cut, which could leave a part of it.
-    let message = hide_key(message, key);
-    let message: String = message.trim().chars().take(MESSAGE_LIMIT).collect();
+    let message = shown(message, key);
     // Local servers may answer 500 for what the model can't do.
     let rejected = matches!(status, Some(400 | 404 | 413 | 415 | 422)) || says_ability(&message);
     let text = match status {
@@ -71,6 +90,13 @@ pub fn server_failure(status: Option<u16>, message: &str, key: Option<&Key>) -> 
     } else {
         Failure::Other(text)
     }
+}
+
+/// The start of what a service said, to show, without the key.
+pub fn shown(message: &str, key: Option<&Key>) -> String {
+    // The key goes before the cut, which could leave a part of it.
+    let message = hide_key(message, key);
+    message.trim().chars().take(MESSAGE_LIMIT).collect()
 }
 
 /// A text to show, without the key that a server may repeat.

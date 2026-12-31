@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 30, 2026
+Last updated: December 31, 2026
 
 Artwork Creator is a desktop application made by bzhmaddog. This policy explains
 what the application does with your data.
@@ -8,11 +8,13 @@ what the application does with your data.
 ## Data collection
 
 Artwork Creator does not collect, store, transmit or share any personal data, except what
-its optional AI assistant sends to the AI provider you choose, once you have set one up
-(see [AI assistant](#ai-assistant)). None of it is sent to the application's author.
+its optional AI assistant sends to the AI provider, and the picture service, that you choose,
+once you have set them up (see [AI assistant](#ai-assistant)). None of it is sent to the
+application's author.
 
 - No account or sign-in is required. The AI assistant uses your own account with the
-  provider you choose, if that provider needs one.
+  provider you choose, if that provider needs one, and with the picture service, if you
+  choose one.
 - No telemetry, analytics, crash reports or usage statistics are sent.
 - No advertising and no third-party tracking.
 
@@ -69,10 +71,11 @@ add, it is the one at its address, and those its list gives for its files.
 ## AI assistant
 
 The AI assistant changes your artwork as you ask in your own words, using an AI provider.
-It is optional. **Until you choose a provider in Edit > Preferences, Assistant, it sends
-nothing.**
+It is optional. **Until you choose a provider in Edit > Preferences, Assistant, nothing is sent
+to an AI provider.** Pictures are made by a picture service, which is chosen apart and can
+be tested without a provider: see **Pictures** below.
 
-Once you have chosen one, the application sends the following to that provider.
+Once you have chosen a provider, the application sends the following to that provider.
 
 When you send a message in the Assistant panel, and while the assistant works on it:
 
@@ -92,9 +95,9 @@ When you send a message in the Assistant panel, and while the assistant works on
 
 In Preferences:
 
-- **Test** sends a few short requests written in advance and a small plain red picture. With
-  Claude and Ollama, it also asks how long a conversation the model takes. They hold nothing
-  about you or your projects.
+- **Test**, under the provider, sends a few short requests written in advance and a small plain
+  red picture. With Claude and Ollama, it also asks how long a conversation the model takes. They
+  hold nothing about you or your projects.
 - Opening the list of models asks the provider for it. Nothing about your projects is sent.
 
 Your API key goes with each of these requests, to that provider only. With Claude, they
@@ -107,10 +110,31 @@ model), or the service at the address set there.
 What it does with what it receives, and how long it keeps it, is covered by its own privacy
 policy, not by this one.
 
+**Pictures.** The assistant can also propose pictures, which a picture service makes. This is
+optional too: **until you choose a service in Edit > Preferences, Assistant, under Pictures,
+nothing is sent to it.** The services are Google and OpenAI. Once you have chosen one, the
+application sends it, and not the other:
+
+- when you click **Generate** for a picture that the assistant proposes, and only then: the
+  description of the picture, as you see it and can change it, the size and the model, and, when
+  it is to change a picture of your artwork, that picture, which is shown to you first. Only the
+  image of that layer is sent, not the page or the other layers. What a photo's file says besides
+  the picture, such as where and when it was taken and with which camera, is left out;
+- when you click **Test** under Pictures: the name of the model, to know whether your key is
+  accepted and the model is there. No picture is made, and nothing about you or your projects is
+  sent.
+
+Your API key for that service goes with these requests, and the service sees your IP address. The
+requests for pictures ask Google not to store them. Those that change a picture ask OpenAI not to
+save it for further changes; OpenAI may still keep what it receives for a time, as for any use of
+its API. What the service does with what it receives, and how long it keeps it, is covered by its
+own terms and privacy policy, not by this one. The pictures made are kept on your computer (see
+[Data stored on your computer](#data-stored-on-your-computer)), until you delete them.
+
 **A model on your own computer or network.** With a local address, such as Ollama's or LM
-Studio's, the application sends all this to that address only, so it stays on your computer
+Studio's, what goes to the AI provider is sent to that address only, so it stays on your computer
 or your network. The exception is a program at that address that passes it on, for example for
-a model that runs in the cloud.
+a model that runs in the cloud. What goes to a picture service is still sent to that service.
 
 **Where your API keys are kept.** In your system's key store (the Credential Manager on
 Windows, the Secret Service on Linux, such as GNOME Keyring or KWallet). Only where that store
@@ -119,13 +143,28 @@ is missing or can't take a key, it is kept in a file in the application's data f
 Preferences says which of the two is used.
 
 **How to remove them.** In Edit > Preferences, Assistant, choose the provider and click
-**Remove** beside its key; do so for each provider you gave a key for. Choosing another
-provider, or None, does not remove a key. With None chosen, no new request is sent, and
-choosing it ends the one the assistant is working on; so does removing the key it uses.
+**Remove** beside its key; do so for each provider you gave a key for. The key for Google's
+pictures is the same as Gemini's, and the one for OpenAI's pictures the same as the provider
+OpenAI's: it can be removed in either place, for both. Choosing another
+provider or picture service, or None, does not remove a key.
+
+**How to stop.** With None chosen as the provider, no new request is sent to an AI provider, and
+choosing it ends the one the assistant is working on; so does removing the key it uses. With None
+chosen as the picture service, no new request is sent to a picture service. A picture already
+asked for is still made, and kept in the picture library on your computer.
+
+**Reporting content.** **Report content**, under an answer in the Assistant panel, or **Report this
+picture**, under a picture made by a picture service, opens a page of GitHub in your browser, to tell the
+application's author about inappropriate content made by the AI. The page's address holds the
+application's version and, unless you use another compatible service, the names of the provider
+and the model. For a picture, it names only the picture service and the model that made it, never
+the description of the picture. Nothing of the conversation or of your artwork is in it: you write
+what you want to say, and nothing is published before you submit it. What you submit is public,
+under your GitHub account.
 
 The conversation is not saved: it is gone when you start a new one, open another project,
 change the provider, its key, the model or the address, or close the application. This does
-not delete what the provider has received.
+not delete what the provider has received, nor the pictures made, which stay in the library.
 
 ## Data stored on your computer
 
@@ -135,8 +174,11 @@ The application keeps the following on your own computer only:
 - your settings (preferences, keyboard shortcuts, print settings, the projects opened
   recently, the repositories you add, the AI assistant's provider and, for each provider you
   have chosen, also those no longer in use, the model, the address, how much the model is to
-  reason and what is known of it);
+  reason and what is known of it, and the picture service and its model);
 - the API keys you enter for the AI assistant (see [AI assistant](#ai-assistant));
+- the picture library: the pictures made by a picture service, in the `pictures` folder of the
+  application's data folder, until you delete them. With each are kept its name and description,
+  the service and the model, its date and size, and the name of the project it was made for;
 - recovery copies of open projects (autosave), so work can be restored after a crash;
 - crash reports: the error, the app's version and the plugins loaded, which may include
   names of files and folders;
@@ -144,7 +186,8 @@ The application keeps the following on your own computer only:
 - copies of what was downloaded, in the `cache` folder of the application's data folder, so that
   it isn't downloaded again or can be used without a network: the lists of the template and
   plugin repositories and of the arcade controllers, and the thumbnails and files of templates;
-- in the same folder, the DWG drawings you import, converted;
+- in the same folder, the DWG drawings you import, converted, and small copies of the pictures in
+  the picture library, to list them. Deleting a picture from the library deletes its small copy;
 - files needed for a moment, such as a PDF to print or a template being opened or downloaded,
   in a folder of the system's temporary folder. It is removed when the application closes; after
   a crash it can stay there until you or the system remove it.
@@ -170,5 +213,5 @@ with an updated date.
 
 ## Contact
 
-Questions about this policy: open an issue at
+Questions about this policy, or content made by the AI assistant to report: open an issue at
 https://github.com/bzhmaddog/artwork-creator-app/issues

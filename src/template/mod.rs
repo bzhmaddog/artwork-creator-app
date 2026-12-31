@@ -815,7 +815,7 @@ pub fn normal_path(name: &str) -> Option<PathBuf> {
 /// Whether Windows takes the file name `part` for a device: `CON`, `PRN`, `AUX`, `NUL`,
 /// `COM0`–`COM9` and `LPT0`–`LPT9` (also with ¹, ² or ³), any case, with or without an
 /// extension and trailing spaces.
-fn is_device(part: &str) -> bool {
+pub fn is_device(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {

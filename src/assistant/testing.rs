@@ -1,6 +1,7 @@
 //! A local server for the assistant's tests: it gives the answers it was told to, one per
 //! request and in order, and hands over what it was asked.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -12,6 +13,27 @@ use serde_json::{Map, Value, json};
 
 use super::keys::{Key, Store};
 use super::{CallResult, Chat, Content, Failure, Input, Reply};
+
+/// An address where nothing answers. A port that was just closed could be taken by the server of
+/// another test.
+pub const NOWHERE: &str = "http://127.0.0.1:1";
+
+/// Settings kept in memory.
+#[derive(Default)]
+pub struct Memory(pub BTreeMap<String, String>);
+
+impl eframe::Storage for Memory {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
 
 /// One scripted answer.
 pub struct Answer {
@@ -67,6 +89,14 @@ impl Answer {
         Answer {
             silent: true,
             ..Answer::pieces(200, Vec::new()).held()
+        }
+    }
+
+    /// No answer at all, and the connection closed.
+    pub fn closed() -> Answer {
+        Answer {
+            silent: true,
+            ..Answer::pieces(200, Vec::new())
         }
     }
 

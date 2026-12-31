@@ -11,6 +11,7 @@ pub mod gradient;
 pub mod icon;
 pub mod layers;
 pub mod panels;
+pub mod picture_library;
 pub mod plugins;
 #[cfg(test)]
 pub mod preview;

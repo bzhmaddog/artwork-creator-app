@@ -1,15 +1,18 @@
 //! Edit > Preferences: the app's own settings, kept between sessions and not with any
 //! project: the theme, the language, how often unsaved changes are autosaved, which new
 //! versions to tell about, the mouse wheel's direction on values, the keyboard shortcuts
-//! (their own window), how every project is printed, the AI assistant's provider, the DWG
-//! converter and the template and plugin repositories, in tabs. A change takes effect at once;
-//! the window's cross closes it.
+//! (their own window), how every project is printed, the AI assistant's provider and picture
+//! service, the DWG converter and the template and plugin repositories, in tabs. A change
+//! takes effect at once; the window's cross closes it.
 
 mod assistant;
+mod keys;
+mod pictures;
 
 pub(super) use assistant::{Closed, what_is_sent};
 
 use super::*;
+use crate::assistant::settings::Provider;
 use crate::render::effects::plugin;
 use crate::template::dwg;
 use crate::template::repository::Repositories;
@@ -29,11 +32,14 @@ const WIDTH: f32 = 640.0;
 /// The least height of its tabs, so that it changes little from one to another; the height
 /// of the repositories' tabs, their tables scrolling inside.
 const MIN_HEIGHT: f32 = 340.0;
+/// The height kept for the rest of the app's window beside what a tab scrolls: Preferences'
+/// title, tabs and margins, and some room around it.
+const TAB_CLEARANCE: f32 = 130.0;
 /// The drop-downs' width: their names run longer than a panel's.
 const CHOICE_WIDTH: f32 = 260.0;
 
 /// The labels of the window's grids, which size their first column to the widest.
-const LABELS: [&str; 20] = [
+const LABELS: [&str; 21] = [
     tr_noop!("PREFERENCES_THEME"),
     tr_noop!("PREFERENCES_LANGUAGE"),
     tr_noop!("PREFERENCES_AUTOSAVE"),
@@ -52,6 +58,7 @@ const LABELS: [&str; 20] = [
     tr_noop!("PREFERENCES_ASSISTANT_ADDRESS"),
     tr_noop!("PREFERENCES_ASSISTANT_KEY"),
     tr_noop!("PREFERENCES_ASSISTANT_MODEL"),
+    tr_noop!("PREFERENCES_PICTURE_SERVICE"),
     tr_noop!("PREFERENCES_DWG_CONVERTER"),
     tr_noop!("PREFERENCES_DWG_PREFERRED"),
 ];
@@ -136,6 +143,8 @@ pub(super) struct Settings<'a> {
     /// The assistant's provider and model, and what its tab shows of them.
     pub assistant: &'a mut crate::assistant::settings::Settings,
     pub assistant_setup: &'a mut assistant::Setup,
+    /// The service that makes its pictures.
+    pub pictures: &'a mut crate::assistant::pictures::settings::Settings,
     /// What the button to the assistant's panel tells of it, where the panel can be shown.
     pub assistant_panel: Option<String>,
     pub template_repositories: &'a mut Editor<Repositories>,
@@ -196,6 +205,7 @@ impl ArtworkApp {
             print: &mut self.export_settings,
             assistant: &mut self.assistant_settings,
             assistant_setup: &mut prefs.assistant,
+            pictures: &mut self.picture_settings,
             assistant_panel,
             template_repositories: &mut prefs.template_repositories,
             plugin_repositories: &mut prefs.plugin_repositories,
@@ -207,7 +217,8 @@ impl ArtworkApp {
         let clicked = response.inner;
         // A request going on would send it again.
         let removed = prefs.assistant.take_removed();
-        if removed.is_some() && removed == self.assistant.provider() {
+        let used = self.assistant.provider().map(Provider::id);
+        if removed.is_some() && removed == used {
             self.stop_assistant();
         }
         // A change of channel looks again right away.
@@ -265,7 +276,9 @@ impl ArtworkApp {
         let Some(prefs) = self.preferences.take() else {
             return;
         };
-        assistant::forget_typed(ctx);
+        for field in [assistant::key_field(), pictures::key_field()] {
+            keys::forget_typed(ctx, field);
+        }
         // Its button pressed with the keyboard would still have it when the panel opens.
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
@@ -315,7 +328,7 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
     // Whichever tab is shown: one being added is kept once read.
     clicked.template_repositories = settings.template_repositories.update(ui.ctx());
     clicked.plugin_repositories = settings.plugin_repositories.update(ui.ctx());
-    (settings.assistant_setup).update(ui.ctx(), settings.assistant);
+    (settings.assistant_setup).update(ui.ctx(), settings.assistant, settings.pictures);
     clicked.close = crate::ui::title_bar(ui, tr!("PREFERENCES_TITLE"));
     ui.add_space(TEXT_GAP);
     ui.horizontal(|ui| {
@@ -344,8 +357,20 @@ pub(super) fn body(ui: &mut egui::Ui, settings: &mut Settings, dwg: &DwgStatus) 
             Tab::Printing => printing(ui, settings.print, *settings.page_presets),
             Tab::Assistant => {
                 let panel = settings.assistant_panel.as_deref();
-                clicked.assistant =
-                    assistant::show(ui, settings.assistant_setup, settings.assistant, panel);
+                let setup = &mut *settings.assistant_setup;
+                let (assistant, pictures) = (&mut *settings.assistant, &mut *settings.pictures);
+                // Set up and tested, it is taller than a small window of the app's.
+                crate::ui::panels::solid_scroll_bars(ui);
+                let height = ui.ctx().content_rect().height() - TAB_CLEARANCE;
+                let shown = ui.allocate_ui(egui::vec2(WIDTH, height), |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            assistant::show(ui, setup, assistant, pictures, panel)
+                        })
+                        .inner
+                });
+                clicked.assistant = shown.inner;
             }
             Tab::Dwg => dwg_files(ui, dwg, &mut clicked),
             Tab::TemplateRepositories => {
@@ -798,6 +823,7 @@ mod tests {
         page_presets: crate::document::PagePresets,
         pub(super) assistant: crate::assistant::settings::Settings,
         pub(super) assistant_setup: assistant::Setup,
+        pub(super) pictures: crate::assistant::pictures::settings::Settings,
         template_repositories: Editor<Repositories>,
         plugin_repositories: Editor<plugin::Settings>,
     }
@@ -814,6 +840,7 @@ mod tests {
                 page_presets: crate::document::PagePresets::Metric,
                 assistant: Default::default(),
                 assistant_setup: assistant::Setup::new(None, Default::default()),
+                pictures: Default::default(),
                 template_repositories: Editor::new(Repositories::read_from(None)),
                 plugin_repositories: Editor::new(plugin::Settings::read_from(None)),
             }
@@ -830,6 +857,7 @@ mod tests {
                 page_presets: &mut self.page_presets,
                 assistant: &mut self.assistant,
                 assistant_setup: &mut self.assistant_setup,
+                pictures: &mut self.pictures,
                 assistant_panel: Some(tr!("SHOW_ASSISTANT").to_owned()),
                 template_repositories: &mut self.template_repositories,
                 plugin_repositories: &mut self.plugin_repositories,

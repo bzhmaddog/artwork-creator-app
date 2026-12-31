@@ -321,13 +321,13 @@ impl Settings {
 /// A name, or whatever else is there: read all the same, so that the other settings are.
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
-enum Saved {
+pub(super) enum Saved {
     Text(Option<String>),
     Other(serde::de::IgnoredAny),
 }
 
 impl Saved {
-    fn text(self) -> Option<String> {
+    pub(super) fn text(self) -> Option<String> {
         match self {
             Saved::Text(text) => text,
             Saved::Other(_) => None,
@@ -476,26 +476,9 @@ fn agent_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use crate::assistant::testing::Memory;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-
-    /// Settings kept in memory.
-    #[derive(Default)]
-    struct Memory(BTreeMap<String, String>);
-
-    impl eframe::Storage for Memory {
-        fn get_string(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
-        }
-        fn set_string(&mut self, key: &str, value: String) {
-            self.0.insert(key.to_owned(), value);
-        }
-        fn remove_string(&mut self, key: &str) {
-            self.0.remove(key);
-        }
-        fn flush(&mut self) {}
-    }
 
     fn some_settings() -> Settings {
         Settings {

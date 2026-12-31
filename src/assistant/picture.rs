@@ -6,7 +6,7 @@ use image::codecs::jpeg::JpegEncoder;
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
 
 /// Small texts stay readable.
-const QUALITY: u8 = 90;
+pub const QUALITY: u8 = 90;
 
 /// `picture` as JPEG, on white where it is transparent, which JPEG can't be.
 pub fn jpeg(picture: &Pixmap) -> Result<Vec<u8>, String> {

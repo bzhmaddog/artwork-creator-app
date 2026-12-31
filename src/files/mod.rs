@@ -1,4 +1,5 @@
 pub mod crash;
+pub mod pictures;
 pub mod project;
 pub mod recent;
 pub mod recovery;

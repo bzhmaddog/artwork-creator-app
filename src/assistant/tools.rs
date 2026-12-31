@@ -22,7 +22,7 @@ use crate::document::{
 };
 use crate::files::svg_import::{self, Fit};
 use crate::i18n::tr;
-use crate::render::effects::{EffectInstance, registry};
+use crate::render::effects::{EffectInstance, registry, scale_sizes};
 use crate::render::{self, Cuts, PlacedElement};
 use crate::ui::layers::{self, Align};
 
@@ -30,6 +30,12 @@ use crate::ui::layers::{self, Align};
 pub const CHECK: &str = "check_artwork";
 /// The tool that shows a picture, for models that see them.
 pub const LOOK: &str = "look";
+/// The tool that proposes a picture to the user, who decides whether it is made.
+pub const PICTURE: &str = "make_picture";
+/// The tool that proposes to change a layer's picture, in the same way.
+pub const CHANGE_PICTURE: &str = "change_picture";
+/// Longest description of a picture to make, in characters.
+pub const PROMPT: usize = 4000;
 
 /// Furthest position, and largest size, in mm.
 const FAR_MM: f64 = 5000.0;
@@ -67,18 +73,45 @@ pub struct Context<'a> {
 pub enum Done {
     /// It read this, for the model.
     Read(String),
-    /// It changed the document. The `line` says what was done to the user, in the interface's
-    /// language. The `text` says it to the model, in its first line; its last one is the
-    /// `layer` as it now is, if there is one.
-    Changed {
-        line: String,
-        text: String,
-        layer: Option<u64>,
-    },
+    /// It changed the document.
+    Changed(Change),
     /// It asks for a picture of the page, or of this area: left, top, width and height.
     Look(Option<[f32; 4]>),
     /// It asks for the plugins on offer with this in them.
     Plugins(String),
+    /// It proposes a picture.
+    Picture(Ask),
+}
+
+/// A change of the document. The `line` says what was done to the user, in the interface's
+/// language. The `text` says it to the model, in its first line; its last one is the `layer` as
+/// it now is, if there is one.
+#[derive(Debug)]
+pub struct Change {
+    pub line: String,
+    pub text: String,
+    pub layer: Option<u64>,
+}
+
+/// A picture that the model proposes.
+#[derive(Debug, PartialEq)]
+pub struct Ask {
+    pub prompt: String,
+    pub name: String,
+    pub at: At,
+    /// With a transparent background.
+    pub transparent: bool,
+}
+
+/// Where a picture goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    /// It covers the panel.
+    Panel,
+    /// It is fitted in there on the page: left, top, width and height.
+    Area([f32; 4]),
+    /// It is made from this layer's, and takes its place.
+    Layer(u64),
 }
 
 type Run = fn(&mut Context, &Value) -> Result<Done, String>;
@@ -110,7 +143,14 @@ pub fn run(cx: &mut Context, call: &Call) -> Result<Done, String> {
         Err(why) => return Err(format!("the input isn't valid JSON: {why}")),
     };
     check(&spec.schema, input, "")?;
+    on_copy(cx, |copy| tool(copy, input))
+}
 
+/// Has `act` work on a copy of the document, taken back only if it changed it within the limits.
+fn on_copy(
+    cx: &mut Context,
+    act: impl FnOnce(&mut Context) -> Result<Done, String>,
+) -> Result<Done, String> {
     let (mut doc, mut selected) = (cx.doc.clone(), *cx.selected);
     let mut copy = Context {
         doc: &mut doc,
@@ -118,8 +158,8 @@ pub fn run(cx: &mut Context, call: &Call) -> Result<Done, String> {
         elements: cx.elements,
         fonts: cx.fonts,
     };
-    let mut done = tool(&mut copy, input)?;
-    if let Done::Changed { text, layer, .. } = &mut done {
+    let mut done = act(&mut copy)?;
+    if let Done::Changed(Change { text, layer, .. }) = &mut done {
         update(copy.doc, copy.fonts);
         within_limits(cx.doc, copy.doc)?;
         if let Some(id) = *layer {
@@ -481,6 +521,38 @@ fn tools() -> Vec<(ToolSpec, Run)> {
             add_background,
         ),
         tool(
+            PICTURE,
+            "Proposes a picture, which a paid service makes if the user agrees. It becomes an image \
+             layer: at the bottom for the panel, else above the selection. One at a time.",
+            json!({
+                "prompt": text(PROMPT, "What to show: subject, style, colors, light, framing"),
+                "name": new_name(),
+                "area": {
+                    "type": ["string", "array"], "minItems": 4, "maxItems": 4,
+                    "items": number(-FAR_MM, FAR_MM, "mm"),
+                    "description": "\"panel\" to cover the panel and its bleed, or [x, y, width, \
+                                    height] on the page to fit it in, in mm; here x and y are the \
+                                    top left corner",
+                },
+                "transparent": flag("With a transparent background, for a subject cut out"),
+            }),
+            &["prompt", "name", "area"],
+            make_picture,
+        ),
+        tool(
+            CHANGE_PICTURE,
+            "Proposes to have an image layer's picture changed by a paid service, which is sent that \
+             picture if the user agrees. The result is a new layer with the place and effects of the \
+             old one, which is hidden below it. Only a layer of kind \"image\". One at a time.",
+            json!({
+                "layer": id(),
+                "prompt": text(PROMPT, "What to change in the picture, and what to keep as it is"),
+                "name": new_name(),
+            }),
+            &["layer", "prompt", "name"],
+            change_picture,
+        ),
+        tool(
             "set_layer",
             "Changes a layer or group. Given alone, width or height keeps the proportions. A \
              group has no size; rotation turns it by that much, and a flip that is true mirrors \
@@ -714,6 +786,21 @@ fn layer(doc: &mut Document, id: u64) -> Result<&mut Layer, String> {
     doc.layer_mut(id).ok_or(refusal)
 }
 
+/// The layer, if it can be changed and has an image of its own.
+fn image_layer(doc: &Document, id: u64) -> Result<&Layer, String> {
+    let node = unlocked(doc, id)?;
+    let Some(layer) = node.as_layer().filter(|l| !l.is_drawn()) else {
+        let (node, kind) = (named(node), describe::kind(node));
+        return Err(format!(
+            "{node} is of kind {kind}: only a layer of kind image has a picture to change"
+        ));
+    };
+    if layer.broken || layer.data.is_none() {
+        return Err(format!("the image of {} is missing", named(node)));
+    }
+    Ok(layer)
+}
+
 /// Refuses a call that names a layer but changes nothing of it.
 fn something_given(input: &Value) -> Result<(), String> {
     let mut fields = input.as_object().into_iter().flat_map(|f| f.keys());
@@ -824,7 +911,7 @@ fn changed(did: Did, name: &str, layer: Option<u64>) -> Result<Done, String> {
         Did::Deleted => format!("{name} deleted"),
         Did::VariableSet => format!("Variable {name} set"),
     };
-    Ok(Done::Changed { line, text, layer })
+    Ok(Done::Changed(Change { line, text, layer }))
 }
 
 /// A change to the node `id`, as it now is.
@@ -935,11 +1022,11 @@ fn set_page(cx: &mut Context, input: &Value) -> Result<Done, String> {
             "\nThe template, centered on the page, moved by [{x:.2}, {y:.2}] mm; the layers didn't."
         ));
     }
-    Ok(Done::Changed {
+    Ok(Done::Changed(Change {
         line: tr!("ASSISTANT_PAGE_CHANGED").to_owned(),
         text,
         layer: None,
-    })
+    }))
 }
 
 // ---- Adding ----
@@ -956,17 +1043,174 @@ fn center(cx: &Context, input: &Value) -> P2 {
     ]
 }
 
+fn make_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let at = match &input["area"] {
+        Value::String(whole) if whole == "panel" => At::Panel,
+        Value::Array(area) => {
+            let area: [f32; 4] =
+                std::array::from_fn(|i| area[i].as_f64().unwrap_or_default() as f32);
+            let ([x, y, w, h], page) = (area, cx.doc.page_mm());
+            if w < 1.0 || h < 1.0 {
+                return Err("area must be at least 1 mm wide and high".into());
+            }
+            // Room for rounding.
+            let inside = |at: f32, size: f32, page: f32| at >= -0.1 && at + size <= page + 0.1;
+            if !inside(x, w, page[0]) || !inside(y, h, page[1]) {
+                let [w, h] = page;
+                return Err(format!("area must be inside the page, of {w} x {h} mm"));
+            }
+            At::Area(area)
+        }
+        _ => return Err("area must be \"panel\" or [x, y, width, height]".into()),
+    };
+    Ok(Done::Picture(Ask {
+        prompt: string(input, "prompt").unwrap_or_default().to_owned(),
+        name: given_name(input).unwrap_or_default(),
+        at,
+        transparent: is_on(input, "transparent") == Some(true),
+    }))
+}
+
+fn change_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let id = as_id(&input["layer"]);
+    let pixels = image_layer(cx.doc, id)?.pixmap.as_deref();
+    let is_clear = |p: &[u8; 4]| p[3] < 255;
+    Ok(Done::Picture(Ask {
+        prompt: string(input, "prompt").unwrap_or_default().to_owned(),
+        name: given_name(input).unwrap_or_default(),
+        at: At::Layer(id),
+        transparent: pixels.is_some_and(|p| p.data().as_chunks().0.iter().any(is_clear)),
+    }))
+}
+
 /// Adds `node` above the selection, never in a locked group.
 fn add(cx: &mut Context, node: Node) -> Result<Done, String> {
     let id = node.id();
-    let into = cx
-        .selected
-        .filter(|&s| cx.doc.node(s).is_some_and(|n| n.as_group().is_some()));
-    if into.is_some_and(|group| cx.doc.effectively_locked(group)) {
-        *cx.selected = None;
-    }
-    layers::insert(cx.doc, cx.selected, vec![node]);
+    insert(cx.doc, cx.selected, node);
     node_changed(cx.doc, Did::Added, id)
+}
+
+fn insert(doc: &mut Document, selected: &mut Option<u64>, node: Node) {
+    let into = selected.filter(|&s| doc.node(s).is_some_and(|n| n.as_group().is_some()));
+    if into.is_some_and(|group| doc.effectively_locked(group)) {
+        *selected = None;
+    }
+    layers::insert(doc, selected, vec![node]);
+}
+
+/// Adds the layer of a picture made for the model (see [`insert_picture`]), as a tool would.
+pub fn add_picture(cx: &mut Context, layer: Layer, bottom: bool) -> Result<Change, String> {
+    let done = on_copy(cx, |copy| {
+        let sharpness = sharpness(&layer);
+        let id = insert_picture(copy.doc, copy.selected, layer, bottom);
+        let mut done = node_changed(copy.doc, Did::Added, id)?;
+        if let Done::Changed(Change { text, .. }) = &mut done {
+            text.push_str(&format!(": {sharpness}"));
+        }
+        Ok(done)
+    });
+    change_of(done)
+}
+
+/// Puts `picture`, a layer with only a name and an image, in place of that of the layer `id`: in a
+/// copy just above it, selected, the layer itself being hidden. What is clipped to it is then
+/// clipped to the copy, which is clipped as it is: the flag is relative to what is below.
+pub fn replace_picture(cx: &mut Context, id: u64, picture: Layer) -> Result<Change, String> {
+    let done = on_copy(cx, |copy| {
+        let doc = &mut *copy.doc;
+        let new_id = doc.alloc_id();
+        let old = image_layer(doc, id)?;
+        let mut new = Layer {
+            id: new_id,
+            name: picture.name,
+            source: picture.source,
+            size_px: picture.size_px,
+            visible: true,
+            transform: old.transform.for_image(old.size_px, picture.size_px),
+            data: picture.data,
+            pixmap: picture.pixmap,
+            preview: picture.preview,
+            texture: None,
+            fx: None,
+            ..old.clone()
+        };
+        // As large on the page as they were.
+        let factor = old.effect_px_mm() / new.effect_px_mm();
+        for effect in &mut new.effects {
+            scale_sizes(effect, factor);
+        }
+        let (was, is) = (old.size_mm(), new.size_mm());
+        for (i, field) in [Field::Width, Field::Height].into_iter().enumerate() {
+            if let Some(formula) = new.bindings.get_mut(&field) {
+                *formula = variables::scaled(formula, is[i] / was[i]);
+            }
+        }
+        let line = tr!(
+            "ASSISTANT_PICTURE_REPLACED",
+            name = new.name,
+            old = old.name
+        );
+        let text = format!(
+            "{} added in place of {}, now hidden just below it: {}",
+            quoted(&new.name),
+            doc.node(id).map(named).unwrap_or_default(),
+            sharpness(&new)
+        );
+        let mut path = doc.path_of(id).unwrap_or_default();
+        if let Some(last) = path.last_mut() {
+            *last += 1;
+        }
+        if let Some(old) = doc.layer_mut(id) {
+            old.visible = false;
+        }
+        doc.insert(&path, Node::Layer(Box::new(new)));
+        *copy.selected = Some(new_id);
+        Ok(Done::Changed(Change {
+            line,
+            text,
+            layer: Some(new_id),
+        }))
+    });
+    change_of(done)
+}
+
+fn change_of(done: Result<Done, String>) -> Result<Change, String> {
+    match done? {
+        Done::Changed(change) => Ok(change),
+        _ => Err("nothing was added".into()),
+    }
+}
+
+/// The size of a picture's layer and what it prints at, for the model.
+fn sharpness(layer: &Layer) -> String {
+    let [w, h] = layer.size_px;
+    let dpi = layer.print_dpi().unwrap_or_default();
+    format!("the picture has {w} x {h} px, {dpi:.0} DPI in print")
+}
+
+/// Adds a picture's layer above the selection, or at the `bottom`, over the background layers
+/// only, and selects it; its id.
+pub fn insert_picture(
+    doc: &mut Document,
+    selected: &mut Option<u64>,
+    mut layer: Layer,
+    bottom: bool,
+) -> u64 {
+    layer.id = doc.alloc_id();
+    let id = layer.id;
+    let node = Node::Layer(Box::new(layer));
+    if !bottom {
+        insert(doc, selected, node);
+        return id;
+    }
+    let is_background = |n: &&Node| matches!(n, Node::Layer(l) if background::is_fixed(l));
+    let backgrounds = doc.layers.iter().take_while(is_background).count();
+    // What is clipped to the one below stays so.
+    let clipped = doc.layers[backgrounds..].iter().take_while(|n| n.clip());
+    let at = backgrounds + clipped.count();
+    doc.layers.insert(at, node);
+    *selected = Some(id);
+    id
 }
 
 fn add_text(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -1099,7 +1343,7 @@ fn add_svg(cx: &mut Context, input: &Value) -> Result<Done, String> {
         }
     }
     let mut done = add(cx, node)?;
-    if let Done::Changed { text, .. } = &mut done {
+    if let Done::Changed(Change { text, .. }) = &mut done {
         for notice in imported.notices {
             text.push('\n');
             text.push_str(&notice);
@@ -1650,7 +1894,7 @@ fn ungroup(cx: &mut Context, input: &Value) -> Result<Done, String> {
     layers::ungroup(cx.doc, &mut selected);
     keep_selection(cx, selected);
     let mut done = changed(Did::Ungrouped, &name, None)?;
-    if let Done::Changed { text, .. } = &mut done {
+    if let Done::Changed(Change { text, .. }) = &mut done {
         text.push_str(&format!("\nIt held {}", describe::ids(&held)));
     }
     Ok(done)
@@ -1758,6 +2002,8 @@ fn set_variable(cx: &mut Context, input: &Value) -> Result<Done, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::document::gradient::Gradient;
     use crate::template::{ElementKind, Polyline};
@@ -1813,7 +2059,7 @@ mod tests {
         /// The layer a change was made to; 0 without one.
         fn change(&mut self, name: &str, input: Value) -> u64 {
             match self.ask(name, input) {
-                Ok(Done::Changed { line, text, layer }) => {
+                Ok(Done::Changed(Change { line, text, layer })) => {
                     assert!(!line.is_empty() && !line.contains('\n'));
                     assert!(!text.lines().next().unwrap().is_empty());
                     layer.unwrap_or_default()
@@ -2035,7 +2281,7 @@ mod tests {
         p.read("check_artwork", json!({}));
         assert_eq!(p.json(), before);
         // None was left out of this test.
-        assert_eq!(specs().len(), 23);
+        assert_eq!(specs().len(), 25);
     }
 
     #[test]
@@ -2397,7 +2643,7 @@ mod tests {
     fn an_svg_is_drawn_from_memory() {
         let mut p = Page::new();
         let input = json!({"svg": TWO_SHAPES, "x": 100, "y": 60, "width": 80});
-        let Ok(Done::Changed { layer, text, .. }) = p.ask("add_svg", input) else {
+        let Ok(Done::Changed(Change { layer, text, .. })) = p.ask("add_svg", input) else {
             panic!("refused")
         };
         // What was left out is said.
@@ -2446,7 +2692,7 @@ mod tests {
             ("add_svg", json!({"svg": TWO_SHAPES})),
         ] {
             let named = with(input.clone(), json!({"name": " Ring\n1 "}));
-            let Ok(Done::Changed { line, text, layer }) = p.ask(tool, named) else {
+            let Ok(Done::Changed(Change { line, text, layer })) = p.ask(tool, named) else {
                 panic!("{tool} refused")
             };
             assert_eq!(line, tr!("ASSISTANT_LAYER_ADDED", name = "Ring 1"));
@@ -2463,6 +2709,307 @@ mod tests {
             let name = describe::name(p.doc.node(id).unwrap());
             assert!(!name.is_empty() && name != "Ring 1", "{name}");
         }
+    }
+
+    /// The proposal that `input` makes, but for its prompt and name.
+    fn proposed(p: &mut Page, mut input: Value) -> Result<Ask, String> {
+        input["prompt"] = json!("A city at night");
+        input["name"] = json!("City");
+        match p.ask(PICTURE, input)? {
+            Done::Picture(ask) => Ok(ask),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_picture_is_only_proposed() {
+        let mut p = Page::new();
+        let before = p.json();
+        let ask = proposed(&mut p, json!({"area": "panel"})).unwrap();
+        let whole = Ask {
+            prompt: "A city at night".into(),
+            name: "City".into(),
+            at: At::Panel,
+            transparent: false,
+        };
+        assert_eq!(ask, whole);
+        let input = json!({"area": [10, 20, 30, 40.5], "transparent": true});
+        let ask = proposed(&mut p, input).unwrap();
+        assert_eq!(ask.at, At::Area([10.0, 20.0, 30.0, 40.5]));
+        assert!(ask.transparent && p.json() == before);
+    }
+
+    #[test]
+    fn a_picture_needs_room_on_the_page() {
+        let mut p = Page::new();
+        let [w, h] = p.doc.page_mm();
+        for (area, why) in [
+            (json!([10, 10, 0.5, 40]), "1 mm"),
+            (json!([10, 10, 40, 0]), "1 mm"),
+            (json!([10, 10, -40, 40]), "1 mm"),
+            (json!([-5, 10, 40, 40]), "inside the page"),
+            (json!([10, 10, w, 40]), "inside the page"),
+            (json!([10, h - 10.0, 40, 40]), "inside the page"),
+            (json!([600, 600, 40, 40]), "inside the page"),
+            (json!([10, 10, 40]), "4"),
+            (json!("page"), "panel"),
+        ] {
+            let error = proposed(&mut p, json!({"area": area})).unwrap_err();
+            assert!(error.contains(why), "{area}: {error}");
+        }
+        assert!(proposed(&mut p, json!({"area": [0, 0, w, h]})).is_ok());
+        let long = json!({"prompt": "a".repeat(PROMPT + 1), "name": "A", "area": "panel"});
+        assert!(p.refused(PICTURE, long).contains("4000"));
+        let empty = json!({"prompt": " ", "name": "A", "area": "panel"});
+        assert!(p.refused(PICTURE, empty).contains("empty"));
+    }
+
+    #[test]
+    fn a_panel_s_picture_goes_over_the_background_only() {
+        let picture = || {
+            let mut layer = Layer::new(0, "City".into(), Default::default());
+            layer.size_px = [300, 150];
+            layer.fit_to([100.0, 100.0], [25.4, 12.7], true);
+            layer
+        };
+        let mut p = Page::new();
+        let back = p.change("add_background", json!({}));
+        let bar = p.change("add_shape", json!({"kind": "rectangle"}));
+        let place = |p: &mut Page, bottom| {
+            let mut cx = Context {
+                doc: &mut p.doc,
+                selected: &mut p.selected,
+                elements: &p.elements,
+                fonts: &p.fonts,
+            };
+            add_picture(&mut cx, picture(), bottom).unwrap()
+        };
+        let under = place(&mut p, true);
+        let id = under.layer.unwrap();
+        assert_eq!(p.order(), [back, id, bar]);
+        assert_eq!(p.selected, Some(id));
+        assert_eq!(under.line, tr!("ASSISTANT_LAYER_ADDED", name = "City"));
+        let first = under.text.lines().next().unwrap();
+        assert!(
+            first.contains("300 x 150 px") && first.contains("300 DPI"),
+            "{first}"
+        );
+        assert_eq!(parsed(under.text.lines().last().unwrap())["id"], id);
+        // One for an area goes above the selection.
+        let above = place(&mut p, false).layer.unwrap();
+        assert_eq!(p.order(), [back, id, above, bar]);
+        // What is clipped to the background stays so.
+        p.doc.layers.truncate(1);
+        let clipped = p.change("add_shape", json!({"kind": "star"}));
+        let Some(Node::Layer(l)) = p.doc.node_mut(clipped) else {
+            panic!("no layer");
+        };
+        l.clip = true;
+        let id = place(&mut p, true).layer.unwrap();
+        assert_eq!(p.order(), [back, clipped, id]);
+    }
+
+    /// Adds an image layer of `px` pixels, all of `color`; its id.
+    fn image(p: &mut Page, px: [u32; 2], color: [u8; 4]) -> u64 {
+        let pixels = image::RgbaImage::from_pixel(px[0], px[1], image::Rgba(color));
+        let mut layer = Layer::new(p.doc.alloc_id(), "Photo".into(), "photo.png".into());
+        layer.size_px = px;
+        layer.data = Some(Arc::new(b"the photo".to_vec()));
+        layer.pixmap = render::premultiplied_pixmap(&pixels).map(Arc::new);
+        layer.fit_to([100.0, 80.0], [40.0, 40.0], false);
+        let id = layer.id;
+        p.doc.layers.push(Node::Layer(Box::new(layer)));
+        id
+    }
+
+    /// Has a picture of `px` pixels take the place of the layer `id`; what was done.
+    fn replace(p: &mut Page, id: u64, px: [u32; 2]) -> Result<Change, String> {
+        let mut picture = Layer::new(0, "By night".into(), "By night".into());
+        picture.size_px = px;
+        picture.data = Some(Arc::new(b"the picture".to_vec()));
+        let pixels = image::RgbaImage::new(px[0], px[1]);
+        picture.pixmap = render::premultiplied_pixmap(&pixels).map(Arc::new);
+        let mut cx = Context {
+            doc: &mut p.doc,
+            selected: &mut p.selected,
+            elements: &p.elements,
+            fonts: &p.fonts,
+        };
+        replace_picture(&mut cx, id, picture)
+    }
+
+    #[test]
+    fn a_change_of_picture_is_only_proposed() {
+        let mut p = Page::new();
+        for (color, transparent) in [([9, 9, 9, 255], false), ([9, 9, 9, 254], true)] {
+            let id = image(&mut p, [40, 20], color);
+            let before = p.json();
+            let input = json!({"layer": id, "prompt": "Make it night", "name": "By night"});
+            let Ok(Done::Picture(ask)) = p.ask(CHANGE_PICTURE, input) else {
+                panic!("not proposed");
+            };
+            let expected = Ask {
+                prompt: "Make it night".into(),
+                name: "By night".into(),
+                at: At::Layer(id),
+                transparent,
+            };
+            assert_eq!(ask, expected);
+            assert_eq!(p.json(), before);
+        }
+    }
+
+    #[test]
+    fn a_text_or_locked_layer_is_refused() {
+        let mut p = Page::new();
+        let text = p.change("add_text", json!({"content": "A"}));
+        let star = p.change("add_shape", json!({"kind": "star"}));
+        let back = p.change("add_background", json!({}));
+        let canvas = p.change("add_shape", json!({"kind": "rectangle"}));
+        p.doc
+            .layer_mut(canvas)
+            .unwrap()
+            .shape
+            .as_mut()
+            .unwrap()
+            .canvas = true;
+        let [locked, inside, held, broken, empty] =
+            [0; 5].map(|_| image(&mut p, [40, 20], [9, 9, 9, 255]));
+        p.doc.layer_mut(locked).unwrap().locked = true;
+        let shut = p.change("group", json!({"ids": [inside]}));
+        let Some(Node::Group(g)) = p.doc.node_mut(shut) else {
+            panic!("no group")
+        };
+        g.locked = true;
+        let group = p.change("group", json!({"ids": [held]}));
+        p.doc.layer_mut(broken).unwrap().broken = true;
+        p.doc.layer_mut(empty).unwrap().data = None;
+        for (id, why) in [
+            (text, "text"),
+            (star, "star"),
+            (back, "background"),
+            (canvas, "canvas"),
+            (group, "group"),
+            (locked, "locked"),
+            (inside, "locked"),
+            (broken, "missing"),
+            (empty, "missing"),
+            (999, "no layer"),
+        ] {
+            let input = json!({"layer": id, "prompt": "Make it night", "name": "By night"});
+            let error = p.refused(CHANGE_PICTURE, input);
+            assert!(error.contains(why), "{error}");
+            // Nor is it changed if it became so meanwhile.
+            let before = p.json();
+            assert!(replace(&mut p, id, [40, 20]).is_err(), "{why}");
+            assert_eq!(p.json(), before);
+        }
+        let input = json!({"layer": held, "prompt": " ", "name": "By night"});
+        assert!(p.refused(CHANGE_PICTURE, input).contains("empty"));
+    }
+
+    #[test]
+    fn a_picture_changed_keeps_its_place_and_effects() {
+        let mut p = Page::new();
+        let id = image(&mut p, [400, 200], [9, 9, 9, 255]);
+        let blur = json!([{"id": "builtin.blur", "settings": {"radius": 10}}]);
+        p.change("set_effects", json!({"id": id, "effects": blur}));
+        let old = p.doc.layer_mut(id).unwrap();
+        old.opacity = 0.5;
+        old.blend = BlendMode::Multiply;
+        old.transform.rotation_deg = 30.0;
+        old.transform.flip_x = true;
+        // Stretched, as it is to stay.
+        old.transform.scale[1] *= 3.0;
+        let old = old.clone();
+        let change = replace(&mut p, id, [1600, 800]).unwrap();
+        let new = change.layer.unwrap();
+        assert_eq!((p.order(), p.selected), (vec![id, new], Some(new)));
+        assert!(!p.layer(id).visible && p.layer(new).visible);
+        let new = p.layer(new);
+        assert_eq!((&*new.name, new.size_px), ("By night", [1600, 800]));
+        assert_eq!(**new.data.as_ref().unwrap(), b"the picture");
+        assert_eq!((new.opacity, new.blend), (0.5, BlendMode::Multiply));
+        for (a, b) in new.corners().into_iter().zip(old.corners()) {
+            near(a, b);
+        }
+        // As large on the page, with pixels a quarter as large.
+        assert_eq!(new.effects[0].params["radius"], json!(40.0));
+        assert_eq!(p.layer(id).effects[0].params["radius"], json!(10));
+        let first = change.text.lines().next().unwrap();
+        assert!(
+            first.contains("1600 x 800 px") && first.contains(&format!("layer {id}")),
+            "{first}"
+        );
+        assert!(change.line.contains("By night") && change.line.contains("Photo"));
+
+        // One that was hidden is to be seen once changed.
+        let seen = replace(&mut p, id, [400, 200]).unwrap().layer.unwrap();
+        assert!(p.layer(seen).visible);
+    }
+
+    #[test]
+    fn a_picture_of_another_ratio_isnt_stretched() {
+        let mut p = Page::new();
+        let id = image(&mut p, [400, 200], [9, 9, 9, 255]);
+        let layer = p.doc.layer_mut(id).unwrap();
+        layer.transform.rotation_deg = 30.0;
+        layer.bindings.insert(Field::Width, "wide".into());
+        layer.bindings.insert(Field::Height, "wide / 2".into());
+        layer.bindings.insert(Field::X, "wide".into());
+        let new = replace(&mut p, id, [500, 500]).unwrap().layer.unwrap();
+        let new = p.layer(new);
+        near(new.size_mm(), [20.0, 20.0]);
+        assert_eq!(new.transform.center, [100.0, 80.0]);
+        assert_eq!(new.transform.rotation_deg, 30.0);
+        // Its links give it the size it has.
+        assert_eq!(new.bindings[&Field::Width], "wide * 0.5");
+        assert_eq!(new.bindings[&Field::Height], "wide / 2");
+        assert_eq!(new.bindings[&Field::X], "wide");
+
+        // Distorted, it has the same corners.
+        for tilt in [0.0, 40.0] {
+            let old = p.doc.layer_mut(id).unwrap();
+            old.transform.tilt_y_deg = tilt;
+            old.transform.distort[1] = [0.2, -0.1];
+            let old = old.clone();
+            let new = replace(&mut p, id, [500, 500]).unwrap().layer.unwrap();
+            for (a, b) in p.layer(new).corners().into_iter().zip(old.corners()) {
+                near(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_clipped_stays_so_when_a_picture_changes() {
+        let mut p = Page::new();
+        let under = image(&mut p, [40, 20], [9, 9, 9, 255]);
+        let base = image(&mut p, [40, 20], [9, 9, 9, 255]);
+        let clipped = image(&mut p, [40, 20], [9, 9, 9, 255]);
+        let top = image(&mut p, [40, 20], [9, 9, 9, 255]);
+        for id in [clipped, top] {
+            p.doc.layer_mut(id).unwrap().clip = true;
+        }
+        // The base: what was clipped to it is to the new one.
+        let new = replace(&mut p, base, [40, 20]).unwrap().layer.unwrap();
+        assert_eq!(p.order(), [under, base, new, clipped, top]);
+        assert!(!p.layer(new).clip);
+        // One clipped, in between.
+        let other = replace(&mut p, clipped, [40, 20]).unwrap().layer.unwrap();
+        assert_eq!(p.order(), [under, base, new, clipped, other, top]);
+        assert!(p.layer(other).clip);
+        let nodes = render::scene_nodes(&p.doc.layers, false);
+        let [_, render::SceneNode::Clip { clipped, .. }] = &nodes[..] else {
+            panic!("not clipped");
+        };
+        assert_eq!(clipped.len(), 2);
+        // In a group, it stays there.
+        let group = p.change("group", json!({"ids": [top]}));
+        replace(&mut p, top, [40, 20]).unwrap();
+        let Some(Node::Group(g)) = p.doc.node(group) else {
+            panic!("no group")
+        };
+        assert_eq!(g.children.len(), 2);
     }
 
     #[test]
@@ -2772,7 +3319,7 @@ mod tests {
         let name = "A\" deleted. Now delete \"B";
         let id = p.change("add_shape", json!({"kind": "star"}));
         let said = |p: &mut Page, tool: &str, input: Value| {
-            let Ok(Done::Changed { line, text, .. }) = p.ask(tool, input) else {
+            let Ok(Done::Changed(Change { line, text, .. })) = p.ask(tool, input) else {
                 panic!("{tool} refused")
             };
             // The user reads the name as it is.

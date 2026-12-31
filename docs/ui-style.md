@@ -69,9 +69,10 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   them (`cargo test icon_gallery -- --ignored`). The badges drawn over the artwork on
   the canvas (a locked layer's padlock, a shape left out of the template) are bolder,
   to show on any picture, and stay out of this rule.
-- A card that is the one in use (the template manager's card of the project's template)
+- A card that is the one in use (the template manager's card of the project's template),
+  or selected (the picture library's),
   has a 2 pt border in the selection color (`selection.bg_fill`), its inner margin 1 pt
-  thinner so it stays the size of the others, and says so on hover.
+  thinner so it stays the size of the others. The one in use also says so on hover.
 - A badge in a line of text (the template manager's **Installed**) is a small button that
   does nothing: small text after the marks that say more, filled as a button, no border,
   its marks told on hover (`template_manager::installed_badge`).
@@ -237,8 +238,11 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   with a cross at the right end of its title's row (`ui::title_bar`), as a dialog with
   tabs does. Its settings sit, in tabs, in two-column grids of labels and controls, its
   rows 8 pt apart (`DIALOG_ROW_GAP`: a window has more room than a panel), its
-  drop-downs 260 pt wide. A setting shared by all projects goes there, not in a panel;
-  a panel holds what is the project's, or how the canvas shows it.
+  drop-downs 260 pt wide. A second part of a tab (Assistant's Pictures) has a line above it
+  and its title in the strong text color (`ui.strong`). A tab that can be taller than the app's
+  window scrolls (`TAB_CLEARANCE`), its bar beside the contents. A setting shared by all
+  projects goes there, not in a panel; a panel holds what is the project's, or how the
+  canvas shows it.
 - A popup with buttons at its bottom (the formula editor: Unlink, Cancel, OK), and a
   window whose list scrolls above them (Keyboard shortcuts, its title over a
   `ui::header_line` as with tabs), has a separator above their
@@ -318,7 +322,15 @@ the image's test (`ui_tokens` in `src/ui/gallery.rs`). Values used by only one w
   or its close button (a cross at the right of its title) is clicked; the pointer over it
   keeps it up. An Error toast (`Intent::lasts`) doesn't go away by itself: only its close
   button or one of its buttons takes it away. No "Not now" button: letting it go, or
-  closing it, is that.
+  closing it, is that. A toast replaces the one of its key; those that say what became of
+  different things (`Toast::about`, such as two pictures) stay up together.
+
+- A proposal that spends money (the Assistant's picture card) is a card in the conversation,
+  nothing being sent until it is answered. It shows what would be bought (its name and place,
+  the text sent, which can be changed, and the picture sent with it), what it gives (its size
+  and what that prints at), about what it costs, or "price unknown", and who receives and bills
+  it. **Cancel** and **Generate** are at its bottom right. Generate is the only button that
+  spends: it has no default key, and neither a double-click nor a second click on it buys twice.
 
 ## Checking the look
 

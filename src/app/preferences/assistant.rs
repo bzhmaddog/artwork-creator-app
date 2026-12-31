@@ -1,20 +1,20 @@
 //! The Assistant tab of Preferences: the provider, its address or key and the model, what is
-//! sent to it, and Test. The keys are read and written on a thread of their own, as the
-//! system's store may wait for the user, and what was typed for one isn't kept.
+//! sent to it, and Test; then the pictures' part (see [super::pictures]).
 
 use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 
-use super::{CHOICE_WIDTH, choice, grid};
-use crate::app::danger_button;
-use crate::assistant::keys::{Place, Store, Stored};
+use super::keys::{Asked, Job, KeyField, KeyWork, Keys, forget_typed, is_set, may_be_set};
+use super::{CHOICE_WIDTH, choice, grid, pictures};
+use crate::assistant::keys::Store;
+use crate::assistant::pictures::Service;
+use crate::assistant::pictures::settings::Settings as PictureSettings;
 use crate::assistant::probe::{self, CONTEXT_NEEDED, Tested};
 use crate::assistant::settings::{
     Provider, Settings, check_address, is_local_address, normalize_address,
 };
-use crate::assistant::{self, Failure, KeyUse, ListedModel, key_use};
+use crate::assistant::{self, Failure, ListedModel, key_use};
 use crate::i18n::tr;
 use crate::ui::callout::{self, Status, Tone, callout, callout_with};
 use crate::ui::suggest::suggest_field;
@@ -23,13 +23,8 @@ use crate::ui::tokens::BLOCK_GAP;
 /// What the tab shows beside the settings, and what goes on for it. Dropped with the window:
 /// a test then stops, but a key being saved still is.
 pub(in crate::app) struct Setup {
-    keys: Option<Arc<Store>>,
-    key_work: Option<KeyWork>,
-    /// The provider `key` is about.
-    key_of: Option<Provider>,
-    /// What is known of that provider's key, if it has one, or what went wrong; None until
-    /// known.
-    key: Option<Found>,
+    pub(super) keys: Keys,
+    pub(super) pictures: pictures::Setup,
     /// The key being typed.
     typed: String,
     /// The provider's models, once read.
@@ -40,18 +35,13 @@ pub(in crate::app) struct Setup {
     /// What the test of these settings gave.
     tested: Option<Tested>,
     testing: Option<Job<Tested>>,
-    /// A test is to start once the key typed is saved.
+    /// A test is to start once its key is saved, or read.
     test_waits: bool,
-    /// The provider whose key was just removed: the app ends what still uses it.
-    removed: Option<Provider>,
     /// The settings changed since the window was opened, with what was known of their models:
     /// it still is once they are put back.
     known: Vec<Settings>,
     /// The settings when the window was opened.
     opened: Settings,
-    /// Whether their provider had its key then, or may have (see [may_be_set]), once known: it
-    /// is read before it can be changed.
-    had_key: Option<bool>,
 }
 
 /// Whether the assistant could be used when Preferences was opened and whether it can now that
@@ -59,82 +49,11 @@ pub(in crate::app) struct Setup {
 pub(in crate::app) struct Closed {
     before: Option<bool>,
     now: Option<bool>,
-    /// The provider it had before.
-    opened: Option<Provider>,
+    /// The name of the key it used before.
+    opened: Option<&'static str>,
+    /// The number of the last thing asked about the key it uses now.
+    asked: usize,
     work: Option<KeyWork>,
-}
-
-type Found = Result<Option<Stored>, String>;
-
-/// Something done on a thread. Dropped, it is told to stop and its result is ignored.
-struct Job<T> {
-    result: Receiver<T>,
-    stop: Arc<AtomicBool>,
-}
-
-/// The thread that reads and changes the keys, one after the other. It ends with this, once
-/// all that was asked is done.
-struct KeyWork {
-    asked: Sender<(usize, Provider, KeyChange)>,
-    done: Receiver<(usize, Provider, Found)>,
-    /// The number of the last thing asked: what the earlier ones gave no longer matters.
-    last: usize,
-}
-
-enum KeyChange {
-    /// None: only what is known of the key.
-    Find,
-    /// The key and what it is for.
-    Set(String, KeyUse),
-    Remove,
-}
-
-impl<T: Send + 'static> Job<T> {
-    fn start(ctx: &egui::Context, work: impl FnOnce(&AtomicBool) -> T + Send + 'static) -> Self {
-        let (sender, result) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (stopped, ctx) = (stop.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = sender.send(work(&stopped));
-            ctx.request_repaint();
-        });
-        Self { result, stop }
-    }
-
-    /// What it gave, once it has ended; `or` if it ended with nothing.
-    fn ended(&self, or: impl FnOnce() -> T) -> Option<T> {
-        match self.result.try_recv() {
-            Ok(result) => Some(result),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(or()),
-        }
-    }
-}
-
-impl<T> Drop for Job<T> {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-impl KeyWork {
-    fn start(ctx: &egui::Context, keys: Option<Arc<Store>>) -> Self {
-        let (asked, received) = mpsc::channel::<(usize, Provider, KeyChange)>();
-        let (sender, done) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for (number, provider, change) in received {
-                let found = change.make(provider, keys.as_deref());
-                let _ = sender.send((number, provider, found));
-                ctx.request_repaint();
-            }
-        });
-        Self {
-            asked,
-            done,
-            last: 0,
-        }
-    }
 }
 
 impl Closed {
@@ -144,11 +63,11 @@ impl Closed {
             && (self.before.is_none() || self.now.is_none())
         {
             match work.done.try_recv() {
-                Ok((number, provider, found)) => {
-                    if self.opened == Some(provider) {
+                Ok((number, key, found)) => {
+                    if self.opened == Some(key) {
                         self.before.get_or_insert(may_be_set(&found));
                     }
-                    if number == work.last {
+                    if number == self.asked {
                         self.now.get_or_insert(is_set(&found));
                     }
                 }
@@ -170,50 +89,12 @@ impl Closed {
     }
 }
 
-/// The key can be used.
-fn is_set(found: &Found) -> bool {
-    matches!(found, Ok(Some(_)))
-}
-
-/// There is a key, or there may be one that couldn't be read.
-fn may_be_set(found: &Found) -> bool {
-    !matches!(found, Ok(None))
-}
-
-impl KeyChange {
-    /// Makes the change; what is then known of the key.
-    fn make(self, provider: Provider, keys: Option<&Store>) -> Found {
-        let id = provider.id();
-        match (self, keys) {
-            (KeyChange::Find, Some(keys)) => keys.stored(id),
-            // It is kept nowhere else.
-            (KeyChange::Set(key, of), keys) => save_key(id, &key, of, keys)
-                .map_err(|why| tr!("ASSISTANT_KEY_NOT_SAVED", why = why)),
-            (KeyChange::Remove, Some(keys)) => keys.remove(id).map(|()| None),
-            (_, None) => Ok(None),
-        }
-    }
-}
-
-fn save_key(id: &str, key: &str, of: KeyUse, keys: Option<&Store>) -> Found {
-    let keys = keys.ok_or_else(|| tr!("ASSISTANT_KEY_NO_FOLDER").to_owned())?;
-    let (place, server) = match of {
-        KeyUse::Server(server) => (keys.set_for(id, &server, key)?, Some(server)),
-        KeyUse::Provider => (keys.set(id, key)?, None),
-        // The field takes none then.
-        KeyUse::None => return keys.stored(id),
-    };
-    Ok(place.map(|place| Stored { place, server }))
-}
-
 impl Setup {
     /// `opened` are the settings as they are now.
     pub(in crate::app) fn new(keys: Option<Arc<Store>>, opened: Settings) -> Self {
         Self {
-            keys,
-            key_work: None,
-            key_of: None,
-            key: None,
+            keys: Keys::new(keys),
+            pictures: pictures::Setup::new(),
             typed: String::new(),
             models: None,
             listing: None,
@@ -221,10 +102,8 @@ impl Setup {
             tested: None,
             testing: None,
             test_waits: false,
-            removed: None,
             known: Vec::new(),
             opened,
-            had_key: None,
         }
     }
 
@@ -237,46 +116,33 @@ impl Setup {
             }
             _ => Some(false),
         };
-        let has_key = (self.key_of == settings.provider)
-            .then(|| self.key.as_ref().map(is_set))
-            .flatten();
+        let id = |settings: &Settings| settings.provider.map(Provider::id);
+        let (before, now) = (id(&self.opened), id(settings));
+        let had_key = before.and_then(|key| self.keys.had(key));
+        let has_key = now.and_then(|key| self.keys.found(key)).map(is_set);
         let closed = Closed {
-            before: usable(&self.opened, self.had_key),
+            before: usable(&self.opened, had_key),
             now: usable(settings, has_key),
-            opened: self.opened.provider,
-            work: self.key_work,
+            opened: before,
+            asked: now.and_then(|key| self.keys.asked(key)).unwrap_or(0),
+            work: self.keys.into_work(),
         };
         let known = closed.before.is_some() && closed.now.is_some();
         (known || closed.work.is_some()).then_some(closed)
     }
 
     /// Takes the results that have come. `settings` are those that the test was made with:
-    /// a change of them ends it.
-    pub(super) fn update(&mut self, ctx: &egui::Context, settings: &mut Settings) {
-        if let Some(work) = &self.key_work {
-            loop {
-                match work.done.try_recv() {
-                    Ok((number, provider, found)) => {
-                        if self.opened.provider == Some(provider) {
-                            self.had_key.get_or_insert(may_be_set(&found));
-                        }
-                        if number == work.last {
-                            self.key = Some(found);
-                        }
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    // The thread panicked: the next change starts another.
-                    Err(TryRecvError::Disconnected) => {
-                        let unreadable = tr!("ASSISTANT_KEY_STORE_UNREADABLE");
-                        self.key = Some(Err(unreadable.to_owned()));
-                        self.key_work = None;
-                        break;
-                    }
-                }
-            }
-        }
+    /// a change of them ends it. So are `pictures`, for theirs.
+    pub(super) fn update(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+        pictures: &PictureSettings,
+    ) {
+        self.keys.update();
+        self.pictures.update(ctx, &mut self.keys, pictures);
         if self.test_waits
-            && let Some(key) = &self.key
+            && let Some(key) = settings.provider.and_then(|p| self.keys.found(p.id()))
         {
             self.test_waits = false;
             if key.is_ok() {
@@ -296,8 +162,8 @@ impl Setup {
                 settings.no_tools = !tested.tools;
                 settings.context = tested.context;
                 // Test could read the key after all.
-                if let (Some(Err(_)), Some(provider)) = (&self.key, self.key_of) {
-                    self.change_key(ctx, provider, KeyChange::Find);
+                if let Some(provider) = settings.provider {
+                    self.keys.look_again(ctx, provider.id());
                 }
             }
             self.tested = Some(tested);
@@ -316,9 +182,9 @@ impl Setup {
         }
     }
 
-    /// The provider whose key was removed since this was last called.
-    pub(super) fn take_removed(&mut self) -> Option<Provider> {
-        self.removed.take()
+    /// The name of the key removed since this was last called.
+    pub(super) fn take_removed(&mut self) -> Option<&'static str> {
+        self.keys.take_removed()
     }
 
     /// Ends the test, if one is going on, and forgets what the last one gave.
@@ -333,31 +199,17 @@ impl Setup {
         self.listing = None;
     }
 
-    fn change_key(&mut self, ctx: &egui::Context, provider: Provider, change: KeyChange) {
-        let keys = &self.keys;
-        let work = self
-            .key_work
-            .get_or_insert_with(|| KeyWork::start(ctx, keys.clone()));
-        work.last += 1;
-        // To a thread that is gone, it is dropped, which `update` sees.
-        let _ = work.asked.send((work.last, provider, change));
-        self.key_of = Some(provider);
-        self.key = None;
-    }
-
-    /// Saves the key typed, which is kept nowhere else, for `provider` at this address.
+    /// Saves the key typed for `provider` at this address.
     fn save_typed(&mut self, ctx: &egui::Context, provider: Provider, address: &str) {
-        let typed = std::mem::take(&mut self.typed);
-        forget_typed(ctx);
         self.forget_test();
         self.forget_models();
         let of = key_use(provider, address);
-        self.change_key(ctx, provider, KeyChange::Set(typed, of));
+        (self.keys).save(ctx, provider.id(), &mut self.typed, key_field(), of);
     }
 
     fn start_test(&mut self, ctx: &egui::Context, settings: &Settings) {
         self.tested = None;
-        let (settings, keys) = (settings.clone(), self.keys.clone());
+        let (settings, keys) = (settings.clone(), self.keys.store());
         self.testing = Some(Job::start(ctx, move |stop| {
             match assistant::read_key(&settings, keys.as_deref()) {
                 Ok(key) => probe::test(&settings, key, stop),
@@ -368,7 +220,7 @@ impl Setup {
 
     fn read_models(&mut self, ctx: &egui::Context, settings: &Settings) {
         self.models = None;
-        let (settings, keys) = (settings.clone(), self.keys.clone());
+        let (settings, keys) = (settings.clone(), self.keys.store());
         self.listing = Some(Job::start(ctx, move |stop| {
             probe::models(&settings, keys.as_deref(), stop)
         }));
@@ -389,13 +241,8 @@ fn names(models: &[ListedModel]) -> Vec<String> {
     models.iter().map(|model| model.name.clone()).collect()
 }
 
-fn key_field() -> egui::Id {
+pub(super) fn key_field() -> egui::Id {
     egui::Id::unique("assistant-key")
-}
-
-/// Takes the key typed out of what egui remembers of its field, to undo.
-pub(super) fn forget_typed(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(key_field()));
 }
 
 /// The tab. `panel` is what the button to the assistant's panel tells of it, where there is one:
@@ -404,6 +251,35 @@ pub(super) fn show(
     ui: &mut egui::Ui,
     setup: &mut Setup,
     settings: &mut Settings,
+    pictures: &mut PictureSettings,
+    panel: Option<&str>,
+) -> bool {
+    let shared = pictures.service.map(Service::key_id);
+    let open = provider_part(ui, setup, settings, shared, panel);
+    // What was found with another key no longer counts, in the other part either.
+    if let Some(changed) = setup.keys.take_changed()
+        && shared == Some(changed)
+    {
+        setup.pictures.forget_test();
+    }
+    ui.add_space(BLOCK_GAP);
+    let shared = settings.provider.map(Provider::id);
+    pictures::show(ui, &mut setup.pictures, &mut setup.keys, pictures, shared);
+    if let Some(changed) = setup.keys.take_changed()
+        && shared == Some(changed)
+    {
+        setup.forget_test();
+        setup.forget_models();
+    }
+    open
+}
+
+/// The assistant's own part. `service_key` is the name of the key that pictures use.
+fn provider_part(
+    ui: &mut egui::Ui,
+    setup: &mut Setup,
+    settings: &mut Settings,
+    service_key: Option<&str>,
     panel: Option<&str>,
 ) -> bool {
     let before = settings.clone();
@@ -416,7 +292,7 @@ pub(super) fn show(
         let mut chosen = settings.provider;
         if choice(ui, "assistant", &mut chosen, &all, name, |_| None) {
             settings.choose(chosen);
-            provider_changed(ui.ctx(), setup);
+            provider_changed(ui.ctx(), setup, chosen);
         }
         ui.end_row();
         let Some(provider) = settings.provider else {
@@ -430,9 +306,10 @@ pub(super) fn show(
             let is_for = |settings: &Settings| key_use(provider, &settings.address);
             if before.provider == Some(provider) && is_for(&before) != is_for(settings) {
                 setup.typed.clear();
-                forget_typed(ui.ctx());
+                forget_typed(ui.ctx(), key_field());
             }
-            key_row(ui, setup, provider, &settings.address);
+            let shared = service_key == Some(provider.id());
+            key_row(ui, setup, provider, &settings.address, shared);
         }
         model_row(ui, setup, provider, settings);
     });
@@ -473,11 +350,14 @@ pub(super) fn show(
 
 /// Another provider was chosen: nothing typed for the one before goes to it, nor does its test
 /// count.
-fn provider_changed(ctx: &egui::Context, setup: &mut Setup) {
+fn provider_changed(ctx: &egui::Context, setup: &mut Setup, chosen: Option<Provider>) {
     setup.typed.clear();
-    forget_typed(ctx);
+    forget_typed(ctx, key_field());
     setup.forget_models();
     setup.forget_test();
+    if let Some(provider) = chosen {
+        setup.keys.look_again(ctx, provider.id());
+    }
 }
 
 fn address_row(ui: &mut egui::Ui, provider: Provider, address: &mut String) {
@@ -493,70 +373,26 @@ fn address_row(ui: &mut egui::Ui, provider: Provider, address: &mut String) {
     ui.end_row();
 }
 
-/// The field taking a key, which never shows the one saved, and what is known of that one.
-fn key_row(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, address: &str) {
-    if setup.key_of != Some(provider) {
-        setup.change_key(ui.ctx(), provider, KeyChange::Find);
-    }
-    ui.label(tr!("PREFERENCES_ASSISTANT_KEY"));
-    let known = setup.key.is_some();
-    let of = key_use(provider, address);
-    // The server that the key saved is for, when it isn't this one.
-    let elsewhere = match (&setup.key, &of) {
-        (Some(Ok(Some(_))), KeyUse::Provider) => None,
-        (Some(Ok(Some(Stored { server, .. }))), of) => match (server, of) {
-            (Some(server), KeyUse::Server(this)) if server == this => None,
-            (server, _) => Some(server.clone().unwrap_or_else(|| "?".into())),
-        },
-        _ => None,
+/// The key's field. `shared` when pictures use it too.
+fn key_row(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, address: &str, shared: bool) {
+    let field = KeyField {
+        id: key_field(),
+        key: provider.id(),
+        typed: &mut setup.typed,
+        of: key_use(provider, address),
+        needed: provider.needs_key(),
+        shared: shared.then(|| tr!("ASSISTANT_KEY_ALSO_FOR_PICTURES")),
+        says_place: true,
     };
-    let ready = known && of != KeyUse::None;
-    ui.horizontal(|ui| {
-        let hint = match &setup.key {
-            Some(Ok(Some(_))) if elsewhere.is_none() => tr!("ASSISTANT_KEY_REPLACE_HINT"),
-            _ if provider.needs_key() => tr!("ASSISTANT_KEY_HINT"),
-            _ => tr!("ASSISTANT_KEY_OPTIONAL_HINT"),
-        };
-        let field = egui::TextEdit::singleline(&mut setup.typed)
-            .id(key_field())
-            .password(true)
-            .hint_text(hint)
-            .desired_width(CHOICE_WIDTH);
-        let field = ui.add_enabled(ready, field);
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let typed = !setup.typed.trim().is_empty();
-        let save = ui.add_enabled(ready && typed, egui::Button::new(tr!("SAVE")));
-        if save.clicked() || (enter && typed) {
-            setup.save_typed(ui.ctx(), provider, address);
-        }
-        if !known {
-            ui.spinner();
-        } else if !matches!(setup.key, Some(Ok(None)))
-            && ui.add(danger_button(tr!("REMOVE_ASSISTANT_KEY"))).clicked()
-        {
+    match setup.keys.row(ui, field) {
+        Some(Asked::Save) => setup.save_typed(ui.ctx(), provider, address),
+        Some(Asked::Remove) => {
             setup.forget_test();
             setup.forget_models();
-            setup.change_key(ui.ctx(), provider, KeyChange::Remove);
-            setup.removed = Some(provider);
+            setup.keys.remove(ui.ctx(), provider.id());
         }
-    });
-    ui.end_row();
-    let Some(Ok(Some(_)) | Err(_)) = &setup.key else {
-        return;
-    };
-    ui.label("");
-    match (&setup.key, elsewhere) {
-        (Some(Err(why)), _) => callout(ui, Tone::Error, why),
-        (_, Some(server)) => {
-            let text = tr!("ASSISTANT_KEY_ELSEWHERE", address = server);
-            callout(ui, Tone::Info, &text)
-        }
-        (Some(Ok(Some(stored))), _) if stored.place == Place::File => {
-            callout(ui, Tone::Info, tr!("ASSISTANT_KEY_IN_FILE"))
-        }
-        _ => ui.weak(tr!("ASSISTANT_KEY_IN_STORE")),
-    };
-    ui.end_row();
+        None => {}
+    }
 }
 
 fn model_row(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, settings: &mut Settings) {
@@ -656,6 +492,8 @@ fn test_rows(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, settings:
             if provider.takes_key() && !setup.typed.trim().is_empty() {
                 setup.save_typed(ui.ctx(), provider, &settings.address);
                 setup.test_waits = true;
+            } else if provider.takes_key() && setup.keys.is_pending(provider.id()) {
+                setup.test_waits = true;
             } else {
                 setup.start_test(ui.ctx(), settings);
             }
@@ -688,7 +526,7 @@ fn test_rows(ui: &mut egui::Ui, setup: &mut Setup, provider: Provider, settings:
     }
 }
 
-fn result_row(ui: &mut egui::Ui, status: Status, text: &str) {
+pub(super) fn result_row(ui: &mut egui::Ui, status: Status, text: &str) {
     ui.horizontal(|ui| {
         callout::status_icon(ui, status);
         ui.add(egui::Label::new(text).wrap());
@@ -714,32 +552,37 @@ fn context_warning(context: Option<u64>, model: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::Tab;
     use super::super::tests::{Values, found};
     use super::*;
     use crate::app::ArtworkApp;
     use crate::app::testing::{click, escape, frame, settle};
     use crate::assistant::claude;
+    use crate::assistant::keys::{Place, Stored};
     use crate::assistant::testing::{Answer, answers, calls, send, server};
     use crate::i18n;
     use crate::template::dwg;
     use serde_json::json;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Sender};
     use std::time::{Duration, Instant};
 
     const SECRET: &str = "sk-secret";
+    /// The name OpenAI's key is kept under.
+    const OPENAI: &str = "openai";
 
     /// Preferences on their Assistant tab, the keys in a file of the test's.
-    struct Window {
-        app: ArtworkApp,
-        ctx: egui::Context,
+    pub(in crate::app::preferences) struct Window {
+        pub(in crate::app::preferences) app: ArtworkApp,
+        pub(in crate::app::preferences) ctx: egui::Context,
         dir: PathBuf,
         _settings: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Window {
-        fn new(name: &str, provider: Option<Provider>) -> Self {
+        pub(in crate::app::preferences) fn new(name: &str, provider: Option<Provider>) -> Self {
             i18n::set(i18n::Language::English);
             let settings = (dwg::SETTINGS_LOCK.lock()).unwrap_or_else(|e| e.into_inner());
             let dir = format!("artwork-prefs-assistant-{name}-{}", std::process::id());
@@ -762,20 +605,24 @@ mod tests {
             }
         }
 
-        fn setup(&mut self) -> &mut Setup {
+        pub(in crate::app::preferences) fn keys_file(&self) -> PathBuf {
+            self.dir.join("keys.json")
+        }
+
+        pub(in crate::app::preferences) fn setup(&mut self) -> &mut Setup {
             &mut self.app.preferences.as_mut().unwrap().assistant
         }
 
-        fn draw(&mut self) -> Vec<(String, egui::Rect)> {
+        pub(in crate::app::preferences) fn draw(&mut self) -> Vec<(String, egui::Rect)> {
             settle(&self.ctx, |ctx| self.app.preferences_window(ctx))
         }
 
-        fn has(&mut self, text: &str) -> bool {
+        pub(in crate::app::preferences) fn has(&mut self, text: &str) -> bool {
             self.draw().iter().any(|(t, _)| t == text)
         }
 
         /// Draws frames until `text` is shown.
-        fn until(&mut self, text: &str) {
+        pub(in crate::app::preferences) fn until(&mut self, text: &str) {
             let end = Instant::now() + Duration::from_secs(20);
             while !self.has(text) {
                 assert!(Instant::now() < end, "no {text:?} in {:?}", self.draw());
@@ -783,8 +630,16 @@ mod tests {
             }
         }
 
-        fn click(&mut self, text: &str) {
+        pub(in crate::app::preferences) fn click(&mut self, text: &str) {
             click(&self.ctx, text, |ctx| self.app.preferences_window(ctx));
+        }
+
+        /// As `click`, the last one drawn: the pictures', or an open list's.
+        pub(in crate::app::preferences) fn click_last(&mut self, text: &str) {
+            let texts = self.draw();
+            let at = texts.iter().rfind(|(t, _)| t == text);
+            let at = at.unwrap_or_else(|| panic!("{text:?} not drawn in {texts:?}"));
+            self.click_at(at.1.center());
         }
 
         fn click_at(&mut self, pos: egui::Pos2) {
@@ -798,13 +653,16 @@ mod tests {
             self.input(vec![button(false)]);
         }
 
-        fn input(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+        pub(in crate::app::preferences) fn input(
+            &mut self,
+            events: Vec<egui::Event>,
+        ) -> Vec<(String, egui::Rect)> {
             frame(&self.ctx, events, |ctx| self.app.preferences_window(ctx))
         }
 
         /// Draws frames until what the provider in use has as a key is known. The hint of the
         /// key's field doesn't tell: it shows before, while the field takes nothing.
-        fn until_key_known(&mut self) {
+        pub(in crate::app::preferences) fn until_key_known(&mut self) {
             let end = Instant::now() + Duration::from_secs(20);
             self.draw();
             while !self.app.assistant_key_known() {
@@ -815,7 +673,7 @@ mod tests {
         }
 
         /// Types `text` as the key, in the field showing `hint`.
-        fn type_key(&mut self, hint: &str, text: &str) {
+        pub(in crate::app::preferences) fn type_key(&mut self, hint: &str, text: &str) {
             self.until_key_known();
             self.type_in(hint, text);
         }
@@ -843,11 +701,44 @@ mod tests {
         /// Picks another provider in the list, open from the one shown.
         fn choose(&mut self, shown: &str, provider: &str) {
             self.click(shown);
-            self.click(provider);
+            self.click_last(provider);
             self.draw();
         }
 
-        fn saved(&self, provider: Provider) -> Option<String> {
+        /// As `choose`, in the last list that shows this.
+        pub(in crate::app::preferences) fn choose_last(&mut self, shown: &str, other: &str) {
+            self.click_last(shown);
+            self.click_last(other);
+            self.draw();
+        }
+
+        /// Stores a key as if by an earlier session, then looks for it.
+        pub(in crate::app::preferences) fn key(&mut self, id: &'static str, key: &str) {
+            self.until_found(id);
+            self.app
+                .assistant_keys
+                .as_ref()
+                .unwrap()
+                .set(id, key)
+                .unwrap();
+            self.setup().keys.set_found(id, Err("not yet".into()));
+            let ctx = self.ctx.clone();
+            self.setup().keys.look_again(&ctx, id);
+            self.until_found(id);
+        }
+
+        /// Draws frames until this key is known.
+        pub(in crate::app::preferences) fn until_found(&mut self, id: &str) {
+            let end = Instant::now() + Duration::from_secs(20);
+            self.draw();
+            while self.setup().keys.found(id).is_none() {
+                assert!(Instant::now() < end, "no {id} key read");
+                std::thread::sleep(Duration::from_millis(1));
+                self.draw();
+            }
+        }
+
+        pub(in crate::app::preferences) fn saved(&self, provider: Provider) -> Option<String> {
             let keys = self.app.assistant_keys.as_ref().unwrap();
             let settings = Settings {
                 provider: Some(provider),
@@ -857,12 +748,26 @@ mod tests {
             key.map(|key| key.expose().to_owned())
         }
 
-        /// What egui remembers of the key's field holds something to undo.
-        fn key_in_egui(&self) -> bool {
-            egui::TextEdit::load_state(&self.ctx, key_field()).is_some_and(|state| {
-                let nothing = (egui::text::CCursorRange::default(), String::new());
-                state.undoer().has_undo(&nothing) || state.undoer().is_in_flux()
+        /// What egui remembers of a key's field holds something to undo.
+        pub(in crate::app::preferences) fn key_in_egui(&self) -> bool {
+            [key_field(), pictures::key_field()].into_iter().any(|id| {
+                egui::TextEdit::load_state(&self.ctx, id).is_some_and(|state| {
+                    let nothing = (egui::text::CCursorRange::default(), String::new());
+                    state.undoer().has_undo(&nothing) || state.undoer().is_in_flux()
+                })
             })
+        }
+    }
+
+    impl Setup {
+        /// As if a test had passed.
+        pub(in crate::app::preferences) fn show_tested(&mut self) {
+            self.tested = Some(Tested {
+                connected: Ok(()),
+                tools: true,
+                images: true,
+                context: None,
+            });
         }
     }
 
@@ -870,7 +775,8 @@ mod tests {
         /// What the provider in use has as a key is known to Preferences, open on it.
         pub(in crate::app) fn assistant_key_known(&self) -> bool {
             let setup = &self.preferences.as_ref().unwrap().assistant;
-            setup.key_of == self.assistant_settings.provider && setup.key.is_some()
+            let provider = self.assistant_settings.provider;
+            provider.is_some_and(|provider| setup.keys.found(provider.id()).is_some())
         }
     }
 
@@ -1029,11 +935,12 @@ mod tests {
                 last: 2,
             });
             let now = None;
-            let opened = Some(Provider::OpenAi);
+            let opened = Some(OPENAI);
             let closed = Closed {
                 before,
                 now,
                 opened,
+                asked: 2,
                 work,
             };
             (answer, closed)
@@ -1048,28 +955,28 @@ mod tests {
         // Read for the first time, then saved.
         let (answer, mut late) = closed(None);
         assert_eq!(late.known(), None);
-        answer.send((1, Provider::OpenAi, Ok(None))).unwrap();
+        answer.send((1, OPENAI, Ok(None))).unwrap();
         assert_eq!(late.known(), None);
-        answer.send((2, Provider::OpenAi, key())).unwrap();
+        answer.send((2, OPENAI, key())).unwrap();
         assert_eq!(late.known(), Some((false, true)));
         // Opened and closed again before that: still from the first time.
         let (_answer, first) = closed(Some(false));
         let (answer, again) = closed(None);
         let mut again = again.since(Some(first));
         for number in [1, 2] {
-            answer.send((number, Provider::OpenAi, key())).unwrap();
+            answer.send((number, OPENAI, key())).unwrap();
         }
         assert_eq!(again.known(), Some((false, true)));
         // A key that couldn't be read may have been there: it could be used.
         let (answer, mut unread) = closed(None);
         let why = Err("locked".to_owned());
-        answer.send((1, Provider::OpenAi, why)).unwrap();
-        answer.send((2, Provider::OpenAi, key())).unwrap();
+        answer.send((1, OPENAI, why)).unwrap();
+        answer.send((2, OPENAI, key())).unwrap();
         assert_eq!(unread.known(), Some((true, true)));
         // A store that fails, or never answers, opens nothing.
         let (answer, mut fails) = closed(Some(false));
         let why = Err("locked".to_owned());
-        answer.send((2, Provider::OpenAi, why)).unwrap();
+        answer.send((2, OPENAI, why)).unwrap();
         assert_eq!(fails.known(), Some((false, false)));
         let (answer, mut gone) = closed(Some(false));
         drop(answer);
@@ -1082,14 +989,13 @@ mod tests {
             let mut w = Window::new("unread", Some(Provider::OpenAi));
             let (asked, _) = mpsc::channel();
             let (answer, done) = mpsc::channel();
-            let setup = w.setup();
-            setup.key_of = Some(Provider::OpenAi);
-            setup.key_work = Some(KeyWork {
+            let work = KeyWork {
                 asked,
                 done,
                 last: 1,
-            });
-            answer.send((1, Provider::OpenAi, found)).unwrap();
+            };
+            w.setup().keys.set_work(OPENAI, work);
+            answer.send((1, OPENAI, found)).unwrap();
             w.draw();
             let setup = w.app.preferences.take().unwrap().assistant;
             let closed = setup.close(&w.app.assistant_settings).unwrap();
@@ -1272,11 +1178,13 @@ mod tests {
                 let mut values = Values::new();
                 values.tab = Tab::Assistant;
                 let setup = &mut values.assistant_setup;
-                setup.key_of = provider;
-                setup.key = Some(Ok(Some(Stored {
-                    place: Place::File,
-                    server: Some("https://ai.example.com".into()),
-                })));
+                if let Some(provider) = provider {
+                    let stored = Stored {
+                        place: Place::File,
+                        server: Some("https://ai.example.com".into()),
+                    };
+                    setup.keys.set_found(provider.id(), Ok(Some(stored)));
+                }
                 setup.tested = Some(Tested {
                     connected: Ok(()),
                     tools: true,
@@ -1453,7 +1361,8 @@ mod tests {
         let mut w = Window::new("again", Some(Provider::Other));
         w.app.assistant_settings.address = address;
         w.until_key_known();
-        w.setup().key = Some(Err("locked".into()));
+        let other = Provider::Other.id();
+        w.setup().keys.set_found(other, Err("locked".into()));
         assert!(w.has("locked"));
         w.click(tr!("TEST_ASSISTANT"));
         w.until(tr!("ASSISTANT_NO_TOOLS"));

@@ -466,6 +466,7 @@ fn widget_gallery() {
             ] {
                 let toast = Toast {
                     key: "gallery",
+                    about: 0,
                     intent,
                     title: title.into(),
                     text: text.into(),

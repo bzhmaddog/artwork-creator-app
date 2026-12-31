@@ -31,6 +31,10 @@ pub enum Purpose {
     ExportTemplate,
     /// The DWG converter, chosen in Preferences.
     DwgConverter,
+    /// Where to save a picture made for the assistant that the library can't keep.
+    SavePicture,
+    /// Where to copy a picture of the library.
+    ExportPicture,
 }
 
 /// A file type offered by a dialog.

@@ -93,6 +93,7 @@ pub enum Command {
     EraserTool,
     EyedropperTool,
     ClearPaint,
+    PictureLibrary,
     ManageTemplates,
     ManagePlugins,
     About,
@@ -153,7 +154,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 impl Command {
     /// In the order of the window.
-    pub const ALL: [Command; 67] = [
+    pub const ALL: [Command; 68] = [
         Command::NewProject,
         Command::OpenProject,
         Command::Save,
@@ -217,6 +218,7 @@ impl Command {
         Command::EraserTool,
         Command::EyedropperTool,
         Command::ClearPaint,
+        Command::PictureLibrary,
         Command::ManageTemplates,
         Command::ManagePlugins,
         Command::About,
@@ -289,6 +291,7 @@ impl Command {
             Command::EraserTool => tr_noop!("TOOL_ERASER"),
             Command::EyedropperTool => tr_noop!("TOOL_EYEDROPPER"),
             Command::ClearPaint => tr_noop!("CLEAR_PAINT"),
+            Command::PictureLibrary => tr_noop!("PICTURE_LIBRARY_COMMAND"),
             Command::ManageTemplates => tr_noop!("MANAGE_TEMPLATES"),
             Command::ManagePlugins => tr_noop!("MANAGE_PLUGINS"),
             Command::About => tr_noop!("MENU_ABOUT"),
@@ -361,7 +364,8 @@ impl Command {
             | Command::BrushTool
             | Command::EraserTool
             | Command::EyedropperTool
-            | Command::ClearPaint => Group::Tools,
+            | Command::ClearPaint
+            | Command::PictureLibrary => Group::Tools,
             Command::ManagePlugins => Group::Plugins,
             Command::About | Command::Tour => Group::Help,
         }
@@ -489,6 +493,7 @@ impl Command {
             Command::EraserTool => "eraser_tool",
             Command::EyedropperTool => "eyedropper_tool",
             Command::ClearPaint => "clear_paint",
+            Command::PictureLibrary => "picture_library",
             Command::ManageTemplates => "manage_templates",
             Command::ManagePlugins => "manage_plugins",
             Command::About => "about",

@@ -45,6 +45,41 @@ Look at each picture and answer beside what was expected. A model that did what 
 nothing found by the check, in at least 12 of the 15 goes in `RECOMMENDED`
 (`src/assistant/probe.rs`), which marks it as recommended in Preferences.
 
+## Pictures
+
+`make test` never reaches a picture service: its tests have a small server on the same computer
+or a stand-in that "makes" a given picture. So what the services really do is tried by hand.
+
+To look at what is drawn without starting the app, in both themes, set a file (for
+`PICTURES_PREVIEW`, a folder) and run the ignored test:
+
+| Draws | Command |
+|---|---|
+| The picture card, in the Assistant panel | `ASSISTANT_PREVIEW=out.png cargo test assistant_panel_preview -- --ignored` (Google), `openai_cards_preview` (OpenAI) |
+| Pictures in Preferences | `PREFERENCES_PREVIEW=out.png cargo test pictures_preview -- --ignored` |
+| The picture library | `PICTURES_PREVIEW=dir cargo test picture_library_image -- --ignored` |
+
+### Pictures, by hand
+
+With your own key, saved in **Edit > Preferences**, **Assistant**. It costs money: about $0.30
+for a run with Google at the sizes that the card picks; OpenAI publishes no price for most
+sizes, so look at its usage page. Do it once with each service, on Linux and on Windows.
+
+- A panel background: it covers the panel and its bleed, under the other layers, and prints at
+  the DPI that the card said.
+- A character with a transparent background.
+- A change to a picture already in the artwork: a new layer in its place, the old one hidden.
+- **Cancel** on a card: nothing is billed, and the assistant goes on.
+- **Stop** while a picture is being made: it arrives in the library, not in the artwork.
+- A request that the service refuses: said in plain words, and nothing is added.
+- The network cut while a picture is being made: it says that the picture may have been billed.
+  Without the network from the start, it says that the service can't be reached.
+- Closing the app while one is being made: it asks, **Wait** first.
+- With the library's folder read-only: the picture is still added; undone, it is offered to save;
+  closing without saving the project asks about it, **Save as...** first.
+- The picture library, in English and in French: search, sort, add, rename, export, delete and
+  report.
+
 ## Dependencies
 
 `make check-dependencies` scans `Cargo.lock` for crates with a known vulnerability or a

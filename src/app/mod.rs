@@ -6,6 +6,7 @@ mod file;
 mod load_job;
 mod output;
 mod panels;
+mod picture_library;
 mod preferences;
 mod project_load;
 mod project_template;
@@ -19,7 +20,7 @@ mod template_turn;
 mod template_version;
 mod tour;
 mod version_check;
-pub(crate) use assistant::Entry;
+pub(crate) use assistant::{Entry, Of, Proposal, Shot, Stage};
 pub use dialogs::set_interaction;
 pub(crate) use dialogs::{
     at_left_edge, button_width, danger_button, dialog, dialog_button_row, dialog_buttons,
@@ -261,6 +262,10 @@ pub struct ArtworkApp {
     shortcuts_editor: Option<crate::ui::shortcuts::Editor>,
     /// The AI assistant's provider and model.
     assistant_settings: crate::assistant::settings::Settings,
+    /// The service that makes the assistant's pictures, and its model.
+    picture_settings: crate::assistant::pictures::settings::Settings,
+    /// Those being made.
+    pictures: assistant::Pictures,
     /// The providers' keys; none without a data folder.
     assistant_keys: Option<Arc<crate::assistant::keys::Store>>,
     /// The conversation with it, and the request running.
@@ -275,6 +280,9 @@ pub struct ArtworkApp {
     plugin_manager: Option<crate::ui::plugins::Manager>,
     /// Tools > Templates > Manage templates, while open.
     template_manager: Option<crate::ui::template_manager::Manager>,
+    /// The picture library's window, while open.
+    picture_library: Option<crate::ui::picture_library::Manager>,
+    picture_export: picture_library::Export,
     /// A template being downloaded to install, its manager closed: installed once
     /// downloaded, or the manager takes it back when opened again.
     template_download: Option<crate::ui::template_manager::Job>,
@@ -482,6 +490,8 @@ struct TemplateEditing {
 enum Leave {
     /// Closing the window.
     Close,
+    /// Closing it though a picture paid for would be lost.
+    CloseWithoutPicture,
     /// Project > Close: back to the start screen.
     CloseProject,
     /// Project > New.
@@ -673,6 +683,8 @@ impl ArtworkApp {
             shortcuts: Shortcuts::load(storage),
             shortcuts_editor: None,
             assistant_settings: crate::assistant::settings::Settings::load(storage),
+            picture_settings: crate::assistant::pictures::settings::Settings::load(storage),
+            pictures: assistant::Pictures::new(assistant_keys.clone()),
             assistant: assistant::Assistant::new(assistant_keys.clone()),
             assistant_keys,
             show_assistant: false,
@@ -680,6 +692,8 @@ impl ArtworkApp {
             assistant_ready: false,
             plugin_manager: None,
             template_manager: None,
+            picture_library: None,
+            picture_export: Default::default(),
             template_download: None,
             template_push: None,
             controllers: Default::default(),
@@ -1024,6 +1038,7 @@ impl eframe::App for ArtworkApp {
         self.panels.save(storage);
         self.shortcuts.save(storage);
         self.assistant_settings.save(storage);
+        self.picture_settings.save(storage);
         self.save_settings(storage);
         eframe::set_value(
             storage,
@@ -1096,6 +1111,7 @@ impl eframe::App for ArtworkApp {
         self.poll_template_load(&ctx);
         self.poll_project_load(&ctx);
         self.poll_assistant(&ctx);
+        self.poll_picture_export();
         self.watch_template(&ctx);
         self.rescan_on_focus(&ctx);
         // Undo, redo or a reload may have changed effects or images.
@@ -1310,6 +1326,7 @@ impl eframe::App for ArtworkApp {
         self.template_version_found(&ctx);
         self.shortcuts_window(&ctx);
         self.plugins_window(&ctx);
+        self.picture_library_window(&ctx);
         if crate::render::effects::registry().generation() != self.plugin_generation
             && !self.assistant_running()
         {

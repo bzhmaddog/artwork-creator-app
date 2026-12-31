@@ -1,5 +1,6 @@
 //! The menu bar, keyboard shortcuts and the commands they run.
 
+use super::assistant::SAVE_PICTURE_TOAST;
 use super::*;
 
 /// The key of the toast saying new plugin versions were found.
@@ -210,10 +211,10 @@ impl ArtworkApp {
                     ui.menu_button(tr!("MENU_PANELS"), |ui| self.panels_menu(ui));
                 });
             });
-            // Not in the template editor: none of its entries works there (its own panels
-            // have Delete and Compare).
-            if self.editing.is_none() {
-                let tools = ui.menu_button(tr!("MENU_TOOLS"), |ui| {
+            let tools = ui.menu_button(tr!("MENU_TOOLS"), |ui| {
+                // Not in the template editor: none of their entries works there (its own
+                // panels have Delete and Compare).
+                if self.editing.is_none() {
                     let templates = ui.menu_button(tr!("MENU_TEMPLATES"), |ui| {
                         let keys = self.shortcuts.texts(ui.ctx());
                         // Not while an import waits for the user's choice, nor under the
@@ -256,10 +257,17 @@ impl ArtworkApp {
                     if plugins_entry {
                         keep_submenu_open(ui, &plugins.response);
                     }
-                });
-                if tour_entry.is_some_and(in_tools) {
-                    keep_menu_open(ui.ctx(), &tools.response);
+                    ui.separator();
                 }
+                let keys = self.shortcuts.texts(ui.ctx());
+                let c = Command::PictureLibrary;
+                if ui.add(menu_entry(c.label(), keys.get(&c))).clicked() {
+                    self.run_command(ui.ctx(), c);
+                    ui.close();
+                }
+            });
+            if tour_entry.is_some_and(in_tools) {
+                keep_menu_open(ui.ctx(), &tools.response);
             }
             ui.menu_button(tr!("MENU_HELP"), |ui| {
                 let keys = self.shortcuts.texts(ui.ctx());
@@ -309,11 +317,19 @@ impl ArtworkApp {
         }
         let typing = ctx.egui_wants_keyboard_input();
         for command in self.shortcuts.pressed(ctx, typing) {
-            self.run_command(ctx, command);
+            if self.picture_library.is_some() {
+                self.picture_library_command(ctx, command);
+            } else {
+                self.run_command(ctx, command);
+            }
         }
         // Nothing to act on while the template opened is read, or a question locks it.
         // Nor while no project is open, its template is chosen or templates are compared.
         if typing || self.app_locked() || self.on_start_screen() || self.project_locked() {
+            return;
+        }
+        // Nor behind the picture library's window.
+        if self.picture_library.is_some() {
             return;
         }
         // egui turns Ctrl+X, C and V (and their Windows alternatives) into events.
@@ -456,7 +472,8 @@ impl ArtworkApp {
                     | Command::RealSize
                     | Command::Quit
             )
-            && !(working && command == Command::Assistant)
+            // The library only shows: adding to the artwork is off in it.
+            && !(working && matches!(command, Command::Assistant | Command::PictureLibrary))
         {
             return;
         }
@@ -602,6 +619,7 @@ impl ArtworkApp {
                 }
                 self.template_manager = Some(manager);
             }
+            Command::PictureLibrary => self.open_picture_library(ctx),
             Command::ManagePlugins => {
                 let mut manager = crate::ui::plugins::Manager::new(None);
                 // The guided tour opens it to present the plugins to install.
@@ -704,6 +722,9 @@ impl ArtworkApp {
             if key == template_version::TOAST {
                 self.review_template_version();
             }
+            if key == SAVE_PICTURE_TOAST {
+                self.pick_picture_file(ctx);
+            }
             if key == PLUGIN_UPDATES_TOAST
                 && let Some((catalog, _)) = self.plugin_updates.take()
             {
@@ -720,6 +741,7 @@ impl ArtworkApp {
         if !self.toasts.is_up(PLUGIN_UPDATES_TOAST) {
             self.plugin_updates = None;
         }
+        self.forget_unsaved_picture();
     }
 
     /// The plugin manager, while open.

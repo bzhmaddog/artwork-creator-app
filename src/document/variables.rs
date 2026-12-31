@@ -1124,7 +1124,7 @@ pub fn link_aspect(
 }
 
 /// `formula` times `k`, as a formula: `button * 0.5`, `(a + 2) * 1.25`.
-fn scaled(formula: &str, k: f32) -> String {
+pub fn scaled(formula: &str, k: f32) -> String {
     let formula = formula.trim();
     if (k - 1.0).abs() < 1e-4 {
         return formula.to_owned();

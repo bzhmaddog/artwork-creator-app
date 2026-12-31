@@ -952,6 +952,10 @@ impl ArtworkApp {
         if focused && self.editing.is_none() && !self.assistant_running() {
             self.rescan_templates();
         }
+        if focused {
+            // Another window of the app may have added or deleted pictures.
+            self.refresh_picture_library(ctx);
+        }
     }
 
     /// Reads again the installed template of the project's: its stamp, its fingerprint,

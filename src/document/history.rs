@@ -21,6 +21,8 @@ pub struct History {
     /// The document as of the last recorded step.
     current: Step,
     current_key: String,
+    /// The first step's id.
+    project: u64,
     /// The key of the document as last reported, an edit not finished included (a value
     /// still being typed): what tells whether it is modified.
     latest_key: String,
@@ -86,10 +88,12 @@ impl History {
     /// A history starting at `doc`, which counts as saved.
     pub fn new(doc: &Document) -> Self {
         let k = key(doc);
+        let first = Step::new(doc);
         Self {
             undo: Vec::new(),
             redo: Vec::new(),
-            current: Step::new(doc),
+            project: first.id,
+            current: first,
             current_key: k.clone(),
             latest_key: k.clone(),
             saved_key: k,
@@ -206,6 +210,11 @@ impl History {
     /// The last step's id, which it keeps when it is undone and redone, and no other has.
     pub fn step(&self) -> u64 {
         self.current.id
+    }
+
+    /// Tells the project from any other opened since the app started, or the same opened again.
+    pub fn project(&self) -> u64 {
+        self.project
     }
 
     /// `step`, a [Self::step], is the last one and can be undone, with no edit since, not

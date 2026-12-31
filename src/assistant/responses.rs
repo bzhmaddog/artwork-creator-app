@@ -262,17 +262,22 @@ impl Streamed for Answer {
     }
 
     fn is_refusal(error: &Value) -> bool {
-        match error["code"].as_str() {
-            // Also the code of a mistake in the request: only the message tells which.
-            Some("invalid_prompt") => {
-                let message = error["message"].as_str().unwrap_or_default().to_lowercase();
-                ["policy", "policies", "flagged", "moderation"]
-                    .iter()
-                    .any(|word| message.contains(word))
-            }
-            Some(code) => BLOCKED.contains(&code),
-            None => false,
+        is_refusal(error)
+    }
+}
+
+/// Whether an error says that a policy blocked the request.
+pub(super) fn is_refusal(error: &Value) -> bool {
+    match error["code"].as_str() {
+        // Also the code of a mistake in the request: only the message tells which.
+        Some("invalid_prompt") => {
+            let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+            ["policy", "policies", "flagged", "moderation"]
+                .iter()
+                .any(|word| message.contains(word))
         }
+        Some(code) => BLOCKED.contains(&code),
+        None => false,
     }
 }
 

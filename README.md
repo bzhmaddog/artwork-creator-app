@@ -21,7 +21,8 @@ provider you choose: Claude, OpenAI, Gemini, Mistral, OpenRouter, another compat
 a model on your own computer (Ollama, LM Studio). Nothing is sent before you choose one in
 **Edit > Preferences**, **Assistant**. From then on, what you ask goes to that provider, with a
 description of the artwork (names and texts of its layers included) and, for a model known to
-see them, pictures of the page. Your key is kept in the system's key store or, where there is
+see them, pictures of the page. It can also propose pictures, which Google or OpenAI makes with
+your own key if you accept them; they are kept in a picture library. Your key is kept in the system's key store or, where there is
 none, in a file only you can read. [PRIVACY.md](PRIVACY.md) has the details, and
 [docs/specs.md](docs/specs.md#assistant) what the assistant can do.
 
@@ -87,8 +88,8 @@ scaling and window icon.
 - [docs/conventions.md](docs/conventions.md): consistency between features, U.S. English,
   translations.
 - [docs/ui-style.md](docs/ui-style.md): the interface's look and layout rules.
-- [docs/testing.md](docs/testing.md): the shape detection and AI assistant evaluations, and the
-  dependency scan.
+- [docs/testing.md](docs/testing.md): the shape detection and AI assistant evaluations, the
+  tries of pictures, and the dependency scan.
 - [docs/building.md](docs/building.md): release builds, packages, installers and the icon.
 - [docs/releasing.md](docs/releasing.md): versions and releases of the app and the plugin SDK.
 - [docs/plugins.md](docs/plugins.md): writing a plugin, in Rust, Python or C.

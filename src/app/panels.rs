@@ -392,8 +392,12 @@ impl ArtworkApp {
             // Before what comes and goes with the pointer, so that Stop stays in place.
             if self.assistant_running() {
                 ui.separator();
-                ui.spinner();
-                ui.label(tr!("ASSISTANT_WORKING"));
+                if self.assistant_awaits_answer() {
+                    ui.label(tr!("ASSISTANT_AWAITS_ANSWER"));
+                } else {
+                    ui.spinner();
+                    ui.label(tr!("ASSISTANT_WORKING"));
+                }
                 let stop = ui.small_button(tr!("STOP_ASSISTANT"));
                 if stop.on_hover_text(tr!("STOP_ASSISTANT_HINT")).clicked() {
                     self.stop_assistant();

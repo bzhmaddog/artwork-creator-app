@@ -160,7 +160,8 @@ fn prepared(request: &Request) -> Window {
     w.app.start_project(TEMPLATE_ID.to_owned(), copy);
     w.frames(2);
     for (tool, input) in &request.setup {
-        let done = w.app.run_call(&ctx, &call(tool, input.clone())).result;
+        let done = w.app.run_call(&ctx, &call(tool, input.clone()));
+        let done = done.expect("a call that asks the user nothing").result;
         assert!(!done.error, "{}: {}", request.name, text_of(&done));
     }
     w.frames(2);
@@ -195,6 +196,7 @@ impl Window {
     fn keep(&mut self, request: &Request, path: &Path) -> Result<(), String> {
         let ctx = self.ctx.clone();
         let check = self.app.run_call(&ctx, &call(tools::CHECK, json!({})));
+        let check = check.ok_or("the check asked the user something")?;
         let app = &self.app;
         let to = |end: &str| PathBuf::from(format!("{}.{end}", path.display()));
         crate::files::project::save(&app.doc, &app.export_settings, &to("artwork"))?;
@@ -514,6 +516,25 @@ fn no_plugin_is_on_offer() {
         .unwrap();
     let last = asked.try_iter().last().unwrap()["body"]["messages"].to_string();
     assert!(last.contains("the user has no plugin repository"), "{last}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// No one is there to answer a card.
+#[test]
+fn a_picture_is_never_waited_for() {
+    let input = json!({"prompt": "A city", "name": "City", "area": "panel"});
+    let script = vec![
+        calls("set_number", &json!({"number": 7})),
+        answers("Red"),
+        calls("make_picture", &input),
+        answers("There is none."),
+    ];
+    let (dir, settings, keys, asked) = local("pictures", script);
+    run(&settings, &keys, &requests()[..1], &dir.join("results"))
+        .0
+        .unwrap();
+    let last = asked.try_iter().last().unwrap()["body"]["messages"].to_string();
+    assert!(last.contains("pictures need a picture service"), "{last}");
     std::fs::remove_dir_all(dir).ok();
 }
 

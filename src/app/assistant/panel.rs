@@ -27,6 +27,8 @@ impl ArtworkApp {
             entries: &self.assistant.entries,
             running: self.assistant_running(),
             changing: self.assistant_calls_waiting(),
+            awaiting: self.assistant_awaits_answer(),
+            adding: self.pictures.is_adding(),
             can_ask: self.can_ask(),
             settings_changing: self.settings_changing(),
             project_free: self.project_free(),
@@ -42,7 +44,14 @@ impl ArtworkApp {
             doc: &self.doc,
             history: &self.history,
         };
-        let action = show(ui, &mut panel, &view);
+        let card = match &mut self.assistant.state {
+            State::Running(Running {
+                card: Some(Card::Proposed(card)),
+                ..
+            }) => Some(&mut **card),
+            _ => None,
+        };
+        let action = show(ui, &mut panel, &view, card);
         self.assistant.panel = panel;
         if let Some(action) = action {
             self.assistant_action(ui.ctx(), action);
@@ -64,9 +73,26 @@ impl ArtworkApp {
             Action::Select(id) if self.project_free() => self.selected = Some(id),
             Action::Reason(reasoning) => self.assistant_settings.reasoning = reasoning,
             Action::Preferences => {
-                self.run_command(ctx, Command::Preferences);
+                if self.assistant_awaits_answer() {
+                    // The command is off during a request, and this one waits for the user.
+                    self.open_preferences();
+                } else {
+                    self.run_command(ctx, Command::Preferences);
+                }
                 if let Some(preferences) = &mut self.preferences {
                     preferences.tab = preferences::Tab::Assistant;
+                }
+            }
+            Action::Report => {
+                let page = report::page(&self.assistant.settings);
+                ctx.open_url(egui::OpenUrl::new_tab(page));
+            }
+            Action::Generate => self.generate_picture(ctx),
+            Action::CancelPicture => self.cancel_picture(),
+            Action::AddPicture(id) => self.add_picture(ctx, id),
+            Action::ReportPicture(id) => {
+                if let Some(page) = self.picture_report(id) {
+                    ctx.open_url(egui::OpenUrl::new_tab(page));
                 }
             }
             Action::Send | Action::Undo | Action::Select(_) => {}
@@ -76,9 +102,11 @@ impl ArtworkApp {
 
 #[cfg(test)]
 mod tests {
+    use super::super::picture::tests::{Maker, changes, placed_unkept, png, proposes};
     use super::super::tests::*;
     use super::*;
     use crate::app::testing::{click, frame, settle};
+    use crate::assistant::pictures::Service;
     use crate::ui::panels::{Side, Target};
     use serde_json::json;
 
@@ -298,6 +326,33 @@ mod tests {
         assert!(w.has(tr!("UNDO")));
     }
 
+    #[test]
+    fn what_it_made_can_be_reported_once_it_has_ended() {
+        let mut w = Window::new(vec![vec![says("Hello."), waits()]]);
+        w.show_panel();
+        assert!(!w.has(tr!("REPORT_ASSISTANT_CONTENT")));
+        w.request("Say hello");
+        assert_eq!(count(&mut w, tr!("REPORT_ASSISTANT_CONTENT")), 1);
+        // Not while it runs, nor where it made nothing.
+        w.ask("And again");
+        w.frames(2);
+        assert_eq!(count(&mut w, tr!("REPORT_ASSISTANT_CONTENT")), 1);
+        w.app.stop_assistant();
+        w.frames(2);
+        assert_eq!(count(&mut w, tr!("REPORT_ASSISTANT_CONTENT")), 1);
+        // It opens the page where the user writes it.
+        let ctx = w.ctx.clone();
+        w.app.assistant_action(&ctx, Action::Report);
+        let opened = ctx.output(|o| o.commands.clone());
+        let page = opened.iter().find_map(|c| match c {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        });
+        let page = page.expect("a page");
+        assert!(page.starts_with(crate::app::assistant::report::NEW_ISSUE));
+        assert!(!page.contains("hello"), "nothing of the conversation");
+    }
+
     /// How many times `text` is drawn.
     fn count(w: &mut Window, text: &str) -> usize {
         w.texts().iter().filter(|t| *t == text).count()
@@ -395,20 +450,28 @@ mod tests {
     #[test]
     fn removing_the_key_in_use_ends_the_request() {
         let dir = std::env::temp_dir().join(format!("assistant-key-{}", std::process::id()));
-        for (used, ends) in [(Provider::OpenAi, true), (Provider::Mistral, false)] {
+        // Gemini's is removed in the pictures' part, which uses it too.
+        for (used, shown, ends) in [
+            (Provider::OpenAi, Provider::OpenAi, true),
+            (Provider::Mistral, Provider::OpenAi, false),
+            (Provider::Gemini, Provider::Ollama, true),
+        ] {
             // A file for each: the key removed from the first goes on a thread of its own.
             let keys = Store::file(dir.join(used.id()).join("keys.json"));
-            for provider in [Provider::OpenAi, Provider::Mistral] {
+            for provider in [Provider::OpenAi, Provider::Mistral, Provider::Gemini] {
                 keys.set(provider.id(), "sk-fake").unwrap();
             }
             let mut w = Window::new(vec![vec![uses(&[square("#ff0000")]), waits()]]);
+            if used == Provider::Gemini {
+                w.app.picture_settings.choose(Some(Service::Google));
+            }
             w.app.assistant_keys = Some(Arc::new(keys));
             w.app.assistant_settings.provider = Some(used);
             w.ask("A square");
             w.until(|app| !app.doc.layers.is_empty() && !app.assistant_calls_waiting());
             open_preferences(&mut w);
             // Another one's, looked at meanwhile, is not in use.
-            w.app.assistant_settings.provider = Some(Provider::OpenAi);
+            w.app.assistant_settings.provider = Some(shown);
             let end = Instant::now() + Duration::from_secs(20);
             while !w.has(tr!("REMOVE_ASSISTANT_KEY")) {
                 assert!(Instant::now() < end, "no key");
@@ -919,6 +982,7 @@ mod tests {
             (Failure::Credit, None),
             (Failure::TooMany, None),
             (Failure::Network(other.clone()), None),
+            (Failure::MaybeBilled(other.clone()), None),
             (Failure::LocalNotRunning, None),
             (Failure::Stopped, None),
             (Failure::Refused, None),
@@ -1101,6 +1165,211 @@ mod tests {
                 w.ask("Again");
             }
         }
+    }
+
+    #[test]
+    fn two_clicks_make_one_picture() {
+        let mut w = Window::new(vec![vec![proposes(json!("panel")), waits()]]);
+        let maker = Maker::new(&mut w);
+        w.show_panel();
+        w.until_card();
+        w.frames(5);
+        assert!(w.has(tr!("ASSISTANT_AWAITS_ANSWER")));
+        let at = w.find(tr!("GENERATE_PICTURE")).center();
+        w.click_at(at);
+        assert!(w.app.pictures.is_making() && !w.app.assistant_awaits_answer());
+        w.click_at(at);
+        w.generate();
+        w.frames(3);
+        assert!(w.has(tr!("MAKING_PICTURE")) && !w.has(tr!("GENERATE_PICTURE")));
+        maker.give(Ok(png(64, 48)));
+        w.until(|app| !app.pictures.is_making());
+        w.frames(5);
+        assert_eq!(maker.asked.try_iter().count(), 1);
+        assert_eq!(w.app.doc.layers.len(), 1);
+        assert!(!w.has(tr!("MAKING_PICTURE")) && !w.has(tr!("ADD_PICTURE_TO_ARTWORK")));
+    }
+
+    #[test]
+    fn enter_held_on_generate_makes_one_picture() {
+        let conversation = vec![proposes(json!("panel")), proposes(json!("panel")), waits()];
+        let mut w = Window::new(vec![conversation]);
+        let maker = Maker::new(&mut w);
+        w.show_panel();
+        w.until_card();
+        w.frames(5);
+        let at = w.find(tr!("GENERATE_PICTURE")).center();
+        let button = w.ctx.viewport(|v| {
+            let all = v.prev_pass.widgets.layers().flat_map(|(_, all)| all);
+            let under = all.filter(|r| r.sense.senses_click() && r.rect.contains(at));
+            under.last().expect("no button").id
+        });
+        w.ctx.memory_mut(|m| m.request_focus(button));
+        let held = |repeat| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        };
+        w.input([held(false), held(true), held(true), held(true)]);
+        assert!(w.app.pictures.is_making());
+        maker.give(Ok(png(64, 48)));
+        // Still held once another card is there, in the same place.
+        let end = Instant::now() + Duration::from_secs(20);
+        while !w.app.assistant_awaits_answer() {
+            assert!(Instant::now() < end, "no other card");
+            w.input([held(true)]);
+        }
+        w.input([held(true), held(true), held(true)]);
+        assert_eq!(maker.asked.try_iter().count(), 1);
+        assert!(w.app.assistant_awaits_answer());
+    }
+
+    #[test]
+    fn the_card_shows_the_edited_prompt_is_sent() {
+        let mut w = Window::new(vec![vec![proposes(json!("panel")), waits()]]);
+        let maker = Maker::new(&mut w);
+        w.show_panel();
+        w.until_card();
+        w.frames(5);
+        let at = w.find("A city at night").center();
+        w.click_at(at);
+        w.input([key(egui::Key::End, egui::Modifiers::NONE)]);
+        w.type_in(", in blue");
+        // A line more, no picture.
+        w.enter();
+        w.type_in("Seen from above");
+        assert!(w.app.assistant_awaits_answer() && maker.asked.try_recv().is_err());
+        let prompt = "A city at night, in blue\nSeen from above";
+        assert!(w.has(prompt));
+        w.click(tr!("GENERATE_PICTURE"));
+        maker.give(Ok(png(64, 48)));
+        w.until(|app| !app.pictures.is_making());
+        assert_eq!(maker.asked.try_recv().unwrap().prompt, prompt);
+    }
+
+    #[test]
+    fn a_card_without_a_service_or_a_prompt_sends_nothing() {
+        let mut w = Window::new(vec![vec![proposes(json!("panel")), says("Fine.")]]);
+        let maker = Maker::new(&mut w);
+        w.show_panel();
+        w.until_card();
+        w.app.picture_settings.choose(None);
+        w.frames(5);
+        assert!(w.has(tr!("PICTURE_NO_SERVICE")));
+        w.click(tr!("GENERATE_PICTURE"));
+        w.click(tr!("MENU_PREFERENCES"));
+        let preferences = w.app.preferences.take().expect("not opened");
+        assert!(preferences.tab == preferences::Tab::Assistant);
+        w.app.picture_settings.choose(Some(Service::Google));
+        w.app.picture_card().unwrap().prompt.clear();
+        w.frames(5);
+        assert!(w.has(tr!("PICTURE_PROMPT_EMPTY")));
+        w.click(tr!("GENERATE_PICTURE"));
+        assert!(w.app.assistant_awaits_answer() && maker.asked.try_recv().is_err());
+        w.click(tr!("CANCEL"));
+        w.until(|app| !app.assistant_running());
+        assert_eq!(w.last().answer, "Fine.");
+    }
+
+    #[test]
+    fn a_picture_not_added_can_be() {
+        let mut w = Window::new(vec![vec![proposes(json!("panel")), waits()]]);
+        let maker = Maker::new(&mut w);
+        w.show_panel();
+        w.until_card();
+        w.generate();
+        w.app.stop_assistant();
+        w.frames(5);
+        assert!(w.has(tr!("MAKING_PICTURE_FOR_LIBRARY")));
+        maker.give(Ok(png(64, 48)));
+        w.until(|app| !app.pictures.is_making());
+        w.frames(5);
+        assert!(w.has(tr!("REPORT_PICTURE")));
+        w.click(tr!("ADD_PICTURE_TO_ARTWORK"));
+        w.until(|app| !app.doc.layers.is_empty());
+        w.frames(3);
+        assert_eq!(w.app.doc.layers.len(), 1);
+        assert!(!w.has(tr!("ADD_PICTURE_TO_ARTWORK")));
+        w.app.undo();
+        w.frames(3);
+        assert!(w.has(tr!("ADD_PICTURE_TO_ARTWORK")));
+    }
+
+    #[test]
+    fn the_card_says_the_picture_is_sent() {
+        let mut w = Window::new(vec![vec![changes(7), waits()]]);
+        let _maker = Maker::new(&mut w);
+        w.has_photo(7, png(60, 40));
+        let name = "Photo".repeat(30);
+        w.app.doc.layer_mut(7).unwrap().name.clone_from(&name);
+        w.until_card();
+        let card = w.app.picture_card().unwrap();
+        let shown = card.original.as_ref().unwrap();
+        let thumbnail = shown.thumbnail.as_ref().unwrap().id();
+        let width = PanelId::Assistant.min_width();
+        let mut images = Vec::new();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = w.ctx.run_ui(egui::RawInput::default(), |ui| {
+                let area = egui::Area::new(egui::Id::unique("narrow")).fixed_pos(egui::Pos2::ZERO);
+                area.show(ui.ctx(), |ui| {
+                    // High enough for the card.
+                    ui.allocate_ui(egui::vec2(width, 800.0), |ui| w.app.assistant_panel(ui));
+                });
+            });
+            (images, texts) = (Vec::new(), Vec::new());
+            for clipped in &out.shapes {
+                match &clipped.shape {
+                    egui::Shape::Text(t) => texts.push(t.galley.text().to_owned()),
+                    egui::Shape::Rect(r) => {
+                        let brush = r.brush.as_ref().map(|b| b.fill_texture_id);
+                        images.extend((brush == Some(thumbnail)).then_some(r.rect));
+                    }
+                    _ => {}
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let model = Service::Google.models()[0].id;
+        let sent = tr!("PICTURE_TO_CHANGE_SENT_TO", name = "Google", model = model);
+        assert!(sent.starts_with("This picture will be sent to Google"));
+        assert!(texts.contains(&sent), "{texts:?}");
+        let what = tr!("PICTURE_FOR_LAYER", name = name, w = 100, h = 67);
+        assert!(texts.contains(&what), "{texts:?}");
+        // The picture itself, not stretched.
+        let [at] = images[..] else {
+            panic!("{images:?}");
+        };
+        assert!(
+            at.right() <= width && (at.aspect_ratio() - 1.5).abs() < 0.05,
+            "{at:?}"
+        );
+    }
+
+    #[test]
+    fn a_card_fits_in_the_narrowest_panel() {
+        let step = uses(&[(
+            crate::assistant::tools::PICTURE,
+            json!({"prompt": "A city ".repeat(100), "name": "City".repeat(40),
+                "area": "panel", "transparent": true}),
+        )]);
+        let mut w = Window::new(vec![vec![step, waits()]]);
+        let _maker = Maker::new(&mut w);
+        w.app.picture_settings.model = Service::Google.models()[1].id.into();
+        w.until_card();
+        let width = PanelId::Assistant.min_width();
+        let drawn = settle(&w.ctx, |ctx| {
+            let area = egui::Area::new(egui::Id::unique("narrow")).fixed_pos(egui::Pos2::ZERO);
+            area.show(ctx, |ui| {
+                ui.set_width(width);
+                w.app.assistant_panel(ui);
+            });
+        });
+        assert!(drawn.iter().any(|(t, _)| t == tr!("GENERATE_PICTURE")));
+        let out: Vec<_> = drawn.iter().filter(|(_, at)| at.right() > width).collect();
+        assert!(out.is_empty(), "{out:?}");
     }
 
     #[test]
@@ -1316,6 +1585,79 @@ mod tests {
         assert!(drawn.iter().any(|(t, _)| t == "Done."));
     }
 
+    /// Draws the panel of `window` to a PNG.
+    fn draw_panel(path: &str, size: egui::Vec2, window: Window) {
+        let window = std::cell::RefCell::new(window);
+        crate::ui::preview::render(path, size, |ui| {
+            crate::app::set_interaction(ui.ctx());
+            let app = &mut window.borrow_mut().app;
+            // The window's textures aren't in the context drawn here.
+            let entries = app.assistant.entries.iter_mut();
+            for shot in entries.flat_map(|e| &mut e.pictures) {
+                if let Stage::Made { thumbnail, data } = &mut shot.stage {
+                    let img = image::load_from_memory(data).unwrap().to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    let img = ColorImage::from_rgba_unmultiplied(size, &img);
+                    *thumbnail = ui.ctx().load_texture("made", img, Default::default());
+                }
+            }
+            if let Some(card) = app.picture_card()
+                && let Some(original) = &mut card.original
+            {
+                let img = image::load_from_memory(&png(240, 160)).unwrap().to_rgba8();
+                let img = ColorImage::from_rgba_unmultiplied([240, 160], &img);
+                let texture = ui.ctx().load_texture("original", img, Default::default());
+                original.thumbnail = Some(texture);
+            }
+            app.assistant_panel(ui);
+        });
+    }
+
+    /// Draws the cards of OpenAI's pictures, as [`assistant_panel_preview`], which has no room left
+    /// on its stack for them: `ASSISTANT_PREVIEW=out.png cargo test openai_cards_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn openai_cards_preview() {
+        let Ok(path) = std::env::var("ASSISTANT_PREVIEW") else {
+            return;
+        };
+        for (language, code) in [
+            (i18n::Language::English, "en"),
+            (i18n::Language::French, "fr"),
+        ] {
+            i18n::set(language);
+            for name in ["priced", "unpriced", "change", "not-verified"] {
+                let area = match name {
+                    "priced" => json!([20, 20, 60, 40]),
+                    _ => json!("panel"),
+                };
+                let ask = json!({"prompt": "A neon city at night seen from above, wet streets",
+                    "name": "Neon city", "area": area, "transparent": false});
+                let step = match name {
+                    "change" => changes(7),
+                    _ => uses(&[(crate::assistant::tools::PICTURE, ask)]),
+                };
+                let mut w = Window::new(vec![vec![step, says("Done.")]]);
+                let maker = Maker::new(&mut w);
+                w.app.assistant_settings.provider = Some(Provider::OpenAi);
+                w.app.picture_settings.choose(Some(Service::OpenAi));
+                if name == "change" {
+                    w.has_photo(7, png(240, 160));
+                }
+                w.until_card();
+                if name == "not-verified" {
+                    w.generate();
+                    let why = tr!("ORGANIZATION_NOT_VERIFIED").to_owned();
+                    maker.give(Err(Failure::Rejected(why)));
+                    w.until(|app| !app.assistant_running());
+                }
+                let path = path.replace(".png", &format!("-openai-{name}-{code}.png"));
+                draw_panel(&path, egui::vec2(310.0, 640.0), w);
+            }
+        }
+        i18n::set(i18n::Language::English);
+    }
+
     /// Draws the panel to PNGs named after `ASSISTANT_PREVIEW`, "-empty-en" and so on added:
     /// `ASSISTANT_PREVIEW=out.png cargo test assistant_panel_preview -- --ignored`.
     #[test]
@@ -1376,7 +1718,68 @@ mod tests {
             long.app.assistant_settings.context = Some(12);
             let mut no_tools = conversation();
             no_tools.app.assistant_settings.no_tools = true;
+            let mut makers = Vec::new();
+            let mut card = |area: serde_json::Value, transparent: bool| {
+                let prompt = "A neon city at night seen from above, wet streets, cyan and magenta \
+                              light, no text, seen through a light mist";
+                let ask = json!({"prompt": prompt, "name": "Neon city", "area": area,
+                    "transparent": transparent});
+                let picture = (crate::assistant::tools::PICTURE, ask);
+                let mut w = Window::new(vec![vec![uses(&[picture]), says("Done.")]]);
+                makers.push(Maker::new(&mut w));
+                w.app.assistant_settings.provider = Some(Provider::Claude);
+                w.app.picture_settings.model =
+                    Service::Google.models()[usize::from(transparent)].id.into();
+                w.until_card();
+                w
+            };
+            let proposed = card(json!("panel"), false);
+            let mut low = card(json!("panel"), true);
+            low.app.picture_card().unwrap().picked = 0;
+            let mut no_service = card(json!([20, 20, 60, 40]), false);
+            no_service.app.picture_settings.choose(None);
+            no_service.app.picture_card().unwrap().prompt.clear();
+            no_service.frames(1);
+            let mut making = card(json!("panel"), false);
+            making.generate();
+            let mut stopped = card(json!("panel"), false);
+            stopped.generate();
+            stopped.app.stop_assistant();
+            let mut made = card(json!("panel"), false);
+            made.generate();
+            let mut not_made = card(json!("panel"), false);
+            not_made.generate();
+            let small = card(json!([20, 20, 60, 40]), false);
+            let changing_one = |model: usize| {
+                let mut w = Window::new(vec![vec![changes(7), says("Done.")]]);
+                let maker = Maker::new(&mut w);
+                w.app.assistant_settings.provider = Some(Provider::Claude);
+                w.app.picture_settings.model = Service::Google.models()[model].id.into();
+                w.has_photo(7, png(240, 160));
+                w.until_card();
+                (w, maker)
+            };
+            let ((change, _maker), (mut change_low, _other)) = (changing_one(0), changing_one(1));
+            let card = change_low.app.picture_card().unwrap();
+            card.transparent = true;
+            card.picked = 0;
+            makers[5].give(Ok(png(594, 420)));
+            makers[6].give(Err(Failure::Credit));
+            made.until(|app| !app.assistant_running());
+            made.app.undo();
+            not_made.until(|app| !app.assistant_running());
+            let tall = egui::vec2(310.0, 640.0);
             for (name, window, size) in [
+                ("card", proposed, tall),
+                ("card-low", low, tall),
+                ("card-small", small, narrow),
+                ("card-no-service", no_service, tall),
+                ("card-change", change, tall),
+                ("card-change-opaque", change_low, tall),
+                ("making", making, narrow),
+                ("making-stopped", stopped, narrow),
+                ("made", made, tall),
+                ("not-made", not_made, narrow),
                 ("not-set-up", unset, narrow),
                 ("empty", empty, narrow),
                 ("conversation", conversation(), narrow),
@@ -1390,10 +1793,27 @@ mod tests {
                 ("without-tools", no_tools, narrow),
             ] {
                 let path = path.replace(".png", &format!("-{name}-{code}.png"));
-                let window = std::cell::RefCell::new(window);
-                crate::ui::preview::render(&path, size, |ui| {
-                    crate::app::set_interaction(ui.ctx());
-                    window.borrow_mut().app.assistant_panel(ui);
+                draw_panel(&path, size, window);
+            }
+        }
+        i18n::set(i18n::Language::English);
+        // The question asked when closing.
+        for language in [i18n::Language::English, i18n::Language::French] {
+            i18n::set(language);
+            let mut making = Window::new(vec![vec![proposes(json!("panel")), waits()]]);
+            let _maker = Maker::new(&mut making);
+            making.until_card();
+            making.generate();
+            making.app.stop_assistant();
+            let (unsaved, _other) = placed_unkept();
+            for (name, mut w) in [("quit", making), ("quit-unsaved", unsaved)] {
+                let ctx = w.ctx.clone();
+                w.app.leave_now(&ctx, Leave::Close);
+                let path = path.replace(".png", &format!("-{name}-{language:?}.png"));
+                let window = std::cell::RefCell::new(w);
+                crate::ui::preview::render(&path, egui::vec2(700.0, 300.0), |ui| {
+                    ui.ctx().all_styles_mut(|s| s.animation_time = 0.0);
+                    window.borrow_mut().app.close_modal(ui.ctx());
                 });
             }
         }

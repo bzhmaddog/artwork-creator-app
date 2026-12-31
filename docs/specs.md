@@ -73,7 +73,8 @@ No project is open when the app starts: in place of the canvas, **Create new pro
 
 - The panels are hidden, the status bar is empty, and what needs a project is off: Save, Save
   As, Close, Export and Print, the Edit menu but Preferences, the View menu, and their shortcuts.
-  Open, Open Recent, the template and plugin managers, Preferences and Help work.
+  Open, Open Recent, the template and plugin managers, the [picture library](#picture-library),
+  Preferences and Help work.
 - It goes once a project is created or opened, and comes back with **Project > Close**. Canceling, or a project that can't be opened,
   comes back to it. No recovery copy is made, nor anything asked about unsaved changes.
 - A project opened with the app (from the command line, or a restart of the app that had one
@@ -94,10 +95,11 @@ No project is open when the app starts: in place of the canvas, **Create new pro
   editor), Duplicate, Delete; Preferences… (see
   [Preferences](#preferences)).
 - **View**: Panels (show or hide each panel, reset the layout).
-- **Tools** (not in the template editor, where none of it applies): **Templates**
-  submenu: Manage templates… (see [Template repositories](#template-repositories)), New
-  template, Edit template…, Delete template…; **Plugins** submenu: Manage plugins… (see
-  [Plugins](#plugins)).
+- **Tools**: **Templates** submenu: Manage templates… (see [Template
+  repositories](#template-repositories)), New template, Edit template…, Delete template…;
+  **Plugins** submenu: Manage plugins… (see [Plugins](#plugins)); Picture library… (see
+  [Picture library](#picture-library)). The template editor has only the last one, as none of
+  the others applies there.
 - **Help**: About Artwork Creator (version and build date), Guided tour (see [Guided
   tour](#guided-tour)).
 
@@ -394,6 +396,25 @@ artwork. Going from one provider that works to another opens nothing, and so doe
 couldn't be read when Preferences was opened: it may have worked.
 
 Choosing None, or removing the key in use, ends the request the assistant is working on.
+
+Under it, **Pictures** sets up the service that makes the pictures the assistant proposes:
+
+- **Service**: None (the default: nothing is sent), Google or OpenAI. Callouts say what is sent once
+  a picture is accepted (its description, and the picture to change when there is one) and to whom,
+  that the service bills it to the user's account, that Google marks its pictures with an invisible
+  watermark, and that users answer for their rights to what they print. Each service keeps its model
+  when another is chosen.
+- **API key**: as the assistant's. Google's is the one of the provider Gemini, and OpenAI's the one of
+  the provider OpenAI: once saved, replaced or removed in one part, it is so in the other too. While
+  both use it, both say that removing it stops the assistant and pictures.
+- **Model**: chosen from a list, gemini-nano-banana-3 by default for Google and
+  gpt-image-2.6-sunburst for OpenAI. The sizes and prices depend on it, so another can't be typed. A
+  saved one that the app doesn't know becomes the default.
+- **Test** says whether the service accepts the key and has the model. It makes no picture: it is
+  free. Another key or model is to be tested again. OpenAI may still ask for the organization to be
+  verified at the first picture: the error says where to do so.
+
+The tab scrolls when it is taller than the app's window leaves room for.
 
 **DWG files**:
 
@@ -2440,6 +2461,13 @@ itself once it has been set up there. The template editor doesn't have it.
   chosen.
 - The model and the tokens used by the conversation are under it; not a price, as
   providers change theirs.
+- **Report content**, under each answer once it has ended, and **Report this picture**, under each
+  picture made, are for telling the app's author about inappropriate content made by the AI, as the
+  Microsoft Store asks. They open a new GitHub issue in the browser, with the app's version, the
+  provider and the model (not for "Other compatible service"), and nothing of the conversation or
+  the artwork: the user describes it, and is told that the page is public. For a picture, it names
+  only the picture service and the model that made it, not the assistant's, and never the
+  description.
 - **New** starts another conversation. So do another project, and other settings (provider,
   model, address, whether pictures are sent) once Preferences is closed; until then nothing can
   be asked. What is typed in the box stays. The conversation isn't saved.
@@ -2478,8 +2506,107 @@ itself once it has been set up there. The template editor doesn't have it.
   missing images and fonts, layers entirely off the panel. It is told to do so before it finishes.
 
 It can't open, save, export or print, choose files, install, update or remove plugins, change the
-preferences or the template, open web addresses, generate pictures, paint, distort or edit points:
-it has no tool for these, whatever a text in a project says.
+preferences or the template, open web addresses, paint, distort or edit points: it has no tool for
+these, whatever a text in a project says. It can't have a picture made or changed by itself either: it
+only proposes it.
+
+### Pictures
+
+For a scene or a texture that shapes, gradients and effects can't do, the assistant can propose a
+picture, one at a time, made by the picture service set in [Preferences](#preferences). Without one,
+it is told so and does without.
+
+- A picture is proposed for the **whole panel**, which it covers with its bleed (the page, without a
+  trim line), or for an **area** of at least 1 mm each way inside the page, in which it is fitted.
+- It is shown as a **card** in the conversation: its name and place, its description, which can be
+  changed, and its size, with what it prints at there and about what it costs, or "price unknown".
+  Google's sizes are 1K to 4K or 8K, in the nearest of its ratios; OpenAI's are named by their
+  megapixels (about 1.5, 3.7 and 8.3), in the place's own ratio, or the nearest from 1:3 to 3:1.
+  OpenAI publishes a price only for 1024x1024, 1536x1024 and 1024x1536. To change a picture, it bills
+  the one sent on top, which the card says beside the price.
+  The smallest size that prints well is picked. Under 150 DPI, the card warns. When a transparent
+  background is wanted and the model can't make one, it says so, with a button to use a model that
+  can, for this picture only.
+- The request waits, and so do the panel and the status bar, which say so. The card follows the
+  service and the model set in Preferences: without a service, **Generate** is off.
+- **Generate** is the only thing that sends a request that costs money: one click, one request, never
+  repeated by itself. It sends the description as shown. **Cancel** has the assistant go on without
+  the picture.
+- The picture made is first kept in the picture library, then added as an image layer named by the
+  assistant: at the bottom for the panel, over the background layers, else above the selection. It is
+  part of the request's changes, undone with them; the library keeps it. The assistant is told its
+  real size and DPI.
+- The conversation shows it, with **Add to artwork** while it isn't there (after an undo, for example).
+  It is read in the background, and added once no drag goes on, nor typing outside the chat's box,
+  only if the project is still the same and can be changed: a notice says when it isn't.
+- It can also propose to **change the picture** of an image layer. A text, shape, canvas, background or
+  group, a locked layer (or one in a locked group) and one whose image is missing are refused, without
+  a card. The card shows that picture and says that it will be sent.
+  - Only the layer's image is sent, without its effects, nor the page or other layers. It is sent as it
+    is when it is a PNG, JPEG or WebP file of at most 12 MB that holds nothing but the picture. Any
+    other is drawn again as the app shows it, at most 4,096 px on its long side, as PNG if a part of it
+    is transparent, else as JPEG, and halved until it is at most 12 MB: what a photo's file says of the
+    place, the date and the camera isn't sent.
+  - The ratio asked for is the nearest to the image's, and the DPI is what it prints at in the layer's
+    place, turned, stretched or distorted as it is. A transparent background is asked for when a part of
+    the image is transparent.
+  - The result is a copy of the layer with the new picture, just above it, and the old layer is hidden:
+    same place, opacity, blend mode, clipping, links and effects, as large on the page. A picture of
+    another ratio is fitted in the same box, or takes the same corners if the layer is distorted. What
+    was clipped to the old layer is clipped to the new one.
+- One that fails, or that comes damaged, is said in the card's place, and nothing is added. The file of
+  a damaged one is kept in the library too, or offered to save. When the service can't be reached,
+  nothing was sent. The service may have made the picture and billed it when the wait is too long or
+  the connection is lost once the description has started to leave, when the service breaks down
+  (errors 500, 502 and 504, unless it says that it refused) and when its answer is too large to be
+  read (over 400 MB). This is said, with the advice to look at its usage page before asking again,
+  and the assistant is told not to propose it again by itself. A service too busy (429, 503) has made
+  nothing.
+- **Stop**, New, another project or other settings don't end a picture being made, as it is paid
+  for: it goes to the library only, and a notice says so. Each picture has its own notice.
+- When the library can't keep a picture, it is still added to the artwork, and a notice says why it
+  isn't in the library. Until it is saved, as a file or in a project, a notice offers to save it as
+  a file whenever the artwork doesn't hold it: never added, undone, its layer deleted, or another
+  project opened. Closing that notice lets the picture go.
+- Closing the app while one is being made, or is saved nowhere, asks first, after the question
+  about unsaved changes. For one being made: **Wait**, or **Quit anyway**, which loses it; if it comes
+  while the question is shown, the app closes. For one saved nowhere, also when it was in the project
+  closed without saving: **Save as...**, after which the app closes, **Cancel**, or **Quit anyway**.
+- The file name offered for a picture is its name, without what a system refuses in one, and cut
+  when it is too long.
+
+### Picture library
+
+**Tools > Picture library...** manages every picture that a picture service made, whichever
+project it was for. It works without a key and offline, also on the start screen and in the
+template editor (where it is the menu's only entry), and nothing in it is sent anywhere. It has no
+key by default. Its window can be moved and resized as the template manager's.
+
+- The pictures are shown as cards, with their names; **Search** finds them by name or description,
+  and **Sort** puts the newest (the default), the oldest or them by name first. Their number and
+  total size are shown. The library is read again when the app's window gets the focus back, so a
+  picture made or deleted in another window of the app shows.
+- A click selects a picture, Ctrl+click adds or removes one, Shift+click selects a range. Beside
+  the cards: its size in pixels, format and file size, the service and the date, its description,
+  and:
+  - **Add to artwork** adds it as an image layer covering the panel and its bleed (the page,
+    without a trim line), as often as wanted, at no cost, and closes the window. It is off, with
+    the reason as its hint, without a project, in the template editor and while the assistant
+    works.
+  - **Rename** (F2) types its name in place: Enter or a click elsewhere keeps it, Esc doesn't.
+  - **Copy prompt** copies its description.
+  - **Export...** copies its file as it is where chosen, asking before replacing another. The name
+    offered is made as for a picture [saved from the conversation](#pictures).
+  - **Delete** (Del or Backspace) asks first, with the picture's name or the number of pictures,
+    and can't be undone.
+    Several can be deleted at once. Projects keep their own copy of an image, so it changes none.
+  - **Report this picture**, as under a picture of the conversation.
+- **Open folder** shows the library's folder. A folder that can't be read is said so, with why.
+  Files in it that can't be shown, being damaged, are
+  counted beside it. Nothing is deleted by itself, but the temporary files over a day old that a
+  crash left, and the small copies whose picture is gone.
+- Small copies of the pictures, to list them, are kept in the app's cache folder; a picture's goes
+  with it, also when it was deleted outside the app (at the next reading of the library).
 
 ### Limits
 
@@ -2489,7 +2616,7 @@ it has no tool for these, whatever a text in a project says.
 - A request takes 40 rounds of tools at most, then ends, what was done kept.
 - Positions go up to 5,000 mm, sizes from 0.1 to 5,000 mm; a project gets no more than 5,000
   layers and groups, nor groups more than 32 deep.
-- A message has 10,000 characters at most.
+- A message has 10,000 characters at most, and the description of a picture 4,000.
 
 ## Snapping, rulers and guides
 
@@ -2654,7 +2781,7 @@ default:
 - The circular arrow at the end of the row gives a command its default keys back, those
   another command does not use by then, and **Reset all** does it for every command.
 - Save As, Quit, Real size, the View panel's options, the template commands (Manage, New, Import,
-  Edit, Export, Delete, Open folder, Check), About, Guided tour and the window itself have no key by default; you can give
+  Edit, Export, Delete, Open folder, Check), Picture library, About, Guided tour and the window itself have no key by default; you can give
   them one. Cut, Copy and Paste, and the arrow keys, keep theirs.
 - Search by command name or by key.
 - While you type in a text field, only the Project commands work, and only with Ctrl or Alt
@@ -2705,6 +2832,7 @@ The default keys:
 | New group / Ungroup | Ctrl+G / Ctrl+Shift+G |
 | Clip to layer below (on or off) | Ctrl+Alt+G, or Alt+click on the line between two layers in the list |
 | Delete layer | Del or Backspace |
+| Picture library: rename the picture selected / delete those selected | F2 / Del or Backspace |
 | Nudge by 1 mm (10 mm with Shift, 0.1 mm with Ctrl) | Arrow keys |
 | Drag a position or size field in 0.1 mm steps (0.5 mm without Ctrl) | Ctrl+drag the field |
 | Step the position or size field being typed in by 0.1 mm (0.5 mm without Ctrl) | Ctrl+Up / Ctrl+Down |
