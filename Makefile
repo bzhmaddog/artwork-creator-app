@@ -26,7 +26,7 @@
 #                     check tool is missing (also run at the end of make dev-setup)
 #   make test         run the test suite
 #   make assistant-eval PROVIDER=claude MODEL=claude-opus-5-6
-#                     ask a model of the AI assistant for 15 changes and keep what it did
+#                     ask a model of the AI assistant for 17 changes and keep what it did
 #                     in tmp/assistant-eval, to judge it: costs money, asks before starting,
 #                     never part of make test (see docs/testing.md). ADDRESS=... for a
 #                     provider that has no address of its own

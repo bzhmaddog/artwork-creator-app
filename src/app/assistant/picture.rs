@@ -834,11 +834,12 @@ impl ArtworkApp {
     ) -> Result<String, String> {
         let place = making.place;
         let before = self.before_change();
-        let elements = self.elements();
+        let (elements, shapes) = (self.elements(), self.template_shapes());
         let mut cx = Context {
             doc: &mut self.doc,
             selected: &mut self.selected,
             elements: &elements,
+            shapes: &shapes,
             fonts: &self.fonts,
         };
         let change = match making.replaces {

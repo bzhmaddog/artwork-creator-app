@@ -19,6 +19,7 @@ use super::*;
 use crate::assistant::keys::Store;
 use crate::assistant::plugins::{Here, Lists, ReadHere};
 use crate::assistant::settings::{Provider, Reasoning, Settings};
+use crate::assistant::template_shapes::{self, TemplateShape};
 use crate::assistant::tools::{self, Ask, Change, Context, Done};
 use crate::assistant::{self, Call, CallResult, Chat, Content, End, Failure, Input, Reply};
 use crate::assistant::{describe, tools::within_limits};
@@ -646,12 +647,13 @@ impl ArtworkApp {
             // What they draw around a layer counts.
             self.effect_cache.sync(ctx, &mut self.doc, false);
         }
-        let elements = self.elements();
+        let (elements, shapes) = (self.elements(), self.template_shapes());
         let before = self.before_change();
         let mut cx = Context {
             doc: &mut self.doc,
             selected: &mut self.selected,
             elements: &elements,
+            shapes: &shapes,
             fonts: &self.fonts,
         };
         let result = match tools::run(&mut cx, call) {
@@ -685,6 +687,15 @@ impl ArtworkApp {
         Some(Answered::new(&call.id, result))
     }
 
+    /// The template's shapes on the page, as the model is told of them.
+    fn template_shapes(&self) -> Vec<TemplateShape> {
+        // As `elements`: the template being edited is the document itself.
+        let template = self.template.as_ref().filter(|_| self.editing.is_none());
+        let none = Default::default();
+        let links = (self.template_entry.as_ref()).map_or(&none, |e| &e.config.bindings);
+        template.map_or_else(Vec::new, |t| template_shapes::placed(&self.doc, t, links))
+    }
+
     /// What a change that is refused goes back to.
     fn before_change(&self) -> BeforeChange {
         (self.doc.clone(), self.selected, self.applied.clone())
@@ -698,6 +709,12 @@ impl ArtworkApp {
         change: Change,
     ) -> Result<String, String> {
         let Change { line, text, layer } = change;
+        // A field given another formula wasn't changed by hand: `apply` would unlink it.
+        let doc = &self.doc;
+        self.applied.retain(|&(id, field), _| {
+            let formula = |doc: &Document| doc.layer(id)?.bindings.get(&field).cloned();
+            formula(doc) == formula(&before.0)
+        });
         self.settle(ctx);
         // A formula can make a layer too large.
         if let Err(why) = within_limits(&before.0, &self.doc) {

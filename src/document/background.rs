@@ -58,7 +58,7 @@ fn lowest(rings: &[Vec<P2>]) -> P2 {
 }
 
 /// A path shape of `rings`, in page mm, filled under the nonzero rule.
-fn geometry(rings: &[Vec<P2>]) -> Shape {
+pub fn geometry(rings: &[Vec<P2>]) -> Shape {
     let mut shape = Shape::new(ShapeKind::Path);
     shape.points = rings.iter().flatten().copied().collect();
     shape.contours = rings

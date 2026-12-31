@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use super::template_shapes::{Outline, TemplateShape};
 use super::values::{self, Fill, Takes, check, choice, cut, flag, number, object, text, whole};
 use super::{Call, ToolSpec, describe};
 use crate::document::colors::{self, ColorField};
@@ -24,6 +25,7 @@ use crate::files::svg_import::{self, Fit};
 use crate::i18n::tr;
 use crate::render::effects::{EffectInstance, registry, scale_sizes};
 use crate::render::{self, Cuts, PlacedElement};
+use crate::template::ElementKind;
 use crate::ui::layers::{self, Align};
 
 /// The tool that checks the artwork, which needs the layers' effects up to date.
@@ -41,6 +43,8 @@ pub const PROMPT: usize = 4000;
 const FAR_MM: f64 = 5000.0;
 /// Smallest width or height, in mm.
 const SMALL_MM: f64 = 0.1;
+/// Largest margin around a shape of the template, in mm.
+const MARGIN_MM: f64 = 100.0;
 /// Furthest a drawing's parts may reach, in mm.
 const DRAWING_MM: f32 = 20_000.0;
 /// Font sizes, in pt.
@@ -65,6 +69,8 @@ pub struct Context<'a> {
     pub selected: &'a mut Option<u64>,
     /// The template's, as `render::placed_elements` gives them for the document as it is.
     pub elements: &'a [PlacedElement],
+    /// The same with their names, as `template_shapes::placed` gives them.
+    pub shapes: &'a [TemplateShape],
     pub fonts: &'a FontLibrary,
 }
 
@@ -156,11 +162,13 @@ fn on_copy(
         doc: &mut doc,
         selected: &mut selected,
         elements: cx.elements,
+        shapes: cx.shapes,
         fonts: cx.fonts,
     };
     let mut done = act(&mut copy)?;
     if let Done::Changed(Change { text, layer, .. }) = &mut done {
         update(copy.doc, copy.fonts);
+        keep_following(copy.doc, copy.shapes);
         within_limits(cx.doc, copy.doc)?;
         if let Some(id) = *layer {
             text.push('\n');
@@ -346,8 +354,34 @@ fn shape_style() -> Value {
         "fill": values::paint_schema("What fills it; not for a line or polyline", fill, None),
         "stroke": values::paint_schema("The line along its edge", stroke, Some(width)),
         "corner_radius": number(0.0, FAR_MM / 2.0,
-            "Rectangles only, in mm, up to half the shorter side"),
+            "In mm; 0 makes them sharp. Of a rectangle, up to half the shorter side, or of all the \
+             corners of a polyline, polygon or path, each as far as its sides have room. The rest \
+             of the outline stays"),
         "sides": whole(3, 100, "Of a regular_polygon, or points of a star"),
+    })
+}
+
+/// The variable that sizes a shape, with others.
+fn size_variable() -> Value {
+    text(
+        NAME,
+        "A length variable that gives a round shape its width and height, to size several at once: \
+         only if the user wants that. A new name creates it from the shape's size",
+    )
+}
+
+/// Which of the template's shapes, and how much larger.
+fn from_template() -> Value {
+    json!({
+        "shape": text(NAME, "The t of a shape of trim_line or holes, from get_artwork"),
+        "margin": number(-MARGIN_MM, MARGIN_MM,
+            "In mm: how much larger all around, or smaller below 0; 0 unless given. A stroke is \
+             centered on the edge: half its width goes inside"),
+        "corners": choice(&["same", "parallel"],
+            "With a margin. same: each corner keeps the template's own radius, and a sharp one stays \
+             sharp. parallel: the same distance everywhere, so that a corner's radius changes by the \
+             margin, down to a sharp one. Unless given, same when smaller and parallel when larger"),
+        "size_variable": size_variable(),
     })
 }
 
@@ -365,7 +399,14 @@ fn tools() -> Vec<(ToolSpec, Run)> {
     let id = id_schema;
     let one = || json!({"id": id_schema()});
     let unlink = || json!({"unlink": flag(UNLINK)});
-    let place = || json!({"x": position("x"), "y": position("y")});
+    let place = || {
+        json!({
+            "x": position("x"), "y": position("y"),
+            "follows": text(NAME, "The t of the hole, or shape of the trim line, that it goes with: a \
+                label under a button, for example. It keeps its distance from it when the template \
+                changes. By itself when its center is that of a hole"),
+        })
+    };
     let search = || json!({"search": text(NAME, "Only those with this in their name")});
     let content = |description| json!({"content": text(CONTENT, description)});
     let page_fill = Takes {
@@ -384,7 +425,8 @@ fn tools() -> Vec<(ToolSpec, Run)> {
     vec![
         tool(
             "get_artwork",
-            "Reads the artwork: page, panel (inside the trim line), holes, variables and layers.",
+            "Reads the artwork: page, panel (inside the trim line), the shapes of the trim line and \
+             the holes, each with its t and names, variables and layers.",
             json!({}),
             &[],
             |cx, _| Ok(Done::Read(describe::artwork(cx))),
@@ -499,6 +541,17 @@ fn tools() -> Vec<(ToolSpec, Run)> {
             add_shape,
         ),
         tool(
+            "add_template_shape",
+            "Adds a shape with the exact outline of one of the template's, a hole or the trim line, \
+             above the selection.",
+            with(
+                with(from_template(), json!({"name": new_name()})),
+                shape_style(),
+            ),
+            &["shape"],
+            add_template_shape,
+        ),
+        tool(
             "add_svg",
             "Adds the shapes of an SVG drawing above the selection, in a group when there are \
              several. Texts, images, masks, filters and clipping are left out.",
@@ -564,6 +617,7 @@ fn tools() -> Vec<(ToolSpec, Run)> {
                         "name": text(NAME, "Shown in the list of layers"),
                         "width": length("In mm, without the stroke"),
                         "height": length("In mm, without the stroke"),
+                        "size_variable": size_variable(),
                         "rotation": number(-360.0, 360.0, "Clockwise, in degrees"),
                         "flip_x": flag("Mirrored left to right"),
                         "flip_y": flag("Mirrored top to bottom"),
@@ -594,6 +648,15 @@ fn tools() -> Vec<(ToolSpec, Run)> {
             with(with(one(), shape_style()), unlink()),
             &["id"],
             set_shape,
+        ),
+        tool(
+            "match_template_shape",
+            "Gives a shape layer the exact outline and place of one of the template's shapes, a hole \
+             or the trim line. It keeps its look, effects, name and order; it can become of another \
+             kind.",
+            with(with(one(), from_template()), unlink()),
+            &["id", "shape"],
+            match_template_shape,
         ),
         tool(
             "set_effects",
@@ -840,6 +903,228 @@ fn release_colors(what: &str, now: &[&str], new: &Fill, unlink: bool) -> Result<
     }
 }
 
+/// How near the center of a hole a layer is on it, in mm: places are read to a hundredth.
+const ON_HOLE_MM: f32 = 0.05;
+
+/// The fields that place layer `id` from a point of the template, at some distance: it can be
+/// moved without being unlinked (see [`keep_following`]).
+fn following(doc: &Document, id: u64) -> Vec<Field> {
+    let Some(layer) = doc.layer(id) else {
+        return Vec::new();
+    };
+    let fields = [Field::X, Field::Y].into_iter().enumerate();
+    fields
+        .filter(|(axis, field)| {
+            let formula = layer.bindings.get(field);
+            formula.is_some_and(|f| variables::followed_point(doc, f, *axis).is_some())
+        })
+        .map(|(_, field)| field)
+        .collect()
+}
+
+/// What `formula` becomes for a length of `now` mm, when it is that of a shape of the template and
+/// a number: the same with another number.
+fn resized(doc: &Document, shapes: &[TemplateShape], formula: &str, now: f32) -> Option<String> {
+    shapes
+        .iter()
+        .flat_map(|s| s.size.iter().flatten())
+        .find_map(|base| {
+            let offset = variables::offset_after(formula, base)?;
+            let more = now - variables::template_length(doc, base)?;
+            // As it was typed, if it gives that already.
+            Some(if (more - offset).abs() > 0.006 {
+                variables::offset_formula(base, more)
+            } else {
+                formula.to_owned()
+            })
+        })
+}
+
+/// The fields that size layer `id` from a shape of the template: it can be resized without being
+/// unlinked (see [`keep_following`]).
+fn sized_by_template(doc: &Document, shapes: &[TemplateShape], id: u64) -> Vec<Field> {
+    let Some(layer) = doc.layer(id) else {
+        return Vec::new();
+    };
+    let follows = |f: &Field| {
+        let formula = layer.bindings.get(f);
+        formula.is_some_and(|formula| resized(doc, shapes, formula, 0.0).is_some())
+    };
+    [Field::Width, Field::Height]
+        .into_iter()
+        .filter(follows)
+        .collect()
+}
+
+/// Has the layers placed or sized from the template that were moved or resized follow it from
+/// where, and as large as, they now are.
+fn keep_following(doc: &mut Document, shapes: &[TemplateShape]) {
+    let mut moved = Vec::new();
+    for leaf in doc.leaves() {
+        for (axis, field) in [Field::X, Field::Y].into_iter().enumerate() {
+            let Some(formula) = leaf.layer.bindings.get(&field) else {
+                continue;
+            };
+            let Some(((id, at), offset)) = variables::followed_point(doc, formula, axis) else {
+                continue;
+            };
+            let now = leaf.layer.transform.center[axis] - at[axis];
+            if (now - offset).abs() > 0.006 {
+                let name = &variables::point_names(id)[axis];
+                moved.push((leaf.layer.id, field, variables::offset_formula(name, now)));
+            }
+        }
+        let Some(size) = leaf.layer.shape.as_deref().map(|s| s.geometry_size()) else {
+            continue;
+        };
+        for (field, now) in [Field::Width, Field::Height].into_iter().zip(size) {
+            if let Some(formula) = leaf.layer.bindings.get(&field)
+                && let Some(new) = resized(doc, shapes, formula, now)
+                && new != *formula
+            {
+                moved.push((leaf.layer.id, field, new));
+            }
+        }
+    }
+    for (id, field, formula) in moved {
+        if let Some(layer) = doc.layer_mut(id) {
+            layer.bindings.insert(field, formula);
+        }
+    }
+}
+
+/// Links the position of node `id` to the template's shape that `input` has it follow, or whose
+/// outline it was given; or else, when it was placed right on a hole, to that hole.
+fn follow(cx: &mut Context, id: u64, input: &Value) -> Result<(), String> {
+    let unlink = is_on(input, "unlink") == Some(true);
+    if let Some(key) = string(input, "follows") {
+        let point = (template_shape(cx, key)?.point.clone()).ok_or_else(|| {
+            format!("shape {key} has no id in the template: nothing can follow it")
+        })?;
+        if let Node::Layer(layer) = unlocked(cx.doc, id)? {
+            placeable(cx.doc, layer)?;
+        }
+        release_all(cx.doc, id, &[Field::X, Field::Y], unlink)?;
+        for id in layers::movable_layers(cx.doc, id) {
+            if let Some(layer) = cx.doc.layer_mut(id)
+                && texts::followed_shape(layer).is_none()
+            {
+                variables::follow_point(layer, &point);
+            }
+        }
+        return Ok(());
+    }
+    let own = string(input, "shape").and_then(|key| template_shape(cx, key).ok());
+    let placed = following(cx.doc, id);
+    let Some(layer) = cx.doc.layer(id) else {
+        return Ok(());
+    };
+    // One that something else places stays so.
+    let fields = [Field::X, Field::Y];
+    if fields
+        .iter()
+        .any(|f| layer.bindings.contains_key(f) && !placed.contains(f))
+        || placeable(cx.doc, layer).is_err()
+    {
+        return Ok(());
+    }
+    let at = layer.transform.center;
+    let off = |p: &P2| (p[0] - at[0]).hypot(p[1] - at[1]);
+    let point = match own {
+        Some(shape) => shape.point.clone(),
+        None if unlink => None,
+        None => {
+            let holes = cx.shapes.iter().filter(|s| s.kind == ElementKind::Holes);
+            let on = (holes.filter_map(|s| s.point.as_ref())).filter(|p| off(&p.1) <= ON_HOLE_MM);
+            on.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))).cloned()
+        }
+    };
+    if let (Some(point), Some(layer)) = (point, cx.doc.layer_mut(id)) {
+        variables::follow_point(layer, &point);
+    }
+    Ok(())
+}
+
+/// Links the size of layer `id`, just given the outline of the template's shape that `input` names,
+/// to what sizes that shape; then to the variable it asks for, if any.
+fn follow_size(cx: &mut Context, id: u64, input: &Value) -> Result<(), String> {
+    let shape = template_shape(cx, string(input, "shape").unwrap_or_default())?;
+    let more = 2.0 * num(input, "margin").unwrap_or_default();
+    let layer = layer(cx.doc, id)?;
+    for (field, base) in [Field::Width, Field::Height].into_iter().zip(&shape.size) {
+        if let Some(base) = base {
+            (layer.bindings).insert(field, variables::offset_formula(base, more));
+        }
+    }
+    share_size(cx, id, input)
+}
+
+/// Links the width and height of layer `id` to the variable that `input` has it share with others,
+/// if any. A new one takes its size, and what that follows in the template.
+fn share_size(cx: &mut Context, id: u64, input: &Value) -> Result<(), String> {
+    let Some(name) = string(input, "size_variable") else {
+        return Ok(());
+    };
+    let name = name.strip_prefix('$').unwrap_or(name);
+    let Node::Layer(layer) = unlocked(cx.doc, id)? else {
+        return Err("size_variable: a group has no size of its own".into());
+    };
+    placeable(cx.doc, layer)?;
+    let Some(size) = layer.shape.as_deref().map(|s| s.geometry_size()) else {
+        return Err("size_variable: only a shape can take its size from one".into());
+    };
+    if (size[0] - size[1]).abs() > 0.01 {
+        let [w, h] = size;
+        return Err(format!(
+            "size_variable: it holds one length, and the shape is {w:.2} x {h:.2} mm"
+        ));
+    }
+    let follows = (layer.bindings.get(&Field::Width))
+        .and_then(|formula| resized(cx.doc, cx.shapes, formula, size[0]));
+    let value = match cx.doc.variables.iter().find(|v| v.name == name) {
+        Some(var) if var.value.kind() == Kind::Length => var.value.number().unwrap_or(size[0]),
+        Some(_) => return Err("size_variable: this variable isn't a length".into()),
+        None => {
+            new_variable_name(cx.doc, name)?;
+            cx.doc.variables.push(Variable {
+                name: name.to_owned(),
+                value: variables::Value::Length(size[0]),
+                formula: follows,
+            });
+            size[0]
+        }
+    };
+    let own = sized_by_template(cx.doc, cx.shapes, id);
+    let unlink = is_on(input, "unlink") == Some(true);
+    let layer = self::layer(cx.doc, id)?;
+    release(layer, &own, true)?;
+    for field in [Field::Width, Field::Height] {
+        if layer.bindings.get(&field).is_none_or(|f| f != name) {
+            release(layer, &[field], unlink)?;
+        }
+    }
+    resize(layer, Some(value), Some(value))?;
+    for field in [Field::Width, Field::Height] {
+        layer.bindings.insert(field, name.to_owned());
+    }
+    Ok(())
+}
+
+/// Refuses a name that a new variable can't have.
+fn new_variable_name(doc: &Document, name: &str) -> Result<(), String> {
+    if doc.all_variables().iter().any(|v| v.name == name) {
+        return Err("this variable is the template's: it can't be set".into());
+    }
+    if !variables::is_valid_name(name) {
+        let name = values::quote(&json!(name));
+        return Err(format!(
+            "name can't be {name}: it starts with a lowercase letter, then has letters, digits \
+             and _"
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses to place a layer that something else places.
 fn placeable(doc: &Document, layer: &Layer) -> Result<(), String> {
     if background::is_fixed(layer) {
@@ -1084,9 +1369,11 @@ fn change_picture(cx: &mut Context, input: &Value) -> Result<Done, String> {
 }
 
 /// Adds `node` above the selection, never in a locked group.
-fn add(cx: &mut Context, node: Node) -> Result<Done, String> {
+/// Adds what `input` asks for above the selection, following the template where it does.
+fn add(cx: &mut Context, node: Node, input: &Value) -> Result<Done, String> {
     let id = node.id();
     insert(cx.doc, cx.selected, node);
+    follow(cx, id, input)?;
     node_changed(cx.doc, Did::Added, id)
 }
 
@@ -1218,7 +1505,7 @@ fn add_text(cx: &mut Context, input: &Value) -> Result<Done, String> {
     let (id, at) = (cx.doc.alloc_id(), center(cx, input));
     let mut layer = texts::new_layer(id, content, cx.fonts.default_family(), at);
     style_text(&vars(cx), cx.fonts, &mut layer, input)?;
-    add(cx, Node::Layer(Box::new(layer)))
+    add(cx, Node::Layer(Box::new(layer)), input)
 }
 
 fn add_shape(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -1255,8 +1542,8 @@ fn add_shape(cx: &mut Context, input: &Value) -> Result<Done, String> {
         }
     };
     layer.name = given_name(input).unwrap_or_else(|| layers::random_name(cx.doc));
-    style_shape(&vars(cx), &mut layer, input)?;
-    add(cx, Node::Layer(Box::new(layer)))
+    let note = style_shape(&vars(cx), &mut layer, input)?;
+    Ok(noted(add(cx, Node::Layer(Box::new(layer)), input)?, note))
 }
 
 /// A line, polyline or polygon through `points` of the page.
@@ -1290,6 +1577,41 @@ fn shape_through(id: u64, kind: ShapeKind, points: Vec<P2>) -> Result<Layer, Str
         .map(|p| [p[0] - at[0], p[1] - at[1]])
         .collect();
     Ok(shape::new_shape_layer(id, String::new(), shape, at))
+}
+
+/// The template's shape of this key.
+fn template_shape<'a>(cx: &Context<'a>, key: &str) -> Result<&'a TemplateShape, String> {
+    cx.shapes.iter().find(|s| s.key == key).ok_or_else(|| {
+        let key = quoted(&cut(key, 80));
+        format!("the template has no shape {key}; get_artwork lists them in trim_line and holes")
+    })
+}
+
+/// The outline of the template's shape that `input` names (see [`TemplateShape::outline`]).
+fn template_outline(cx: &Context, input: &Value) -> Result<Outline, String> {
+    let key = string(input, "shape").unwrap_or_default();
+    let shape = template_shape(cx, key)?;
+    let margin = num(input, "margin").unwrap_or_default();
+    let same = match string(input, "corners") {
+        Some(corners) => corners == "same",
+        None => margin < 0.0,
+    };
+    (shape.outline(margin, same)).map_err(|why| format!("shape {key}: {why}"))
+}
+
+fn add_template_shape(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let Outline {
+        shape,
+        at,
+        note: about,
+    } = template_outline(cx, input)?;
+    let name = given_name(input).unwrap_or_else(|| layers::random_name(cx.doc));
+    let mut layer = shape::new_shape_layer(cx.doc.alloc_id(), name, shape, at);
+    let note = style_shape(&vars(cx), &mut layer, input)?;
+    let id = layer.id;
+    let done = add(cx, Node::Layer(Box::new(layer)), input)?;
+    follow_size(cx, id, input)?;
+    Ok(noted(noted(done, about), note))
 }
 
 fn add_svg(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -1342,7 +1664,7 @@ fn add_svg(cx: &mut Context, input: &Value) -> Result<Done, String> {
             Node::Layer(l) => l.name = new,
         }
     }
-    let mut done = add(cx, node)?;
+    let mut done = add(cx, node, input)?;
     if let Done::Changed(Change { text, .. }) = &mut done {
         for notice in imported.notices {
             text.push('\n');
@@ -1385,8 +1707,12 @@ fn set_layer(cx: &mut Context, input: &Value) -> Result<Done, String> {
         if is_group {
             place_group(cx.doc, id, input, unlink)?;
         } else {
-            place_layer(cx.doc, id, input, unlink)?;
+            place_layer(cx, id, input, unlink)?;
         }
+    }
+    share_size(cx, id, input)?;
+    if moves(&["x", "y", "follows"]) {
+        follow(cx, id, input)?;
     }
     let blend = input.get("blend");
     let blend = blend.and_then(|b| serde_json::from_value::<BlendMode>(b.clone()).ok());
@@ -1405,19 +1731,20 @@ fn set_layer(cx: &mut Context, input: &Value) -> Result<Done, String> {
 }
 
 /// Sets a layer's place, size, turn and flips.
-fn place_layer(doc: &mut Document, id: u64, input: &Value, unlink: bool) -> Result<(), String> {
+fn place_layer(cx: &mut Context, id: u64, input: &Value, unlink: bool) -> Result<(), String> {
+    let (shapes, doc) = (cx.shapes, &mut *cx.doc);
     if let Some(layer) = doc.layer(id) {
         placeable(doc, layer)?;
     }
+    let placed = following(doc, id);
+    let sized = sized_by_template(doc, shapes, id);
     let layer = layer(doc, id)?;
     let (width, height) = (num(input, "width"), num(input, "height"));
     if width.is_some() || height.is_some() {
         // One moves the other, and a text's font size with them.
-        release(
-            layer,
-            &[Field::Width, Field::Height, Field::TextSize],
-            unlink,
-        )?;
+        let mut fields = vec![Field::Width, Field::Height, Field::TextSize];
+        fields.retain(|f| unlink || !sized.contains(f));
+        release(layer, &fields, unlink)?;
         resize(layer, width, height)?;
     }
     for (name, field) in [
@@ -1426,7 +1753,9 @@ fn place_layer(doc: &mut Document, id: u64, input: &Value, unlink: bool) -> Resu
         ("rotation", Field::Rotation),
     ] {
         if let Some(v) = num(input, name) {
-            release(layer, &[field], unlink)?;
+            if unlink || !placed.contains(&field) {
+                release(layer, &[field], unlink)?;
+            }
             variables::set(layer, field, v);
         }
     }
@@ -1517,8 +1846,16 @@ fn place_group(doc: &mut Document, id: u64, input: &Value, unlink: bool) -> Resu
 /// [`release`] for every layer moving with node `id`.
 fn release_all(doc: &mut Document, id: u64, fields: &[Field], unlink: bool) -> Result<(), String> {
     for id in layers::movable_layers(doc, id) {
+        let placed = if unlink {
+            Vec::new()
+        } else {
+            following(doc, id)
+        };
+        let fields: Vec<Field> = (fields.iter().copied())
+            .filter(|f| !placed.contains(f))
+            .collect();
         if let Some(layer) = doc.layer_mut(id) {
-            release(layer, fields, unlink).map_err(|e| format!("layer {id}: {e}"))?;
+            release(layer, &fields, unlink).map_err(|e| format!("layer {id}: {e}"))?;
         }
     }
     Ok(())
@@ -1647,22 +1984,72 @@ fn style_text(
 fn set_shape(cx: &mut Context, input: &Value) -> Result<Done, String> {
     something_given(input)?;
     let (id, vars) = (as_id(&input["id"]), vars(cx));
-    style_shape(&vars, layer(cx.doc, id)?, input)?;
-    layer_changed(cx, id)
+    let note = style_shape(&vars, layer(cx.doc, id)?, input)?;
+    Ok(noted(layer_changed(cx, id)?, note))
 }
 
-/// Gives a shape layer the style of `input`.
-fn style_shape(vars: &[Variable], layer: &mut Layer, input: &Value) -> Result<(), String> {
+fn match_template_shape(cx: &mut Context, input: &Value) -> Result<Done, String> {
+    let id = as_id(&input["id"]);
+    let node = unlocked(cx.doc, id)?;
+    let Some((old, now)) = (node.as_layer()).and_then(|l| Some((l, l.shape.as_deref()?))) else {
+        let (node, kind) = (named(node), describe::kind(node));
+        return Err(format!(
+            "{node} is of kind {kind}: only a shape takes the outline of another"
+        ));
+    };
+    placeable(cx.doc, old)?;
+    if now.canvas || !now.strokes.is_empty() {
+        return Err(format!(
+            "{} is painted on: another outline would cut its paint",
+            named(node)
+        ));
+    }
+    let Outline { shape, at, note } = template_outline(cx, input)?;
+    // It follows this shape from now on.
+    let mut placed = following(cx.doc, id);
+    placed.extend(sized_by_template(cx.doc, cx.shapes, id));
+    let layer = layer(cx.doc, id)?;
+    release(layer, &placed, true)?;
+    // All that places or shapes it: its size, its turn, its corners.
+    let fields: Vec<Field> = (layer.bindings.keys().copied())
+        .filter(|f| *f != Field::StrokeWidth)
+        .collect();
+    release(layer, &fields, is_on(input, "unlink") == Some(true))?;
+    let new = shape::new_shape_layer(id, String::new(), shape, at);
+    if let (Some(s), Some(outline)) = (layer.shape.as_deref_mut(), new.shape) {
+        s.kind = outline.kind;
+        s.size = outline.size;
+        s.points = outline.points;
+        s.contours = outline.contours;
+        s.even_odd = outline.even_odd;
+        s.handles = outline.handles;
+    }
+    // Neither turned, flipped nor distorted any more.
+    layer.transform = new.transform;
+    layer.size_px = new.size_px;
+    layer.shape_state = new.shape_state;
+    follow(cx, id, input)?;
+    follow_size(cx, id, input)?;
+    Ok(noted(layer_changed(cx, id)?, note))
+}
+
+/// Gives a shape layer the style of `input`; what the model is told of it, if anything.
+fn style_shape(
+    vars: &[Variable],
+    layer: &mut Layer,
+    input: &Value,
+) -> Result<Option<String>, String> {
     let unlink = is_on(input, "unlink") == Some(true);
     let Some(kind) = layer.shape.as_deref().map(|s| s.kind) else {
         return Err(format!("layer {} isn't a shape", layer.id));
     };
-    if let Some(radius) = num(input, "corner_radius") {
+    let mut note = None;
+    let radius = num(input, "corner_radius");
+    if let Some(radius) = radius.filter(|_| kind != ShapeKind::Rectangle) {
+        note = round_corners(layer, radius, unlink)?;
+    } else if let Some(radius) = radius {
         let size = layer.shape.as_deref().map_or([0.0; 2], |s| s.size);
         let max = size[0].min(size[1]) / 2.0;
-        if kind != ShapeKind::Rectangle {
-            return Err("corner_radius is for rectangles only".into());
-        }
         if radius > max {
             return Err(format!(
                 "corner_radius can't be over {max:.2}, half the shorter side"
@@ -1678,7 +2065,7 @@ fn style_shape(vars: &[Variable], layer: &mut Layer, input: &Value) -> Result<()
     }
     let links = &mut layer.color_links;
     let Some(s) = layer.shape.as_deref_mut() else {
-        return Ok(());
+        return Ok(note);
     };
     if let Some(sides) = num(input, "sides") {
         if !matches!(kind, ShapeKind::RegularPolygon | ShapeKind::Star) {
@@ -1749,7 +2136,72 @@ fn style_shape(vars: &[Variable], layer: &mut Layer, input: &Value) -> Result<()
             }
         }
     }
-    Ok(())
+    Ok(note)
+}
+
+/// `done`, with this said to the model too.
+fn noted(mut done: Done, note: Option<String>) -> Done {
+    if let (Done::Changed(change), Some(note)) = (&mut done, note) {
+        change.text.push('\n');
+        change.text.push_str(&note);
+    }
+    done
+}
+
+/// Rounds every corner of a polyline, polygon or path to `radius`: the sharp ones and those
+/// rounded by a curve. Two that share a side too short for both have half of it each. Says so when
+/// some are rounded less than asked.
+fn round_corners(layer: &mut Layer, radius: f32, unlink: bool) -> Result<Option<String>, String> {
+    let kind = layer.shape.as_deref().map(|s| s.kind).unwrap_or_default();
+    if background::is_fixed(layer) {
+        return Err("corner_radius: a background stays on the trim line".into());
+    }
+    if !matches!(
+        kind,
+        ShapeKind::Polyline | ShapeKind::Polygon | ShapeKind::Path
+    ) {
+        return Err(format!(
+            "corner_radius: a {} has no corners that can be rounded",
+            describe::shape_name(kind)
+        ));
+    }
+    let linked: Vec<Field> = (layer.bindings.keys().copied())
+        .filter(|f| matches!(f, Field::CornerAt(_)))
+        .collect();
+    release(layer, &linked, unlink)?;
+    let count = |l: &Layer| l.shape.as_deref().map_or(0, |s| s.points.len());
+
+    // All sharp first, so that each has its whole sides.
+    let mut i = 0;
+    while i < count(layer) {
+        if shape::corner(layer, i).is_some_and(|c| c.second.is_some()) {
+            shape::set_corner_radius(layer, i, 0.0);
+        }
+        i += 1;
+    }
+    let Some(s) = layer.shape.as_deref_mut() else {
+        return Ok(None);
+    };
+    let corners: Vec<(usize, f32)> = (0..s.points.len())
+        .filter(|&i| s.corner_at(i).is_some_and(|c| c.is_marked()))
+        .map(|i| (i, radius))
+        .collect();
+    if corners.is_empty() {
+        return Err("corner_radius: it has no corner to round".into());
+    }
+    let radii = s.round_corners(&corners);
+    let less: Vec<f32> = (radii.iter().copied())
+        .filter(|r| *r < radius - 0.01)
+        .collect();
+    let least = less.iter().copied().fold(f32::MAX, f32::min);
+    Ok((!less.is_empty()).then(|| {
+        format!(
+            "{} of its {} corners have no room for {radius} mm: they are rounded less, down to \
+             {least:.2} mm",
+            less.len(),
+            radii.len()
+        )
+    }))
 }
 
 fn set_effects(cx: &mut Context, input: &Value) -> Result<Done, String> {
@@ -1952,16 +2404,25 @@ fn set_variable(cx: &mut Context, input: &Value) -> Result<Done, String> {
                 format!("value can't be {value}: a color is \"#rrggbb\" or \"#rrggbbaa\"")
             })
     };
-    let others = cx.doc.all_variables();
+    let formula = (cx.doc.variables.iter().find(|v| v.name == name))
+        .filter(|v| v.value.kind() == Kind::Length)
+        .and_then(|v| v.formula.as_deref());
+    let follows = formula
+        .zip(value.as_f64())
+        .and_then(|(f, now)| resized(cx.doc, cx.shapes, f, now as f32));
     match cx.doc.variables.iter_mut().find(|v| v.name == name) {
         Some(var) => {
-            if let Some(formula) = &var.formula {
-                let formula = json!(cut(formula, 80));
-                return Err(format!(
-                    "it follows the template, as {formula}: it can't be set"
-                ));
-            }
             let number = value.as_f64().map(|v| v as f32);
+            if let Some(formula) = &var.formula {
+                // It goes on following the size of a hole, that much larger.
+                let Some(new) = follows else {
+                    let formula = json!(cut(formula, 80));
+                    return Err(format!(
+                        "it follows the template, as {formula}: it can't be set"
+                    ));
+                };
+                var.formula = Some(new);
+            }
             let needs = |what: &str| format!("value must be a {what}, as the variable is");
             var.value = match (var.value.kind(), number) {
                 (Kind::Color, _) => color(value)?,
@@ -1976,17 +2437,8 @@ fn set_variable(cx: &mut Context, input: &Value) -> Result<Done, String> {
                 (Kind::Number, Some(v)) => variables::Value::Number(v),
             };
         }
-        None if others.iter().any(|v| v.name == name) => {
-            return Err("this variable is the template's: it can't be set".into());
-        }
         None => {
-            if !variables::is_valid_name(name) {
-                let name = values::quote(&json!(name));
-                return Err(format!(
-                    "name can't be {name}: it starts with a lowercase letter, then has letters, \
-                     digits and _"
-                ));
-            }
+            new_variable_name(cx.doc, name)?;
             let value = color(value).map_err(|e| {
                 format!("there is no such variable, and only colors are created; {e}")
             })?;
@@ -2006,13 +2458,14 @@ mod tests {
 
     use super::*;
     use crate::document::gradient::Gradient;
-    use crate::template::{ElementKind, Polyline};
+    use crate::template::Polyline;
 
     /// A document with a panel from (20, 20) to (220, 120) and a hole at (60, 100).
     struct Page {
         doc: Document,
         selected: Option<u64>,
         elements: Vec<PlacedElement>,
+        shapes: Vec<TemplateShape>,
         fonts: FontLibrary,
     }
 
@@ -2026,13 +2479,29 @@ mod tests {
                 }],
                 centers: Vec::new(),
             };
+            let elements = vec![
+                element(ElementKind::Outline, [20.0, 20.0], [220.0, 120.0]),
+                element(ElementKind::Holes, [50.0, 90.0], [70.0, 110.0]),
+            ];
+            let points = [("panel", [120.0, 70.0]), ("button-1", [60.0, 100.0])]
+                .map(|(id, at)| (id.to_owned(), at));
+            let shape = |(i, e): (usize, &PlacedElement)| TemplateShape {
+                key: format!("t{}", i + 1),
+                kind: e.kind,
+                element: format!("Element {}", i + 1),
+                name: String::new(),
+                line: e.polylines[0].clone(),
+                point: Some(points[i].clone()),
+                size: [None, None],
+            };
             Self {
-                doc: Document::default(),
+                doc: Document {
+                    template_points: points.to_vec(),
+                    ..Document::default()
+                },
                 selected: None,
-                elements: vec![
-                    element(ElementKind::Outline, [20.0, 20.0], [220.0, 120.0]),
-                    element(ElementKind::Holes, [50.0, 90.0], [70.0, 110.0]),
-                ],
+                shapes: elements.iter().enumerate().map(shape).collect(),
+                elements,
                 fonts: FontLibrary::builtin_only(),
             }
         }
@@ -2047,6 +2516,7 @@ mod tests {
                 doc: &mut self.doc,
                 selected: &mut self.selected,
                 elements: &self.elements,
+                shapes: &self.shapes,
                 fonts: &self.fonts,
             };
             run(&mut cx, &call)
@@ -2182,6 +2652,15 @@ mod tests {
         );
         assert_eq!(p.text(title).color, [0, 255, 0, 255]);
 
+        let ring = p.change(
+            "add_template_shape",
+            json!({"shape": "t2", "margin": 3, "name": "Ring"}),
+        );
+        assert_eq!(p.layer(ring).name, "Ring");
+        p.change("match_template_shape", json!({"id": ring, "shape": "t1"}));
+        near(p.shape(ring).geometry_size(), [200.0, 100.0]);
+        p.change("delete", json!({"id": ring}));
+
         let back = p.change("add_background", json!({"fill": {"color": "#102030"}}));
         assert_eq!(p.order()[0], back);
         assert_eq!(p.shape(back).fill_color, [16, 32, 48, 255]);
@@ -2281,7 +2760,7 @@ mod tests {
         p.read("check_artwork", json!({}));
         assert_eq!(p.json(), before);
         // None was left out of this test.
-        assert_eq!(specs().len(), 25);
+        assert_eq!(specs().len(), 27);
     }
 
     #[test]
@@ -2297,6 +2776,468 @@ mod tests {
                 .unwrap()
                 .contains("hole")
         );
+    }
+
+    /// A circle as the template's are read, in short lines.
+    fn circle(center: P2, radius: f32) -> TemplateShape {
+        let point = |i: usize| {
+            let (sin, cos) = (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos();
+            [center[0] + radius * cos, center[1] + radius * sin]
+        };
+        TemplateShape {
+            key: "t9".into(),
+            kind: ElementKind::Holes,
+            element: "Buttons".into(),
+            name: "Start".into(),
+            line: Polyline {
+                points: (0..64).map(point).collect(),
+                closed: true,
+            },
+            point: None,
+            size: [None, None],
+        }
+    }
+
+    #[test]
+    fn a_polygon_takes_the_outline_of_a_template_shape() {
+        let mut p = Page::new();
+        // Neither a box nor a circle.
+        let corners = vec![[50.0, 90.0], [70.0, 90.0], [70.0, 110.0], [60.0, 97.0]];
+        p.shapes[1].line.points = corners.clone();
+        let id = p.change(
+            "add_shape",
+            json!({"kind": "polygon", "points": [[100, 30], [130, 30], [115, 60]],
+                "name": "Mark", "fill": {"color": "#ff8000"},
+                "stroke": {"color": "#ffffff", "width": 2}}),
+        );
+        let above = p.change("add_shape", json!({"kind": "star"}));
+        p.change(
+            "set_effects",
+            json!({"id": id, "effects": [{"id": "builtin.blur"}]}),
+        );
+        p.change(
+            "set_layer",
+            json!({"id": id, "rotation": 30, "flip_x": true, "opacity": 0.5}),
+        );
+        p.doc.layer_mut(id).unwrap().transform.distort[0] = [0.1, 0.1];
+
+        p.change("match_template_shape", json!({"id": id, "shape": "t2"}));
+        let points = shape::page_points(p.layer(id));
+        assert_eq!(points.len(), corners.len());
+        for (point, corner) in points.into_iter().zip(corners) {
+            near(point, corner);
+        }
+        // Its look stays, and its place in the stack.
+        let (l, s) = (p.layer(id), p.shape(id));
+        assert_eq!(
+            (l.name.as_str(), l.opacity, l.effects.len()),
+            ("Mark", 0.5, 1)
+        );
+        assert_eq!((s.fill_color, s.stroke_width), ([255, 128, 0, 255], 2.0));
+        assert_eq!(p.order(), [id, above]);
+
+        // Larger all around, its corners rounded.
+        p.change(
+            "match_template_shape",
+            json!({"id": id, "shape": "t1", "margin": 3}),
+        );
+        assert_eq!(p.shape(id).kind, ShapeKind::Polygon);
+        near(p.shape(id).geometry_size(), [206.0, 106.0]);
+        let (lo, hi) = box_of(&shape::page_points(p.layer(id)));
+        near(lo, [17.0, 17.0]);
+        near(hi, [223.0, 123.0]);
+    }
+
+    fn box_of(points: &[P2]) -> (P2, P2) {
+        points
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            })
+    }
+
+    /// A panel with a notch at the top, its corners of 3 mm in short lines, as templates are read.
+    fn notched() -> TemplateShape {
+        let sharp = [
+            [20.0, 20.0],
+            [60.0, 20.0],
+            [60.0, 60.0],
+            [180.0, 60.0],
+            [180.0, 20.0],
+            [220.0, 20.0],
+            [220.0, 180.0],
+            [20.0, 180.0],
+        ];
+        let mut shape = shape_through(1, ShapeKind::Polygon, sharp.to_vec()).unwrap();
+        round_corners(&mut shape, 3.0, false).unwrap();
+        shape::layout(&mut shape, true);
+        let (points, closed) = shape::page_outline(&shape).unwrap();
+        TemplateShape {
+            line: Polyline { points, closed },
+            ..circle([0.0; 2], 1.0)
+        }
+    }
+
+    #[test]
+    fn the_corners_of_a_frame_are_rounded_and_its_notch_stays() {
+        let mut p = Page::new();
+        p.shapes.push(notched());
+        let id = p.change(
+            "add_template_shape",
+            json!({"shape": "t9", "margin": -8, "corners": "parallel", "name": "Frame",
+                "fill": {"none": true}}),
+        );
+        let inside = |p: &Page, at: P2| {
+            let (outline, _) = shape::page_outline(p.layer(id)).unwrap();
+            let mut odd = false;
+            for (i, a) in outline.iter().enumerate() {
+                let b = outline[(i + 1) % outline.len()];
+                if (a[1] > at[1]) != (b[1] > at[1])
+                    && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
+                {
+                    odd = !odd;
+                }
+            }
+            odd
+        };
+        // Six corners are sharp; the notch's two inner ones are rounded by the margin.
+        let marked = |p: &Page| -> Vec<f32> {
+            let s = p.shape(id);
+            let all = (0..s.points.len()).filter_map(|i| s.corner_at(i).filter(|c| c.first == i));
+            all.filter(shape::Corner::is_marked)
+                .map(|c| c.radius)
+                .collect()
+        };
+        assert_eq!(marked(&p), [0.0; 6]);
+        assert!(inside(&p, [28.5, 171.5]) && !inside(&p, [120.0, 40.0]));
+
+        p.change("set_shape", json!({"id": id, "corner_radius": 10}));
+        let radii = marked(&p);
+        assert!(
+            radii.len() == 6 && radii.iter().all(|r| (r - 10.0).abs() < 0.05),
+            "{radii:?}"
+        );
+        near(p.shape(id).geometry_size(), [184.0, 144.0]);
+        // Its corners are cut, its notch is still there, and it is where it was.
+        assert!(!inside(&p, [28.5, 171.5]) && !inside(&p, [120.0, 40.0]));
+        assert!(inside(&p, [120.0, 75.0]) && inside(&p, [40.0, 40.0]));
+
+        // Changed again, then sharp.
+        p.change("set_shape", json!({"id": id, "corner_radius": 5}));
+        assert!(marked(&p).iter().all(|r| (r - 5.0).abs() < 0.05));
+        p.change("set_shape", json!({"id": id, "corner_radius": 0}));
+        assert_eq!(marked(&p), [0.0; 6]);
+    }
+
+    #[test]
+    fn a_smaller_outline_keeps_the_template_s_corners() {
+        let mut p = Page::new();
+        // As the panel of a stick: the notch's inner corners are sharp, the others rounded.
+        let mut panel = notched();
+        let sharp = |q: &P2| q[1] > 56.0 && q[1] < 61.0;
+        let mut points = panel.line.points.clone();
+        points.retain(|q| !sharp(q));
+        let at = points
+            .iter()
+            .rposition(|q| (q[0] - 60.0).abs() < 0.01)
+            .unwrap();
+        points.splice(at + 1..at + 1, [[60.0, 60.0], [180.0, 60.0]]);
+        panel.line.points = points;
+        p.shapes.push(panel);
+        let read = parsed(&p.read("get_artwork", json!({})));
+        let told = &read["holes"][1];
+        assert_eq!(told["corner_radii"], json!([3.0]), "{told}");
+        assert_eq!(told["sharp_corners"], 2);
+
+        let id = p.change(
+            "add_shape",
+            json!({"kind": "polygon", "points": [[30, 30], [90, 30], [60, 90]]}),
+        );
+        p.change(
+            "match_template_shape",
+            json!({"id": id, "shape": "t9", "margin": -8}),
+        );
+        near(p.shape(id).geometry_size(), [184.0, 144.0]);
+        let radii = |p: &Page| -> Vec<f32> {
+            let s = p.shape(id);
+            let all = (0..s.points.len()).filter_map(|i| s.corner_at(i).filter(|c| c.first == i));
+            let mut all: Vec<f32> = all.map(|c| c.radius).collect();
+            all.sort_by(f32::total_cmp);
+            all
+        };
+        let now = radii(&p);
+        assert_eq!(now.len(), 8, "{now:?}");
+        assert_eq!(now[..2], [0.0; 2]);
+        assert!(now[2..].iter().all(|r| (r - 3.0).abs() < 0.05), "{now:?}");
+        assert!(
+            shape::page_points(p.layer(id))
+                .iter()
+                .any(|q| { (q[0] - 52.0).abs() < 0.06 && (q[1] - 68.0).abs() < 0.06 })
+        );
+
+        // Parallel: said to have lost its corners.
+        let input = json!({"id": id, "shape": "t9", "margin": -8, "corners": "parallel"});
+        let Ok(Done::Changed(Change { text, .. })) = p.ask("match_template_shape", input) else {
+            panic!("no change")
+        };
+        assert!(text.contains("are sharp"), "{text}");
+        // Its own corners can't be kept where a part of it goes: said too.
+        let input = json!({"id": id, "shape": "t9", "margin": -21});
+        let Ok(Done::Changed(Change { text, .. })) = p.ask("match_template_shape", input) else {
+            panic!("no change")
+        };
+        assert!(text.contains("couldn't keep"), "{text}");
+    }
+
+    #[test]
+    fn what_goes_with_a_template_shape_follows_it() {
+        let mut p = Page::new();
+        let links = |p: &Page, id: u64| -> [Option<String>; 2] {
+            [Field::X, Field::Y].map(|f| p.layer(id).bindings.get(&f).cloned())
+        };
+        let to = |x: &str, y: &str| [Some(x.to_owned()), Some(y.to_owned())];
+        let on = to("button_1_x", "button_1_y");
+        // A ring, whichever way it is drawn.
+        let ring = p.change("add_template_shape", json!({"shape": "t2", "margin": 2}));
+        assert_eq!(links(&p, ring), on);
+        let drawn = p.change(
+            "add_shape",
+            json!({"kind": "ellipse", "x": 60.02, "y": 100, "width": 30, "height": 30}),
+        );
+        assert_eq!(links(&p, drawn)[1], on[1]);
+        assert!(links(&p, drawn)[0].is_some());
+        // A label beside it, when told; nothing else.
+        let label = p.change(
+            "add_text",
+            json!({"content": "1", "x": 60, "y": 118, "follows": "t2"}),
+        );
+        assert_eq!(links(&p, label), to("button_1_x", "button_1_y + 18"));
+        let other = p.change("add_text", json!({"content": "TITLE", "x": 100, "y": 40}));
+        let middle = p.change("add_shape", json!({"kind": "star"}));
+        assert_eq!(
+            (links(&p, other), links(&p, middle)),
+            ([None, None], [None, None])
+        );
+
+        // Moved, alone or in a group, it goes on from there.
+        p.change("set_layer", json!({"id": label, "y": 80}));
+        assert_eq!(links(&p, label), to("button_1_x", "button_1_y - 20"));
+        let group = p.change("group", json!({"ids": [ring, label]}));
+        let at = layers::group_middle(&p.doc, group).unwrap();
+        p.change("set_layer", json!({"id": group, "x": at[0] + 5.0}));
+        assert_eq!(links(&p, ring), to("button_1_x + 5", "button_1_y"));
+        p.change(
+            "align",
+            json!({"id": label, "how": "center_x", "to": "panel"}),
+        );
+        assert_eq!(links(&p, label), to("button_1_x + 60", "button_1_y - 20"));
+        // Unlinked when asked.
+        p.change("set_layer", json!({"id": label, "x": 61, "unlink": true}));
+        assert_eq!(links(&p, label)[0], None);
+
+        // One there already is linked, and one linked elsewhere takes the new shape.
+        p.change("set_layer", json!({"id": other, "follows": "t2"}));
+        assert_eq!(links(&p, other), to("button_1_x + 40", "button_1_y - 60"));
+        p.change("match_template_shape", json!({"id": ring, "shape": "t1"}));
+        assert_eq!(links(&p, ring), to("panel_x", "panel_y"));
+
+        // A formula of the user's isn't touched without a word.
+        let layer = p.doc.layer_mut(middle).unwrap();
+        layer.bindings.insert(Field::X, "button_1_x * 2".into());
+        let input = json!({"id": middle, "follows": "t2"});
+        assert!(p.refused("set_layer", input).contains("button_1_x"));
+        p.shapes.push(circle([80.0, 60.0], 15.0));
+        let input = json!({"id": other, "follows": "t9"});
+        assert!(p.refused("set_layer", input).contains("no id"));
+        let plain = p.change("add_template_shape", json!({"shape": "t9"}));
+        assert_eq!(links(&p, plain), [None, None]);
+    }
+
+    #[test]
+    fn a_ring_is_sized_by_what_sizes_its_hole() {
+        let mut p = Page::new();
+        let length = |name: &str, v: f32| Variable {
+            name: name.into(),
+            value: variables::Value::Length(v),
+            formula: None,
+        };
+        p.shapes.push(circle([80.0, 60.0], 15.0));
+        p.shapes[2].size = [Some("hole / 2".into()), Some("hole / 2".into())];
+        p.doc.template_variables = vec![length("hole", 60.0)];
+        let links = |p: &Page, id: u64| -> [Option<String>; 2] {
+            [Field::Width, Field::Height].map(|f| p.layer(id).bindings.get(&f).cloned())
+        };
+        let both = |formula: &str| [Some(formula.to_owned()), Some(formula.to_owned())];
+        let ring = p.change("add_template_shape", json!({"shape": "t9", "margin": 2}));
+        assert_eq!(links(&p, ring), both("hole / 2 + 4"));
+        // Resized, it goes on from there; and another outline is another link.
+        p.change("set_layer", json!({"id": ring, "width": 36}));
+        assert_eq!(links(&p, ring), both("hole / 2 + 6"));
+        p.change(
+            "match_template_shape",
+            json!({"id": ring, "shape": "t9", "margin": -1}),
+        );
+        assert_eq!(links(&p, ring), both("hole / 2 - 2"));
+        p.change("match_template_shape", json!({"id": ring, "shape": "t1"}));
+        assert_eq!(links(&p, ring), [None, None]);
+        // Nothing else takes the size of a hole, even on its center.
+        let icon = p.change(
+            "add_shape",
+            json!({"kind": "ellipse", "x": 80, "y": 60, "width": 30, "height": 30}),
+        );
+        assert_eq!(links(&p, icon), [None, None]);
+
+        // Several share a variable, which follows the hole.
+        let shared = json!({"shape": "t9", "margin": 1, "size_variable": "ring"});
+        let one = p.change("add_template_shape", shared);
+        p.change("set_layer", json!({"id": icon, "size_variable": "$ring"}));
+        assert_eq!(
+            (links(&p, one), links(&p, icon)),
+            (both("ring"), both("ring"))
+        );
+        near(p.shape(icon).size, [32.0, 32.0]);
+        assert_eq!(p.doc.variables[0].formula.as_deref(), Some("hole / 2 + 2"));
+        p.change("set_variable", json!({"name": "ring", "value": 38}));
+        assert_eq!(p.doc.variables[0].formula.as_deref(), Some("hole / 2 + 8"));
+        assert_eq!(p.doc.variables[0].value.number(), Some(38.0));
+        // Not one ring alone, unless told to.
+        let input = json!({"id": one, "width": 50});
+        assert!(p.refused("set_layer", input).contains("ring"));
+        p.change("set_layer", json!({"id": one, "width": 50, "unlink": true}));
+        assert_eq!(links(&p, one), [None, None]);
+        for (id, name) in [(one, "hole"), (one, "Not one"), (ring, "wide")] {
+            p.refused("set_layer", json!({"id": id, "size_variable": name}));
+        }
+
+        // The project's variable of that name isn't the template's.
+        p.doc.variables.push(length("hole", 5.0));
+        let id = p.change("add_template_shape", json!({"shape": "t9"}));
+        p.change("set_layer", json!({"id": id, "width": 20, "unlink": true}));
+        assert_eq!(links(&p, id), [None, None]);
+    }
+
+    #[test]
+    fn corners_without_room_share_their_side() {
+        let mut p = Page::new();
+        let points = json!([[50, 50], [90, 50], [90, 60], [50, 60]]);
+        let id = p.change("add_shape", json!({"kind": "polygon", "points": points}));
+        let done = p.ask("set_shape", json!({"id": id, "corner_radius": 8}));
+        let Ok(Done::Changed(Change { text, .. })) = done else {
+            panic!("{done:?}")
+        };
+        assert!(
+            text.contains("4 of its 4 corners") && text.contains("4.95 mm"),
+            "{text}"
+        );
+        assert_eq!(parsed(text.lines().last().unwrap())["id"], id);
+        let s = p.shape(id);
+        assert!((s.corner_at(0).unwrap().radius - 4.95).abs() < 0.01);
+        near(s.geometry_size(), [40.0, 10.0]);
+
+        let layer = p.doc.layer_mut(id).unwrap();
+        layer.bindings.insert(Field::CornerAt(0), "round".into());
+        let input = json!({"id": id, "corner_radius": 2});
+        assert!(p.refused("set_shape", input.clone()).contains("round"));
+        p.change("set_shape", with(input, json!({"unlink": true})));
+        assert!(p.layer(id).bindings.is_empty());
+        let star = p.change("add_shape", json!({"kind": "star"}));
+        let back = p.change("add_background", json!({}));
+        for (id, part) in [(star, "star"), (back, "background")] {
+            let why = p.refused("set_shape", json!({"id": id, "corner_radius": 2}));
+            assert!(why.contains(part), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_round_hole_gives_an_ellipse() {
+        let mut p = Page::new();
+        p.shapes.push(circle([80.0, 60.0], 15.0));
+        let id = p.change(
+            "add_shape",
+            json!({"kind": "polygon", "points": [[100, 30], [130, 30], [115, 60]]}),
+        );
+        p.change(
+            "match_template_shape",
+            json!({"id": id, "shape": "t9", "margin": 1.5}),
+        );
+        assert_eq!(p.shape(id).kind, ShapeKind::Ellipse);
+        assert!(p.shape(id).points.is_empty());
+        near(p.shape(id).size, [33.0, 33.0]);
+        near(p.layer(id).transform.center, [80.0, 60.0]);
+        // And back to one with corners.
+        p.change("match_template_shape", json!({"id": id, "shape": "t2"}));
+        assert_eq!(p.shape(id).kind, ShapeKind::Polygon);
+        near(shape::page_points(p.layer(id))[0], [50.0, 90.0]);
+
+        let why = p.refused(
+            "match_template_shape",
+            json!({"id": id, "shape": "t9", "margin": -15}),
+        );
+        assert!(why.contains("nothing is left"), "{why}");
+        let listed = parsed(&p.read("get_artwork", json!({})));
+        let hole = &listed["holes"][1];
+        assert_eq!(
+            (&hole["t"], &hole["name"], &hole["element"], &hole["round"]),
+            (
+                &json!("t9"),
+                &json!("Start"),
+                &json!("Buttons"),
+                &json!(true)
+            )
+        );
+        assert_eq!(listed["trim_line"][0]["t"], "t1");
+        assert_eq!(listed["holes"][0].get("round"), None);
+    }
+
+    #[test]
+    fn what_can_t_take_an_outline_is_refused() {
+        let mut p = Page::new();
+        let text = p.change("add_text", json!({"content": "A"}));
+        let bar = p.change("add_shape", json!({"kind": "rectangle"}));
+        let back = p.change("add_background", json!({}));
+        let canvas = p.change("add_shape", json!({"kind": "rectangle"}));
+        p.doc
+            .layer_mut(canvas)
+            .unwrap()
+            .shape
+            .as_mut()
+            .unwrap()
+            .canvas = true;
+        let mut open = circle([80.0, 60.0], 15.0);
+        open.line.closed = false;
+        p.shapes.push(open);
+        for (id, key, part) in [
+            (text, "t2", "of kind text"),
+            (back, "t2", "background"),
+            (canvas, "t2", "painted"),
+            (bar, "t5", "no shape"),
+            (bar, "t9", "open line"),
+            (99, "t2", "no layer 99"),
+        ] {
+            let why = p.refused("match_template_shape", json!({"id": id, "shape": key}));
+            assert!(why.contains(part), "{why}");
+        }
+        assert!(
+            p.refused("add_template_shape", json!({"shape": "t9"}))
+                .contains("open line")
+        );
+
+        // What is linked is, unless asked; the stroke's width isn't concerned.
+        let layer = p.doc.layer_mut(bar).unwrap();
+        layer.bindings.insert(Field::Width, "wide".into());
+        layer.bindings.insert(Field::StrokeWidth, "thin".into());
+        let input = json!({"id": bar, "shape": "t2"});
+        assert!(
+            p.refused("match_template_shape", input.clone())
+                .contains("wide")
+        );
+        p.change("match_template_shape", with(input, json!({"unlink": true})));
+        let left: Vec<&Field> = p.layer(bar).bindings.keys().collect();
+        // And its place now follows the hole.
+        assert_eq!(left, [&Field::X, &Field::Y, &Field::StrokeWidth]);
     }
 
     #[test]
@@ -2316,6 +3257,7 @@ mod tests {
                 ("set_layer", json!({"x": 1, "unlink": true})),
                 ("set_text", json!({"content": "B"})),
                 ("set_shape", json!({"sides": 6})),
+                ("match_template_shape", json!({"shape": "t2"})),
                 ("set_effects", json!({"effects": []})),
                 ("arrange", json!({"to": "up"})),
                 ("align", json!({"how": "left", "to": "page"})),
@@ -2780,6 +3722,7 @@ mod tests {
                 doc: &mut p.doc,
                 selected: &mut p.selected,
                 elements: &p.elements,
+                shapes: &p.shapes,
                 fonts: &p.fonts,
             };
             add_picture(&mut cx, picture(), bottom).unwrap()
@@ -2833,6 +3776,7 @@ mod tests {
             doc: &mut p.doc,
             selected: &mut p.selected,
             elements: &p.elements,
+            shapes: &p.shapes,
             fonts: &p.fonts,
         };
         replace_picture(&mut cx, id, picture)

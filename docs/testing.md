@@ -24,7 +24,7 @@ make assistant-eval PROVIDER=claude MODEL=claude-opus-5-6
   `other`; `ADDRESS` is for the last three, and needed for `other`.
 - The key is the one saved in the app, in **Edit > Preferences**, **Assistant**: save it there
   first. It is read from nowhere else, and never printed nor written in the results.
-- It first tests the model as **Test** does, then sends the 15 requests of
+- It first tests the model as **Test** does, then sends the 17 requests of
   `tests/assistant/requests.json`, each to a new conversation on a new project, through the code
   that runs them in the app. Where a level of reasoning can be chosen, it is Medium, whatever the
   app's panel has. There is no plugin repository: a search for plugins says so, and downloads
@@ -42,7 +42,7 @@ make assistant-eval PROVIDER=claude MODEL=claude-opus-5-6
 - Those that failed are listed apart, and never count among those where the check finds nothing.
 
 Look at each picture and answer beside what was expected. A model that did what was asked, with
-nothing found by the check, in at least 12 of the 15 goes in `RECOMMENDED`
+nothing found by the check, in at least 14 of the 17 goes in `RECOMMENDED`
 (`src/assistant/probe.rs`), which marks it as recommended in Preferences.
 
 ## Pictures

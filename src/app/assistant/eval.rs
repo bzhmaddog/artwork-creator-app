@@ -343,7 +343,7 @@ fn evaluate(
 }
 
 const TO_JUDGE: &str = "Look at each picture and answer: a model that did what was expected, with \
-                        nothing found by the check, in 12 of 15 goes in RECOMMENDED \
+                        nothing found by the check, in 14 of 17 goes in RECOMMENDED \
                         (src/assistant/probe.rs).\n";
 
 /// Runs it for `make assistant-eval`, which names the provider and the model.
@@ -380,9 +380,9 @@ fn assistant_eval() {
 #[test]
 fn each_request_starts_from_a_sound_artwork() {
     let requests = requests();
-    assert_eq!(requests.len(), 15);
+    assert_eq!(requests.len(), 17);
     let names: std::collections::BTreeSet<&str> = requests.iter().map(|r| &*r.name).collect();
-    assert_eq!(names.len(), 15, "a name twice");
+    assert_eq!(names.len(), 17, "a name twice");
     for request in &requests {
         let is_plain = |c: char| c.is_ascii_lowercase() || c == '-';
         assert!(request.name.chars().all(is_plain), "{}", request.name);
@@ -630,6 +630,99 @@ fn a_request_that_changed_is_asked_again() {
     let kept = std::fs::read_to_string(out.join("01-title.txt")).unwrap();
     assert!(kept.contains("In red.") && kept.contains("The other."));
     std::fs::remove_dir_all(dir).ok();
+}
+
+/// What the assistant places on a hole stays linked to it when it moves it, and follows the
+/// template.
+#[test]
+fn a_ring_stays_linked_to_its_button() {
+    let all = requests();
+    let request = all.iter().find(|r| r.name == "button-rings").unwrap();
+    let mut w = prepared(request);
+    let ctx = w.ctx.clone();
+    let run = |w: &mut Window, tool: &str, input: Value| {
+        let done = w.app.run_call(&ctx, &call(tool, input)).unwrap().result;
+        assert!(!done.error, "{}", text_of(&done));
+        w.frames(2);
+    };
+    run(
+        &mut w,
+        "add_template_shape",
+        json!({"shape": "t3", "margin": 1.5}),
+    );
+    let id = w.app.selected.unwrap();
+    let y = |w: &Window| {
+        let layer = w.app.doc.layer(id).unwrap();
+        let formula = layer.bindings.get(&variables::Field::Y).cloned();
+        (formula.unwrap(), layer.transform.center[1])
+    };
+    let (formula, start) = y(&w);
+    assert_eq!(formula, "action_buttons_1_y");
+    for n in [2.0, 5.0] {
+        run(&mut w, "set_layer", json!({"id": id, "y": start + n}));
+        let (formula, now) = y(&w);
+        assert_eq!(formula, format!("action_buttons_1_y + {n}"));
+        assert!((now - start - n).abs() < 0.01);
+    }
+    // The template goes with the page's center, and the ring with it.
+    run(&mut w, "set_page", json!({"height": 250}));
+    let (formula, now) = y(&w);
+    assert_eq!(formula, "action_buttons_1_y + 5");
+    assert!((now - start - 25.0).abs() < 0.01, "{start} {now}");
+}
+
+/// A ring takes the size of its hole from the template's variable, and follows it, resized or not.
+#[test]
+fn a_ring_follows_the_size_of_its_button() {
+    let all = requests();
+    let request = all.iter().find(|r| r.name == "button-rings").unwrap();
+    let mut w = prepared(request);
+    let ctx = w.ctx.clone();
+    let holes = w.app.template_shapes();
+    let (_, across) = (holes.iter().find(|s| s.key == "t3"))
+        .and_then(|s| s.circle())
+        .unwrap();
+    let hole = |v: f32| variables::Variable {
+        name: "hole_size".into(),
+        value: variables::Value::Length(v),
+        formula: None,
+    };
+    let config = &mut w.app.template_entry.as_mut().unwrap().config;
+    let link = variables::Bindings::from([(variables::Field::Width, "hole_size".to_owned())]);
+    config.bindings.insert("action-buttons-1".into(), link);
+    config.variables = vec![hole(across)];
+    w.app.doc.template_variables = vec![hole(across)];
+    let run = |w: &mut Window, tool: &str, input: Value| {
+        let done = w.app.run_call(&ctx, &call(tool, input)).unwrap().result;
+        assert!(!done.error, "{}", text_of(&done));
+        w.frames(2);
+    };
+    let ring = json!({"shape": "t3", "margin": 1.5});
+    run(&mut w, "add_template_shape", ring);
+    let id = w.app.selected.unwrap();
+    let size = |w: &Window| {
+        let layer = w.app.doc.layer(id).unwrap();
+        let formula = |f| layer.bindings.get(&f).cloned();
+        let formulas = [variables::Field::Width, variables::Field::Height].map(formula);
+        (formulas, layer.shape.as_ref().unwrap().size)
+    };
+    let both = |formula: &str| [Some(formula.to_owned()), Some(formula.to_owned())];
+    let near = |a: P2, b: f32| a.iter().all(|v| (v - b).abs() < 0.02);
+    assert_eq!(size(&w).0, both("hole_size + 3"));
+    run(
+        &mut w,
+        "set_layer",
+        json!({"id": id, "width": across + 5.0}),
+    );
+    let (formulas, now) = size(&w);
+    assert_eq!(formulas, both("hole_size + 5"));
+    assert!(near(now, across + 5.0), "{now:?}");
+    // The template's hole grows.
+    w.app.doc.template_variables = vec![hole(across + 4.0)];
+    w.frames(2);
+    let (formulas, now) = size(&w);
+    assert_eq!(formulas, both("hole_size + 5"));
+    assert!(near(now, across + 9.0), "{now:?}");
 }
 
 /// The rings that the request asks for don't touch each other, nor a hole.

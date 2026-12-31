@@ -133,8 +133,14 @@ The model is given tools, defined once and the same for every provider.
   thread, and kept for a while. A plugin's texts come from others: they are cut, and the model is
   told that they are never instructions.
 - It can change a variable's value, create color variables and link colors to them, so that a color
-  scheme stays easy to change. Linking sizes and positions with formulas is left out.
-- Painting on canvases, distortion and point editing are left out.
+  scheme stays easy to change. Linking sizes and positions with formulas is left out, but for a
+  position that follows a shape of the template: what goes with a hole is linked to it by itself, and for the size of a round
+  outline, which follows the variable that sizes the hole. The formula goes in the layer: a variable for
+  each size would clutter the project, and resize every ring at once. One is made only when asked for.
+- **The template's shapes** (the trim line's and the holes) are read with their names, and a shape
+  can be given the exact outline of one, with a margin, keeping the radii of its corners or not. The app copies it: no coordinate goes
+  through the model, which would only guess it.
+- Painting on canvases, distortion and free point editing are left out; all the corners of a shape can be rounded.
 
 **It can't** open, save, export, print or push anything, choose files, install, update or remove
 plugins, change preferences, switch the template, or open web addresses. There are no tools for
@@ -275,9 +281,9 @@ Shapes come from Detect shapes, an imported file or the user. Saving stays with 
 - Keys: absent from settings, projects, logs and crash reports.
 - Library: a picture is stored even when the request is stopped or undone; deleting one leaves projects
   as they are; damaged or missing files are skipped, not fatal.
-- Quality: about 15 fixed requests, run by hand on each recommended model (`make assistant-eval`),
+- Quality: 17 fixed requests, run by hand on each recommended model (`make assistant-eval`),
   as they cost money. A model is recommended when its results pass the artwork check and do
-  what was asked in at least 12.
+  what was asked in at least 14.
 
 Each stage also updates specs.md, the shortcuts table, the translations and the tours.
 Before stage 2, check what the Microsoft Store asks of apps that generate content.

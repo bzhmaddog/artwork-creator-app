@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::check::{self, FindingKind};
 use super::plugins::Here;
+use super::template_shapes::TemplateShape;
 use super::tools::Context;
 use super::values::{cut, exact, setting_schema};
 use crate::document::colors::{ColorField, Links};
@@ -19,12 +20,12 @@ use crate::document::text::{self, PathKind, TextAlign};
 use crate::document::variables::{Kind, Variable};
 use crate::document::{Document, Layer, MIN_PRINT_DPI, Node, Orientation, P2, background};
 use crate::i18n::tr;
+use crate::render;
 use crate::render::effects::plugin::{Status, origin};
 use crate::render::effects::repository::{self, Download, Entry, Repository, Saved, Version};
 use crate::render::effects::{
     Effect, EffectInstance, Generator, ParamSpec, Params, color_to_hex, registry,
 };
-use crate::render::{self, PlacedElement};
 use crate::template::ElementKind;
 
 /// Longest description, in characters.
@@ -33,8 +34,10 @@ pub const LIMIT: usize = 30_000;
 const NAME: usize = 80;
 /// Shorter cuts, tried in turn when a list doesn't fit.
 const CUTS: [usize; 4] = [NAME, 40, 20, 10];
-/// Room for the list of variables, and for the list of holes.
+/// Room for the list of variables, and for the list of the trim line's shapes.
 const PART: usize = 5_000;
+/// Room for the list of holes, each with its names.
+const HOLES: usize = 8_000;
 /// Longest text given in full.
 const CONTENT: usize = 5_000;
 /// Most points given of a line or polygon.
@@ -74,12 +77,13 @@ pub fn artwork(cx: &Context) -> String {
                 out.insert(format!("{name}_left_out"), json!(left_out));
             }
         };
-    let holes = holes(cx.elements);
-    list(
-        &mut out,
-        "holes",
-        fitted(&holes, PART, &CUTS[..1], |h, _| placed(*h)),
-    );
+    for (name, kind, room) in [
+        ("trim_line", ElementKind::Outline, PART),
+        ("holes", ElementKind::Holes, HOLES),
+    ] {
+        let shapes: Vec<&TemplateShape> = cx.shapes.iter().filter(|s| s.kind == kind).collect();
+        list(&mut out, name, fitted(&shapes, room, &CUTS, template_shape));
+    }
     let variables = fitted(&doc.variables, PART, &CUTS, variable);
     list(&mut out, "variables", variables);
     out.insert("selected".into(), json!(cx.selected));
@@ -407,22 +411,29 @@ fn placed((lo, hi): (P2, P2)) -> Value {
     })
 }
 
-/// The boxes around the template's holes.
-fn holes(elements: &[PlacedElement]) -> Vec<(P2, P2)> {
-    (elements.iter())
-        .filter(|e| e.kind == ElementKind::Holes)
-        .flat_map(|e| &e.polylines)
-        .filter_map(|line| {
-            let first = *line.points.first()?;
-            let grow = |(lo, hi): (P2, P2), p: &P2| {
-                (
-                    [lo[0].min(p[0]), lo[1].min(p[1])],
-                    [hi[0].max(p[0]), hi[1].max(p[1])],
-                )
-            };
-            Some(line.points.iter().fold((first, first), grow))
-        })
-        .collect()
+/// A shape of the template: its key, its names and the box around it.
+fn template_shape(shape: &&TemplateShape, max: usize) -> Value {
+    let mut out = json!({"t": shape.key, "element": cut(&shape.element, max)});
+    if !shape.name.is_empty() {
+        out["name"] = json!(cut(&shape.name, max));
+    }
+    if let Some(bounds) = shape.bounds() {
+        merge(&mut out, placed(bounds));
+    }
+    if shape.circle().is_some() {
+        out["round"] = json!(true);
+    }
+    let (radii, sharp) = shape.corners();
+    if !radii.is_empty() {
+        out["corner_radii"] = json!(radii.into_iter().take(8).map(mm).collect::<Vec<_>>());
+    }
+    if sharp > 0 {
+        out["sharp_corners"] = json!(sharp);
+    }
+    if !shape.line.closed {
+        out["open"] = json!(true);
+    }
+    out
 }
 
 fn variable(v: &Variable, max: usize) -> Value {
@@ -675,6 +686,22 @@ fn details(doc: &Document, layer: &Layer) -> Value {
             }
             k if k.has_points() => out["point_count"] = json!(s.points.len()),
             _ => {}
+        }
+    }
+    if let Some(s) =
+        (layer.shape.as_deref()).filter(|s| s.kind.has_points() && !background::is_fixed(layer))
+    {
+        let corners = (0..s.points.len()).filter_map(|i| s.corner_at(i).filter(|c| c.first == i));
+        let (sharp, rounded): (Vec<_>, Vec<_>) = corners
+            .filter(shape::Corner::is_marked)
+            .partition(|c| c.radius == 0.0);
+        out["sharp_corners"] = json!(sharp.len());
+        if !rounded.is_empty() {
+            let mut radii: Vec<f64> = rounded.iter().map(|c| mm(c.radius)).collect();
+            radii.sort_by(f64::total_cmp);
+            radii.dedup();
+            radii.truncate(POINTS);
+            out["rounded_corners"] = json!({"count": rounded.len(), "radii": radii});
         }
     }
     if let Some(dpi) = layer.print_dpi() {

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::shape::{self, ShapeKind};
 use crate::document::text;
-use crate::document::{Document, Layer, Node};
+use crate::document::{Document, Layer, Node, P2};
 use crate::i18n::tr;
 use crate::render::effects::{color_from_hex, color_to_hex};
 
@@ -721,7 +721,8 @@ pub fn point_family(name: &str) -> Option<&str> {
         .then_some(family)
 }
 
-/// The formula linking a position to the variable `name`, `offset` mm away.
+/// The formula linking a length to the variable or formula `name`, `offset` mm more: a position
+/// that far away, a size that much larger.
 pub fn offset_formula(name: &str, offset: f32) -> String {
     let d = (offset * 100.0).round() / 100.0;
     if d == 0.0 {
@@ -730,6 +731,60 @@ pub fn offset_formula(name: &str, offset: f32) -> String {
         format!("{name} + {d}")
     } else {
         format!("{name} - {}", -d)
+    }
+}
+
+/// The point of the template that `formula` places a layer from along `axis` (0 for x, 1 for y),
+/// and how far, when it is as [`offset_formula`] writes it; None for any other.
+pub fn followed_point<'a>(
+    doc: &'a Document,
+    formula: &str,
+    axis: usize,
+) -> Option<(&'a (String, P2), f32)> {
+    doc.template_points.iter().find_map(|point| {
+        let name = &point_names(&point.0)[axis];
+        let offset = offset_after(formula, name)?;
+        // A variable of the project hides it.
+        let hidden = doc.variables.iter().any(|v| v.name == *name);
+        (!hidden).then_some((point, offset))
+    })
+}
+
+/// The number that `formula` adds to `base`, when it is as [`offset_formula`] writes it.
+pub fn offset_after(formula: &str, base: &str) -> Option<f32> {
+    let rest = formula.trim().strip_prefix(base.trim())?.trim();
+    if rest.is_empty() {
+        return Some(0.0);
+    }
+    let (sign, number) = match rest.strip_prefix('+') {
+        Some(number) => (1.0, number),
+        None => (-1.0, rest.strip_prefix('-')?),
+    };
+    let number = number.trim();
+    let is_plain = number.starts_with(|c: char| c.is_ascii_digit());
+    let offset: f32 = number.parse().ok().filter(|_| is_plain)?;
+    Some(sign * offset)
+}
+
+/// The length that a formula of the template gives, in a project: None if it uses no variable of
+/// the template, or one that a variable of the project hides.
+pub fn template_length(doc: &Document, formula: &str) -> Option<f32> {
+    let hidden = doc.variables.iter().any(|v| uses(formula, &v.name));
+    if hidden || !uses_variables(formula) {
+        return None;
+    }
+    let value = eval(formula, &doc.template_variables, Kind::Length).ok()?;
+    Some(value as f32)
+}
+
+/// Links a layer's position to a point of the template, from where it is now.
+pub fn follow_point(layer: &mut Layer, (id, at): &(String, P2)) {
+    let names = point_names(id);
+    for (axis, field) in [Field::X, Field::Y].into_iter().enumerate() {
+        let offset = layer.transform.center[axis] - at[axis];
+        layer
+            .bindings
+            .insert(field, offset_formula(&names[axis], offset));
     }
 }
 

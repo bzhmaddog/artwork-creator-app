@@ -20,8 +20,8 @@ The optional **Assistant** panel changes the artwork as you ask in your own word
 provider you choose: Claude, OpenAI, Gemini, Mistral, OpenRouter, another compatible service, or
 a model on your own computer (Ollama, LM Studio). Nothing is sent before you choose one in
 **Edit > Preferences**, **Assistant**. From then on, what you ask goes to that provider, with a
-description of the artwork (names and texts of its layers included) and, for a model known to
-see them, pictures of the page. It can also propose pictures, which Google or OpenAI makes with
+description of the artwork (names of its template's shapes, names and texts of its layers
+included) and, for a model known to see them, pictures of the page. It can also propose pictures, which Google or OpenAI makes with
 your own key if you accept them; they are kept in a picture library. Your key is kept in the system's key store or, where there is
 none, in a file only you can read. [PRIVACY.md](PRIVACY.md) has the details, and
 [docs/specs.md](docs/specs.md#assistant) what the assistant can do.

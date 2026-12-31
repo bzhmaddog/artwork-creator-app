@@ -80,7 +80,8 @@ Once you have chosen a provider, the application sends the following to that pro
 When you send a message in the Assistant panel, and while the assistant works on it:
 
 - your messages in the current conversation, and the assistant's answers to them;
-- a description of the artwork that is open: its page and panel, and its layers with their
+- a description of the artwork that is open: its page and panel, the shapes of its template (the
+  trim line and the holes) with their names, places and sizes, and its layers with their
   names (an image's layer is named after its file, unless you rename it), their texts, their
   places and their settings, which one is selected, and its variables;
 - the result of each change and each check that the assistant makes;

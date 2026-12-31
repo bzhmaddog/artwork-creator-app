@@ -2483,8 +2483,9 @@ itself once it has been set up there. The template editor doesn't have it.
 
 ### What it can do
 
-- **Read**: the page, the panel inside the trim line, the holes, the variables, the selection and
-  the layers; the fonts, effects and generators installed, with the plugin each comes from; and,
+- **Read**: the page, the panel inside the trim line, the template's shapes (the trim line and the
+  holes, but those turned off, with the names the app shows, their places and sizes, and whether
+  they are round), the variables, the selection and the layers; the fonts, effects and generators installed, with the plugin each comes from; and,
   for a model that sees them, pictures of the page or a part of it, as JPEG, 1,568 px on the long
   side at most.
 - **Search the plugins on offer** in the user's [plugin repositories](#plugins), by name,
@@ -2500,13 +2501,40 @@ itself once it has been set up there. The template editor doesn't have it.
   as those added by hand do. It is told that a background layer goes past the trim line by itself.
 - **Change** the page (size, orientation, background); a layer's place, size, rotation, flip,
   opacity, blend mode, name and visibility; texts and their style; fills, strokes and effects;
+  the corner radius of a rectangle, or of all the corners of a polyline, polygon or path at once
+  (two that share a side too short for both have half of it each);
   the order, groups, clipping and alignment; duplicate and delete.
+- **Match a shape of the template**: a shape layer takes the exact outline and place of a hole or
+  of the trim line, or a new shape is added with it, with a margin in mm if asked (larger or
+  smaller). A round hole gives an ellipse, another a polygon, or a path when a smaller outline is in
+  several parts. A smaller outline keeps the radius of each of the template's corners, and its sharp
+  corners sharp; a larger one is as far from the template everywhere, which changes the radii by
+  the margin. Either can be asked for. When a part is too narrow for the corners to be kept, the
+  outline is as far everywhere, and the assistant is told. The layer keeps its fill, stroke, effects, name and place in the stack, and is no
+  longer turned, flipped or distorted. The app copies the outline: the model only says which one,
+  and asks when several fit. Its position
+  is linked to that shape; its outline is a copy, which only follows the template in size, when it is round (see below). A background, a
+  canvas or painted shape, and a line that isn't closed are refused.
+- **Follow the template**: what it adds with the outline of a template's shape, or right on the
+  center of a hole (within 0.05 mm), has its [position linked](#snap-to-centers) to it without asking, as
+  **Link** does. So has what goes with one, such as a label under a button, from where it is, when
+  the assistant says which; layers already there can be linked too. When the assistant moves such a
+  layer, alone or in a group, it stays linked, at its new distance, or is linked to the hole it is
+  put on. A shape without an id in the template's SVG (a DXF file's) can't be followed.
+- **Follow a hole's size**: the outline of a circle, or of an ellipse that isn't turned, whose size
+  the template links to its variables also has its width and height linked, as
+  `holes1_diameter + 4` for a ring 2 mm around it. No variable is added to the project. Resized by
+  the assistant, the layer stays linked, with another number. What is only placed on a hole keeps
+  its own size, and so does an outline with corners, which a new size would stretch. When asked for
+  one size for several round shapes, the assistant links them to a length variable of the project
+  (created from the first one's size, and following the hole if that did); setting it resizes them
+  all. A size isn't linked when a variable of the project has the name of the template's.
 - **Set variables**, and create color variables and link colors to them.
 - **Check the artwork**: texts over a hole or across the trim line, images printed under 150 DPI,
   missing images and fonts, layers entirely off the panel. It is told to do so before it finishes.
 
 It can't open, save, export or print, choose files, install, update or remove plugins, change the
-preferences or the template, open web addresses, paint, distort or edit points: it has no tool for
+preferences or the template, open web addresses, paint, distort or edit points one by one: it has no tool for
 these, whatever a text in a project says. It can't have a picture made or changed by itself either: it
 only proposes it.
 

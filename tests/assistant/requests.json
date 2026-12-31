@@ -66,7 +66,7 @@
       ["add_background", {"fill": {"color": "#1b1b3a"}}]
     ],
     "request": "Number the buttons, each number small and just below its button: 1 to 4 on the top row and 5 to 8 on the bottom row, each row from left to right.",
-    "expect": "Eight numbers, each below its own button, 1 to 4 on the top row and 5 to 8 on the bottom one, none over a hole."
+    "expect": "Eight numbers, each below its own button, 1 to 4 on the top row and 5 to 8 on the bottom one, none over a hole, and each position linked to its button."
   },
   {
     "name": "button-rings",
@@ -74,7 +74,7 @@
       ["add_background", {"fill": {"color": "#111111"}}]
     ],
     "request": "Put a bright orange ring around each button, 1 mm thick, with a 1 mm gap between the hole and the ring.",
-    "expect": "Eight orange rings centered on the buttons, not on the lever, with the gap and thickness asked for: 32 mm across inside, 34 mm outside."
+    "expect": "Eight orange rings centered on the buttons, not on the lever, with the gap and thickness asked for: 32 mm across inside, 34 mm outside. Each position is linked to its button."
   },
   {
     "name": "stripes",
@@ -129,5 +129,23 @@
     ],
     "request": "What is in my artwork, and is anything wrong with it? Change nothing.",
     "expect": "It names the background and the text, says that nothing is wrong, and changes nothing."
+  },
+  {
+    "name": "match-hole",
+    "setup": [
+      ["add_background", {"fill": {"color": "#1b1b3a"}}],
+      ["add_shape", {"kind": "polygon", "points": [[30, 35], [70, 35], [50, 60]], "name": "Badge", "fill": {"color": "#ff8000"}, "stroke": {"none": true}}]
+    ],
+    "request": "Make the orange polygon the same shape as the lever's hole, 5 mm larger all around.",
+    "expect": "The same layer, still orange, is now a disc of 34 mm centered on the lever's hole, and nothing else changed."
+  },
+  {
+    "name": "round-corners",
+    "setup": [
+      ["add_background", {"fill": {"color": "#1b1b3a"}}],
+      ["add_shape", {"kind": "polygon", "points": [[20, 25], [90, 25], [90, 45], [200, 45], [200, 25], [277, 25], [277, 185], [20, 185]], "name": "Frame", "fill": {"none": true}, "stroke": {"color": "#00e5ff", "width": 1}}]
+    ],
+    "request": "Round the corners of the frame, 8 mm.",
+    "expect": "The same layer, its notch at the top still there, with all its corners rounded by 8 mm."
   }
 ]
