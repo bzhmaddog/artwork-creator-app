@@ -2499,6 +2499,8 @@ itself once it has been set up there. The template editor doesn't have it.
 - **Add** texts, shapes, SVG drawings (as [SVG import](#svg-import) reads them) and a background
   layer. It names the shapes and drawings after what they are; without a name from it, they get one
   as those added by hand do. It is told that a background layer goes past the trim line by itself.
+- **The layer meant**: "this" or "it", when nothing says which layer it is, is the selected layer or
+  group. With none selected, the assistant asks.
 - **Change** the page (size, orientation, background); a layer's place, size, rotation, flip,
   opacity, blend mode, name and visibility; texts and their style; fills, strokes and effects;
   the corner radius of a rectangle, or of all the corners of a polyline, polygon or path at once

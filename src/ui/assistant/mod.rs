@@ -429,6 +429,7 @@ fn failed(ui: &mut Ui, problem: &Failure, last: bool) -> Option<Action> {
         }
         Failure::Credit
         | Failure::TooMany
+        | Failure::TooManyOrNoBilling
         | Failure::Network(_)
         | Failure::LocalNotRunning
         | Failure::Rejected(_)

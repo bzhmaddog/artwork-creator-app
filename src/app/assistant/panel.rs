@@ -981,6 +981,7 @@ mod tests {
             (Failure::TooLong, Some(tr!("NEW_ASSISTANT_CONVERSATION"))),
             (Failure::Credit, None),
             (Failure::TooMany, None),
+            (Failure::TooManyOrNoBilling, None),
             (Failure::Network(other.clone()), None),
             (Failure::MaybeBilled(other.clone()), None),
             (Failure::LocalNotRunning, None),

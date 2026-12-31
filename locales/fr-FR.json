@@ -144,6 +144,7 @@
   "ASSISTANT_FAILED_KEY": "La clé est absente ou n'a pas été acceptée.",
   "ASSISTANT_FAILED_CREDIT": "Le compte n'a plus de crédit.",
   "ASSISTANT_FAILED_TOO_MANY": "Le fournisseur a reçu trop de requêtes : réessayez plus tard.",
+  "PICTURE_FAILED_TOO_MANY_OR_NO_BILLING": "Google a refusé la demande : soit la facturation n'est pas activée pour le projet de la clé, ce que les images exigent, soit il y a eu trop de requêtes. Vérifiez la facturation dans Google AI Studio, ou réessayez plus tard.",
   "ASSISTANT_FAILED_NETWORK": "Le fournisseur est injoignable : {why}",
   "ASSISTANT_FAILED_LOCAL": "Rien ne répond à l'adresse locale : démarrez l'application qui fait tourner le modèle.",
   "ASSISTANT_FAILED_NO_MODEL": "Le fournisseur n'a pas ce modèle.",

@@ -105,7 +105,8 @@ fn failure(key: &Key, status: u16, body: &str) -> Failure {
         401 | 403 => Failure::Key,
         402 => Failure::Credit,
         404 => Failure::NoModel,
-        429 => Failure::TooMany,
+        // It says the same of a project that can't make pictures, for want of billing.
+        429 => Failure::TooManyOrNoBilling,
         _ if is_blocked(error) => Failure::Refused,
         // Its other answer to a wrong key.
         400 if message.to_lowercase().contains("api key not valid") => Failure::Key,
@@ -446,7 +447,7 @@ mod tests {
             (401, Failure::Key),
             (403, Failure::Key),
             (402, Failure::Credit),
-            (429, Failure::TooMany),
+            (429, Failure::TooManyOrNoBilling),
             (404, Failure::NoModel),
         ] {
             let got = failure(refuses(status, "some_code", &repeated));

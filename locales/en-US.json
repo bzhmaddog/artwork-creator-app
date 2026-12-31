@@ -144,6 +144,7 @@
   "ASSISTANT_FAILED_KEY": "The key is missing or wasn't accepted.",
   "ASSISTANT_FAILED_CREDIT": "The account has no credit left.",
   "ASSISTANT_FAILED_TOO_MANY": "The provider got too many requests: try again later.",
+  "PICTURE_FAILED_TOO_MANY_OR_NO_BILLING": "Google refused the request: either billing isn't enabled for the key's project, which pictures need, or there were too many requests. Check billing in Google AI Studio, or try again later.",
   "ASSISTANT_FAILED_NETWORK": "The provider can't be reached: {why}",
   "ASSISTANT_FAILED_LOCAL": "Nothing answers at the local address: start the app that runs the model.",
   "ASSISTANT_FAILED_NO_MODEL": "The provider doesn't have this model.",

@@ -45,6 +45,8 @@ How to work.
 may have changed or undone something since.
 - Keep the user's layers as they are unless the request is about them. Locked ones can't be changed: \
 say so. Leave what is linked to a variable linked, unless the user asks otherwise.
+- \"This\", \"it\" or \"the layer\", when neither the message nor what was just said tells which, is the \
+selected layer or group: selected in get_artwork. If none is selected, ask.
 - Change the layer the user speaks of: don't delete it to put another in its place, nor give up a part of \
 its outline. What your tools can't do to it, say so, and ask before you replace it.
 - When a tool answers with an error, nothing changed: correct the call.
@@ -169,6 +171,8 @@ pub enum Failure {
     Credit,
     /// Too many requests: try later.
     TooMany,
+    /// Google's answer to too many requests, and to a project without billing.
+    TooManyOrNoBilling,
     Network(String),
     /// No picture came back, though it was asked for: it may have been made and billed.
     MaybeBilled(String),
@@ -201,6 +205,7 @@ impl Failure {
             Failure::Key => tr!("ASSISTANT_FAILED_KEY"),
             Failure::Credit => tr!("ASSISTANT_FAILED_CREDIT"),
             Failure::TooMany => tr!("ASSISTANT_FAILED_TOO_MANY"),
+            Failure::TooManyOrNoBilling => tr!("PICTURE_FAILED_TOO_MANY_OR_NO_BILLING"),
             Failure::Network(why) => return tr!("ASSISTANT_FAILED_NETWORK", why = why),
             Failure::MaybeBilled(why) => return tr!("PICTURE_MAYBE_BILLED", why = why),
             Failure::LocalNotRunning => tr!("ASSISTANT_FAILED_LOCAL"),

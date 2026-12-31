@@ -270,7 +270,8 @@ Shapes come from Detect shapes, an imported file or the user. Saving stays with 
   Claude (its models list) and Ollama (the context length that Test reads); with the others nothing
   is shown before the provider refuses a conversation that is too long.
 - No forced tool choice: Ollama and the current Claude models don't take it.
-- Errors have their own texts: wrong key, no credit, too many requests, no network, local app not
+- Errors have their own texts: wrong key, no credit, too many requests (for Google's pictures, it also
+  says to check billing, as Google answers the same without it), no network, local app not
   running, model not found, request refused, answer cut off. The document stays as it was.
 
 ## Tests
